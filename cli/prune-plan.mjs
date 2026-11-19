@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { listProjectRuns, listProjects, recursiveSize } from './runs-inventory.mjs';
 import { parseOlderThan } from './prune-args.mjs';
+// OW-098 slice 2.4 replaces this temporary package copy with the home loader.
+import * as runRows from '../src/home/lib/meta/run-rows.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
 import { runIsOlderThan, TRANSPORT_FILES } from '../src/home/lib/retention.mjs';
 
@@ -107,11 +109,11 @@ function withoutLiveRuns(runs) {
 }
 
 function projectNames(root) {
-  return listProjects(root).map((project) => project.project);
+  return listProjects(root, runRows).map((project) => project.project);
 }
 
 function projectRuns(root, project) {
-  return listProjectRuns(root, project);
+  return listProjectRuns(root, project, runRows);
 }
 
 function broadProjectPlan(root, project, args, age, now) {

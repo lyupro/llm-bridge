@@ -3,6 +3,8 @@ import { withCommandHelp } from './command-help.mjs';
 import { listProjectRuns, listProjects } from './runs-inventory.mjs';
 import { renderTable } from './table.mjs';
 import { allLiveRuns } from '../src/home/hooks/live-runs.mjs';
+// OW-098 slice 2.3 replaces this temporary package copy with the home loader.
+import * as runRows from '../src/home/lib/meta/run-rows.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
 import { STOP_COMMAND_TEMPLATE } from '../src/home/lib/stop-contract.mjs';
 
@@ -108,7 +110,7 @@ export function projects(argv = [], options = {}) {
   const renderOptions = { json: parsed.json, terminalWidth: options.terminalWidth };
 
   if (projectName) {
-    const rows = listProjectRuns(root, projectName);
+    const rows = listProjectRuns(root, projectName, runRows);
     if (rows === null) {
       return {
         exitCode: 1,
@@ -118,6 +120,6 @@ export function projects(argv = [], options = {}) {
     return { exitCode: 0, output: output(rows, RUN_COLUMNS, renderOptions, root) };
   }
 
-  const rows = listProjects(root);
+  const rows = listProjects(root, runRows);
   return { exitCode: 0, output: output(rows, PROJECT_COLUMNS, renderOptions, root) };
 }
