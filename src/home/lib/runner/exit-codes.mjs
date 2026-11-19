@@ -12,3 +12,13 @@ export const EXIT = Object.freeze({
   UNAVAILABLE: 5, // Codex signed out (a PATH miss is a free refusal, Plan_78 D5); hand the task to the next executor
   CAPACITY: 6,    // the selected model is at capacity, not a task failure; wait or change the role's model, then retry once; a second time, hand the task to the next executor
 });
+
+export const EXIT_SUMMARIES = Object.freeze({
+  OK: 'The run artifacts confirm the contract.',
+  FAIL: 'The run failed, or preflight refused a valid order because of the host or tree.',
+  USAGE: 'An argument error requires rewriting the order.',
+  LIMIT: 'ChatGPT quota is exhausted without a task failure.',
+  PENDING: 'With --no-wait only, this call outcome indicates a run in progress or no run.',
+  UNAVAILABLE: 'Codex is signed out, so hand off to the next executor (a PATH miss is a free refusal).',
+  CAPACITY: 'Model capacity prevents execution, so wait or switch the role model, retry once, and hand off if capacity is still unavailable.',
+});

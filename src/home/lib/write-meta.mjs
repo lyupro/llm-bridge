@@ -48,7 +48,7 @@ function readRunnerVersion() {
   }
 }
 
-const RUNNER_VERSION = readRunnerVersion();
+export const RUNNER_VERSION = readRunnerVersion();
 
 export { expandDeclared, globToRegExp, readJson } from './meta/paths.mjs';
 export { chainBaseline, chainRuns, taskFingerprint } from './meta/chain.mjs';
