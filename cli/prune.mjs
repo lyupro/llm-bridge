@@ -5,7 +5,7 @@ import { loadHomeRunRows } from './home-run-rows.mjs';
 import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
 import { prunePlan } from './prune-plan.mjs';
-import { recursiveSize } from './runs-inventory.mjs';
+import { listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
 import { askYesNo, isInteractive } from './terminal-question.mjs';
 
 function formatBytes(bytes) {
@@ -142,27 +142,49 @@ function bytesAfterRemoval(values) {
     : null;
 }
 
-/**
- * Uses the shared top-down check before deletion: the old leaf-up walk inspected descendants under
- * a link, and its catch treated every lstat error as a clear path.
- */
-async function execute(plan, options) {
+function inspectionError(target, root) {
+  // The shared top-down check avoids inspecting descendants under a link.
+  const inspection = inspectSegments(target, root);
+  if (inspection.kind === 'outside') return 'target is outside the configured runs root';
+  if (inspection.kind === 'link') return `refusing to delete through a link: ${inspection.at}`;
+  if (inspection.kind === 'error') {
+    return `cannot inspect ${inspection.at} (${inspection.code}); nothing deleted`;
+  }
+  return null;
+}
+
+function recheckError(action, root, judge) {
+  try {
+    const rows = listProjectRunDetails(root, action.project, judge);
+    if (action.kind === 'run') {
+      const run = rows?.find((row) => row.run === action.run);
+      if (run && run.keep !== true) return null;
+    } else if (rows && rows.every((row) => row.keep !== true && action.runs.includes(row.run))) {
+      return null;
+    }
+  } catch {
+    // A failed inventory read cannot establish that deletion is safe.
+  }
+  return action.kind === 'run'
+    ? 'run may still be alive or could not be re-checked; nothing deleted'
+    : 'project has a run that may still be alive or could not be re-checked; nothing deleted';
+}
+
+async function execute(plan, home) {
   const removed = [];
   const sizes = [];
   const failed = [];
   for (const action of plan.actions) {
+    // Guard the action path before reading the inventory, then guard each target before deleting it.
+    const actionError = inspectionError(action.path, plan.root) || recheckError(action, plan.root, home.judge);
+    if (actionError) {
+      for (const target of action.targets) failed.push({ target, error: actionError });
+      continue;
+    }
     for (const target of action.targets) {
-      const inspection = inspectSegments(target, plan.root);
-      if (inspection.kind === 'outside') {
-        failed.push({ target, error: 'target is outside the configured runs root' });
-        continue;
-      }
-      if (inspection.kind === 'link') {
-        failed.push({ target, error: `refusing to delete through a link: ${inspection.at}` });
-        continue;
-      }
-      if (inspection.kind === 'error') {
-        failed.push({ target, error: `cannot inspect ${inspection.at} (${inspection.code}); nothing deleted` });
+      const error = inspectionError(target, plan.root);
+      if (error) {
+        failed.push({ target, error });
         continue;
       }
       // `missing` goes on: rmSync reports the vanished target honestly, as it always did.
@@ -238,7 +260,7 @@ export async function prune(argv = [], options = {}) {
     return result(1, output(payload, args.json));
   }
 
-  const executed = await execute(plan, options);
+  const executed = await execute(plan, home);
   return result(executed.exitCode, args.json
     ? output(executed.payload, true)
     : reportLines(executed.payload, executed.payload.status));

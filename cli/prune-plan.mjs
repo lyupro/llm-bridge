@@ -94,7 +94,11 @@ function selectedRuns(runs, olderThan, now, retention) {
 function broadProjectPlan(root, project, args, age, now, home) {
   const all = listProjectRunDetails(root, project, home.judge);
   if (all === null) return { error: `llm-bridge prune: unknown project "${project}"` };
-  // OW-098 D4 keeps runs whenever the judge cannot rule out a writer to events.jsonl.
+  // A run that may still be alive is never a prune target. Its events.jsonl is the verdict being
+  // written. Deleting it ends the run with "artifacts disagree" over work that was actually done,
+  // the loss Plan_15 and Plan_16 removed. The installed judge probes the pid for liveness because
+  // status.json still says "running" for an abandoned run, exactly the kind worth cleaning up.
+  // OW-098 D4 widens "live" to "may be alive" through the judge's keep decision.
   const kept = all.filter((run) => run.keep === true);
   if (args.purge && kept.length) {
     const state = kept.every((run) => run.live === true) ? 'still going' : 'still going or may still be alive';
