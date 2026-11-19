@@ -143,7 +143,8 @@ function bytesAfterRemoval(values) {
 }
 
 function inspectionError(target, root) {
-  // The shared top-down check avoids inspecting descendants under a link.
+  // Use the shared top-down check because the old leaf-up walk inspected descendants
+  // under a link, and its catch treated every lstat error as a clear path.
   const inspection = inspectSegments(target, root);
   if (inspection.kind === 'outside') return 'target is outside the configured runs root';
   if (inspection.kind === 'link') return `refusing to delete through a link: ${inspection.at}`;
