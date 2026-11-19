@@ -89,6 +89,7 @@ function projectRunDetails(projectDir, judge) {
   }
   return entries.map(({ name }) => {
     const runPath = path.resolve(projectDir, name);
+    // D10: the core names no run root, so each JSON row must carry its address.
     return { ...byName.get(name), path: runPath, size: recursiveSize(runPath) };
   });
 }
@@ -128,19 +129,21 @@ export function listProjects(runsRootPath, judge) {
   return projectEntries(root).map((entry) => projectSummary(path.join(root, entry.name), judge));
 }
 
-function findProjectRunDetails(runsRootPath, projectName, judge) {
+/** Lists the full judge rows with package paths and sizes, or null for an unknown project. */
+export function listProjectRunDetails(runsRootPath, projectName, judge) {
   requireJudge(judge);
   const root = normalizeRoot(runsRootPath);
   const projectDir = projectDirectory(root, projectName);
   return projectDir ? projectRunDetails(projectDir, judge) : null;
 }
 
-/** Lists the full judge rows with package paths and sizes, or null for an unknown project. */
-export { findProjectRunDetails as listProjectRunDetails };
-
-/** Lists public run rows in the judge's published key order, or null for an unknown project. */
+/**
+ * Lists public run rows in the judge's published key order, or null for an unknown project.
+ * Liveness travels with the row because a caller must not re-derive it: an abandoned run also says
+ * `running` in its status.json, and only the pid probe tells the two apart.
+ */
 export function listProjectRuns(runsRootPath, projectName, judge) {
-  const details = findProjectRunDetails(runsRootPath, projectName, judge);
+  const details = listProjectRunDetails(runsRootPath, projectName, judge);
   if (details === null) return null;
   return details.map((row) => Object.fromEntries(judge.RUN_ROW_KEYS.map((key) => [key, row[key]])));
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projects } from '../../cli/projects.mjs';
 import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
+import * as runRows from '../../src/home/lib/meta/run-rows.mjs';
 import { STOP_COMMAND_TEMPLATE } from '../../src/home/lib/stop-contract.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
@@ -23,10 +24,10 @@ function fixture(t) {
   return root;
 }
 
-test('projects without a name renders a project summary table', (t) => {
+test('projects without a name renders a project summary table', async (t) => {
   const root = fixture(t);
 
-  const result = projects([], { runsRootPath: root, terminalWidth: 120 });
+  const result = await projects([], { runsRootPath: root, terminalWidth: 120, judge: runRows });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /^project\s+runs\s+size\s+total tokens\s+live now\s+last run/);
@@ -37,10 +38,10 @@ test('projects without a name renders a project summary table', (t) => {
   assert.match(result.output, /21/);
 });
 
-test('a project name renders its run rows', (t) => {
+test('a project name renders its run rows', async (t) => {
   const root = fixture(t);
 
-  const result = projects(['sample'], { runsRootPath: root, terminalWidth: 120 });
+  const result = await projects(['sample'], { runsRootPath: root, terminalWidth: 120, judge: runRows });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /^run\s+agent\s+verdict\s+tokens\s+size/);
@@ -50,7 +51,7 @@ test('a project name renders its run rows', (t) => {
 
 // A narrow terminal printed `running` as `…nning`, which reads as a damaged run rather than one
 // still in flight. Long names are what a narrow table shortens; a verdict is one whole word.
-test('a narrow table shortens the run name, never the verdict', (t) => {
+test('a narrow table shortens the run name, never the verdict', async (t) => {
   const root = makeTempTree('projects-narrow-');
   const run = path.join(root, 'sample', '2026-08-06_090000_a-deliberately-long-run-name');
   fs.mkdirSync(run, { recursive: true });
@@ -61,7 +62,7 @@ test('a narrow table shortens the run name, never the verdict', (t) => {
   }));
   t.after(() => removeTempTree(root));
 
-  const result = projects(['sample'], { runsRootPath: root, terminalWidth: 40 });
+  const result = await projects(['sample'], { runsRootPath: root, terminalWidth: 40, judge: runRows });
 
   assert.match(result.output, /\brunning\b/);
   assert.doesNotMatch(result.output, /…\w*nning/);
@@ -72,7 +73,7 @@ test('a narrow table shortens the run name, never the verdict', (t) => {
 // through its own branch: the 2026-08-07 live check (Plan_17-1 §1) read a run whose folder says
 // 14:42 as `12:46`, which is the machine's zone offset wearing the face of a different run. One
 // moment, two shapes, one column — the printed strings have to agree, on any machine.
-test('a UTC stamp and a folder name of the same moment print alike', (t) => {
+test('a UTC stamp and a folder name of the same moment print alike', async (t) => {
   const root = makeTempTree('projects-clock-');
   const iso = '2026-08-06T09:00:00.000Z';
   const at = new Date(iso);
@@ -92,7 +93,7 @@ test('a UTC stamp and a folder name of the same moment print alike', (t) => {
   fs.mkdirSync(path.join(root, 'bare', folder), { recursive: true });
   t.after(() => removeTempTree(root));
 
-  const output = projects([], { runsRootPath: root, terminalWidth: 120 }).output;
+  const { output } = await projects([], { runsRootPath: root, terminalWidth: 120, judge: runRows });
   const stamps = [...output.matchAll(/(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/g)].map(([, stamp]) => stamp);
 
   assert.equal(stamps.length, 2, 'both projects must show a last run');
@@ -101,10 +102,10 @@ test('a UTC stamp and a folder name of the same moment print alike', (t) => {
     'the column shows local time, the clock the folder names are written in');
 });
 
-test('--json emits the same project row shape as the inventory', (t) => {
+test('--json emits the same project row shape as the inventory', async (t) => {
   const root = fixture(t);
 
-  const result = projects(['--json'], { runsRootPath: root });
+  const result = await projects(['--json'], { runsRootPath: root, judge: runRows });
   const rows = JSON.parse(result.output);
 
   assert.equal(result.exitCode, 0);
@@ -115,7 +116,18 @@ test('--json emits the same project row shape as the inventory', (t) => {
   assert.equal(rows[0].totalTokens, 21);
 });
 
-test('projects reports the confirmed working-run count beside human tables', (t) => {
+test('--json keeps order_id and phase in a project’s run rows', async (t) => {
+  const root = fixture(t);
+  const result = await projects(['sample', '--json'], { runsRootPath: root, judge: runRows });
+
+  assert.equal(result.exitCode, 0);
+  const rows = JSON.parse(result.output);
+  assert.equal(rows.length, 1);
+  assert.ok(Object.hasOwn(rows[0], 'order_id'));
+  assert.ok(Object.hasOwn(rows[0], 'phase'));
+});
+
+test('projects reports the confirmed working-run count beside human tables', async (t) => {
   const root = fixture(t);
   const run = path.join(root, 'sample', '2026-08-10_090000_active');
   fs.mkdirSync(run, { recursive: true });
@@ -128,32 +140,51 @@ test('projects reports the confirmed working-run count beside human tables', (t)
   })}\n`);
   fs.writeFileSync(path.join(run, HEARTBEAT_FILE), 'progress\n');
 
-  const result = projects([], { runsRootPath: root, terminalWidth: 120 });
+  const result = await projects([], { runsRootPath: root, terminalWidth: 120, judge: runRows });
 
   assert.equal(result.exitCode, 0);
   assert.ok(result.output.includes(`1 run working right now; stop with ${STOP_COMMAND_TEMPLATE}`));
 });
 
-test('projects refuses unknown options with command help', () => {
-  const result = projects(['--bogus']);
+test('projects refuses unknown options with command help', async () => {
+  const result = await projects(['--bogus'], { judge: runRows });
 
   assert.equal(result.exitCode, 2);
   assert.equal(result.output, 'llm-bridge projects: unknown option "--bogus"\nRun llm-bridge projects -h for usage.');
 });
 
-test('projects refuses extra project names with command help', () => {
-  const result = projects(['a', 'b']);
+test('projects refuses extra project names with command help', async () => {
+  const result = await projects(['a', 'b'], { judge: runRows });
 
   assert.equal(result.exitCode, 2);
   assert.equal(result.output, 'llm-bridge projects accepts at most one project name.\nRun llm-bridge projects -h for usage.');
 });
 
-test('unknown project names are refused with a non-zero exit code', (t) => {
+test('unknown project names are refused with a non-zero exit code', async (t) => {
   const root = fixture(t);
 
-  const result = projects(['missing'], { runsRootPath: root });
+  const result = await projects(['missing'], { runsRootPath: root, judge: runRows });
 
   assert.equal(result.exitCode, 1);
   assert.match(result.output, /unknown project "missing"/);
   assert.doesNotMatch(result.output, /-h for usage/);
+});
+
+test('projects reports a row and folder mismatch without printing JSON', async (t) => {
+  const root = fixture(t);
+  const judge = { ...runRows, projectRunRows: () => [] };
+  const result = await projects(['sample', '--json'], { runsRootPath: root, judge });
+
+  assert.deepEqual(result, {
+    exitCode: 1,
+    output: 'Project "sample" has 1 run folders and 0 judge rows with mismatched names. Run llm-bridge update.',
+  });
+});
+
+test('projects prints an inventory exception on one line', async (t) => {
+  const root = fixture(t);
+  const judge = { ...runRows, projectRunRows() { throw new Error('Inventory\r\nfailed'); } };
+  const result = await projects(['--json'], { runsRootPath: root, judge });
+
+  assert.deepEqual(result, { exitCode: 1, output: 'Inventory failed' });
 });

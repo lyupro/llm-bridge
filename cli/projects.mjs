@@ -1,10 +1,9 @@
 /** Implements the projects command. */
 import { withCommandHelp } from './command-help.mjs';
+import { loadHomeRunRows } from './home-run-rows.mjs';
 import { listProjectRuns, listProjects } from './runs-inventory.mjs';
 import { renderTable } from './table.mjs';
 import { allLiveRuns } from '../src/home/hooks/live-runs.mjs';
-// OW-098 slice 2.3 replaces this temporary package copy with the home loader.
-import * as runRows from '../src/home/lib/meta/run-rows.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
 import { STOP_COMMAND_TEMPLATE } from '../src/home/lib/stop-contract.mjs';
 
@@ -101,25 +100,34 @@ function output(rows, columns, options, root) {
 }
 
 /** Lists projects or runs for one project. */
-export function projects(argv = [], options = {}) {
+export async function projects(argv = [], options = {}) {
   const parsed = parseArgs(argv);
   if (parsed.error) return { exitCode: 2, output: parsed.error };
+
+  let judge = options.judge;
+  if (judge === undefined) {
+    const loaded = await loadHomeRunRows('projects', { homeRoot: options.homeRoot });
+    if (loaded.error) return { exitCode: 1, output: loaded.error };
+    judge = loaded.judge;
+  }
 
   const { projectName } = parsed;
   const root = options.runsRootPath || runsRoot();
   const renderOptions = { json: parsed.json, terminalWidth: options.terminalWidth };
 
-  if (projectName) {
-    const rows = listProjectRuns(root, projectName, runRows);
-    if (rows === null) {
-      return {
-        exitCode: 1,
-        output: `llm-bridge projects: unknown project "${projectName}"`,
-      };
-    }
-    return { exitCode: 0, output: output(rows, RUN_COLUMNS, renderOptions, root) };
+  let rows;
+  try {
+    rows = projectName ? listProjectRuns(root, projectName, judge) : listProjects(root, judge);
+  } catch (error) {
+    return { exitCode: 1, output: String(error?.message ?? error).replace(/[\r\n\u2028\u2029]+/g, ' ') };
+  }
+  if (rows === null) {
+    return {
+      exitCode: 1,
+      output: `llm-bridge projects: unknown project "${projectName}"`,
+    };
   }
 
-  const rows = listProjects(root, runRows);
-  return { exitCode: 0, output: output(rows, PROJECT_COLUMNS, renderOptions, root) };
+  const columns = projectName ? RUN_COLUMNS : PROJECT_COLUMNS;
+  return { exitCode: 0, output: output(rows, columns, renderOptions, root) };
 }

@@ -305,7 +305,7 @@ ${SETTINGS_SUMMARY}`);
     usage: [`${CLI_NAME} projects [<name>] [--json]`],
     section: 'public',
     async handler(argv, io) {
-      const result = projects(argv);
+      const result = await projects(argv);
       io.log(result.output);
       return result.exitCode;
     },
