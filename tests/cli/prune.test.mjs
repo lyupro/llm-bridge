@@ -5,9 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { prune } from '../../cli/prune.mjs';
 import { chainRuns } from '../../src/home/lib/meta/chain.mjs';
+import * as judge from '../../src/home/lib/meta/run-rows.mjs';
+import * as retention from '../../src/home/lib/retention.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const NOW = Date.parse('2026-08-06T12:00:00.000Z');
+const home = { judge, retention };
 const TRANSPORT = ['events.jsonl', 'stderr.log', 'raw.log'];
 const KEEP = ['meta.json', 'report.md', 'result.json', 'state-before.txt', 'state-after.txt', 'git-before.txt', 'git-after.txt', 'diff.stat', 'status.json', 'worker.json', 'schema.json', 'task.md', 'reply.txt'];
 
@@ -27,7 +30,7 @@ function makeRun(root, project, run, extra = {}) {
 }
 
 function options(root, prompt = () => true) {
-  return { runsRootPath: root, now: NOW, isTTY: true, prompt };
+  return { runsRootPath: root, now: NOW, isTTY: true, prompt, home };
 }
 
 function assertGentleResult(dir, result) {
@@ -230,4 +233,41 @@ test('plain usage refusal ends with prune help', async (t) => {
 
   assert.equal(result.exitCode, 2);
   assert.equal(result.output.endsWith('Run llm-bridge prune -h for usage.'), true);
+});
+
+test('a missing installed judge fails before planning or deleting even with force', async (t) => {
+  const root = fixture(t);
+  const homeRoot = fixture(t);
+  const run = '2026-07-01_090000_missing-judge';
+  const dir = makeRun(root, 'alpha', run);
+  const commandOptions = { runsRootPath: root, homeRoot, now: NOW, isTTY: true, prompt: () => true };
+
+  for (const flags of [[], ['-f']]) {
+    const plain = await prune(['alpha', run, ...flags], commandOptions);
+    assert.equal(plain.exitCode, 1);
+    assert.match(plain.output, /^[^\r\n]+Run llm-bridge update\.$/);
+
+    const json = await prune(['alpha', run, ...flags, '--json'], commandOptions);
+    assert.equal(json.exitCode, 1);
+    assert.deepEqual(JSON.parse(json.output), { status: 'error', error: plain.output });
+    for (const name of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
+  }
+});
+
+test('inventory mismatches fail prune planning before deletion', async (t) => {
+  const root = fixture(t);
+  const run = '2026-07-01_090000_unjudged';
+  const dir = makeRun(root, 'alpha', run);
+  const commandOptions = {
+    ...options(root),
+    home: { judge: { ...judge, projectRunRows: () => [] }, retention },
+  };
+
+  const result = await prune(['alpha', run, '-f', '--json'], commandOptions);
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(JSON.parse(result.output), {
+    status: 'error',
+    error: 'Project "alpha" has 1 run folders and 0 judge rows with mismatched names. Run llm-bridge update.',
+  });
+  for (const name of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
 });

@@ -1,5 +1,7 @@
 /** Confirms, executes, and reports the destructive actions in a prune plan. */
 import fs from 'node:fs';
+import { loadHomeRetention } from './home-retention.mjs';
+import { loadHomeRunRows } from './home-run-rows.mjs';
 import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
 import { prunePlan } from './prune-plan.mjs';
@@ -192,10 +194,24 @@ export async function prune(argv = [], options = {}) {
     return result(2, argv.includes('--json') ? output(payload, true) : payload.error);
   }
 
-  const plan = prunePlan(args, options);
+  const fail = (error) => result(1, output({ status: 'error', error }, args.json));
+  let { home } = options;
+  if (home === undefined) {
+    const judge = await loadHomeRunRows('prune', { homeRoot: options.homeRoot });
+    if ('error' in judge) return fail(judge.error);
+    const retention = await loadHomeRetention('prune', { homeRoot: options.homeRoot });
+    if ('error' in retention) return fail(retention.error);
+    home = { judge: judge.judge, retention: retention.retention };
+  }
+
+  let plan;
+  try {
+    plan = prunePlan(args, { ...options, home });
+  } catch (error) {
+    return fail(String(error?.message || error).replace(/[\r\n]+/g, ' '));
+  }
   if (plan.error) {
-    const payload = { status: 'error', error: plan.error };
-    return result(1, output(payload, args.json));
+    return fail(plan.error);
   }
   if (!args.force) {
     return result(0, args.json
