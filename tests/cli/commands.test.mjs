@@ -233,11 +233,28 @@ test('help lists the public runs move command and its usage', async () => {
 });
 
 // Plan_71 D1: help must be intercepted before handlers can read state, launch or mutate anything.
+// A command may own its help through help(io), which must still run before its handler.
 for (const entry of COMMANDS.filter((candidate) => candidate.section !== 'renamed')) {
   for (const flag of ['-h', '--help']) {
     test(entry.name + ' ' + flag + ' answers help before invoking its handler', async (t) => {
       const handler = t.mock.method(entry, 'handler', () => assert.fail('help must not invoke a handler'));
       const io = captureIO();
+      if (entry.help) {
+        const marker = 'command-owned help';
+        const help = t.mock.method(entry, 'help', (helpIO) => {
+          helpIO.log(marker);
+          return 0;
+        });
+        const exitCode = await main([entry.name, flag], io);
+        assert.equal(exitCode, 0);
+        assert.equal(handler.mock.callCount(), 0);
+        assert.equal(help.mock.callCount(), 1);
+        assert.equal(help.mock.calls[0].arguments.length, 1);
+        assert.equal(help.mock.calls[0].arguments[0], io);
+        assert.deepEqual(io.output, [marker]);
+        assert.deepEqual(io.errors, []);
+        return;
+      }
       const exitCode = await main([entry.name, flag], io);
       assert.equal(exitCode, 0);
       assert.equal(io.output.length, 1);

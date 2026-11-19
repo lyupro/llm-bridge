@@ -24,7 +24,7 @@ import { inventoryConfirm } from './inventory-confirm.mjs';
 import { model } from './model.mjs';
 import { projects } from './projects.mjs';
 import { read } from './read.mjs';
-import { runCodex } from './run-launcher.mjs';
+import { runCodex, runHelp } from './run-launcher.mjs';
 import { runsMove } from './runs-move.mjs';
 import { removeOldStore } from './runs-move-remove.mjs';
 import { permissions } from './permissions.mjs';
@@ -245,6 +245,7 @@ ${SETTINGS_SUMMARY}`);
     summary: 'Start or attach to a delegated Codex run',
     usage: [`${CLI_NAME} run <runner options> --task-file <path>`],
     section: 'public',
+    help: runHelp,
     async handler(argv, io) {
       return runCodex(argv);
     },
