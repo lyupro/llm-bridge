@@ -125,7 +125,12 @@ test('the real rule entry point refuses a synthetic duplicate across place modul
 
 test('the real diagnostic entry point refuses a synthetic duplicate across category modules', async (t) => {
   const { installedLib, entryPoint } = copyRegistry(t, 'order-diagnostics');
-  fs.copyFileSync(path.join(lib, 'troubleshooting-cases.mjs'), path.join(installedLib, 'troubleshooting-cases.mjs'));
+  const dependencies = ['troubleshooting-cases.mjs', 'cli-names.mjs', 'package-identity.mjs', 'runner/run-flags.mjs'];
+  for (const file of dependencies) {
+    const target = path.join(installedLib, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(lib, file), target);
+  }
   fs.writeFileSync(path.join(installedLib, 'order-diagnostics', 'filesystem.mjs'),
     "export const DIAGNOSTICS = Object.freeze({\n" +
     "  'no-wait-grant-conflict': Object.freeze({ category: 'filesystem', message: () => 'duplicate' }),\n" +

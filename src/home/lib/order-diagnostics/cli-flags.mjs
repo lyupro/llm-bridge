@@ -1,16 +1,23 @@
 /** Plan_79 D4: owns diagnostics for the command-line flags the dispatcher passes to the runner. */
+import { CLI_NAMES } from '../cli-names.mjs';
+import { AGENT_FLAG, NO_WAIT_FLAG, RUN_FLAGS, TASK_FILE_FLAG } from '../runner/run-flags.mjs';
+
+const runFlagSpellings = RUN_FLAGS.map(({ name }) => `--${name}`);
+const runFlagList = [runFlagSpellings.slice(0, -1).join(', '), runFlagSpellings.at(-1)]
+  .filter(Boolean).join(' and ');
+
 export const DIAGNOSTICS = Object.freeze({
   'no-wait-grant-conflict': Object.freeze({
     data: Object.freeze(['grant']),
     category: 'cli-flags',
     message: ({ grant }) =>
-      `--no-wait cannot be combined with a ${grant} grant: ` +
+      `--${NO_WAIT_FLAG.name} cannot be combined with a ${grant} grant: ` +
       'checking an existing run must never authorize a new one.',
   }),
   'task-channel-conflict': Object.freeze({
     data: Object.freeze([]),
     category: 'cli-flags',
-    message: () => 'task text was supplied through both stdin and --task-file; choose exactly one channel',
+    message: () => `task text was supplied through both stdin and --${TASK_FILE_FLAG.name}; choose exactly one channel`,
   }),
   'unexpected-argument': Object.freeze({
     data: Object.freeze(['value']),
@@ -21,7 +28,7 @@ export const DIAGNOSTICS = Object.freeze({
     data: Object.freeze(['name']),
     category: 'cli-flags',
     message: ({ name, help }) =>
-      `unknown flag --${name}: llm-bridge run takes only --agent, --task-file and --no-wait; ` +
+      `unknown flag --${name}: ${CLI_NAMES[0]} run takes only ${runFlagList}; ` +
       'the order belongs in the task-file header' + (help ? `\n${help}` : ''),
   }),
   'boolean-flag-value': Object.freeze({
@@ -46,11 +53,11 @@ export const DIAGNOSTICS = Object.freeze({
   'agent-required': Object.freeze({
     data: Object.freeze([]),
     category: 'cli-flags',
-    message: () => '--agent is required',
+    message: () => `--${AGENT_FLAG.name} is required`,
   }),
   'agent-known': Object.freeze({
     data: Object.freeze(['agent']),
     category: 'cli-flags',
-    message: ({ agent }) => `unknown --agent ${agent}`,
+    message: ({ agent }) => `unknown --${AGENT_FLAG.name} ${agent}`,
   }),
 });

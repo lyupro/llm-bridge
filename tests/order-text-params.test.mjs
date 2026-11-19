@@ -158,6 +158,7 @@ test('text is checked before the entry message runs or its result is recorded', 
 
 for (const name of ['order-rules', 'order-diagnostics']) {
   test(`a synthetic ${name} entry fails closed on an unlisted new parameter`, () => {
+    const diagnosticDependencies = ['troubleshooting-cases.mjs', 'cli-names.mjs', 'package-identity.mjs', 'runner/run-flags.mjs'];
     const { entries } = runCase(`
       const installed = path.join(process.env.D6_TREE, 'installed');
       fs.mkdirSync(installed);
@@ -169,8 +170,12 @@ for (const name of ['order-rules', 'order-diagnostics']) {
         fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('runner/question-kind.mjs', lib)))},
           path.join(installed, 'runner', 'question-kind.mjs'));
       } else {
-        fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('troubleshooting-cases.mjs', lib)))},
-          path.join(installed, 'troubleshooting-cases.mjs'));
+        const sourceLib = ${JSON.stringify(fileURLToPath(lib))};
+        for (const file of ${JSON.stringify(diagnosticDependencies)}) {
+          const target = path.join(installed, file);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.copyFileSync(path.join(sourceLib, file), target);
+        }
       }
       const owner = path.join(installed, '${name}', '${name === 'order-rules' ? 'call' : 'cli-flags'}.mjs');
       const source = fs.readFileSync(owner, 'utf8');

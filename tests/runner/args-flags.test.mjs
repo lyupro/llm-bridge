@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
+import { DIAGNOSTICS } from '../../src/home/lib/order-diagnostics/cli-flags.mjs';
 import { RUN_FLAGS } from '../../src/home/lib/runner/run-flags.mjs';
 
 const ARGS_MODULE = new URL('../../src/home/lib/runner/args.mjs', import.meta.url);
@@ -32,7 +34,7 @@ test('the frozen run flag registry defines the transport contract in order', () 
   }
 });
 
-test('args.mjs uses the owner for flag names', () => {
+test('args and CLI flag diagnostics use the owners for names', () => {
   const source = readFileSync(ARGS_MODULE, 'utf8');
   for (const { name } of RUN_FLAGS) {
     for (const quote of ["'", '"']) {
@@ -40,6 +42,22 @@ test('args.mjs uses the owner for flag names', () => {
       assert.ok(!source.includes(literal), `Duplicated flag name ${literal}`);
     }
   }
+
+  const diagnosticsSource = readFileSync(
+    new URL('../../src/home/lib/order-diagnostics/cli-flags.mjs', import.meta.url), 'utf8',
+  );
+  const literals = diagnosticsSource.match(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g) ?? [];
+  for (const name of [...RUN_FLAGS.map((flag) => `--${flag.name}`), CLI_NAMES[0]]) {
+    assert.ok(!literals.some((literal) => literal.includes(name)), `Duplicated name ${name} in CLI flag diagnostics`);
+  }
+});
+
+test('unknown flag diagnostics preserve the exact order text without help', () => {
+  assert.equal(
+    DIAGNOSTICS['unknown-flag'].message({ name: 'bogus' }),
+    'unknown flag --bogus: llm-bridge run takes only --agent, --task-file and --no-wait; ' +
+      'the order belongs in the task-file header',
+  );
 });
 
 test('parseArgs accepts the registered flags and returns the launch option', () => {
