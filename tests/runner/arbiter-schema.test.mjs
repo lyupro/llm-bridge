@@ -1,7 +1,7 @@
 /** Guards the structured result contract for OW-097, chosen by the advise run named in `advice:`. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isProbeTag, PROBE_LIMITS, PROBE_TAG_PREFIX } from '../../src/home/lib/meta/arbiter-probe-receipts.mjs';
+import { isProbeTag, PROBE_LIMITS, PROBE_TAG_PREFIX } from '../../src/home/lib/meta/arbiter-probe-binding.mjs';
 import { ARBITER_SCHEMA } from '../../src/home/lib/runner/arbiter-schema.mjs';
 import { EVIDENCE_LOCATION } from '../../src/home/lib/runner/evidence-location.mjs';
 

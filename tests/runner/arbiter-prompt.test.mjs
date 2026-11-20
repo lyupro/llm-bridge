@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ANSWER_RULES } from '../../src/home/lib/answer-rules.mjs';
-import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../../src/home/lib/meta/arbiter-probe-receipts.mjs';
+import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../../src/home/lib/meta/arbiter-probe-binding.mjs';
 import { arbiterEvidenceSection } from '../../src/home/lib/runner/arbiter-evidence.mjs';
 import { ARBITER_SCHEMA } from '../../src/home/lib/runner/arbiter-schema.mjs';
 import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';

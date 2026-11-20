@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { answerRuleMessage } from '../../src/home/lib/answer-rules.mjs';
-import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../../src/home/lib/meta/arbiter-probe-receipts.mjs';
+import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../../src/home/lib/meta/arbiter-probe-binding.mjs';
 import { parseArbiterTask } from '../../src/home/lib/meta/arbiter-task.mjs';
 import { judgeArbitration } from '../../src/home/lib/meta/arbiter-verdict.mjs';
 import { arbiterEvidence } from '../../src/home/lib/runner/arbiter-evidence.mjs';
@@ -282,7 +282,7 @@ test('throws a RangeError for an unknown binder key even when it names a citatio
   // D3's binder emits only known keys. Replace just its import to exercise the judge's fail-loud branch.
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (context.parentURL === judgeUrl && specifier === './arbiter-probe-receipts.mjs') {
+      if (context.parentURL === judgeUrl && specifier === './arbiter-probe-binding.mjs') {
         return { url: `data:text/javascript,${encodeURIComponent(binder)}`, shortCircuit: true };
       }
       return nextResolve(specifier, context);

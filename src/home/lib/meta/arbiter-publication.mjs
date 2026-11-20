@@ -5,7 +5,7 @@ import path from 'node:path';
 import { writeRunBytesAtomic } from '../atomic-json.mjs';
 import { renderArbiterReport } from '../runner/arbiter-report.mjs';
 import { arbiterCaptureFacts } from './arbiter-capture.mjs';
-import { bindArbiterProbes } from './arbiter-probe-receipts.mjs';
+import { bindArbiterProbes } from './arbiter-probe-binding.mjs';
 import { readJson, safeSlice } from './paths.mjs';
 
 function publicationFailure(stage, error) {

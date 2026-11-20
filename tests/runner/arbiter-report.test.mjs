@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseArbiterTask } from '../../src/home/lib/meta/arbiter-task.mjs';
-import { bindArbiterProbes } from '../../src/home/lib/meta/arbiter-probe-receipts.mjs';
+import { bindArbiterProbes } from '../../src/home/lib/meta/arbiter-probe-binding.mjs';
 import { renderArbiterReport } from '../../src/home/lib/runner/arbiter-report.mjs';
 import { COMPLETED_COMMAND } from '../meta/test-fixtures.mjs';
 
