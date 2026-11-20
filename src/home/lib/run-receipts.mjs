@@ -1,6 +1,7 @@
 /** Owns the receipt and notice lines a run call prints and the syntax their three readers accept.
  *
- * OW-098 D7: runner/stdout-receipts.mjs records when Codex subprocess stdout lines arrived.
+ * OW-098 D7: runner/stdout-receipts.mjs is a different thing — it records when Codex subprocess
+ * stdout lines arrived.
  */
 
 const RUN = 'RUN=';
@@ -13,6 +14,18 @@ const FROM = 'from=';
 
 const REPLY_RECEIPT = new RegExp(String.raw`(?:${RUN}|${ATTACH})(.+?)(?:\r?\n|$)`, 'g');
 const REPLY_FIELDS = new RegExp(String.raw`\s+(?:${ORDER_ID}|${STARTED_AT}).*$`);
+
+export function runLabel() {
+  return RUN;
+}
+
+export function attachLabel() {
+  return ATTACH;
+}
+
+export function startedLabel() {
+  return STARTED.trimEnd();
+}
 
 export function runReference(path) {
   return `${RUN}${path}`;

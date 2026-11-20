@@ -176,3 +176,10 @@ test('receipt module has no imports or host API calls', () => {
   const source = readFileSync(new URL('../src/home/lib/run-receipts.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\b(?:import\b|require\s*\(|console\s*\.|process\s*\.)/);
 });
+
+test('receipt labels match the bare spellings used in prose', async () => {
+  const { runLabel, attachLabel, startedLabel } = await import('../src/home/lib/run-receipts.mjs');
+  assert.equal(runLabel(), 'RUN=');
+  assert.equal(attachLabel(), 'ATTACH=');
+  assert.equal(startedLabel(), 'STARTED');
+});
