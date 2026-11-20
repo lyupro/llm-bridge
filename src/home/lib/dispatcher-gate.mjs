@@ -4,6 +4,7 @@ import { ownTranscriptPath, transcriptPrompt } from './dispatcher-order.mjs';
 import { HANDBACK_TOOL } from './hook-definitions.mjs';
 import { dispatcherDenial, dispatcherProtocolMessage } from './dispatcher-protocol.mjs';
 import { orderDiagnosticMessage } from './order-diagnostics.mjs';
+import { hasStartedLine } from './run-receipts.mjs';
 
 export { HANDBACK_TOOL };
 
@@ -36,7 +37,7 @@ export function runnerOutput(payload) {
 }
 
 export function isFinalOutput(output) {
-  return !output.split(/\r?\n/).some((line) => line.startsWith('STARTED '));
+  return !hasStartedLine(output);
 }
 
 function denial(message, order) {

@@ -2,16 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseJsonText } from './json-file.mjs';
+import { firstStdoutReceiptDir } from './run-receipts.mjs';
 
 /** Plan_63 D10: extracts the first run folder reported by the runner's own stdout. */
 export function runnerReceipt(output) {
-  if (typeof output !== 'string') return null;
-  const line = output.split('\n').find((value) => value.startsWith('RUN=') || value.startsWith('ATTACH='));
-  if (line === undefined) return null;
-  const receiptLine = line.replace(/\r$/, '');
-  const start = receiptLine.indexOf('=') + 1;
-  const end = receiptLine.lastIndexOf(' order-id=');
-  return end > start ? receiptLine.slice(start, end) : null;
+  return firstStdoutReceiptDir(output);
 }
 
 /** Plan_63 D10: binds the run folder once and retains the first contradictory receipt. */

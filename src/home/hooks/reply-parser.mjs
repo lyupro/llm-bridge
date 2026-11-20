@@ -1,17 +1,14 @@
 /** Parses dispatcher replies into guard facts. */
+import { cleanReceiptDir, replyReceiptDirs } from '../lib/run-receipts.mjs';
+
 // OW-074: every status the runner can write must be here, or replies claiming it escape the mismatch check.
 const STATUSES = ['OK', 'FAIL', 'LIMIT', 'UNAVAILABLE', 'CAPACITY'];
 
-/**
- * Either line names the run folder. `RUN=` is printed by the call that starts a run, `ATTACH=`
- * by the repeat that joins it — and since the launcher stopped waiting, the reply carrying the
- * verdict is the stdout of the attaching call. Matching only `RUN=` would block every honest
- * answer given under the new contract as "did not delegate at all".
- */
-export const cleanRunDir = (value) => value.trim().replace(/\s+(?:order-id|started)=.*$/, '').replace(/[`"'*]+$/g, '');
+// OW-098 D6: Receipt syntax and its tolerance belong to src/home/lib/run-receipts.mjs.
+export const cleanRunDir = (value) => cleanReceiptDir(value);
 
 export function parseReply(reply) {
-  const runDirs = [...reply.matchAll(/(?:RUN|ATTACH)=(.+?)(?:\r?\n|$)/g)].map((match) => cleanRunDir(match[1]));
+  const runDirs = replyReceiptDirs(reply);
 
   /**
    * Does this reply pronounce a verdict at all? Computed here rather than after meta.json is read,
