@@ -21,6 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   runs can overlap each other and one writing run per worktree. The repository snapshot is in
   `docs/run-contract.md` (run contract 0330197bd3e1; OW-098).
 
+- The stdout arrival record is renamed from `stdout-receipts.jsonl` to `stdout-arrivals.jsonl`
+  and its stop-record key from `receipts` to `arrivals`. The stop record stays at version 2,
+  and “receipt” now names only the `llm-bridge run` call lines (`RUN=`, `STARTED`, `ATTACH=`).
+  Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
+
 ## [0.8.2] - 2026-11-16
 
 ### Added
