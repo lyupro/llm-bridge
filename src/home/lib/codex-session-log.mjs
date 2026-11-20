@@ -53,7 +53,7 @@ function commandEvidence() {
 
 const validTime = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
-/** Compute silence solely from the reader's reference snapshot, never transport receipts. */
+/** Compute silence solely from the reader's reference snapshot, never transport arrivals. */
 export function silenceAgeMs(atReference, referenceAt) {
   if (!validTime(referenceAt)) return { ms: null, reason: 'reference time invalid' };
   const evidenceReason = atReference?.commands?.reason;

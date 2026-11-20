@@ -1,7 +1,7 @@
 /**
  * Classify why a finished run has no usable result from frozen stop facts, without
  * deciding recovery. Plan_80 A2/A5: recollection must give the same answer, so only
- * frozen facts are inputs; stdout receipts are not the calibrated silence signal.
+ * frozen facts are inputs; stdout arrivals are not the calibrated silence signal.
  */
 import { silenceAgeMs } from '../codex-session-log.mjs';
 

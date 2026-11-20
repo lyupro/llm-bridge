@@ -340,14 +340,15 @@ for (const state of ['not-observed', 'unreadable', 'empty', 'unrecognized', 'inc
   });
 }
 
-test('receipt independence across every kind and arbitrary receipt summaries', () => {
+test('arrival independence across every kind and arbitrary arrival summaries', () => {
   for (const [, overrides] of cases) {
     const args = input(overrides);
     if (!args.stop) continue;
     const expected = assessStop(args);
-    for (const receipts of [null, {}, { lines: 999, last_received_at: '2099-01-01T00:00:00.000Z' },
+    for (const arrival of [null, {}, { lines: 999, last_received_at: '2099-01-01T00:00:00.000Z' },
       { lines: 0, write_error: 'disk full', truncated: true, incomplete: true }]) {
-      assert.deepEqual(assessStop({ ...args, stop: { ...args.stop, receipts } }), expected);
+      assert.deepEqual(assessStop({ ...args, stop: { ...args.stop, arrivals: arrival } }), expected);
+      assert.deepEqual(assessStop({ ...args, stop: { ...args.stop, receipts: arrival } }), expected);
     }
   }
 });
@@ -357,13 +358,15 @@ function guardSource(source) {
   const permitted = /\bimport\s*\{\s*silenceAgeMs\s*\}\s*from\s*(['"])\.\.\/codex-session-log\.mjs\1\s*;/g;
   assert.equal([...code.matchAll(permitted)].length, 1, 'only the silenceAgeMs import is permitted');
   assert.doesNotMatch(code.replace(permitted, ''), /\bimport\b/, 'no other imports are permitted');
-  assert.doesNotMatch(code, /\b(?:receipts|events|heartbeat)\b|node:fs/, 'frozen session facts only');
+  assert.doesNotMatch(code, /\b(?:arrivals|receipts|events|heartbeat)\b|node:fs/, 'frozen session facts only');
 }
 
 test('static guard allows only silenceAgeMs and no alternate activity sources', () => {
   const source = fs.readFileSync(new URL('../../src/home/lib/meta/stop-assessment.mjs', import.meta.url), 'utf8');
   guardSource(source);
-  assert.throws(() => guardSource(`${source}\nstop.receipts;`), /frozen session facts only/);
+  for (const mutation of ['stop.arrivals;', 'stop.receipts;']) {
+    assert.throws(() => guardSource(`${source}\n${mutation}`), /frozen session facts only/);
+  }
   for (const mutation of ["import fs from 'node:fs';", "import 'another-module';",
     "import('another-module');", 'stop.events;', 'stop.heartbeat;']) {
     assert.throws(() => guardSource(`${source}\n${mutation}`));
