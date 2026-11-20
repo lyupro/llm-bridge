@@ -1,4 +1,5 @@
 /** OW-098 D6 keeps receipt syntax in one owner so readers and printers cannot drift apart. */
+// Module names are guarded separately in tests/receipt-module-names.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
