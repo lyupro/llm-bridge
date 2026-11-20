@@ -23,6 +23,11 @@ export const REPLY_EXAMPLES = Object.freeze({
     orderId: 'service-boundary',
     startedAt: '2026-09-22T14:12:03.000Z',
   }),
+  'codex-arbiter': Object.freeze({
+    runDir: String.raw`<artifact root>\myproject\2026-09-22_1412_arbiter`,
+    orderId: 'storage-fork',
+    startedAt: '2026-09-22T14:12:03.000Z',
+  }),
 });
 
 export function renderAttachExample(agentType) {

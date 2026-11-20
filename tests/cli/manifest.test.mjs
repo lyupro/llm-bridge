@@ -170,6 +170,8 @@ Attached to the run already in progress since 2026-07-30T14:12:03.000Z; no new w
 Attached to the run already in progress since 2026-07-30T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
     'codex-advisor': String.raw`ATTACH=<artifact root>\myproject\2026-09-22_1412_advisor order-id=service-boundary started=2026-09-22T14:12:03.000Z
 Attached to the run already in progress since 2026-09-22T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
+    'codex-arbiter': String.raw`ATTACH=<artifact root>\myproject\2026-09-22_1412_arbiter order-id=storage-fork started=2026-09-22T14:12:03.000Z
+Attached to the run already in progress since 2026-09-22T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
   };
   for (const agent of ORDER_AGENTS) {
     const definition = `---\nname: ${agent}\n---\n\n{{CODEX_ATTACH_EXAMPLE}}`;

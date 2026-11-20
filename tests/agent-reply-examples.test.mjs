@@ -86,6 +86,53 @@ test('codex-advisor Correct block matches runner output', async () => {
   assertExample(file, installedExample(file), expected);
 });
 
+test('codex-arbiter Correct block matches runner output', async () => {
+  const file = 'src/claude/agents/codex-arbiter.md';
+  const result = {
+    recommendation: { option_ids: ['keep'], mix_rationale: '', text: 'Keep the existing boundary.' },
+    rejected: [
+      { option_id: 'split', cost: 'Requires migrating callers.' },
+      { option_id: 'replace', cost: 'Requires rewriting the adapter.' },
+    ],
+    residual_gaps: [
+      { option_id: 'keep', gap: 'Compatibility still needs a live check.' },
+      { option_id: 'split', gap: 'The migration effort is unmeasured.' },
+      { option_id: 'replace', gap: 'The replacement needs a migration plan.' },
+    ],
+    strongest_counterargument: 'The existing boundary is harder to extend.',
+    pre_mortem: [{ scenario: 'A caller breaks.', early_check: 'Run the compatibility tests.' }],
+    prior_advice_review: [],
+    checks: [
+      { claim: 'The adapter has two callers.', verified: true, evidence: [] },
+      { claim: 'All callers support the new contract.', verified: false, evidence: [] },
+    ],
+    probes: [],
+  };
+  const runDir = makeRun({ result, events: successfulEvents });
+  fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify({
+    repo: runDir,
+    source_revision: 'a'.repeat(40),
+    stdio_drained: true,
+    stop: { receipts: { lines: successfulEvents.length } },
+  }), 'utf8');
+  fs.writeFileSync(path.join(runDir, 'arbiter-input.json'), JSON.stringify({
+    version: 1,
+    task: {
+      question: 'How should we set the storage boundary?',
+      trigger: 'irreversible',
+      options: [
+        { id: 'keep', description: 'Keep the existing boundary.' },
+        { id: 'split', description: 'Split the storage adapter.' },
+        { id: 'replace', description: 'Replace the storage adapter.' },
+      ],
+      paths: [],
+      position: { option: 'keep', rationale: 'Preserve compatibility with existing callers.' },
+    },
+    evidence: [],
+  }), 'utf8');
+  assertExample(file, installedExample(file), await expectedExample('codex-arbiter', runDir));
+});
+
 test('codex-review Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-review.md';
   const result = {

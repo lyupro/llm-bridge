@@ -31,3 +31,20 @@ The task file must use these headings and formats.
 
 Forward the runner output verbatim. The full report is `report.md` in the run folder. Chat receives
 at most five lines and the report path.
+
+## What a violation looks like
+
+Correct (runner output copied exactly):
+
+```
+{{CODEX_ATTACH_EXAMPLE}}
+OK — recommend keep: Keep the existing boundary.
+Rejected: split (Requires migrating callers.); replace (Requires rewriting the adapter.)
+Counter: The existing boundary is harder to extend.
+Gaps: 3 · pre-mortem 1 · probes 0 · checks 2
+Model: <model> at medium effort (request)
+Report: <artifact root>\myproject\2026-09-22_1412_arbiter\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_arbiter
+```
+
+Incorrect — retelling or summarizing the report, or answering the design question yourself.
+Forward the runner output verbatim.
