@@ -1,4 +1,4 @@
-/** OW-098 D4 keeps run-row and retention decisions in the installed home and prevents new package liveness importers. */
+/** OW-098 D4 keeps run-row and retention decisions in the installed home and prevents new package liveness importers, and D6 keeps the run receipts owner in the installed home. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,6 +11,7 @@ const homeOnly = new Map([
   ['src/home/lib/meta/run-rows.mjs', 'cli/home-run-rows.mjs'],
   ['src/home/lib/retention.mjs', 'cli/home-retention.mjs'],
 ]);
+const runReceiptsOwner = 'src/home/lib/run-receipts.mjs';
 const livenessModules = new Set([
   'src/home/hooks/live-runs.mjs',
   'src/home/lib/meta/run-liveness.mjs',
@@ -56,6 +57,9 @@ function violations(files, allowList) {
       const target = path.relative(root, fileURLToPath(url)).split(path.sep).join('/');
       const loader = homeOnly.get(target);
       if (loader) errors.push(`${file} imports ${target}. Load it from the installed home through ${loader} (OW-098 D4).`);
+      if (target === runReceiptsOwner) {
+        errors.push(`${file} imports ${target}. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).`);
+      }
       if (!livenessModules.has(target)) continue;
       livenessImporters.add(file);
       if (noLiveness.has(file)) {
@@ -89,6 +93,16 @@ test('the guard catches planted imports and enforces a shrinking liveness allow-
       obj.import('../src/home/lib/retention.mjs');
       import('../src/home/lib/' + 'retention.mjs');
     `],
+    ['cli/receipts.mjs', "import '../src/home/lib/run-receipts.mjs';"],
+    ['bin/receipts.mjs', "import('../src/home/lib/run-receipts.mjs');"],
+    ['cli/nested/receipts.mjs', "export * from '../../src/home/lib/run-receipts.mjs';"],
+    ['cli/receipt-lookalikes.mjs', `
+      // import('../src/home/lib/run-receipts.mjs');
+      const text = "import('../src/home/lib/run-receipts.mjs')";
+      const pattern = /import('..\\/src\\/home\\/lib\\/run-receipts.mjs')/;
+      import('../src/home/lib/' + 'run-receipts.mjs');
+      import '../src/home/lib/runner/stdout-receipts.mjs';
+    `],
   ];
   assert.deepEqual(violations(planted, new Map([
     ['cli/prune.mjs', 'Planted entry to test the unconditional prohibition.'],
@@ -98,6 +112,9 @@ test('the guard catches planted imports and enforces a shrinking liveness allow-
     'cli/dynamic.mjs imports src/home/lib/retention.mjs. Load it from the installed home through cli/home-retention.mjs (OW-098 D4).',
     'cli/prune.mjs must never import src/home/lib/meta/run-liveness.mjs (OW-098 D4).',
     'bin/nested/new.mjs is a new package liveness importer of src/home/hooks/live-runs.mjs (OW-098 D4).',
+    'cli/receipts.mjs imports src/home/lib/run-receipts.mjs. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).',
+    'bin/receipts.mjs imports src/home/lib/run-receipts.mjs. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).',
+    'cli/nested/receipts.mjs imports src/home/lib/run-receipts.mjs. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).',
     'cli/stale.mjs no longer imports package liveness. Delete its allow-list entry.',
   ]);
 });
