@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { exitCodeFor } from '../../src/home/lib/write-meta.mjs';
 import { attaching, fixture, order, run, running } from './attach-fixtures.mjs';
+import { launcherProcessMocks } from './launcher-mocks.mjs';
+import { baseArgs, mockedLauncher } from './pre-start-fixtures.mjs';
 import { runContractFixture } from './run-contract-fixtures.mjs';
 
 function loggedStdout(lines) {
@@ -25,6 +27,30 @@ test('launch prints the run receipt and repeat hint while the worker is held', (
 STARTED agent=${agent} slug=${slug} order-id=${orderId} worker-pid=${workerPid}
 To get the verdict, repeat the identical command with the same \`order id:\`; it will attach to this run and will not start a second run.
 `);
+});
+
+test('a worker spawn error keeps the first run receipt and prints no STARTED line', (t) => {
+  const root = fixture(t);
+  const repo = path.join(root, 'repo');
+  const runsRoot = path.join(root, 'runs');
+  fs.mkdirSync(repo);
+  const orderId = 'spawn-order';
+  const source = `
+${launcherProcessMocks({ worker: 'error', probe: 'marker' })}
+process.exit = (code = 0) => { process.exitCode = code; };
+`;
+  const output = mockedLauncher(source, baseArgs('codex-review', repo, orderId, 'worker refusal'), {
+    LLM_BRIDGE_RUNS_ROOT: runsRoot,
+  }, repo);
+
+  assert.equal(output.status, 1, output.stderr);
+  const statuses = fs.readdirSync(runsRoot, { recursive: true })
+    .filter((file) => path.basename(file) === 'status.json');
+  assert.equal(statuses.length, 1, 'one run was registered');
+  const runDir = path.dirname(path.join(runsRoot, statuses[0]));
+  const lines = output.stdout.split(/\r?\n/);
+  assert.equal(lines[0], `RUN=${runDir} order-id=${orderId}`);
+  assert.ok(lines.every((line) => !line.startsWith('STARTED')), output.stdout);
 });
 
 test('a repeat prints the saved failure and its provenance', (t) => {
