@@ -141,12 +141,13 @@ Implementing the task instead of Codex is prohibited for any reason it fails.
 Correct (runner output copied exactly):
 
 ```
-ATTACH=<artifact root>\myproject\2026-07-30_1412_retry started=2026-07-30T14:12:03.000Z
+{{CODEX_ATTACH_EXAMPLE}}
 OK — Added retry to the fetch helper and a timeout test
-Files: 2 changed · src/net/fetch.ts, src/net/fetch.test.ts
+Files: 2 changed · src/net/fetch.test.ts, src/net/fetch.ts
 Verification: npm test — pass
 Flags: none
-Report: ...\report.md · Log: llm-bridge read ...\2026-08-05_120000_slug
+Model: <model> at medium effort (request)
+Report: <artifact root>\myproject\2026-07-30_1412_retry\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_retry
 ```
 
 Incorrect — "Codex failed, so I finished it myself," followed by a retelling of the diff.
