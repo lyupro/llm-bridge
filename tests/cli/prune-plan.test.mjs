@@ -30,6 +30,7 @@ test('gentle plans name only transport files and leave the rest outside targets'
   const root = fixture(t);
   const run = makeRun(root, 'alpha', '2026-07-01_090000_old', {
     'events.jsonl': 'events',
+    'stdout-arrivals.jsonl': 'arrivals',
     'stdout-receipts.jsonl': 'receipts',
     'stderr.log': 'stderr',
     'raw.log': 'raw',
@@ -43,7 +44,14 @@ test('gentle plans name only transport files and leave the rest outside targets'
   assert.equal(plan.strategy, 'gentle');
   assert.equal(plan.actions.length, 1);
   assert.equal(plan.actions[0].strategy, 'gentle');
-  assert.deepEqual(plan.actions[0].targets, retention.TRANSPORT_FILES.map((name) => path.join(run, name)));
+  assert.deepEqual(plan.actions[0].targets, [
+    'events.jsonl',
+    'stdout-arrivals.jsonl',
+    'stdout-receipts.jsonl',
+    'stderr.log',
+    'raw.log',
+  ].map((name) => path.join(run, name)));
+  assert.equal(plan.bytes, Buffer.byteLength('eventsarrivalsreceiptsstderrraw'));
   assert.equal(fs.existsSync(path.join(run, 'meta.json')), true);
   assert.equal(fs.existsSync(path.join(run, 'state-before.txt')), true);
   assert.equal(fs.existsSync(path.join(run, 'report.md')), true);
