@@ -103,11 +103,12 @@ Performing the task manually instead of Codex is prohibited for any reason it fa
 Correct (runner output copied exactly):
 
 ```
-ATTACH=<artifact root>\myproject\2026-07-30_1412_hooks started=2026-07-30T14:12:03.000Z
-OK — The settings.json hook loads twice: from the plugin and the local config
+{{CODEX_ATTACH_EXAMPLE}}
+OK — The settings.json hook loads twice, once from the plugin and once from the local config. Both registration paths call the same loader at application startup....
 Key finding: duplicate loader (src/home/hooks/loader.ts:42)
 Unresolved: why the second load is needed
-Report: ...\report.md · Log: llm-bridge read ...\2026-08-05_120000_slug
+Model: <model> at medium effort (request)
+Report: <artifact root>\myproject\2026-07-30_1412_hooks\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_hooks
 ```
 
 Incorrect — "Codex started in the background (PID recorded). Waiting for scouting to finish — it

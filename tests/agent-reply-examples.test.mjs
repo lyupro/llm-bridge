@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { replacePlaceholders } from '../cli/manifest.mjs';
 import { encodeSnapshot } from '../src/home/lib/meta/snapshot-format.mjs';
+import { ORDER_AGENTS } from '../src/home/lib/order-schema.mjs';
 import { renderAttachExample, REPLY_EXAMPLES } from '../src/home/lib/reply-example.mjs';
 import { collect, renderReply } from '../src/home/lib/write-meta.mjs';
 import { validAdvice, validScope } from './meta/advisor-fixtures.mjs';
@@ -95,6 +96,52 @@ test('codex-advisor Correct block matches runner output', () => {
   }), 'utf8');
   const expected = expectedExample('codex-advisor', runDir);
   assertExample(file, promptSource(file), expected);
+});
+
+test('codex-review Correct block matches runner output', () => {
+  const file = 'src/claude/agents/codex-review.md';
+  const result = {
+    verdict: 'needs-attention',
+    findings: [
+      {
+        severity: 'high',
+        file: 'src/api/auth.ts',
+        line_start: 88,
+        title: 'The promise is not awaited, and the error is lost',
+      },
+      { severity: 'medium' },
+      { severity: 'medium' },
+      { severity: 'low' },
+      { severity: 'low' },
+      { severity: 'low' },
+    ],
+  };
+  const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
+  assertExample(file, promptSource(file), expectedExample('codex-review', runDir));
+});
+
+test('codex-scout Correct block matches runner output', () => {
+  const file = 'src/claude/agents/codex-scout.md';
+  const result = {
+    // The scout runner requires substantive analysis and prints a shortened answer.
+    answer: [
+      'The settings.json hook loads twice, once from the plugin and once from the local config.',
+      'Both registration paths call the same loader at application startup.',
+      'The duplicate registration is visible in the startup trace, which records the plugin calling the loader before the local configuration calls it again.',
+    ].join('\n\n'),
+    findings: [{ fact: 'duplicate loader', where: 'src/home/hooks/loader.ts:42' }],
+    unknowns: ['why the second load is needed'],
+  };
+  const runDir = makeRun({ result, events: successfulEvents });
+  assertExample(file, promptSource(file), expectedExample('codex-scout', runDir));
+});
+
+test('every order agent has a named Correct block comparison', () => {
+  const source = fs.readFileSync(new URL(import.meta.url), 'utf8');
+  for (const agent of ORDER_AGENTS) {
+    assert.ok(source.includes(`\ntest('${agent} Correct block matches runner output',`),
+      `${agent} must have a named Correct block comparison`);
+  }
 });
 
 test('the comparison detects a missing codex-build Model row', () => {
