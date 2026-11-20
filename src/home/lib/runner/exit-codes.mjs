@@ -4,7 +4,7 @@
  * were literals scattered over six modules.
  */
 export const EXIT = Object.freeze({
-  OK: 0,          // the run's artifacts confirm the contract
+  OK: 0,          // OW-098 D5: a first call only confirms launch, while a call that waited for or attached to a finished run confirms the contract through its artifacts.
   FAIL: 1,        // the run failed, or a pre-flight refusal: the order was right, the host or tree was not
   USAGE: 2,       // argument error: the order itself must be rewritten
   LIMIT: 3,       // ChatGPT quota exhausted; not a task failure
@@ -14,7 +14,7 @@ export const EXIT = Object.freeze({
 });
 
 export const EXIT_SUMMARIES = Object.freeze({
-  OK: 'The run artifacts confirm the contract.',
+  OK: 'A first call only confirms launch, while a call that waited for or attached to a finished run confirms the contract through its artifacts.',
   FAIL: 'The run failed, or preflight refused a valid order because of the host or tree.',
   USAGE: 'An argument error requires rewriting the order.',
   LIMIT: 'ChatGPT quota is exhausted without a task failure.',

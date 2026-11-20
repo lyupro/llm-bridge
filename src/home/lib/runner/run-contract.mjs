@@ -1,10 +1,11 @@
 /** Renders the public contract of llm-bridge run from its installed owners so help describes the version that runs (OW-098 D3). */
 import { CLI_NAMES } from '../cli-names.mjs';
-import { AGENTS, RUNNER_VERSION } from '../write-meta.mjs';
+import { RUN_ROW_KEYS } from '../meta/run-rows.mjs';
+import { AGENTS, exitCodeFor, RUNNER_VERSION } from '../write-meta.mjs';
 import { EXIT, EXIT_SUMMARIES } from './exit-codes.mjs';
-import { RUN_FLAGS, TASK_FILE_FLAG } from './run-flags.mjs';
+import { NO_WAIT_FLAG, RUN_FLAGS, TASK_FILE_FLAG } from './run-flags.mjs';
 
-export function renderRunContract() {
+export function renderRunContract({ version = true } = {}) {
   const command = `${CLI_NAMES[0]} run`;
   const usage = RUN_FLAGS.map((flag) => {
     const option = `--${flag.name}`;
@@ -20,9 +21,22 @@ export function renderRunContract() {
   const exitCodes = exitEntries.map(([name, code]) => (
     `  ${String(code).padEnd(exitCodeWidth)}  ${name.padEnd(exitNameWidth)}  ${EXIT_SUMMARIES[name]}`
   ));
+  const exitNames = Object.fromEntries(exitEntries.map(([name, code]) => [code, name]));
+  const recordedStatuses = [];
+  const callOutcomes = [];
+  // OW-098 D5 uses the same status boundary as attach so call outcomes cannot become documented verdicts.
+  for (const [name] of exitEntries) {
+    try {
+      exitCodeFor(name);
+    } catch {
+      callOutcomes.push(name);
+      continue;
+    }
+    recordedStatuses.push(name);
+  }
 
   return [
-    `${command} ${RUNNER_VERSION}`,
+    ...(version ? [`${command} ${RUNNER_VERSION}`] : []),
     `Usage: ${command} ${usage.join(' ')}`,
     '',
     'Flags:',
@@ -32,5 +46,38 @@ export function renderRunContract() {
     '',
     'Exit codes:',
     ...exitCodes,
+    '',
+    'First call and repeat:',
+    `  Exit ${EXIT.OK} on a first call confirms launch only. The run records its outcome.`,
+    '  Repeating the identical call attaches to the same run, waits for it to finish, and exits with the code for the recorded outcome.',
+    `  With --${NO_WAIT_FLAG.name}, a run still in progress or no run for the order id causes the call to print a notice and exit immediately with ${exitNames[EXIT.PENDING]} without starting a run.`,
+    '  A repeat never starts a second run.',
+    '',
+    'Receipts:',
+    '  Read these receipt and notice lines from stdout:',
+    // OW-098 D5 callers read these stdout lines verbatim. The launch and attach fixture guards them until slice 4.
+    '  RUN=<run-dir> order-id=<order-id>',
+    '  STARTED agent=<agent> slug=<slug> order-id=<order-id> worker-pid=<worker-pid>',
+    '  To get the verdict, repeat the identical command with the same `order id:`; it will attach to this run and will not start a second run.',
+    '  ATTACH=<run-dir> order-id=<order-id> started=<started>',
+    '  This is the answer of the previous run started at <started>; no new work was started.',
+    '',
+    'Recorded statuses:',
+    `  ${recordedStatuses.join(', ')}`,
+    `  ${callOutcomes.join(', ')} are call outcomes and are never recorded statuses.`,
+    '',
+    `${exitNames[EXIT.LIMIT]}:`,
+    `  ${exitNames[EXIT.LIMIT]} is reported only after Codex reports a quota failure. It is never predicted.`,
+    `  ${exitNames[EXIT.LIMIT]} is distinct from ${exitNames[EXIT.CAPACITY]}.`,
+    `  After ${exitNames[EXIT.LIMIT]}, hand the work on without repeating the call.`,
+    '',
+    'Run rows:',
+    `  ${CLI_NAMES[0]} projects --json uses these keys in each run row, in order:`,
+    `  ${RUN_ROW_KEYS.join(', ')}`,
+    '  Keys are only ever added.',
+    '',
+    'Parallel calls:',
+    '  Read-only runs may run alongside each other and alongside one writing run.',
+    '  Each working tree allows one writing run at a time.',
   ].join('\n');
 }
