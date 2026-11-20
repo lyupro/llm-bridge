@@ -16,6 +16,9 @@ import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
+import {
+  attachLine, savedReplyNotice, liveAttachNotice, pendingNotice, noRunNotice, continuedLine, continuationNotice,
+} from '../run-receipts.mjs';
 
 // The attach call is the only process that waits for a worker it did not spawn. Keeping that
 // wait here leaves the launcher free to return before a caller's time ceiling kills it.
@@ -26,15 +29,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // can be mistaken for this pass. Distinguish a saved answer from a live run whose verdict is
 // still pending so provenance is truthful while preserving the guarantee that no work restarted.
 function announceSavedReply(runDir, orderId, startedAt) {
-  console.log(`ATTACH=${runDir} order-id=${orderId} started=${startedAt}`);
-  console.log(`This is the answer of the previous run started at ${startedAt}; no new work was started.`);
+  console.log(attachLine(runDir, orderId, startedAt));
+  console.log(savedReplyNotice(startedAt));
 }
 
 function announceLiveAttach(runDir, orderId, startedAt) {
-  console.log(`ATTACH=${runDir} order-id=${orderId} started=${startedAt}`);
-  console.log(
-    `Attached to the run already in progress since ${startedAt}; no new work was started, and this invocation is waiting for its verdict.`,
-  );
+  console.log(attachLine(runDir, orderId, startedAt));
+  console.log(liveAttachNotice(startedAt));
 }
 
 function elapsedSince(startedAt) {
@@ -49,10 +50,8 @@ function elapsedSince(startedAt) {
 }
 
 function announcePending(runDir, orderId, startedAt) {
-  console.log(`ATTACH=${runDir} order-id=${orderId} started=${startedAt}`);
-  console.log(
-    withActionRow(`Run is still in progress; elapsed ${elapsedSince(startedAt)}.`, 'pending'),
-  );
+  console.log(attachLine(runDir, orderId, startedAt));
+  console.log(withActionRow(pendingNotice(elapsedSince(startedAt)), 'pending'));
 }
 
 export const readJsonFile = (file) => {
@@ -152,7 +151,7 @@ export async function attach({
   }
   if (!candidate) {
     if (!noWait) return null;
-    console.log(withActionRow(`No run exists for order id ${JSON.stringify(String(orderId ?? ''))}; --no-wait never starts a new run.`, 'pending-no-run'));
+    console.log(withActionRow(noRunNotice(orderId), 'pending-no-run'));
     return EXIT.PENDING;
   }
 
@@ -218,8 +217,8 @@ export async function attach({
       } else if (successor.state === 'valid' && !successor.started) {
         console.log(`Automatic continuation ${successor.childDir} never started Codex; the verdict above is final.`);
       } else if (successor.state === 'valid') {
-        console.log(`CONTINUED=${successor.childDir} from=${entry.run}`);
-        console.log("The run above stopped and was continued automatically in the same Codex thread; the verdict below is the continuation's.");
+        console.log(continuedLine(successor.childDir, entry.run));
+        console.log(continuationNotice());
         return answerRun({
           run: successor.child, status: readJsonFile(path.join(successor.childDir, 'status.json')),
         }, false);
