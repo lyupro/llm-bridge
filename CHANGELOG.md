@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `llm-bridge run --help` now describes the contract for callers: exit 0 on the first call
+  confirms launch only, and an identical repeat attaches and returns the recorded outcome. It
+  lists the `RUN`, `STARTED` and `ATTACH` receipt forms and the recorded statuses (`OK`, `FAIL`,
+  `LIMIT`, `UNAVAILABLE`, `CAPACITY`). `LIMIT` follows only a reported quota failure and is
+  distinct from `CAPACITY`. The help gives the `projects --json` run-row key order (`run`, `path`,
+  `agent`, `verdict`, `tokens`, `size`, `live`, `order_id`, `phase`) and explains that read-only
+  runs can overlap each other and one writing run per worktree. The repository snapshot is in
+  `docs/run-contract.md` (run contract 27d3474c20b4; OW-098).
+
+- The stdout arrival record is renamed from `stdout-receipts.jsonl` to `stdout-arrivals.jsonl`
+  and its stop-record key from `receipts` to `arrivals`. The stop record stays at version 2,
+  and “receipt” now names only the `llm-bridge run` call lines (`RUN=`, `STARTED`, `ATTACH=`).
+  Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
+
 ## [0.8.3] - 2026-11-20
 
 ### Added
@@ -34,22 +50,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   come from the same install; a home without it answers exit 1 with its path. The header-label table of
   `llm-bridge guidance order` is rendered from the installed order schema, so it now lists `codex-arbiter`
   (OW-097).
-
-### Changed
-
-- `llm-bridge run --help` now describes the contract for callers: exit 0 on the first call
-  confirms launch only, and an identical repeat attaches and returns the recorded outcome. It
-  lists the `RUN`, `STARTED` and `ATTACH` receipt forms and the recorded statuses (`OK`, `FAIL`,
-  `LIMIT`, `UNAVAILABLE`, `CAPACITY`). `LIMIT` follows only a reported quota failure and is
-  distinct from `CAPACITY`. The help gives the `projects --json` run-row key order (`run`, `path`,
-  `agent`, `verdict`, `tokens`, `size`, `live`, `order_id`, `phase`) and explains that read-only
-  runs can overlap each other and one writing run per worktree. The repository snapshot is in
-  `docs/run-contract.md` (run contract 0330197bd3e1; OW-098).
-
-- The stdout arrival record is renamed from `stdout-receipts.jsonl` to `stdout-arrivals.jsonl`
-  and its stop-record key from `receipts` to `arrivals`. The stop record stays at version 2,
-  and “receipt” now names only the `llm-bridge run` call lines (`RUN=`, `STARTED`, `ATTACH=`).
-  Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
 
 ## [0.8.2] - 2026-11-16
 

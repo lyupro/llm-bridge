@@ -8,7 +8,7 @@ Flags:
   --task-file  Provide the absolute path to the task file written by the orchestrator.
   --no-wait    Return right after the launch receipt instead of waiting for the verdict.
 
-Agent types: codex-scout, codex-build, codex-review, codex-advisor
+Agent types: codex-scout, codex-build, codex-review, codex-advisor, codex-arbiter
 
 Exit codes:
   0  OK           A first call only confirms launch, while a call that waited for or attached to a finished run confirms the contract through its artifacts.

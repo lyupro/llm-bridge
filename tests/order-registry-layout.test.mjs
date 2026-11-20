@@ -156,6 +156,12 @@ test('llm-bridge guidance order prints every registered key from a copied real r
   for (const file of ['order-schema.mjs', 'order-values.mjs', 'order-diagnostics.mjs', 'troubleshooting-cases.mjs']) {
     fs.copyFileSync(path.join(lib, file), path.join(installedLib, file));
   }
+  // OW-098 slice 1d: order diagnostics now import these run contract modules.
+  for (const file of ['cli-names.mjs', 'package-identity.mjs', 'runner/run-flags.mjs']) {
+    const target = path.join(installedLib, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(lib, file), target);
+  }
   fs.cpSync(path.join(lib, 'order-diagnostics'), path.join(installedLib, 'order-diagnostics'), { recursive: true });
   fs.mkdirSync(path.join(home, 'guidance'));
   fs.copyFileSync(new URL('../src/home/guidance/order.md', import.meta.url),
