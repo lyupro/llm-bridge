@@ -14,8 +14,8 @@ import { buildResult, COMPLETED_COMMAND, makeRun } from './meta/test-fixtures.mj
 const profile = { model: '<model>', effort: 'medium', effort_source: 'request' };
 const successfulEvents = [{ type: 'thread.started', thread_id: 'fixture' }, COMPLETED_COMMAND];
 
-function expectedExample(agent, runDir) {
-  const { meta, reply: collectedReply } = collect(runDir, agent, 0);
+async function expectedExample(agent, runDir) {
+  const { meta, reply: collectedReply } = await collect(runDir, agent, 0);
   assert.equal(meta.status, 'OK', `${agent} fixture must represent a successful run\n${collectedReply}`);
   const exampleDir = REPLY_EXAMPLES[agent].runDir;
   const reply = renderReply(runDir, agent, { ...meta, profile })
@@ -46,12 +46,12 @@ function buildRun() {
   });
 }
 
-test('codex-build Correct block matches runner output', () => {
+test('codex-build Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-build.md';
-  assertExample(file, installedExample(file), expectedExample('codex-build', buildRun()));
+  assertExample(file, installedExample(file), await expectedExample('codex-build', buildRun()));
 });
 
-test('codex-advisor Correct block matches runner output', () => {
+test('codex-advisor Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-advisor.md';
   const advice = validAdvice();
   const scope = validScope();
@@ -82,11 +82,11 @@ test('codex-advisor Correct block matches runner output', () => {
     paths: ['src/entry.mjs'],
     scope: { ...scope, predicted_risks: [{ ...scope.predicted_risks[0], risk }] },
   }), 'utf8');
-  const expected = expectedExample('codex-advisor', runDir);
+  const expected = await expectedExample('codex-advisor', runDir);
   assertExample(file, installedExample(file), expected);
 });
 
-test('codex-review Correct block matches runner output', () => {
+test('codex-review Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-review.md';
   const result = {
     verdict: 'needs-attention',
@@ -105,10 +105,10 @@ test('codex-review Correct block matches runner output', () => {
     ],
   };
   const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
-  assertExample(file, installedExample(file), expectedExample('codex-review', runDir));
+  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir));
 });
 
-test('codex-scout Correct block matches runner output', () => {
+test('codex-scout Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-scout.md';
   const result = {
     // The scout runner requires substantive analysis and prints a shortened answer.
@@ -121,7 +121,7 @@ test('codex-scout Correct block matches runner output', () => {
     unknowns: ['why the second load is needed'],
   };
   const runDir = makeRun({ result, events: successfulEvents });
-  assertExample(file, installedExample(file), expectedExample('codex-scout', runDir));
+  assertExample(file, installedExample(file), await expectedExample('codex-scout', runDir));
 });
 
 test('every order agent has a named Correct block comparison', () => {
@@ -132,10 +132,10 @@ test('every order agent has a named Correct block comparison', () => {
   }
 });
 
-test('the comparison detects a missing codex-build Model row', () => {
+test('the comparison detects a missing codex-build Model row', async () => {
   const file = 'src/claude/agents/codex-build.md';
   const source = promptSource(file).replace(/^Model: <model> at medium effort \(request\)\r?\n/m, '');
-  const expected = expectedExample('codex-build', buildRun());
+  const expected = await expectedExample('codex-build', buildRun());
   assert.throws(() => assertExample(file, installedExample(file, source), expected), {
     name: 'AssertionError',
     message: /codex-build\.md line \d+: expected "Model: <model> at medium effort \(request\)", got "Report:/,

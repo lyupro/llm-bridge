@@ -52,7 +52,7 @@ const cases = [
 ];
 
 for (const { name, events, stderr, exitCode, expectedStatus, excludedStatuses = [] } of cases) {
-  test(`the first call exits OK before the verdict for ${name}`, (t) => {
+  test(`the first call exits OK before the verdict for ${name}`, async (t) => {
     const fixture = runContractFixture(t);
     const first = fixture.invoke();
     assert.equal(first.code, EXIT.OK, first.stderr || first.stdout);
@@ -63,7 +63,7 @@ for (const { name, events, stderr, exitCode, expectedStatus, excludedStatuses = 
     const metaPath = path.join(runDir, 'meta.json');
     assert.equal(fs.existsSync(metaPath), false);
 
-    const { meta } = fixture.releaseWithArtifacts({
+    const { meta } = await fixture.releaseWithArtifacts({
       eventLines: events.map((event) => JSON.stringify(event)),
       stderr,
       exitCode,
@@ -77,6 +77,6 @@ for (const { name, events, stderr, exitCode, expectedStatus, excludedStatuses = 
     assert.equal(runnerReceipt(repeat.stdout), runDir);
     assert.equal(repeat.code, exitCodeFor(status), repeat.stderr || repeat.stdout);
     assert.deepEqual(fixture.workerStarts(), [runDir]);
-    assert.throws(() => fixture.releaseWithArtifacts({ eventLines: [], exitCode }), /held worker/);
+    await assert.rejects(() => fixture.releaseWithArtifacts({ eventLines: [], exitCode }), /held worker/);
   });
 }

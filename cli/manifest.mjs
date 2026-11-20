@@ -8,7 +8,7 @@ import { renderRequiredInputSummary } from '../src/home/lib/dispatcher-call.mjs'
 import { renderNoSelfExecution } from '../src/home/lib/no-self-execution.mjs';
 import { renderDispatcherProtocol } from '../src/home/lib/dispatcher-protocol.mjs';
 import { ORDER_AGENTS } from '../src/home/lib/order-schema.mjs';
-import { renderAttachExample } from '../src/home/lib/reply-example.mjs';
+import { renderAttachExample, REPLY_EXAMPLES } from '../src/home/lib/reply-example.mjs';
 import { renderStopSummary } from '../src/home/lib/stop-contract.mjs';
 import { readJsonFile } from '../src/home/lib/json-file.mjs';
 import { normalizeFrontmatter } from '../src/home/lib/frontmatter.mjs';
@@ -78,8 +78,15 @@ export function replacePlaceholders(content, installationRoot) {
     .replaceAll('{{CODEX_REQUIRED_INPUTS_SUMMARY}}', renderRequiredInputSummary(agentType))
     .replaceAll('{{CODEX_DISPATCHER_PROTOCOL}}', ORDER_AGENTS.includes(agentType)
       ? renderDispatcherProtocol(agentType) : '{{CODEX_DISPATCHER_PROTOCOL}}')
-    .replaceAll('{{CODEX_ATTACH_EXAMPLE}}', ORDER_AGENTS.includes(agentType)
-      ? renderAttachExample(agentType) : '{{CODEX_ATTACH_EXAMPLE}}')
+    .replaceAll('{{CODEX_ATTACH_EXAMPLE}}', () => {
+      if (!ORDER_AGENTS.includes(agentType)) return '{{CODEX_ATTACH_EXAMPLE}}';
+      // OW-098 M1: master added codex-arbiter to ORDER_AGENTS without an example; render only
+      // where the placeholder is used, and never install a dispatcher prompt with it unresolved.
+      if (!Object.hasOwn(REPLY_EXAMPLES, agentType)) {
+        throw new Error(`Missing reply example for agent ${agentType}`);
+      }
+      return renderAttachExample(agentType);
+    })
     .replaceAll('{{CODEX_NO_SELF_EXECUTION}}', renderNoSelfExecution())
     .replaceAll('{{CODEX_STOP_SUMMARY}}', renderStopSummary());
   return normalizeFrontmatter(replaced);

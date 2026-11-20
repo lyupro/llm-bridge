@@ -76,7 +76,7 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
     });
   }
 
-  function releaseWithArtifacts({ eventLines, stderr, files = {}, exitCode }) {
+  async function releaseWithArtifacts({ eventLines, stderr, files = {}, exitCode }) {
     const [runDir] = workerStarts();
     if (!runDir || released) throw new Error('Release requires a held worker');
     released = true;
@@ -86,7 +86,7 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
     fs.writeFileSync(path.join(runDir, 'events.jsonl'), eventLines.map((line) => `${line}\n`).join(''), 'utf8');
     if (stderr !== undefined) fs.writeFileSync(path.join(runDir, 'stderr.log'), stderr, 'utf8');
     // OW-098 D5 needs collect to derive LIMIT from transport evidence.
-    const result = collect(runDir, agent, exitCode);
+    const result = await collect(runDir, agent, exitCode);
     fs.writeFileSync(path.join(runDir, 'reply.txt'), result.reply, 'utf8');
     return result;
   }
