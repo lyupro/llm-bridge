@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { COMMANDS } from '../../cli/command-registry.mjs';
 import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
 import { RUN_ROW_KEYS } from '../../src/home/lib/meta/run-rows.mjs';
+import { orderInputName } from '../../src/home/lib/order-schema.mjs';
+import { attachLine, repeatHintLine, runLine, savedReplyNotice, startedLine } from '../../src/home/lib/run-receipts.mjs';
 import { AGENTS, exitCodeFor } from '../../src/home/lib/write-meta.mjs';
 import { EXIT, EXIT_SUMMARIES } from '../../src/home/lib/runner/exit-codes.mjs';
 import { NO_WAIT_FLAG, RUN_FLAGS, TASK_FILE_FLAG } from '../../src/home/lib/runner/run-flags.mjs';
 import { renderRunContract } from '../../src/home/lib/runner/run-contract.mjs';
-import { receiptForms, runContractFixture } from './run-contract-fixtures.mjs';
 
 test('the contract header names the command and repository version', () => {
   const manifest = new URL('../../package.json', import.meta.url);
@@ -63,26 +64,18 @@ test('the contract names the no-wait flag and pending outcome in the repeat sect
   assert.ok(repeat.split('\n').some((line) => line.includes(`--${NO_WAIT_FLAG.name}`) && line.includes(pending)));
 });
 
-test('the contract renders whole receipt and notice lines from launch and attach stdout (OW-098 D5)', (t) => {
-  const fixture = runContractFixture(t);
-  const first = fixture.invoke();
-  assert.equal(first.code, EXIT.OK, first.stderr || first.stdout);
-  const [runDir] = fixture.workerStarts();
-  assert.ok(runDir, 'the first call started the worker');
-  const values = fixture.receiptValues(runDir);
-  fixture.releaseFailure();
-  const repeat = fixture.invoke();
-  assert.equal(repeat.code, EXIT.FAIL, repeat.stderr || repeat.stdout);
-
-  const launchForms = receiptForms(first.stdout, values);
-  const attachForms = receiptForms(repeat.stdout, values);
-  assert.ok(launchForms.length && attachForms.length, 'both calls emitted receipts');
+test('the contract renders its receipt examples from the run receipts owner (OW-098 D6)', () => {
   const sections = renderRunContract().split('\n\n');
   const receipts = sections.find((section) => section.startsWith('Receipts:\n'));
-  const lines = receipts.split('\n').slice(1).map((line) => line.replace(/^ {2}/, ''));
-  for (const form of [...launchForms, ...attachForms]) {
-    assert.ok(lines.includes(form), `Missing receipt or notice line: ${form}`);
-  }
+  assert.equal(receipts, [
+    'Receipts:',
+    '  Read these receipt and notice lines from stdout:',
+    `  ${runLine('<run-dir>', '<order-id>')}`,
+    `  ${startedLine({ agent: '<agent>', slug: '<slug>', orderId: '<order-id>', workerPid: '<worker-pid>' })}`,
+    `  ${repeatHintLine(orderInputName('order id'))}`,
+    `  ${attachLine('<run-dir>', '<order-id>', '<started>')}`,
+    `  ${savedReplyNotice('<started>')}`,
+  ].join('\n'));
 });
 
 test('the contract separates recorded statuses from call outcomes in exit code order', () => {

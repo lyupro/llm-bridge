@@ -98,18 +98,3 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
 
   return { invoke, workerStarts, releaseFailure, releaseWithArtifacts, receiptValues, get released() { return released; } };
 }
-
-export function receiptForms(stdout, { runDir, orderId, started, workerPid, agent, slug }) {
-  const replacements = new Map([
-    [runDir, '<run-dir>'], [orderId, '<order-id>'], [started, '<started>'],
-    [String(workerPid), '<worker-pid>'], [agent, '<agent>'], [slug, '<slug>'],
-  ]);
-  const escaped = [...replacements.keys()].sort((a, b) => b.length - a.length)
-    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const values = new RegExp(escaped.join('|'), 'g');
-  const lines = stdout.split(/\r?\n/);
-  // OW-098 D5 covers the notices next to the receipts, while the worker's reply is separate.
-  return lines.filter((line, index) => line && (
-    /^(?:RUN=|STARTED |ATTACH=)/.test(line) || /^(?:STARTED |ATTACH=)/.test(lines[index - 1] ?? '')
-  )).map((line) => line.replace(values, (value) => replacements.get(value)));
-}

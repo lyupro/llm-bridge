@@ -6,7 +6,7 @@ import test from 'node:test';
 import { runnerReceipt } from '../../src/home/lib/dispatcher-order.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { exitCodeFor } from '../../src/home/lib/write-meta.mjs';
-import { receiptForms, runContractFixture } from './run-contract-fixtures.mjs';
+import { runContractFixture } from './run-contract-fixtures.mjs';
 
 test('the first call exits zero while its worker is held and an identical repeat returns the saved failure', (t) => {
   const fixture = runContractFixture(t);
@@ -31,19 +31,15 @@ test('the first call exits zero while its worker is held and an identical repeat
   assert.equal(runnerReceipt(repeat.stdout), runDir);
   assert.deepEqual(fixture.workerStarts(), [runDir]);
 
-  const launchForms = receiptForms(first.stdout, values);
-  const attachForms = receiptForms(repeat.stdout, values);
-  assert.equal(launchForms.length, 3);
-  assert.equal(attachForms.length, 2);
-  for (const forms of [launchForms, attachForms]) {
-    assert.equal(runnerReceipt(forms.join('\n')), '<run-dir>');
-    assert.ok(forms[0].includes('<order-id>'));
-    for (const value of Object.values(values)) {
-      assert.ok(forms.every((line) => !line.includes(String(value))), `receipt leaked ${value}`);
-    }
-  }
-  for (const placeholder of ['<agent>', '<slug>', '<worker-pid>']) {
-    assert.ok(launchForms.some((line) => line.includes(placeholder)), `launch is missing ${placeholder}`);
-  }
-  assert.ok(attachForms.every((line) => line.includes('<started>')));
+  const { orderId, started, workerPid, agent, slug } = values;
+  const runName = path.basename(runDir);
+  assert.equal(first.stdout, `RUN=${runDir} order-id=${orderId}
+STARTED agent=${agent} slug=${slug} order-id=${orderId} worker-pid=${workerPid}
+To get the verdict, repeat the identical command with the same \`order id:\`; it will attach to this run and will not start a second run.
+`);
+  assert.equal(repeat.stdout, `ATTACH=${runDir} order-id=${orderId} started=${started}
+This is the answer of the previous run started at ${started}; no new work was started.
+FAIL — fixture worker completed
+Ready grant line: continue: ${runName} — reason not recorded. Ready retry line: retry: ${runName} — reason not recorded (repeats that pass under order ${orderId}).
+`);
 });

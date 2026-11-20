@@ -1,6 +1,8 @@
 /** Renders the public contract of llm-bridge run from its installed owners so help describes the version that runs (OW-098 D3). */
 import { CLI_NAMES } from '../cli-names.mjs';
 import { RUN_ROW_KEYS } from '../meta/run-rows.mjs';
+import { orderInputName } from '../order-schema.mjs';
+import { attachLine, repeatHintLine, runLine, savedReplyNotice, startedLine } from '../run-receipts.mjs';
 import { AGENTS, exitCodeFor, RUNNER_VERSION } from '../write-meta.mjs';
 import { EXIT, EXIT_SUMMARIES } from './exit-codes.mjs';
 import { NO_WAIT_FLAG, RUN_FLAGS, TASK_FILE_FLAG } from './run-flags.mjs';
@@ -55,12 +57,12 @@ export function renderRunContract({ version = true } = {}) {
     '',
     'Receipts:',
     '  Read these receipt and notice lines from stdout:',
-    // OW-098 D5 callers read these stdout lines verbatim. The launch and attach fixture guards them until slice 4.
-    '  RUN=<run-dir> order-id=<order-id>',
-    '  STARTED agent=<agent> slug=<slug> order-id=<order-id> worker-pid=<worker-pid>',
-    '  To get the verdict, repeat the identical command with the same `order id:`; it will attach to this run and will not start a second run.',
-    '  ATTACH=<run-dir> order-id=<order-id> started=<started>',
-    '  This is the answer of the previous run started at <started>; no new work was started.',
+    // OW-098 D6 uses the run receipts owner here. tests/runner/receipt-stdout-golden.test.mjs pins the bytes.
+    `  ${runLine('<run-dir>', '<order-id>')}`,
+    `  ${startedLine({ agent: '<agent>', slug: '<slug>', orderId: '<order-id>', workerPid: '<worker-pid>' })}`,
+    `  ${repeatHintLine(orderInputName('order id'))}`,
+    `  ${attachLine('<run-dir>', '<order-id>', '<started>')}`,
+    `  ${savedReplyNotice('<started>')}`,
     '',
     'Recorded statuses:',
     `  ${recordedStatuses.join(', ')}`,
