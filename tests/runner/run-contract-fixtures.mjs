@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { collect } from '../../src/home/lib/write-meta.mjs';
 import { fixture, run } from './attach-fixtures.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 
@@ -75,12 +76,27 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
     });
   }
 
+  function releaseWithArtifacts({ eventLines, stderr, files = {}, exitCode }) {
+    const [runDir] = workerStarts();
+    if (!runDir || released) throw new Error('Release requires a held worker');
+    released = true;
+    for (const [name, contents] of Object.entries(files)) {
+      fs.writeFileSync(path.join(runDir, name), contents, 'utf8');
+    }
+    fs.writeFileSync(path.join(runDir, 'events.jsonl'), eventLines.map((line) => `${line}\n`).join(''), 'utf8');
+    if (stderr !== undefined) fs.writeFileSync(path.join(runDir, 'stderr.log'), stderr, 'utf8');
+    // OW-098 D5 needs collect to derive LIMIT from transport evidence.
+    const result = collect(runDir, agent, exitCode);
+    fs.writeFileSync(path.join(runDir, 'reply.txt'), result.reply, 'utf8');
+    return result;
+  }
+
   function receiptValues(runDir) {
     const { pid: workerPid, started_at: started } = workerStatus(runDir);
     return { runDir, orderId, started, workerPid, agent, slug };
   }
 
-  return { invoke, workerStarts, releaseFailure, receiptValues, get released() { return released; } };
+  return { invoke, workerStarts, releaseFailure, releaseWithArtifacts, receiptValues, get released() { return released; } };
 }
 
 export function receiptForms(stdout, { runDir, orderId, started, workerPid, agent, slug }) {
