@@ -1,5 +1,6 @@
-/** Guards the maintainer-only command boundary because Plan_64 D14 excludes release-check scripts from the published package. */
+/** Guards the package boundary because Plan_64 D14 excludes release-check scripts and OW-098 D5 keeps the contract snapshot and generator in the repository. */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -28,5 +29,11 @@ test('npm dry-run excludes release-check scripts while retaining the shipped tes
     const files = packed[0].files.map((entry) => entry.path.replaceAll('\\', '/'));
     assert.ok(files.includes('scripts/run-tests.mjs'));
     assert.equal(files.some((file) => file.startsWith('scripts/release-check/')), false);
+    assert.ok(files.includes('src/home/lib/runner/run-contract.mjs'));
+    for (const repositoryFile of ['tests/runner/run-contract-snapshot.mjs', 'docs/run-contract.md']) {
+      assert.ok(existsSync(path.join(repositoryRoot, repositoryFile)), `${repositoryFile} must exist on disk`);
+      assert.ok(!files.includes(repositoryFile), `${repositoryFile} must stay out of the package`);
+    }
+    assert.equal(files.some((file) => file.startsWith('tests/') || file.startsWith('docs/')), false);
   }
 });

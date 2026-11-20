@@ -33,6 +33,14 @@ test('the repository snapshot matches the current run contract byte for byte', (
     `the public contract of run changed: write it in CHANGELOG, then regenerate\n${regenerateCommand}`);
 });
 
+test('the CHANGELOG records the current run contract fingerprint', () => {
+  const changelog = readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8');
+  const label = `(run contract ${contractFingerprint(renderSnapshot())}; OW-098)`;
+
+  assert.ok(changelog.includes(label),
+    `the run contract changed without a CHANGELOG entry: write ${label}\n${checkCommand}`);
+});
+
 test('the snapshot records the versionless help with the repository note and LF endings', () => {
   const snapshot = readFileSync(snapshotFile, 'utf8');
   const manifest = new URL('../../package.json', import.meta.url);

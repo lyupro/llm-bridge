@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Troubleshooting guidance with stable case ids, linked from the rules core and README and available through `llm-bridge guidance troubleshooting`.
 
+### Changed
+
+- `llm-bridge run --help` now describes the contract for callers: exit 0 on the first call
+  confirms launch only, and an identical repeat attaches and returns the recorded outcome. It
+  lists the `RUN`, `STARTED` and `ATTACH` receipt forms and the recorded statuses (`OK`, `FAIL`,
+  `LIMIT`, `UNAVAILABLE`, `CAPACITY`). `LIMIT` follows only a reported quota failure and is
+  distinct from `CAPACITY`. The help gives the `projects --json` run-row key order (`run`, `path`,
+  `agent`, `verdict`, `tokens`, `size`, `live`, `order_id`, `phase`) and explains that read-only
+  runs can overlap each other and one writing run per worktree. The repository snapshot is in
+  `docs/run-contract.md` (run contract 0330197bd3e1; OW-098).
+
 ## [0.8.2] - 2026-11-16
 
 ### Added
