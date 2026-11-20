@@ -10,6 +10,12 @@ export const JUDGED_AGENTS = [
     emitter: null,
   },
   {
+    agent: 'codex-arbiter',
+    files: [{ file: 'arbiter-verdict.mjs' }, { file: 'arbiter-status.mjs' }],
+    entries: ['arbitrationGap'],
+    emitter: null,
+  },
+  {
     agent: 'codex-scout',
     files: [
       { file: 'verdict.mjs', functionName: 'scoutCoverageGap' },
@@ -23,7 +29,8 @@ export const JUDGED_AGENTS = [
   {
     agent: 'codex-build',
     files: [
-      { file: 'verdict.mjs', functionNames: ['commitDuringRun', 'branchDuringRun', 'reportVersusWork'] },
+      { file: 'history-during-run.mjs', functionNames: ['commitDuringRun', 'branchDuringRun'] },
+      { file: 'verdict.mjs', functionNames: ['reportVersusWork'] },
       { file: 'outcome.mjs', functionNames: ['outcomeGap'] },
       { file: 'encoding-verdict.mjs', functionNames: ['encodingGap'] },
       { file: 'write-refusal-verdict.mjs', functionNames: ['writeRefusalGap'] },

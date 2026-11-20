@@ -12,7 +12,7 @@ import { HELP, main } from '../../bin/llm-bridge.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const roles = ['scout', 'build', 'review', 'advisor'];
+const roles = ['scout', 'build', 'review', 'advisor', 'arbiter'];
 
 function fixture(t, models) {
   const root = makeTempTree('model-profile-');
@@ -25,7 +25,7 @@ function fixture(t, models) {
 
 function configuredProfiles() {
   return Object.fromEntries(roles.map((role, index) => [role, {
-    model: randomUUID(), effort: ['low', 'max', 'high', 'medium'][index],
+    model: randomUUID(), effort: ['low', 'max', 'high', 'medium'][index % 4],
   }]));
 }
 

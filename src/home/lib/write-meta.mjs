@@ -32,6 +32,8 @@ import { readExecutionFact } from './meta/execution-fact.mjs';
 import { webResearchBinding } from './meta/web-research.mjs';
 import { writeStatus } from './meta/run-state.mjs';
 import { resolveStatus } from './meta/verdict.mjs';
+import { publishArbiterReport } from './meta/arbiter-publication.mjs';
+import { measureWriteRefusal } from './meta/write-refusal-measurement.mjs';
 import { assessStop } from './meta/stop-assessment.mjs';
 import { consecutiveEmptyResumes } from './meta/empty-resumes.mjs';
 import { AGENTS, capacityReply, failReply, limitReply, unavailableReply, withProfileRow } from './meta/reply.mjs';
@@ -71,10 +73,11 @@ export { AGENTS, writeStatus };
 export const projectFolder = (repoRoot) => path.basename(repoRoot).replace(/^\.+/, '') || 'repo';
 
 /**
- * Reads the run directory, writes meta.json, returns {meta, reply}. `reply` is the
- * exact text a dispatcher is allowed to return.
+ * Reads the run directory, writes meta.json, resolves to {meta, reply}. `reply` is the
+ * exact text a dispatcher is allowed to return. Async because a refused build awaits the
+ * folder-rights measurement before meta.json is published (OW-092 D4).
  */
-export function collect(runDir, agent, exitCode) {
+export async function collect(runDir, agent, exitCode, { measureWriteRefusal: measureFn = measureWriteRefusal } = {}) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
 
@@ -97,7 +100,7 @@ export function collect(runDir, agent, exitCode) {
     const index = args.indexOf(flag);
     return index >= 0 && typeof args[index + 1] === 'string' ? args[index + 1] : null;
   };
-  const { status, reason, rule, carried, writeRefusal } = resolveStatus({
+  const verdict = resolveStatus({
     resultOk,
     exit,
     agent,
@@ -106,6 +109,28 @@ export function collect(runDir, agent, exitCode) {
     events,
     execution: executionFact,
   });
+  const { carried } = verdict;
+  let { writeRefusal } = verdict;
+  let { status, reason, rule } = verdict;
+  let reportSha256;
+  // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
+  if (agent === 'codex-arbiter' && status === 'OK') {
+    const publication = publishArbiterReport({ runDir, result });
+    if (publication.ok) {
+      reportSha256 = publication.sha256;
+    } else {
+      status = 'FAIL';
+      reason = publication.reason;
+      rule = null;
+    }
+  }
+
+  // OW-092 D4: if the worker dies after publication, attach reads the first meta.json.
+  if (agent === 'codex-build' && rule === 'build-scope-write-refused' &&
+      writeRefusal !== null && typeof writeRefusal === 'object') {
+    const measurement = await measureFn({ writeRefusal, repoRoot: launched.repo });
+    writeRefusal = { ...writeRefusal, measurement };
+  }
 
   const before = readText(path.join(runDir, 'state-before.txt'));
   const after = readText(path.join(runDir, 'state-after.txt'));
@@ -137,6 +162,7 @@ export function collect(runDir, agent, exitCode) {
     status,
     reason,
     reason_rule: rule,
+    ...(reportSha256 === undefined ? {} : { report_sha256: reportSha256 }),
     ...(agent === 'codex-build' ? { write_refusal: writeRefusal ?? null } : {}),
     // Plan_80 A4: preserve the runner's observation; an older run was never observed.
     stop: launched.stop ?? null,
@@ -266,7 +292,7 @@ if (invokedDirectly) {
     console.error('usage: node write-meta.mjs <runDir> <agent> <exitCode>');
     process.exit(EXIT.FAIL);
   }
-  const { meta, reply } = collect(runDir, agent, exitCode);
+  const { meta, reply } = await collect(runDir, agent, exitCode);
   console.log(reply);
   process.exit(exitCodeFor(meta.status));
 }

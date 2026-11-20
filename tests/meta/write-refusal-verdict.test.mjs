@@ -16,6 +16,11 @@ const refused = {
   paths: [{ path: 'src/blocked.mjs', inScope: true, failedChange: true }],
   evidence: [refusalLine],
 };
+const measurement = {
+  raw: { status: 'not-measured', reason: 'timeout' },
+  classification: { level: 'not-measured', reason: 'timeout', folders: [] },
+};
+const fakeMeasurement = { measureWriteRefusal: async () => measurement };
 const changed = 'U\t10\tsrc/partial.mjs\n';
 const changes = [{ file: 'src/partial.mjs', what: 'edit', why: 'task' }];
 const thread = { type: 'thread.started', thread_id: 'write-refusal' };
@@ -76,21 +81,21 @@ for (const [name, options, exit, resultOk] of [
   ['failed verification', { result: buildResult(changes, { verify_passed: false }) }, 0, true],
   ['declared failure', { result: buildResult(changes, { outcome: 'fail' }) }, 0, true],
 ]) {
-  test(`${name} selects the refusal rule and T01 Action without changing the worktree record`, () => {
+  test(`${name} selects the refusal rule and T01 Action without changing the worktree record`, async () => {
     const dir = buildRun(options);
-    const { meta, reply } = collect(dir, 'codex-build', exit);
+    const { meta, reply } = await collect(dir, 'codex-build', exit, fakeMeasurement);
     assert.equal(meta.result_ok, resultOk);
     assert.equal(meta.status, 'FAIL');
     assert.equal(meta.exit, exit);
     assert.equal(exitCodeFor(meta.status), 1);
     assert.equal(meta.reason_rule, 'build-scope-write-refused');
     assert.match(meta.reason, /sandbox refused to write .*src\/blocked\.mjs/);
-    assert.deepEqual(meta.write_refusal, refused);
+    assert.deepEqual(meta.write_refusal, { ...refused, measurement });
     const recorded = readJsonFileSync(path.join(dir, 'meta.json'));
     assert.equal(recorded.reason_rule, meta.reason_rule);
-    assert.deepEqual(recorded.write_refusal, refused);
+    assert.deepEqual(recorded.write_refusal, { ...refused, measurement });
     assert.deepEqual(actionRows(reply), [
-      orderDiagnosticMessage('next-action', { variant: 'fail-build-write-refusal' }),
+      orderDiagnosticMessage('next-action', { variant: 'fail-build-write-refusal-unmeasured' }),
     ]);
     assert.equal(reply.split('\n')[2], actionRows(reply)[0]);
     assert.match(actionRows(reply)[0], /llm-bridge guidance troubleshooting, case T01/);
@@ -102,12 +107,92 @@ for (const [name, options, exit, resultOk] of [
   });
 }
 
+for (const [classification, variant, folderRow] of [
+  [{ level: 'confirmed', reason: null, folders: [
+    { path: 'C:\\repo\\src', level: 'confirmed', reason: null },
+    { path: 'C:\\repo\\src\\other', level: 'not-confirmed', reason: 'inheritance-intact' },
+  ] }, 'fail-build-write-refusal-confirmed', 'Folder check: T01 confirmed for 1 of 2 folder(s)'],
+  [{ level: 'not-confirmed', reason: 'inheritance-intact', folders: [
+    { path: 'C:\\repo\\src', level: 'not-confirmed', reason: 'inheritance-intact' },
+  ] }, 'fail-build-write-refusal-not-confirmed', 'Folder check: T01 not confirmed (inheritance-intact)'],
+  [measurement.classification, 'fail-build-write-refusal-unmeasured', 'Folder check: not measured (timeout)'],
+]) {
+  test(`a refused build renders the exact ${classification.level} reply from stored measurement`, async () => {
+    const stderr = classification.level === 'confirmed'
+      ? `${refusalLine}\nFailed to write file C:\\repo\\src\\other\\blocked.mjs\n`
+      : `${refusalLine}\n`;
+    const dir = buildRun({ stderr });
+    const { meta, reply } = await collect(dir, 'codex-build', 9, {
+      measureWriteRefusal: async () => ({
+        raw: classification.level === 'not-measured' ? measurement.raw : { status: 'measured' },
+        classification,
+      }),
+    });
+    const recorded = readJsonFileSync(path.join(dir, 'meta.json'));
+    assert.deepEqual(recorded.write_refusal.measurement.classification, classification);
+    const expected = [
+      `FAIL — ${meta.reason}`,
+      `Artifacts: events.jsonl ${meta.events_bytes} B · stderr.log ${Buffer.byteLength(stderr)} B · result.json filled · exit=9`,
+      orderDiagnosticMessage('next-action', { variant }),
+      'Worktree: has unfinished changes (1): src/partial.mjs',
+      folderRow,
+      `Log: llm-bridge read ${dir}`,
+    ].join('\n');
+    assert.equal(reply, expected);
+    assert.equal(renderReply(dir, 'codex-build', recorded), expected);
+  });
+}
+
+test('a legacy stored refusal without a measurement keeps its exact reply', async () => {
+  const dir = buildRun();
+  await collect(dir, 'codex-build', 9, fakeMeasurement);
+  const recorded = readJsonFileSync(path.join(dir, 'meta.json'));
+  const expected = [
+    `FAIL — ${recorded.reason}`,
+    `Artifacts: events.jsonl ${recorded.events_bytes} B · stderr.log ${recorded.stderr_bytes} B · result.json filled · exit=9`,
+    orderDiagnosticMessage('next-action', { variant: 'fail-build-write-refusal' }),
+    'Worktree: has unfinished changes (1): src/partial.mjs',
+    `Log: llm-bridge read ${dir}`,
+  ].join('\n');
+
+  assert.equal(renderReply(dir, 'codex-build', { ...recorded, write_refusal: refused }), expected);
+  assert.equal(renderReply(dir, 'codex-build', {
+    ...recorded, write_refusal: { ...refused, measurement: { classification: { level: 'unknown' } } },
+  }), expected);
+});
+
+test('a refused build awaits measurement before publishing its first meta.json', async () => {
+  const dir = buildRun({ result: undefined });
+  const metaPath = path.join(dir, 'meta.json');
+  let finishMeasurement;
+  const pendingMeasurement = new Promise((resolve) => { finishMeasurement = resolve; });
+  let request;
+  const pendingCollect = collect(dir, 'codex-build', 1, {
+    measureWriteRefusal: async (input) => {
+      request = input;
+      assert.equal(fs.existsSync(metaPath), false);
+      return pendingMeasurement;
+    },
+  });
+  try {
+    await Promise.resolve();
+    assert.equal(fs.existsSync(metaPath), false);
+  } finally {
+    finishMeasurement(measurement);
+  }
+  const { meta } = await pendingCollect;
+  assert.deepEqual(request, { writeRefusal: refused, repoRoot: repo });
+  assert.equal(Object.hasOwn(request.writeRefusal, 'measurement'), false);
+  assert.deepEqual(meta.write_refusal.measurement, measurement);
+  assert.deepEqual(readJsonFileSync(metaPath).write_refusal.measurement, measurement);
+});
+
 for (const [name, target, scope, normalized, failed] of [
   ['outside scope', deniedPath, 'tests/**', 'src/blocked.mjs', true],
   ['outside the repository', 'C:\\repo-other\\src\\blocked.mjs', '**', 'C:/repo-other/src/blocked.mjs', false],
 ]) {
-  test(`a refusal ${name} is recorded but does not select the rule`, () => {
-    const { meta, reply } = collect(buildRun({ target, scope }), 'codex-build', 9);
+  test(`a refusal ${name} is recorded but does not select the rule`, async () => {
+    const { meta, reply } = await collect(buildRun({ target, scope }), 'codex-build', 9);
     assert.equal(meta.status, 'FAIL');
     assert.match(meta.reason, /^result exists, but exit=9:/);
     assert.equal(meta.reason_rule, null);
@@ -119,13 +204,13 @@ for (const [name, target, scope, normalized, failed] of [
   });
 }
 
-test('one in-scope path is enough even without a matching failed file change', () => {
+test('one in-scope path is enough even without a matching failed file change', async () => {
   const outside = 'Failed to write file C:\\outside\\blocked.mjs';
-  const { meta } = collect(buildRun({
+  const { meta } = await collect(buildRun({
     result: undefined,
     stderr: [outside, refusalLine].join('\n'),
     events: [thread, COMPLETED_COMMAND],
-  }), 'codex-build', 1);
+  }), 'codex-build', 1, fakeMeasurement);
   assert.equal(meta.reason_rule, 'build-scope-write-refused');
   assert.match(meta.reason, /\(src\/blocked\.mjs\)/);
   assert.doesNotMatch(meta.reason, /outside/);
@@ -135,11 +220,12 @@ test('one in-scope path is enough even without a matching failed file change', (
       { path: 'src/blocked.mjs', inScope: true, failedChange: false },
     ],
     evidence: [outside, refusalLine],
+    measurement,
   });
 });
 
-test('a build that recovered stays OK and keeps the observed refusal in metadata', () => {
-  const { meta, reply } = collect(buildRun(), 'codex-build', 0);
+test('a build that recovered stays OK and keeps the observed refusal in metadata', async () => {
+  const { meta, reply } = await collect(buildRun(), 'codex-build', 0);
   assert.equal(meta.status, 'OK');
   assert.equal(exitCodeFor(meta.status), 0);
   assert.equal(meta.reason_rule, null);
@@ -147,25 +233,25 @@ test('a build that recovered stays OK and keeps the observed refusal in metadata
   assert.deepEqual(actionRows(reply), []);
 });
 
-test('an archived result without a contracted outcome still follows its ordinary verdict', () => {
+test('an archived result without a contracted outcome still follows its ordinary verdict', async () => {
   const dir = buildRun({ schema: undefined, result: buildResult(changes, { outcome: 'fail' }) });
-  const { meta, reply } = collect(dir, 'codex-build', 0);
+  const { meta, reply } = await collect(dir, 'codex-build', 0);
   assert.equal(meta.status, 'OK');
   assert.equal(meta.reason_rule, null);
   assert.deepEqual(meta.write_refusal, refused);
   assert.deepEqual(actionRows(reply), []);
 });
 
-test('the same refusal does not select a build rule for a scout', () => {
-  const { meta, reply } = collect(buildRun({ result: undefined }), 'codex-scout', 1);
+test('the same refusal does not select a build rule for a scout', async () => {
+  const { meta, reply } = await collect(buildRun({ result: undefined }), 'codex-scout', 1);
   assert.equal(meta.status, 'FAIL');
   assert.equal(meta.reason_rule, null);
   assert.equal(Object.hasOwn(meta, 'write_refusal'), false);
   assert.deepEqual(actionRows(reply), [orderDiagnosticMessage('next-action', { variant: 'fail-no-result' })]);
 });
 
-test('matching patch context failure without a refusal line keeps the Verify reason', () => {
-  const { meta } = collect(buildRun({
+test('matching patch context failure without a refusal line keeps the Verify reason', async () => {
+  const { meta } = await collect(buildRun({
     stderr: `Failed to find expected lines in ${deniedPath}:`,
     result: buildResult(changes, { verify_passed: false }),
   }), 'codex-build', 0);
@@ -189,12 +275,21 @@ for (const [name, options, reason] of [
     },
   }, /read-only/],
 ]) {
-  test(`${name} retains its earlier verdict and Action with refusal evidence present`, () => {
-    const { meta, reply } = collect(buildRun({ result: undefined, ...options }), 'codex-build', 1);
+  test(`${name} retains its earlier verdict and Action with refusal evidence present`, async () => {
+    const dir = buildRun({ result: undefined, ...options });
+    let calls = 0;
+    const { meta, reply } = await collect(dir, 'codex-build', 1, {
+      measureWriteRefusal: async () => {
+        calls += 1;
+        return measurement;
+      },
+    });
     assert.equal(meta.status, 'FAIL');
     assert.match(meta.reason, reason);
     assert.notEqual(meta.reason_rule, 'build-scope-write-refused');
+    assert.equal(calls, 0);
     assert.deepEqual(meta.write_refusal, refused);
+    assert.equal(Object.hasOwn(readJsonFileSync(path.join(dir, 'meta.json')).write_refusal, 'measurement'), false);
     assert.deepEqual(actionRows(reply), [
       orderDiagnosticMessage('next-action', { variant: 'fail-no-result' }),
     ]);

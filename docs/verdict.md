@@ -149,7 +149,13 @@ the first matching branch determines the status. The order is therefore part of 
     In prose, an address counts as a citation when its left side (before the final line suffix) contains
     `/` or `\`, or names an existing file directly in the repository root; it must still resolve inside
     task scope and within a valid line range. Other `word:number` text is ordinary prose.
-15. **Build edits outside scope.** `environmentPaths` are subtracted from the tree delta first, then the
+15. **Arbiter contract (OW-097 D4).** At the same point, the arbiter judge reads the repository
+    from `status.json#repo` and the frozen task and evidence from version 1 of `arbiter-input.json`.
+    Missing or invalid inputs fail the contract with a reason naming the file. A judge `TypeError`
+    fails with `result.json is missing required fields or has an unexpected shape (…)`.
+    The capture records and completeness come from one read of `events.jsonl`. The judge reports
+    incomplete capture when the result claims probes, and a rejected result fails with the judge's reasons.
+16. **Build edits outside scope.** `environmentPaths` are subtracted from the tree delta first, then the
     remaining paths are compared with `scope.txt`. A path matching `env.json.environmentNewFilePaths`
     also leaves the run's work only when validated snapshots show it absent before the compared pair
     and present after it as a new untracked file with a hash, and the order's scope does not match it.
@@ -158,7 +164,7 @@ the first matching branch determines the status. The order is therefore part of 
     only because a letter from another project arrived during the run. A run that started before the
     key existed has an empty list. This check ranks above report matching: a report can name one allowed
     file while concealing several extra ones.
-16. **Proven build encoding corruption (OW-089 D1).** For `codex-build`, a valid version-1
+17. **Proven build encoding corruption (OW-089 D1).** For `codex-build`, a valid version-1
     `encoding.json` with `counts.proven > 0` produces `FAIL` with rule `build-encoding-corrupted`.
     The reason names the total count and the first three recorded `path:line` locations and says
     the edits were kept in the worktree. This check follows scope and precedes report matching,
@@ -166,11 +172,11 @@ the first matching branch determines the status. The order is therefore part of 
     evidence is ignored: no accusation without evidence. Tier B suspicions never change status;
     the successful build reply adds one `Encoding: <n> suspected — <first locations>; check before accepting`
     row, separate from `Flags:`, using up to three recorded locations (byte offsets for malformed UTF-8).
-17. **Build report matches actual work.** `changes[].file` entries are first compared with the current
+18. **Build report matches actual work.** `changes[].file` entries are first compared with the current
     run's delta. If there are no matches, service paths are rejected before examining the chain. The
     declared files are then searched in the accumulated diff from the chain's first `state-before.txt`
     through the current `state-after.txt`.
-18. **Success.** A match only with accumulated work returns `OK` and `carried: true`; normal completion
+19. **Success.** A match only with accumulated work returns `OK` and `carried: true`; normal completion
     returns `OK` without a reason.
 
 ## Transport and data
@@ -357,10 +363,20 @@ A result-carrying `FAIL` with `reason_rule: build-encoding-corrupted` selects `f
 from the corrupted text. Repair the named lines by re-reading the file as UTF-8 in a new pass under
 a `continue:` grant, or accept the work as it stands if that text was intended.
 
-A `FAIL` with `reason_rule: build-scope-write-refused` selects `fail-build-write-refusal`
-even when the result is unusable. The row directs the orchestrator to keep partial edits,
-report the refused paths and containing folders, and check the owner and ACL under
-`llm-bridge guidance troubleshooting` case T01 before any affected-subfolder repair and continuation.
+A `FAIL` with `reason_rule: build-scope-write-refused` selects its third-row `Action:` from
+`meta.json#write_refusal.measurement.classification.level`, even when the result is unusable
+(OW-092 D4). Keep partial edits and do not repeat the order unchanged. Continue missing work
+under a `continue:` grant after the folder problem is solved.
+
+| Stored level | Action variant and guidance | Row immediately after `Worktree:` |
+| --- | --- | --- |
+| `confirmed` | `fail-build-write-refusal-confirmed`. Show only the folders marked confirmed and the administrator repair from `llm-bridge guidance troubleshooting` case T01. | `Folder check: T01 confirmed for <n> of <m> folder(s)` |
+| `not-confirmed` | `fail-build-write-refusal-not-confirmed`. Show the refused paths, measured reasons and stderr refusal lines, then ask the operator how to proceed. | `Folder check: T01 not confirmed (<reason>)` |
+| `not-measured` | `fail-build-write-refusal-unmeasured`. Check each folder by hand as case T01 describes before any repair. | `Folder check: not measured (<reason>)` |
+| Missing or unknown | `fail-build-write-refusal`. Show the refused paths and containing folders, then check the owner and ACL under case T01 before any affected-subfolder repair. | Omitted |
+
+`<n>` counts confirmed folders and `<m>` counts all folders in the stored classification.
+`<reason>` is the overall classification reason.
 
 The row is third in post-run replies, second in a runner-recorded failure (`writeFailure()`, right
 after its `FAIL — ` headline), and last in pre-start refusals. If a refusal producer supplies

@@ -32,7 +32,7 @@ Use `--scope project` to install the Claude Code-facing files under `<repo>/.cla
 Installation has two roots:
 
 - `~/.lyupro/.llm-bridge/` contains package runtime files, guards, configuration, conventions, the installation record, and run records under `runs/` as user data.
-- The selected Claude Code root (`~/.claude/` or `<repo>/.claude/`) contains the four agents (`codex-scout`, `codex-build`, `codex-review`, `codex-advisor`), two slash commands, and merged hook registrations in `settings.json`. Before the move, existing run records remain in `~/.claude/codex-runs/`.
+- The selected Claude Code root (`~/.claude/` or `<repo>/.claude/`) contains the five agents (`codex-scout`, `codex-build`, `codex-review`, `codex-advisor`, `codex-arbiter`), two slash commands, and merged hook registrations in `settings.json`. Before the move, existing run records remain in `~/.claude/codex-runs/`.
 
 The repository's `src/home/` directory is the literal image copied into the branded root: its
 `hooks/`, `lib/`, `config.json`, and `conventions.md` paths are the host paths without remapping.
@@ -61,7 +61,7 @@ Run records in `~/.lyupro/.llm-bridge/runs/` (or `~/.claude/codex-runs/` before 
 - **Every run leaves an audit folder.** The verbatim task, scope, before/after git state, events, report, verdict, and reason remain together.
 - **Zero runtime dependencies and zero build steps.** The package is plain `.mjs` on the Node.js standard library.
 
-The current suite contains **7096 automated tests: 7090 passing and 6 skipped**.
+The current suite contains **7516 automated tests: 7510 passing and 6 skipped**.
 ## Verify
 
 ```bash
@@ -158,6 +158,7 @@ Known failures are documented with stable case ids. Agents read the guide with `
 | `prune <project> [<run>] [--purge] [--older-than <age>] [-f] [--json]`<br>`prune --all-projects [--older-than <age>] [-f] [--json]` | Plan or perform operator-confirmed cleanup, for one project or across the whole run store. |
 | `unlock [<project>\|--all]`<br>`unlock --lifecycle [--clear]`<br>`unlock --rules [--clear]` | Close records whose runner is gone, or show who holds the lock that serializes install, update and uninstall of this home; `--rules` inspects or clears the shared rules-directory lock under `CODEX_HOME` (default `~/.codex`); `--clear` removes that lock only when it is a file left by a holder proven dead (macOS; Windows and Linux locks are released by the kernel). |
 | `read <run>` | Render a run's structured event stream. |
+| `report export <run> <path>` | Copy a successful arbiter report to a Markdown path in the run's repository. Repeating the export succeeds if the file has identical bytes. |
 | `stop <run>` | Stop a run and record a `FAIL` verdict. |
 
 The command is `llm-bridge`. Run `llm-bridge --help` for exact forms, or `-h` after

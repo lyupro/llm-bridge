@@ -136,6 +136,28 @@ test('writes child status first, frozen artifacts and order next, parent link la
   });
 });
 
+test('arbiter recovery inherits its frozen input and source revision, including null', async () => {
+  // OW-097 D4: the child replays the parent's evidence against the parent's revision.
+  // Wiring order 3 gave the arbiter read-only resume arguments, so the real path is exercised.
+  for (const source_revision of ['ab'.repeat(20), null]) {
+    await withTempTree('recovery-arbiter-', (root) => {
+      const options = parentRun(root);
+      const { parentDir } = options;
+      const role = { agent: 'codex-arbiter', phase: 'advice' };
+      patch(parentDir, 'status.json', { ...role, source_revision });
+      patch(parentDir, 'worker.json', role);
+      const input = 'arbiter-input.json';
+      fs.writeFileSync(path.join(parentDir, input), '\ufeff{\r\n "evidence" : ["caf\u00e9"]\r\n}\r\n', 'utf8');
+
+      const result = reserveRecoveryChild(options);
+      assert.equal(result.reserved, true, JSON.stringify(result));
+      assert.ok(result.order.args.includes('sandbox_mode=read-only'));
+      assert.equal(json(result.childDir, 'status.json').source_revision, source_revision);
+      assert.deepEqual(fs.readFileSync(path.join(result.childDir, input)), fs.readFileSync(path.join(parentDir, input)));
+    });
+  }
+});
+
 const refusals = [
   ['not-allowed', (o) => { o.meta = undefined; }],
   ['not-allowed', (o) => { o.meta.continuation_eligibility.automatic.allowed = 'true'; }],

@@ -21,6 +21,8 @@ import { unavailableRows } from './unavailable-rows.mjs';
 import { stopRows } from './stop-rows.mjs';
 import { alreadyDecidedRow } from './already-decided-row.mjs';
 import { readEncodingEvidence } from './encoding-verdict.mjs';
+import { readCommand } from './read-command.mjs';
+import { arbiterFilled, arbiterReply } from './arbiter-reply.mjs';
 
 /** What the run itself changed, and what the tooling around it changed while it worked. */
 const runChanges = (runDir) => {
@@ -28,8 +30,6 @@ const runChanges = (runDir) => {
   const after = readText(path.join(runDir, 'state-after.txt'));
   return splitRunChanges(runDir, changedPaths(before, after), { before, after });
 };
-
-const readCommand = (runDir) => `llm-bridge read ${runDir}`;
 
 function stripVerdict(value) {
   // Run 2026-10-01_114244_plan72-r3q-live-probe-20261001 repeated OK because the model prefixed its summary.
@@ -57,6 +57,11 @@ export const AGENTS = {
     ...AGENT_DEFINITIONS['codex-advisor'],
     filled: (r) => typeof r?.sufficient === 'boolean' || Boolean(String(r?.recommendation?.option_id || '').trim()),
     reply: advisorReply,
+  },
+  'codex-arbiter': {
+    ...AGENT_DEFINITIONS['codex-arbiter'],
+    filled: arbiterFilled,
+    reply: arbiterReply,
   },
 };
 
@@ -215,7 +220,14 @@ export function failActionVariant(meta) {
   // OW-089 D1: an unchanged repeat starts from the corruption, so it needs its own repair guidance.
   if (meta.result_ok && meta.reason_rule === 'build-encoding-corrupted') return 'fail-build-encoding';
   // OW-092 D1: the refusal can explain the failure even when no usable result survived.
-  if (meta.reason_rule === 'build-scope-write-refused') return 'fail-build-write-refusal';
+  if (meta.reason_rule === 'build-scope-write-refused') {
+    // OW-092 D4: administrator repair depends on the stored folder checks.
+    const level = meta.write_refusal?.measurement?.classification?.level;
+    if (level === 'confirmed') return 'fail-build-write-refusal-confirmed';
+    if (level === 'not-confirmed') return 'fail-build-write-refusal-not-confirmed';
+    if (level === 'not-measured') return 'fail-build-write-refusal-unmeasured';
+    return 'fail-build-write-refusal';
+  }
   if (meta.result_ok) return 'fail-result';
   return meta.situation?.kind === 'output-limit' ? 'fail-output-limit' : 'fail-no-result';
 }
@@ -231,6 +243,7 @@ export function postRunActionVariant(meta) {
 }
 
 export function failReply(ctx, meta) {
+  const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
   return [
     `FAIL — ${line(meta.reason, 170)}`,
     `Artifacts: events.jsonl ${meta.events_bytes} B · stderr.log ${meta.stderr_bytes} B · ${path.basename(ctx.resultPath)} ${meta.result_ok ? 'filled' : 'empty or missing'} · exit=${meta.exit}`,
@@ -240,9 +253,23 @@ export function failReply(ctx, meta) {
     // and the orchestrator has to know whether there is something to revert before it decides
     // anything else.
     ...(ctx.agent === 'codex-build' ? [`Worktree: ${worktreeState(ctx.runDir)}`] : []),
+    ...(folderCheck ? [folderCheck] : []),
     ...(meta.result_ok === false ? stopRows(meta, ctx.runDir) : []),
     `Log: ${readCommand(ctx.runDir)}`,
   ];
+}
+
+export function folderCheckRow(classification) {
+  switch (classification?.level) {
+    case 'confirmed': {
+      const { folders } = classification;
+      const confirmed = folders.filter((folder) => folder.level === 'confirmed').length;
+      return `Folder check: T01 confirmed for ${confirmed} of ${folders.length} folder(s)`;
+    }
+    case 'not-confirmed': return `Folder check: T01 not confirmed (${classification.reason})`;
+    case 'not-measured': return `Folder check: not measured (${classification.reason})`;
+    default: return null;
+  }
 }
 
 /**

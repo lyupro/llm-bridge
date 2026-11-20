@@ -6,9 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-11-20
+
 ### Added
 
 - Troubleshooting guidance with stable case ids, linked from the rules core and README and available through `llm-bridge guidance troubleshooting`.
+- A fifth dispatcher, `codex-arbiter`: a read-only third opinion on one disputed or irreversible design fork,
+  run in one 35-minute pass. Unlike `codex-advisor` it receives the orchestrator's position and earlier advice
+  runs, binds each probe to a completed command by a tag, and publishes `report.md` before an OK verdict with
+  its SHA-256 in `meta.json#report_sha256`. Re-delivery and `llm-bridge report export <run> <path>` check that
+  hash. `llm-bridge guidance arbiter` describes the task file; the operator sets the model with
+  `llm-bridge model set arbiter <model> <effort>` (OW-097).
+- A build whose sandbox refused writes inside its scope ends `FAIL` with `build-scope-write-refused`. On Windows
+  the runner measures the owner and inherited rights of the refused folders before `meta.json` is published,
+  stores them as `write_refusal.measurement`, and picks the `Action:` row from the result: the case T01 repair only
+  for folders it confirmed, no repair when it did not confirm the case, a manual check when it could not measure.
+  A `Folder check:` row shows the level (OW-092).
+
+### Fixed
+
+- `llm-bridge guidance` takes its topic list from the registry installed in the brand home
+  (`lib/guidance-topics.mjs`) instead of a package constant, so a package older or newer than the home no longer
+  refuses a topic the installed rules name (`Unknown guidance topic "arbiter"` with package 0.8.2 and a newer
+  home). A home without the registry answers exit 1 with its path and `run llm-bridge update`, and
+  `{{order-rules:all}}` fails on a rule whose topic is not registered instead of dropping it. The placeholder
+  renderer ships in the home too (`lib/guidance-render.mjs`), so a template and the code that expands it always
+  come from the same install; a home without it answers exit 1 with its path. The header-label table of
+  `llm-bridge guidance order` is rendered from the installed order schema, so it now lists `codex-arbiter`
+  (OW-097).
 
 ### Changed
 

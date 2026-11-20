@@ -63,7 +63,8 @@ test('host brake reads only the injected environment and only its own key', () =
 for (const [agent, entry] of Object.entries(AGENTS)) {
   for (const phase of phasesOf(entry)) {
     test(`${agent}.${phase} resolves its explicit recovery policy with automatic recovery disabled`, () => {
-      const calibrated = entry.role === 'advisor' && phase === 'advise';
+      const key = `${entry.role}.${phase}`;
+      const calibrated = key === 'advisor.advise' || key === 'arbiter.default';
       const policy = resolveRecoveryPolicy(agent, phase);
       assert.deepEqual(policy, {
         version: 1,
@@ -71,9 +72,9 @@ for (const [agent, entry] of Object.entries(AGENTS)) {
         phase,
         budget_ms: calibrated ? 1102000 : null,
         enabled: false,
-        calibration: calibrated ? calibration : null,
+        calibration: calibrated ? RECOVERY_CALIBRATIONS[key] : null,
       });
-      assert.equal(policy.calibration, calibrated ? calibration : null);
+      assert.equal(policy.calibration, calibrated ? RECOVERY_CALIBRATIONS[key] : null);
     });
   }
 }
@@ -81,19 +82,28 @@ for (const [agent, entry] of Object.entries(AGENTS)) {
 test('the frozen catalog retains the complete Plan_80 S4 evidence', () => {
   assert.ok(Object.isFrozen(RECOVERY_CALIBRATIONS));
   assert.ok(Object.isFrozen(calibration));
+  assert.ok(Object.isFrozen(RECOVERY_CALIBRATIONS['arbiter.default']));
+  const adviseEvidence = {
+    id: 'plan80-s4-2026-10-15',
+    measured_on: '2026-10-15',
+    window: '2026-10-01..2026-10-15',
+    codex_version: '0.160.1',
+    sample_runs: 322,
+    measure: 'last exec or read tool output to the final answer, Codex session log, successful runs',
+    max_tail_ms: 917634,
+    margin: 0.2,
+    rule: 'ceil(max_tail_ms * (1 + margin) / 1000) * 1000',
+  };
   assert.deepEqual(RECOVERY_CALIBRATIONS, {
-    'advisor.advise': {
-      id: 'plan80-s4-2026-10-15',
-      measured_on: '2026-10-15',
-      window: '2026-10-01..2026-10-15',
-      codex_version: '0.160.1',
-      sample_runs: 322,
-      measure: 'last exec or read tool output to the final answer, Codex session log, successful runs',
-      max_tail_ms: 917634,
-      margin: 0.2,
-      rule: 'ceil(max_tail_ms * (1 + margin) / 1000) * 1000',
-    },
+    'advisor.advise': adviseEvidence,
+    'arbiter.default': { ...adviseEvidence, borrowed_from: 'advisor.advise' },
   });
+});
+
+test('the arbiter recovery calibration matches its named source evidence', () => {
+  const { borrowed_from, ...evidence } = RECOVERY_CALIBRATIONS['arbiter.default'];
+  assert.ok(Object.hasOwn(RECOVERY_CALIBRATIONS, borrowed_from));
+  assert.deepEqual(evidence, RECOVERY_CALIBRATIONS[borrowed_from]);
 });
 
 test('the pure derivation gives 1102000 ms and covers every measured tail', () => {
@@ -126,7 +136,7 @@ test('registry budgets and catalog records cover one another in both directions'
 
 test('the frozen package switch covers exactly the catalog and ships disabled under E15', () => {
   assert.ok(Object.isFrozen(AUTOMATIC_RECOVERY_ENABLED));
-  assert.deepEqual(AUTOMATIC_RECOVERY_ENABLED, { 'advisor.advise': false });
+  assert.deepEqual(AUTOMATIC_RECOVERY_ENABLED, { 'advisor.advise': false, 'arbiter.default': false });
   assert.deepEqual(Object.keys(AUTOMATIC_RECOVERY_ENABLED).sort(), Object.keys(RECOVERY_CALIBRATIONS).sort());
 });
 
@@ -254,9 +264,9 @@ test('inherited catalog and switch keys do not configure a recovery policy', () 
 });
 
 test('collect copies the saved recovery policy and uses it only for automatic eligibility and its reply row', async () => {
-  await withTempTree('recovery-collect-', (dir) => {
+  await withTempTree('recovery-collect-', async (dir) => {
     const workerPath = path.join(dir, 'worker.json');
-    const original = collect(dir, 'codex-advisor', 1);
+    const original = await collect(dir, 'codex-advisor', 1);
     // Plan_80 E15/O2b: historical budgets, switches and host brakes must survive recollection.
     const savedPolicy = {
       ...resolveRecoveryPolicy('codex-advisor', 'advise'),
@@ -267,7 +277,7 @@ test('collect copies the saved recovery policy and uses it only for automatic el
     };
     fs.writeFileSync(workerPath, JSON.stringify({ phase: 'advise', recovery_policy: savedPolicy }));
     for (let pass = 0; pass < 2; pass += 1) {
-      const { meta, reply } = collect(dir, 'codex-advisor', 1);
+      const { meta, reply } = await collect(dir, 'codex-advisor', 1);
       const worker = JSON.parse(fs.readFileSync(workerPath, 'utf8'));
       const recorded = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
       assert.deepEqual(meta.recovery_policy, worker.recovery_policy);
@@ -296,14 +306,14 @@ test('collect copies the saved recovery policy and uses it only for automatic el
 });
 
 test('collect preserves a recovery policy with no measured budget and a disabled package switch', async () => {
-  await withTempTree('recovery-uncalibrated-', (dir) => {
+  await withTempTree('recovery-uncalibrated-', async (dir) => {
     const savedPolicy = {
       version: 1, role: 'scout', phase: 'default', budget_ms: null, enabled: false,
       calibration: null,
       brake: { key: 'LLM_BRIDGE_AUTO_RECOVERY', value: 'on', source: 'default' },
     };
     fs.writeFileSync(path.join(dir, 'worker.json'), JSON.stringify({ recovery_policy: savedPolicy }));
-    const { meta } = collect(dir, 'codex-scout', 1);
+    const { meta } = await collect(dir, 'codex-scout', 1);
     const recorded = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
     assert.deepEqual(meta.recovery_policy, savedPolicy);
     assert.deepEqual(recorded.recovery_policy, savedPolicy);
@@ -311,10 +321,10 @@ test('collect preserves a recovery policy with no measured budget and a disabled
 });
 
 test('collect records a null recovery policy for older runs with no worker or no policy field', async () => {
-  await withTempTree('recovery-legacy-', (dir) => {
+  await withTempTree('recovery-legacy-', async (dir) => {
     for (const worker of [undefined, {}, { recovery_policy: null }]) {
       if (worker !== undefined) fs.writeFileSync(path.join(dir, 'worker.json'), JSON.stringify(worker));
-      const { meta } = collect(dir, 'codex-scout', 1);
+      const { meta } = await collect(dir, 'codex-scout', 1);
       assert.equal(meta.recovery_policy, null);
       const recorded = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
       assert.equal(recorded.recovery_policy, null);

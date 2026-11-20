@@ -7,9 +7,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readEvents } from '../../src/home/lib/meta/events.mjs';
+import { readEvents, readLines } from '../../src/home/lib/meta/events.mjs';
 import { buildResult, makeRun } from './test-fixtures.mjs';
 import { collect } from '../../src/home/lib/write-meta.mjs';
+
+test('readLines exposes the original text alongside parsed records and malformed lines', () => {
+  const text = '\uFEFF{"type":"turn.started"}\r\n\r\n42\r\nbroken';
+  const dir = makeRun({ events: text });
+
+  assert.deepEqual(readLines(dir), {
+    exists: true,
+    text,
+    events: [{ type: 'turn.started' }],
+    lines: [
+      { raw: '{"type":"turn.started"}', event: { type: 'turn.started' }, malformed: false },
+      { raw: '42', event: 42, malformed: false },
+      { raw: 'broken', event: null, malformed: true },
+    ],
+  });
+});
 
 test('sums turn usage, preserves the full usage object, and reads thread id', () => {
   const dir = makeRun({
@@ -111,14 +127,14 @@ test('a truncated final JSONL line does not hide earlier events', () => {
   assert.equal(parsed.usage, null);
 });
 
-test('model and sandbox come from the runner arguments when events are present', () => {
+test('model and sandbox come from the runner arguments when events are present', async () => {
   const dir = makeRun({
     args: ['exec', '--json', '-m', 'configured-model', '--sandbox', 'read-only'],
     events: [{ type: 'thread.started', thread_id: 'thread-18' }],
     result: buildResult([]),
   });
 
-  const { meta } = collect(dir, 'codex-build', 0);
+  const { meta } = await collect(dir, 'codex-build', 0);
 
   assert.equal(meta.model, 'configured-model');
   assert.equal(meta.sandbox, 'read-only');
@@ -138,7 +154,7 @@ test('readEvents distinguishes an empty stream from a missing stream', () => {
   );
 });
 
-test('meta.json accounts for events.jsonl and stderr.log without log_bytes', () => {
+test('meta.json accounts for events.jsonl and stderr.log without log_bytes', async () => {
   const dir = makeRun({
     args: ['exec', '--json'],
     events: [{ type: 'thread.started', thread_id: 'meta-1' }],
@@ -146,7 +162,7 @@ test('meta.json accounts for events.jsonl and stderr.log without log_bytes', () 
     result: buildResult([]),
   });
 
-  collect(dir, 'codex-build', 0);
+  await collect(dir, 'codex-build', 0);
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
 
   assert.equal(meta.events_bytes, fs.statSync(path.join(dir, 'events.jsonl')).size);
