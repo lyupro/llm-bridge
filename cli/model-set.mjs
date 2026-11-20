@@ -4,7 +4,7 @@ import { CONFIG_PATH } from '../src/home/lib/run-config.mjs';
 import { ROLES, validateRunConfig } from '../src/home/lib/config-validate.mjs';
 import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
 import { editRunConfig } from '../src/home/lib/config-edit.mjs';
-import { fetchCatalogue, parseCatalogue } from '../src/home/lib/model-catalogue.mjs';
+import { InstalledModelCatalogueError, readModelCatalogue } from './installed-model-catalogue.mjs';
 import { withCommandHelp } from './command-help.mjs';
 
 const failure = (exitCode, message) => ({ exitCode, output: `llm-bridge model: ${message}` });
@@ -77,8 +77,9 @@ export async function editModelProfile(action, argv, options) {
     let catalogue;
     if (action === 'set') {
       try {
-        catalogue = parseCatalogue(await (options.fetchCatalogue ?? fetchCatalogue)());
+        catalogue = await readModelCatalogue(options);
       } catch (error) {
+        if (error instanceof InstalledModelCatalogueError) return { exitCode: 1, output: error.message };
         return failure(1, `live catalogue unavailable; refusing to set ${role}: ${error?.message ?? String(error)}`);
       }
     }

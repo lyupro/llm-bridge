@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AGENTS } from '../src/home/lib/agents.mjs';
 import { CONFIG_PATH, readRunConfig } from '../src/home/lib/run-config.mjs';
 import { runProfile } from '../src/home/lib/runner/codex-args.mjs';
-import { fetchCatalogue, parseCatalogue } from '../src/home/lib/model-catalogue.mjs';
+import { InstalledModelCatalogueError, readModelCatalogue } from './installed-model-catalogue.mjs';
 import { editModelProfile } from './model-set.mjs';
 import { editModelSpeed } from './model-speed.mjs';
 import { readCodexUserTier } from './codex-user-config.mjs';
@@ -52,7 +52,7 @@ export async function model(argv = [], options = {}) {
 
   try {
     if (action === 'list') {
-      const rows = parseCatalogue(await (options.fetchCatalogue ?? fetchCatalogue)());
+      const rows = await readModelCatalogue(options);
       return {
         exitCode: 0,
         output: renderTable(CATALOGUE_COLUMNS, rows, options.terminalWidth)
@@ -80,6 +80,7 @@ export async function model(argv = [], options = {}) {
         + 'Set: llm-bridge model set <role> <model> [effort] · catalogue: llm-bridge model list',
     };
   } catch (error) {
+    if (error instanceof InstalledModelCatalogueError) return { exitCode: 1, output: error.message };
     const subject = action === 'list' ? 'live catalogue unavailable; refusing to list models' : 'cannot read profile';
     return { exitCode: 1, output: `llm-bridge model: ${subject}: ${error?.message ?? String(error)}` };
   }

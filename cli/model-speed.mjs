@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CONFIG_PATH } from '../src/home/lib/run-config.mjs';
 import { ROLES, validateRunConfig } from '../src/home/lib/config-validate.mjs';
 import { editRunConfig } from '../src/home/lib/config-edit.mjs';
-import { fetchCatalogue, parseCatalogue } from '../src/home/lib/model-catalogue.mjs';
+import { InstalledModelCatalogueError, readModelCatalogue } from './installed-model-catalogue.mjs';
 import { describe, readProfiles } from './model-set.mjs';
 import { withCommandHelp } from './command-help.mjs';
 
@@ -38,8 +38,9 @@ export async function editModelSpeed(argv, options) {
         return failure(2, `${role} has no configured model; run model set ${role} <model> first. Nothing written.`);
       }
       try {
-        catalogue = parseCatalogue(await (options.fetchCatalogue ?? fetchCatalogue)());
+        catalogue = await readModelCatalogue(options);
       } catch (error) {
+        if (error instanceof InstalledModelCatalogueError) return { exitCode: 1, output: error.message };
         return failure(1, `live catalogue unavailable; refusing to set ${role} speed: ${error?.message ?? String(error)}`);
       }
     }
