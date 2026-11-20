@@ -79,7 +79,7 @@ test('a split line receives the completing chunk time, not its first byte time',
     { seq: 1, offset: 0, bytes: 11, received_at: SECOND },
   ]);
   assert.equal(fs.readFileSync(events, 'utf8'), 'split line\n');
-  assert.deepEqual(run.receipts, {
+  assert.deepEqual(run.arrivals, {
     lines: 1, last_received_at: SECOND, incomplete: false, truncated: false, write_error: null,
   });
 });
@@ -99,7 +99,7 @@ test('two lines in one chunk share a time and use consecutive byte positions', a
     { seq: 2, offset: first.length, bytes: second.length, received_at: FIRST },
   ]);
   assert.deepEqual(fs.readFileSync(events), Buffer.concat([first, second]));
-  assert.equal(run.receipts.lines, 2);
+  assert.equal(run.arrivals.lines, 2);
 });
 
 test('a trailing fragment keeps its last nonempty chunk time through finish', async (t) => {
@@ -119,7 +119,7 @@ test('a trailing fragment keeps its last nonempty chunk time through finish', as
     { seq: 2, offset: 3, bytes: 7, received_at: SECOND, incomplete: true },
   ]);
   assert.equal(fs.readFileSync(events, 'utf8'), 'ok\npartial');
-  assert.deepEqual(run.receipts, {
+  assert.deepEqual(run.arrivals, {
     lines: 2, last_received_at: SECOND, incomplete: true, truncated: false, write_error: null,
   });
 });
@@ -142,7 +142,7 @@ for (const newline of [true, false]) {
       { truncated: true, received_at: SECOND, written_bytes: 3 },
     ]);
     assert.equal(fs.readFileSync(events, 'utf8'), 'ok\n');
-    assert.deepEqual(run.receipts, {
+    assert.deepEqual(run.arrivals, {
       lines: 1, last_received_at: SECOND, incomplete: false, truncated: true, write_error: null,
     });
   });
@@ -184,10 +184,10 @@ test('an unopenable arrivals file leaves events and the run result intact', asyn
   assert.equal(run.stoppedOnDeadline, false);
   assert.equal(run.stdioDrained, true);
   assert.equal(run.elapsedMs, 0);
-  assert.equal(run.receipts.lines, 1);
-  assert.match(run.receipts.write_error, /EISDIR|EPERM|EACCES/);
+  assert.equal(run.arrivals.lines, 1);
+  assert.match(run.arrivals.write_error, /EISDIR|EPERM|EACCES/);
   assert.equal(fs.readFileSync(path.join(root, 'stderr.log'), 'utf8'),
-    `run-codex: cannot write stdout-arrivals.jsonl: ${run.receipts.write_error}\n`);
+    `run-codex: cannot write stdout-arrivals.jsonl: ${run.arrivals.write_error}\n`);
 });
 
 for (const stage of ['write', 'final']) {
@@ -219,8 +219,8 @@ for (const stage of ['write', 'final']) {
     assert.equal(attempts, stage === 'write' ? 1 : 2);
     assert.equal(fs.readFileSync(events, 'utf8'), 'first\nsecond\n');
     assert.equal(fs.readFileSync(path.join(root, 'stderr.log'), 'utf8'),
-      `run-codex: cannot write stdout-arrivals.jsonl: ${run.receipts.write_error}\n`);
-    assert.equal(run.receipts.write_error, stage === 'write' ? 'arrival disk full' : 'arrival close failed');
+      `run-codex: cannot write stdout-arrivals.jsonl: ${run.arrivals.write_error}\n`);
+    assert.equal(run.arrivals.write_error, stage === 'write' ? 'arrival disk full' : 'arrival close failed');
   });
 }
 
@@ -244,7 +244,7 @@ test('events bytes are identical with and without writable arrivals, including s
     child.removeAllListeners();
     child.stdout.removeAllListeners();
     child.stderr.removeAllListeners();
-    assert.equal(run.receipts.write_error === null, enabled);
+    assert.equal(run.arrivals.write_error === null, enabled);
   }
   assert.deepEqual(outputs[0], bytes);
   assert.deepEqual(outputs[1], outputs[0]);

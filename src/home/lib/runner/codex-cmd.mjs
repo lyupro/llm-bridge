@@ -358,7 +358,7 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
       await close(stderrLog);
       await close(eventsLog);
       resolve({ exit, stoppedOnDeadline, watchdog: watchdog ? watchdog.record() : null,
-        elapsedMs, stdioDrained, receipts: arrivals.summary,
+        elapsedMs, stdioDrained, arrivals: arrivals.summary,
         stop: stop.snapshot(stdioDrained, elapsedMs) });
     };
 

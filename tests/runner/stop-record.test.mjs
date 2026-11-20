@@ -12,13 +12,13 @@ import { AGENTS } from '../../src/home/lib/write-meta.mjs';
 import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { buildStopRecord, createStopObservation } from '../../src/home/lib/runner/stop-record.mjs';
 
-const receipts = { lines: 0, last_received_at: null, incomplete: false, truncated: false, write_error: null };
+const arrivals = { lines: 0, last_received_at: null, incomplete: false, truncated: false, write_error: null };
 const run = {
   stop: { trigger: 'exit', stopped_at: '2026-10-15T08:00:00.000Z', exit_code: 0,
     signal: null, process_error: null, stdio_drained: true, elapsed_ms: 10,
     tree_stop: { requested: false, method: null, status: null, error: null,
       child_exit_observed: true, state: 'exited' } },
-  receipts,
+  arrivals,
 };
 
 function resultTree() {
@@ -31,8 +31,9 @@ test('missing result is observed without adding a file write', () => {
   const record = buildStopRecord(run, dir, 'codex-review');
   const { sampled_at: sampledAt, ...session } = record.session;
   assert.match(sampledAt, /Z$/);
+  assert.equal(Object.hasOwn(record, 'receipts'), false);
   assert.deepEqual({ ...record, session }, {
-    version: 2, ...run.stop, receipts, result_file: { state: 'missing' }, watchdog: null,
+    version: 2, ...run.stop, arrivals, result_file: { state: 'missing' }, watchdog: null,
     // No events.jsonl, so no thread id: the session log was not looked for.
     session: { state: 'not-observed', reason: null, file: null, last_record_at: null,
       last_record_kind: null, records: 0, unknown_kinds: [],
@@ -75,7 +76,7 @@ test('filled uses the selected agent registry and observes the result exactly on
   assert.deepEqual(record.result_file, { state: 'filled' });
   // The stop record also reads events.jsonl for the thread id; the result itself is read once.
   assert.equal(read.mock.calls.filter((call) => call.arguments[0] === file).length, 1);
-  assert.equal(record.receipts, receipts);
+  assert.equal(record.arrivals, arrivals);
   read.mock.restore();
   fs.writeFileSync(file, '{}');
   assert.deepEqual(record.result_file, { state: 'filled' });
@@ -181,7 +182,7 @@ test('runCodex exit records the exit event time before a delayed stdio settlemen
   assert.ok(Date.parse(result.stop.stopped_at) >= beforeExit);
   assert.ok(Date.parse(result.stop.stopped_at) <= afterExit);
   assert.ok(Date.now() - Date.parse(result.stop.stopped_at) >= 20);
-  assert.deepEqual(buildStopRecord(result, dir, 'codex-review').receipts, result.receipts);
+  assert.deepEqual(buildStopRecord(result, dir, 'codex-review').arrivals, result.arrivals);
 });
 
 test('runCodex drain grace keeps the original exit timestamp', async (t) => {
