@@ -10,14 +10,18 @@ export function orderSpellings() {
   return RETIRED_ORDER_FLAGS;
 }
 
-export function findSpellings(source, file) {
+export function maskComments(source) {
   // Keep quoted text: a flag in a string is precisely the instruction this guard must catch.
   // Plan_63 C3/C4: regex literals can contain quotes; do not let them swallow a following comment.
   // Mask comments without removing line breaks so diagnostics still name the original line.
-  const code = source.replace(
+  return source.replace(
     /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|\/(?![/*])(?:\\[\s\S]|\[(?:\\[\s\S]|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[dgimsuvy]*|'(?:\\[\s\S]|[^'\\\r\n])*'|"(?:\\[\s\S]|[^"\\\r\n])*"|\x60(?:\\[\s\S]|[^\x60\\])*\x60/g,
     (token) => /^(?:\/\/|\/\*)/.test(token) ? token.replace(/[^\r\n]/g, ' ') : token,
   );
+}
+
+export function findSpellings(source, file) {
+  const code = maskComments(source);
   const findings = [];
   for (const spelling of orderSpellings()) {
     const escaped = spelling.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
