@@ -95,3 +95,100 @@ test('--no-wait prints the missing run notice and Action row', async (t) => {
 Action: no run exists for this order and --no-wait never starts one; call again without --no-wait to start it
 `);
 });
+
+const PARENT = '2026-10-03_180000_advise';
+const CHILD = '2026-10-03_180200_automatic';
+const PARENT_REPLY = 'FAIL — parent stalled';
+
+function continuationParent(t) {
+  const runsRoot = fixture(t);
+  const repo = path.join(runsRoot, 'repo');
+  const identity = { agent: 'codex-advisor', phase: 'advise', continued_from: 'scope-run' };
+  const parentStatus = running(repo, {
+    ...identity,
+    state: 'finished',
+    started_at: '2026-10-03T18:00:00.000Z',
+    recovery: { automatic: true, child: CHILD },
+  });
+  const parentDir = run(runsRoot, PARENT, parentStatus, {
+    'meta.json': JSON.stringify({ status: 'FAIL' }),
+    'reply.txt': `${PARENT_REPLY}\n`,
+  });
+  const childStatus = running(repo, {
+    ...identity,
+    started_at: '2026-10-03T18:02:00.000Z',
+    resumed_from: PARENT,
+    recovery: { automatic: true, attempt: 2, parent: PARENT },
+  });
+  return { runsRoot, repo, parentDir, parentStatus, childStatus };
+}
+
+test('a repeat prints the cached parent failure and successful automatic continuation', async (t) => {
+  const { runsRoot, repo, parentDir, parentStatus, childStatus } = continuationParent(t);
+  const childReply = 'OK — child completed';
+  const childDir = run(runsRoot, CHILD, { ...childStatus, state: 'finished' }, {
+    'meta.json': JSON.stringify({ status: 'OK' }),
+    'reply.txt': `${childReply}\n`,
+  });
+
+  const { code, lines } = await attaching(order(runsRoot, repo));
+  assert.equal(code, EXIT.OK);
+  assert.equal(loggedStdout(lines), `ATTACH=${parentDir} order-id=${parentStatus.order_id} started=${parentStatus.started_at}
+This is the answer of the previous run started at ${parentStatus.started_at}; no new work was started.
+${PARENT_REPLY}
+CONTINUED=${childDir} from=${PARENT}
+The run above stopped and was continued automatically in the same Codex thread; the verdict below is the continuation's.
+ATTACH=${childDir} order-id=${childStatus.order_id} started=${childStatus.started_at}
+This is the answer of the previous run started at ${childStatus.started_at}; no new work was started.
+${childReply}
+`);
+});
+
+test('a repeat prints the automatic continuation failure and its repair grants', async (t) => {
+  const { runsRoot, repo, parentDir, parentStatus, childStatus } = continuationParent(t);
+  const childReply = 'FAIL — child stalled';
+  const childDir = run(runsRoot, CHILD, { ...childStatus, state: 'finished' }, {
+    'meta.json': JSON.stringify({ status: 'FAIL' }),
+    'reply.txt': `${childReply}\n`,
+  });
+
+  const { code, lines } = await attaching(order(runsRoot, repo));
+  assert.equal(code, EXIT.FAIL);
+  assert.equal(loggedStdout(lines), `ATTACH=${parentDir} order-id=${parentStatus.order_id} started=${parentStatus.started_at}
+This is the answer of the previous run started at ${parentStatus.started_at}; no new work was started.
+${PARENT_REPLY}
+CONTINUED=${childDir} from=${PARENT}
+The run above stopped and was continued automatically in the same Codex thread; the verdict below is the continuation's.
+ATTACH=${childDir} order-id=${childStatus.order_id} started=${childStatus.started_at}
+This is the answer of the previous run started at ${childStatus.started_at}; no new work was started.
+${childReply}
+Ready grant line: continue: ${CHILD} — reason not recorded. Ready retry line: retry: ${CHILD} — reason not recorded (repeats that pass under order ${childStatus.order_id}).
+`);
+});
+
+test('a repeat prints the parent verdict when the automatic continuation never started Codex', async (t) => {
+  const { runsRoot, repo, parentDir, parentStatus, childStatus } = continuationParent(t);
+  const childDir = run(runsRoot, CHILD, { ...childStatus, state: 'aborted_pre_start' });
+
+  const { code, lines } = await attaching(order(runsRoot, repo));
+  assert.equal(code, EXIT.FAIL);
+  assert.equal(loggedStdout(lines), `ATTACH=${parentDir} order-id=${parentStatus.order_id} started=${parentStatus.started_at}
+This is the answer of the previous run started at ${parentStatus.started_at}; no new work was started.
+${PARENT_REPLY}
+Automatic continuation ${childDir} never started Codex; the verdict above is final.
+Ready grant line: continue: ${PARENT} — reason not recorded. Ready retry line: retry: ${PARENT} — reason not recorded (repeats that pass under order ${parentStatus.order_id}).
+`);
+});
+
+test('a repeat prints the parent verdict when the automatic continuation record is unusable', async (t) => {
+  const { runsRoot, repo, parentDir, parentStatus } = continuationParent(t);
+
+  const { code, lines } = await attaching(order(runsRoot, repo));
+  assert.equal(code, EXIT.FAIL);
+  assert.equal(loggedStdout(lines), `ATTACH=${parentDir} order-id=${parentStatus.order_id} started=${parentStatus.started_at}
+This is the answer of the previous run started at ${parentStatus.started_at}; no new work was started.
+${PARENT_REPLY}
+Automatic continuation record of ${parentDir} is unusable (child-missing); the verdict above is final.
+Ready grant line: continue: ${PARENT} — reason not recorded. Ready retry line: retry: ${PARENT} — reason not recorded (repeats that pass under order ${parentStatus.order_id}).
+`);
+});
