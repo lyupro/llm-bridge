@@ -1,6 +1,6 @@
 /** Owns the receipt and notice lines a run call prints and the syntax their three readers accept.
  *
- * OW-098 D7: runner/stdout-receipts.mjs is a different thing — it records when Codex subprocess
+ * OW-098 D7: runner/stdout-arrivals.mjs is a different thing — it records when Codex subprocess
  * stdout lines arrived.
  */
 
