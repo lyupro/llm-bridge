@@ -3,16 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { replacePlaceholders } from '../cli/manifest.mjs';
 import { encodeSnapshot } from '../src/home/lib/meta/snapshot-format.mjs';
 import { ORDER_AGENTS } from '../src/home/lib/order-schema.mjs';
 import { renderAttachExample, REPLY_EXAMPLES } from '../src/home/lib/reply-example.mjs';
 import { collect, renderReply } from '../src/home/lib/write-meta.mjs';
+import { installedExample, promptSource } from './agent-reply-examples-fixtures.mjs';
 import { validAdvice, validScope } from './meta/advisor-fixtures.mjs';
 import { buildResult, COMPLETED_COMMAND, makeRun } from './meta/test-fixtures.mjs';
 
-const installationRoot = fileURLToPath(new URL('..', import.meta.url));
 const profile = { model: '<model>', effort: 'medium', effort_source: 'request' };
 const successfulEvents = [{ type: 'thread.started', thread_id: 'fixture' }, COMPLETED_COMMAND];
 
@@ -26,23 +24,13 @@ function expectedExample(agent, runDir) {
   return `${renderAttachExample(agent)}\n${reply}`;
 }
 
-function assertExample(file, source, expected) {
-  const rendered = replacePlaceholders(source, installationRoot).replaceAll('\r\n', '\n');
-  const sections = rendered.split('\nCorrect (runner output copied exactly):\n');
-  assert.equal(sections.length, 2, `${file} must have exactly one Correct marker`);
-  const blocks = [...sections[1].matchAll(/^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm)];
-  assert.equal(blocks.length, 1, `${file} must have exactly one fenced block after the Correct marker`);
-
-  const actualLines = blocks[0][2].replace(/\n$/, '').split('\n');
+function assertExample(file, actual, expected) {
+  const actualLines = actual.split('\n');
   const expectedLines = expected.replaceAll('\r\n', '\n').split('\n');
   for (let i = 0; i < Math.max(actualLines.length, expectedLines.length); i++) {
     assert.equal(actualLines[i], expectedLines[i],
       `${file} line ${i + 1}: expected ${JSON.stringify(expectedLines[i])}, got ${JSON.stringify(actualLines[i])}`);
   }
-}
-
-function promptSource(file) {
-  return fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 }
 
 function buildRun() {
@@ -60,7 +48,7 @@ function buildRun() {
 
 test('codex-build Correct block matches runner output', () => {
   const file = 'src/claude/agents/codex-build.md';
-  assertExample(file, promptSource(file), expectedExample('codex-build', buildRun()));
+  assertExample(file, installedExample(file), expectedExample('codex-build', buildRun()));
 });
 
 test('codex-advisor Correct block matches runner output', () => {
@@ -95,7 +83,7 @@ test('codex-advisor Correct block matches runner output', () => {
     scope: { ...scope, predicted_risks: [{ ...scope.predicted_risks[0], risk }] },
   }), 'utf8');
   const expected = expectedExample('codex-advisor', runDir);
-  assertExample(file, promptSource(file), expected);
+  assertExample(file, installedExample(file), expected);
 });
 
 test('codex-review Correct block matches runner output', () => {
@@ -117,7 +105,7 @@ test('codex-review Correct block matches runner output', () => {
     ],
   };
   const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
-  assertExample(file, promptSource(file), expectedExample('codex-review', runDir));
+  assertExample(file, installedExample(file), expectedExample('codex-review', runDir));
 });
 
 test('codex-scout Correct block matches runner output', () => {
@@ -133,7 +121,7 @@ test('codex-scout Correct block matches runner output', () => {
     unknowns: ['why the second load is needed'],
   };
   const runDir = makeRun({ result, events: successfulEvents });
-  assertExample(file, promptSource(file), expectedExample('codex-scout', runDir));
+  assertExample(file, installedExample(file), expectedExample('codex-scout', runDir));
 });
 
 test('every order agent has a named Correct block comparison', () => {
@@ -148,7 +136,7 @@ test('the comparison detects a missing codex-build Model row', () => {
   const file = 'src/claude/agents/codex-build.md';
   const source = promptSource(file).replace(/^Model: <model> at medium effort \(request\)\r?\n/m, '');
   const expected = expectedExample('codex-build', buildRun());
-  assert.throws(() => assertExample(file, source, expected), {
+  assert.throws(() => assertExample(file, installedExample(file, source), expected), {
     name: 'AssertionError',
     message: /codex-build\.md line \d+: expected "Model: <model> at medium effort \(request\)", got "Report:/,
   });
