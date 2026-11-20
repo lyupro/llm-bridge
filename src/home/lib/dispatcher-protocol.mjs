@@ -7,6 +7,7 @@ import { renderRunCommandTemplate } from './dispatcher-command.mjs';
 import { TASK_FILE_INPUT } from './dispatcher-call.mjs';
 import { orderDiagnosticMessage } from './order-diagnostics.mjs';
 import { checkedOrderText } from './order-text-record.mjs';
+import { attachLine, attachReference, runLabel, runLine, startedLabel } from './run-receipts.mjs';
 
 // Plan_79 D8: prompt and gate quote the same obligations, including corrective deny sentences.
 export const DISPATCHER_PROTOCOL = Object.freeze({
@@ -112,10 +113,10 @@ If the order cannot be read, the gate's correction is:
 
 - ${dispatcherProtocolMessage('order-unreadable')}
 
-The first call starts the run and returns at once with \`RUN=<path> order-id=<id>\` and a
-\`STARTED\` line. To get the verdict, run the identical command again. That call does not start
+The first call starts the run and returns at once with \`${runLine('<path>', '<id>')}\` and a
+\`${startedLabel()}\` line. To get the verdict, run the identical command again. That call does not start
 a second run or cost quota: it attaches to the run already in flight, prints
-\`ATTACH=<path> order-id=<id> started=<time>\`, blocks until the verdict exists and prints it.
+\`${attachLine('<path>', '<id>', '<time>')}\`, blocks until the verdict exists and prints it.
 Give the attaching call \`timeout: 1800000\` (30 minutes). A real run takes 20-25 minutes,
 which is normal, not a hang. If the ceiling kills it, run the identical command again:
 it attaches to the same run and keeps waiting.
@@ -142,11 +143,11 @@ Every runner refusal and every non-OK status block carries exactly one Action ro
 orchestrator's next step; that row is addressed to the orchestrator, is returned verbatim with the
 rest, and is never an instruction to the dispatcher.
 
-**Your response = the exact stdout of the attaching call**: the \`ATTACH=<path>\` line and the status
+**Your response = the exact stdout of the attaching call**: the \`${attachReference('<path>')}\` line and the status
 block below it. Do not add or remove anything: no preamble, explanations, or retelling of the diff.
 The report is in \`report.md\`; the orchestrator will read it. Do not make commits: that is the
-operator's decision. The \`STARTED\` output of the first call is not a result and is never the response.
-When the first call prints no \`RUN=\` line — a runner refusal or an \`UNAVAILABLE\` block, with no run
+operator's decision. The \`${startedLabel()}\` output of the first call is not a result and is never the response.
+When the first call prints no \`${runLabel()}\` line — a runner refusal or an \`UNAVAILABLE\` block, with no run
 folder created — there is nothing to attach to: that output, verbatim, is the whole response, and
 the identical command is not run again.
 

@@ -1,5 +1,6 @@
 /** Provides the reply guard's operator-facing verdict text. */
 import path from 'node:path';
+import { attachLabel, attachReference, runLabel, runReference, startedLabel } from '../lib/run-receipts.mjs';
 
 export const fact = (value) => (value === undefined || value === null || value === '' ? 'not recorded' : String(value));
 
@@ -47,13 +48,13 @@ export const missingHostOrderIdReason =
   'Contract violated: the host-refusal reply is missing the order id the orchestrator issued.';
 
 export const nonexistentRunReason =
-  'Contract violated: the response has no RUN= or ATTACH= line with an existing run folder, so ' +
+  `Contract violated: the response has no ${runLabel()} or ${attachLabel()} line with an existing run folder, so ` +
   'delegation to Codex is not confirmed. Run llm-bridge run and return its stdout ' +
-  'verbatim — the ATTACH=<path> line and the status block below it. If no run occurred, ' +
+  `verbatim — the ${attachReference('<path>')} line and the status block below it. If no run occurred, ` +
   'report the runner status: your own analysis instead of Codex is prohibited in all outcomes.';
 
 export const missingRunReason =
-  'Contract violated: the response has no RUN= or ATTACH= line, so delegation to Codex is not ' +
+  `Contract violated: the response has no ${runLabel()} or ${attachLabel()} line, so delegation to Codex is not ` +
   'confirmed. Run llm-bridge run and return its stdout verbatim. If the runner refused before ' +
   'creating a folder, return that refusal exactly as printed.';
 
@@ -100,7 +101,7 @@ export const omittedSiblingStop = (maxBlocks, dir, status) => stopText(
 
 export const liveRunReason =
   'Contract violated: status.json says state=running and the process is alive — the run is ' +
-  'not finished, but you are already responding. The STARTED output of the starting call ' +
+  `not finished, but you are already responding. The ${startedLabel()} output of the starting call ` +
   'is not a result. Repeat the identical llm-bridge run command, same task file, with ' +
   'timeout 1800000: it attaches to this same run, costs no quota, and prints the verdict.';
 
@@ -170,7 +171,7 @@ export const statusMismatchStop = (maxBlocks, claimed, meta, discoveredStatus, r
 );
 
 export const omittedDiscoveredRunReason = (meta, discoveredStatus, runDir) =>
-  `Contract violated: the response omitted RUN=${runDir}; status.json says ` +
+  `Contract violated: the response omitted ${runReference(runDir)}; status.json says ` +
   `state=${fact(discoveredStatus?.state)}, status=${fact(discoveredStatus?.status)}, and meta.json ` +
   `says status=${fact(meta.status)}. Return the runner stdout verbatim.`;
 

@@ -1,7 +1,9 @@
 /** Freezes the dispatcher and reply guard receipt wording before it moves to a shared owner, as required by OW-098 D6. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { renderDispatcherProtocol } from '../src/home/lib/dispatcher-protocol.mjs';
+import { renderNoSelfExecution } from '../src/home/lib/no-self-execution.mjs';
 import {
   liveRunReason,
   missingRunReason,
@@ -33,6 +35,12 @@ for (const agent of ['codex-build', 'codex-scout']) {
   });
 }
 
+test('the no-self-execution bullet preserves the receipt wording verbatim', () => {
+  assert.ok(renderNoSelfExecution().split('\n').includes(
+    '- If the command is missing, is refused, does not start, exits without `RUN=`/`ATTACH=`, or the run fails to begin for any reason, immediately return `FAIL — could not start the Codex run: <reason>` and stop. Never reach for the runner file by path, an interpreter, or another shell to get around it.',
+  ));
+});
+
 test('the reply guard preserves the receipt diagnostics verbatim', () => {
   assert.equal(nonexistentRunReason,
     'Contract violated: the response has no RUN= or ATTACH= line with an existing run folder, so ' +
@@ -51,4 +59,17 @@ test('the reply guard preserves the receipt diagnostics verbatim', () => {
   assert.equal(omittedDiscoveredRunReason({ status: 'FAIL' }, { state: 'finished', status: 'OK' }, '/runs/example'),
     'Contract violated: the response omitted RUN=/runs/example; status.json says ' +
     'state=finished, status=OK, and meta.json says status=FAIL. Return the runner stdout verbatim.');
+});
+
+test('the protocol, reply guard, and no-self-execution prompt use the receipt owner spellings', () => {
+  for (const file of [
+    '../src/home/lib/dispatcher-protocol.mjs',
+    '../src/home/hooks/reply-verdicts.mjs',
+    '../src/home/lib/no-self-execution.mjs',
+  ]) {
+    const codeLines = readFileSync(new URL(file, import.meta.url), 'utf8')
+      .split('\n')
+      .filter((line) => !/^\s*(?:\/\/|\/\*|\*(?:\s|\/|$))/.test(line));
+    assert.doesNotMatch(codeLines.join('\n'), /RUN=|ATTACH=|STARTED| order-id=|started=/, file);
+  }
 });
