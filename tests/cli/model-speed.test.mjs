@@ -321,8 +321,8 @@ test('speed writes only through the shared editor and runtime tier spellings com
   assert.match(source, /import \{ editRunConfig \} from/);
   assert.match(source, /await editRunConfig\('models', transform, configPath\)/);
   assert.doesNotMatch(source, /\b(?:writeFile(?:Sync)?|rename(?:Sync)?|copyFile(?:Sync)?)\s*\(/);
-  for (const file of ['model-speed.mjs', 'model-set.mjs', 'model-catalogue.mjs']) {
-    const code = fs.readFileSync(new URL(`../../cli/${file}`, import.meta.url), 'utf8');
+  for (const file of ['cli/model-speed.mjs', 'cli/model-set.mjs', 'src/home/lib/model-catalogue.mjs']) {
+    const code = fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(code, /['"](?:fast|priority|ultrafast|zzz_bogus|standard|default)['"]/);
   }
 });

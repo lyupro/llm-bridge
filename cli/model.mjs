@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AGENTS } from '../src/home/lib/agents.mjs';
 import { CONFIG_PATH, readRunConfig } from '../src/home/lib/run-config.mjs';
 import { runProfile } from '../src/home/lib/runner/codex-args.mjs';
-import { fetchCatalogue, parseCatalogue } from './model-catalogue.mjs';
+import { fetchCatalogue, parseCatalogue } from '../src/home/lib/model-catalogue.mjs';
 import { editModelProfile } from './model-set.mjs';
 import { editModelSpeed } from './model-speed.mjs';
 import { readCodexUserTier } from './codex-user-config.mjs';

@@ -4,7 +4,7 @@ import { CONFIG_PATH } from '../src/home/lib/run-config.mjs';
 import { ROLES, validateRunConfig } from '../src/home/lib/config-validate.mjs';
 import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
 import { editRunConfig } from '../src/home/lib/config-edit.mjs';
-import { fetchCatalogue, parseCatalogue } from './model-catalogue.mjs';
+import { fetchCatalogue, parseCatalogue } from '../src/home/lib/model-catalogue.mjs';
 import { withCommandHelp } from './command-help.mjs';
 
 const failure = (exitCode, message) => ({ exitCode, output: `llm-bridge model: ${message}` });

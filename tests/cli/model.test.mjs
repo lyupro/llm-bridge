@@ -185,12 +185,14 @@ test('dispatcher forwards speed unset to the machine-wide profile without removi
 });
 
 test('Plan_56 additions stay below 400 lines and use role terminology', () => {
-  const files = ['cli/model.mjs', 'cli/model-set.mjs', 'cli/model-catalogue.mjs', 'bin/llm-bridge.mjs',
+  const files = ['cli/model.mjs', 'cli/model-set.mjs', 'src/home/lib/model-catalogue.mjs', 'bin/llm-bridge.mjs',
     'cli/model-speed.mjs', 'tests/cli/model-speed.test.mjs', 'tests/cli/model.test.mjs', 'tests/cli/model-catalogue.test.mjs'];
   for (const file of files) {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     assert.ok(source.trimEnd().split('\n').length <= 400, file);
-    if (file.startsWith('cli/')) assert.doesNotMatch(source, /\bmode\b/, file);
+    if (file.startsWith('cli/') || file === 'src/home/lib/model-catalogue.mjs') {
+      assert.doesNotMatch(source, /\bmode\b/, file);
+    }
   }
 });
 

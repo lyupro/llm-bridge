@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { model } from '../../cli/model.mjs';
-import { fetchCatalogue, parseCatalogue } from '../../cli/model-catalogue.mjs';
+import { fetchCatalogue, parseCatalogue } from '../../src/home/lib/model-catalogue.mjs';
 
 function entry(overrides = {}) {
   return {

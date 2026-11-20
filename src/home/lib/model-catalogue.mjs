@@ -1,6 +1,6 @@
 /** Fetches and validates the raw Codex catalogue for Plan_56 step 2. */
 import { spawnSync } from 'node:child_process';
-import { parseJsonText } from '../src/home/lib/json-file.mjs';
+import { parseJsonText } from './json-file.mjs';
 
 export function fetchCatalogue({ run = spawnSync } = {}) {
   const command = process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : 'codex';

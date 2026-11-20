@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CONFIG_PATH } from '../src/home/lib/run-config.mjs';
 import { ROLES, validateRunConfig } from '../src/home/lib/config-validate.mjs';
 import { editRunConfig } from '../src/home/lib/config-edit.mjs';
-import { fetchCatalogue, parseCatalogue } from './model-catalogue.mjs';
+import { fetchCatalogue, parseCatalogue } from '../src/home/lib/model-catalogue.mjs';
 import { describe, readProfiles } from './model-set.mjs';
 import { withCommandHelp } from './command-help.mjs';
 
