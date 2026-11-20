@@ -1,6 +1,7 @@
 /** Shared by reading and editing so Plan_56 D27 cannot persist an unreadable config. */
 import { AGENTS } from './agents.mjs';
 import { resolveBudgets } from './budgets.mjs';
+import { isCodexFamilyWord } from './codex-model-family.mjs';
 
 const BUDGET_KEY = 'budgets';
 export const ROLES = Object.values(AGENTS).map(({ role }) => role);
@@ -64,7 +65,7 @@ export const OBJECT_KEYS = ['models'];
  * model at "max", and pinning only the name would have silently kept every run at the
  * fallback depth the dispatcher happens to pass.
  */
-const PROFILE_KEYS = ['model', 'effort', 'speed'];
+const PROFILE_KEYS = ['model', 'effort', 'speed', 'family'];
 // Plan_56 D24: delegated runs check form offline; model and speed commands check catalogue
 // support on write, keeping network access out of the config reader used at every run start.
 /**
@@ -162,6 +163,13 @@ export function validateRunConfig(file, parsed) {
               `{"model": "...", "effort": "..."}, not ${JSON.stringify(profile)}`,
           );
         }
+        // OW-094 D1: one model choice per role, so launch never has to choose which to honor.
+        if (Object.hasOwn(profile, 'model') && Object.hasOwn(profile, 'family')) {
+          throw new Error(
+            `${file}: key “${key}.${role}” has model ${JSON.stringify(profile.model)} and ` +
+              `family ${JSON.stringify(profile.family)}. Please keep one of model or family.`,
+          );
+        }
         const resolved = {};
         for (const [field, fieldValue] of Object.entries(profile)) {
           if (!PROFILE_KEYS.includes(field)) {
@@ -169,6 +177,17 @@ export function validateRunConfig(file, parsed) {
               `${file}: key “${key}.${role}” has unknown field “${field}”. ` +
                 `Only ${PROFILE_KEYS.join(', ')} are allowed`,
             );
+          }
+          if (field === 'family') {
+            // Check the raw word so spaces cannot turn into aliases.
+            if (!isCodexFamilyWord(fieldValue)) {
+              throw new Error(
+                `${file}: key “${key}.${role}.family” must be a non-empty word of lowercase ASCII letters, ` +
+                  `not ${JSON.stringify(fieldValue)}`,
+              );
+            }
+            resolved.family = fieldValue;
+            continue;
           }
           if (typeof fieldValue !== 'string') {
             throw new Error(

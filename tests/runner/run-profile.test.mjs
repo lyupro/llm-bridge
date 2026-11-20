@@ -49,3 +49,25 @@ test('each mode reads its own profile', () => {
   assert.equal(runProfile({ agent: 'codex-scout', models }).model, 'scout-model');
   assert.equal(runProfile({ agent: 'codex-review', models }).model, '');
 });
+
+test('a family profile keeps its settings and requires a matching resolution', () => {
+  const models = { build: { family: 'sol', effort: 'high', speed: 'fast' } };
+  const slug = 'gpt-1-sol';
+  const unresolved = {
+    model: '', model_source: 'family-unresolved', family: 'sol',
+    effort: 'high', effort_source: 'config', speed: 'fast', speed_source: 'config',
+  };
+  assert.deepEqual(build({ models }), unresolved);
+  assert.deepEqual(build({ models, familyResolution: { family: 'astra', slug: 'gpt-1-astra' } }), unresolved);
+  assert.deepEqual(build({ models, familyResolution: { family: 'sol', slug: '' } }), unresolved);
+  assert.deepEqual(build({ models, familyResolution: { family: 'sol', slug } }), {
+    ...unresolved, model: slug, model_source: 'family',
+  });
+});
+
+test('a caller resolution cannot supply a family the role did not configure', () => {
+  const models = { build: { model: 'pinned' } };
+  const familyResolution = { family: 'sol', slug: 'gpt-1-sol' };
+  assert.deepEqual(build({ models, familyResolution }), build({ models }));
+  assert.deepEqual(build({ models: {}, familyResolution }), build({ models: {} }));
+});

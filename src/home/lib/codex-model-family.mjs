@@ -20,8 +20,12 @@ function compareVersions(left, right) {
   return 0;
 }
 
+export function isCodexFamilyWord(family) {
+  return typeof family === 'string' && /^[a-z]+$/.test(family);
+}
+
 export function selectFamilyModel(rows, family) {
-  if (typeof family !== 'string' || !/^[a-z]+$/.test(family)) {
+  if (!isCodexFamilyWord(family)) {
     throw new CodexModelFamilyError('invalid-family', 'Codex model family must contain only lowercase ASCII letters.');
   }
 

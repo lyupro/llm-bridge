@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { codexArgs, runProfile, sandboxModeFor } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, resumeArgs, runProfile, sandboxModeFor } from '../../src/home/lib/runner/codex-args.mjs';
 import { CLEAN_ENV, loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { runSandboxArgs } from '../../src/home/lib/runner/sandbox-flags.mjs';
 
@@ -73,5 +73,26 @@ for (const role of ['scout', 'build', 'review', 'advisor']) {
       ['-c', 'model_reasoning_effort=high', '-c', `service_tier=${speed}`]);
     assert.equal(args.includes('--ignore-user-config'), role !== 'build');
     assert.equal(args[args.indexOf('--sandbox') + 1], role === 'build' ? 'workspace-write' : 'read-only');
+  });
+}
+
+const familyOpts = { agent: 'codex-scout', repo: '/repo', models: { scout: { family: 'sol' } } };
+const familyResolution = { family: 'sol', slug: 'gpt-1-sol' };
+const resumeOpts = { agent: 'codex-scout', threadId: randomUUID(), runDir: '/run', isolationFlags: [] };
+
+// OW-094 D1: either builder would return argv without -m if it let an unresolved family through.
+for (const [kind, buildArgs] of [
+  ['fresh', (opts) => codexArgs(opts, '/run', true)],
+  ['resume', (opts) => resumeArgs({ ...resumeOpts, profile: runProfile(opts) })],
+]) {
+  test(`${kind} argv refuses an unresolved family before Codex can choose its default`, () => {
+    assert.throws(() => buildArgs(familyOpts), /scout.*family sol.*must be resolved at launch \(OW-094\)/);
+  });
+
+  test(`${kind} argv passes the resolved family slug explicitly`, () => {
+    const args = buildArgs({ ...familyOpts, familyResolution });
+    const modelIndex = args.indexOf('-m');
+    assert.ok(modelIndex >= 0);
+    assert.equal(args[modelIndex + 1], familyResolution.slug);
   });
 }
