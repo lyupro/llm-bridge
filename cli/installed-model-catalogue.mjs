@@ -32,10 +32,11 @@ export async function loadInstalledModelCatalogue({ homedir, env } = {}) {
     throw unavailable(MODULE_FILE, action);
   }
 
-  const { fetchCatalogue, parseCatalogue } = catalogue;
+  const { fetchCatalogue, parseCatalogue, readLiveCatalogue } = catalogue;
   if (typeof fetchCatalogue !== 'function') throw unavailable('fetchCatalogue', 'update');
   if (typeof parseCatalogue !== 'function') throw unavailable('parseCatalogue', 'update');
-  return { fetchCatalogue, parseCatalogue };
+  if (typeof readLiveCatalogue !== 'function') throw unavailable('readLiveCatalogue', 'update');
+  return { fetchCatalogue, parseCatalogue, readLiveCatalogue };
 }
 
 export async function readModelCatalogue(options) {
@@ -47,6 +48,6 @@ export async function readModelCatalogue(options) {
     const { parseCatalogue } = await import('../src/home/lib/model-catalogue.mjs');
     return parseCatalogue(await injectedFetch());
   }
-  const { fetchCatalogue, parseCatalogue } = await loadInstalledModelCatalogue(options);
-  return parseCatalogue(await fetchCatalogue());
+  const { readLiveCatalogue } = await loadInstalledModelCatalogue(options);
+  return readLiveCatalogue();
 }

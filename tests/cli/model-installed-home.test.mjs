@@ -14,9 +14,9 @@ const MODULE_FILE = 'lib/model-catalogue.mjs';
 const MODEL_ID = 'installed-home-catalogue-only';
 const TIER_ID = 'fixture-tier';
 const TIER_DESCRIPTION = 'Tier from the installed catalogue';
-// The package parser requires fields this stand-in omits, so success requires both installed exports.
+// OW-094 D3: the raw fetch fails if the CLI bypasses the installed home's shared reader.
 const CATALOGUE_TEXT = JSON.stringify({ models: [{ slug: MODEL_ID }] });
-const FETCH_EXPORT = `export const fetchCatalogue = () => ${JSON.stringify(CATALOGUE_TEXT)};`;
+const FETCH_EXPORT = 'export function fetchCatalogue() { throw new Error("use the shared reader"); }';
 const PARSE_EXPORT = `export function parseCatalogue(text) {
   return JSON.parse(text).models.map(({ slug }) => ({
     slug,
@@ -24,6 +24,8 @@ const PARSE_EXPORT = `export function parseCatalogue(text) {
     serviceTiers: [{ id: ${JSON.stringify(TIER_ID)}, description: ${JSON.stringify(TIER_DESCRIPTION)} }],
   }));
 }`;
+const READ_EXPORT = `export const readLiveCatalogue = async () => parseCatalogue(${JSON.stringify(CATALOGUE_TEXT)});`;
+const READER_SOURCE = [FETCH_EXPORT, PARSE_EXPORT, READ_EXPORT].join('\n');
 
 async function installedHost(t) {
   const host = await hostFixture(t);
@@ -52,9 +54,9 @@ function assertUnavailable(result, root, missing, action) {
   assert.equal(result.stderr, '');
 }
 
-test('model list, set and speed use both exports from the installed reader', async (t) => {
+test('model list, set and speed use the installed shared reader', async (t) => {
   const { root, cataloguePath, configPath } = await installedHost(t);
-  await fs.writeFile(cataloguePath, `${FETCH_EXPORT}\n${PARSE_EXPORT}\n`, 'utf8');
+  await fs.writeFile(cataloguePath, READER_SOURCE, 'utf8');
 
   // OW-094 B1b keeps the row reader entry point in the installed catalogue loader.
   const rows = await readModelCatalogue({ env: { LLM_BRIDGE_HOME: root } });
@@ -76,7 +78,7 @@ test('model list, set and speed use both exports from the installed reader', asy
 
 test('missing installed reader requires update and leaves the pinned profile byte-identical', async (t) => {
   const { root, cataloguePath, configPath } = await installedHost(t);
-  await fs.writeFile(cataloguePath, `${FETCH_EXPORT}\n${PARSE_EXPORT}\n`, 'utf8');
+  await fs.writeFile(cataloguePath, READER_SOURCE, 'utf8');
   const set = runModel(root, 'set', 'build', MODEL_ID);
   assert.equal(set.status, 0, set.stderr || set.stdout);
   const before = await fs.readFile(configPath);
@@ -90,8 +92,9 @@ test('missing installed reader requires update and leaves the pinned profile byt
 });
 
 for (const [problem, source, missing] of [
-  ['missing parse export', FETCH_EXPORT, 'parseCatalogue'],
-  ['non-function fetch export', `export const fetchCatalogue = 0;\n${PARSE_EXPORT}`, 'fetchCatalogue'],
+  ['missing parse export', `${FETCH_EXPORT}\n${READ_EXPORT}`, 'parseCatalogue'],
+  ['non-function fetch export', `export const fetchCatalogue = 0;\n${PARSE_EXPORT}\n${READ_EXPORT}`, 'fetchCatalogue'],
+  ['missing shared reader export', `${FETCH_EXPORT}\n${PARSE_EXPORT}`, 'readLiveCatalogue'],
   ['import failure', 'throw new Error("fixture import failure");', MODULE_FILE],
 ]) {
   test(`model set refuses a reader with ${problem} without changing config`, async (t) => {

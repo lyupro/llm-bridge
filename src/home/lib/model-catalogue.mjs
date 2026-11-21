@@ -1,6 +1,10 @@
 /** Fetches and validates the raw Codex catalogue for Plan_56 step 2. */
 import { spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseJsonText } from './json-file.mjs';
+
+// OW-094 D2 follows Plan_78 D5: give a transient failure a moment to clear within the same command.
+const RETRY_DELAY_MS = 1_000;
 
 export function fetchCatalogue({ run = spawnSync } = {}) {
   const command = process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : 'codex';
@@ -78,4 +82,22 @@ export function parseCatalogue(json) {
   const catalogue = parseJsonText('codex debug models', json);
   // Plan_56: invalid metadata refuses the whole list instead of silently dropping working models.
   return listField(catalogue?.models, 'models').map(catalogueRow);
+}
+
+/** OW-094 D3 keeps the retry in the home so previews and launches share one policy. */
+export async function readLiveCatalogue({ fetch = fetchCatalogue, wait = delay } = {}) {
+  let json;
+  try {
+    json = await fetch();
+  } catch {
+    await wait(RETRY_DELAY_MS);
+    try {
+      json = await fetch();
+    } catch (error) {
+      // OW-094 D2 requires the final refusal to preserve the second attempt's cause verbatim.
+      throw new Error(`Live catalogue fetch failed after two attempts: ${error?.message ?? String(error)}`, { cause: error });
+    }
+  }
+  // OW-094 D2 retries a failed refresh. Invalid content from a successful fetch is a parse error.
+  return parseCatalogue(json);
 }
