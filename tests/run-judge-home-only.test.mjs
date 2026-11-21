@@ -12,6 +12,7 @@ const homeOnly = new Map([
   ['src/home/lib/retention.mjs', 'cli/home-retention.mjs'],
 ]);
 const runReceiptsOwner = 'src/home/lib/run-receipts.mjs';
+const recordedStatusesOwner = 'src/home/lib/runner/recorded-statuses.mjs';
 const livenessModules = new Set([
   'src/home/hooks/live-runs.mjs',
   'src/home/lib/meta/run-liveness.mjs',
@@ -60,6 +61,9 @@ function violations(files, allowList) {
       if (target === runReceiptsOwner) {
         errors.push(`${file} imports ${target}. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).`);
       }
+      if (target === recordedStatusesOwner) {
+        errors.push(`${file} imports ${target}. The recorded statuses owner belongs in the installed home (OW-098 D9).`);
+      }
       if (!livenessModules.has(target)) continue;
       livenessImporters.add(file);
       if (noLiveness.has(file)) {
@@ -103,6 +107,9 @@ test('the guard catches planted imports and enforces a shrinking liveness allow-
       import('../src/home/lib/' + 'run-receipts.mjs');
       import '../src/home/lib/runner/stdout-receipts.mjs';
     `],
+    ['cli/statuses.mjs', "import '../src/home/lib/runner/recorded-statuses.mjs';"],
+    ['bin/statuses.mjs', "import('../src/home/lib/runner/recorded-statuses.mjs');"],
+    ['cli/nested/statuses.mjs', "export * from '../../src/home/lib/runner/recorded-statuses.mjs';"],
   ];
   assert.deepEqual(violations(planted, new Map([
     ['cli/prune.mjs', 'Planted entry to test the unconditional prohibition.'],
@@ -115,6 +122,9 @@ test('the guard catches planted imports and enforces a shrinking liveness allow-
     'cli/receipts.mjs imports src/home/lib/run-receipts.mjs. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).',
     'bin/receipts.mjs imports src/home/lib/run-receipts.mjs. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).',
     'cli/nested/receipts.mjs imports src/home/lib/run-receipts.mjs. Package code never loads the run receipts owner; it runs only in the installed home (OW-098 D6).',
+    'cli/statuses.mjs imports src/home/lib/runner/recorded-statuses.mjs. The recorded statuses owner belongs in the installed home (OW-098 D9).',
+    'bin/statuses.mjs imports src/home/lib/runner/recorded-statuses.mjs. The recorded statuses owner belongs in the installed home (OW-098 D9).',
+    'cli/nested/statuses.mjs imports src/home/lib/runner/recorded-statuses.mjs. The recorded statuses owner belongs in the installed home (OW-098 D9).',
     'cli/stale.mjs no longer imports package liveness. Delete its allow-list entry.',
   ]);
 });
