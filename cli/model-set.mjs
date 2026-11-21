@@ -4,7 +4,7 @@ import { CONFIG_PATH } from '../src/home/lib/run-config.mjs';
 import { ROLES, validateRunConfig } from '../src/home/lib/config-validate.mjs';
 import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
 import { editRunConfig } from '../src/home/lib/config-edit.mjs';
-import { InstalledModelCatalogueError, readModelCatalogue } from './installed-model-catalogue.mjs';
+import { InstalledModelCatalogueError, readModelSetCatalogue } from './installed-model-catalogue.mjs';
 import { withCommandHelp } from './command-help.mjs';
 
 const failure = (exitCode, message) => ({ exitCode, output: `llm-bridge model: ${message}` });
@@ -12,29 +12,35 @@ const refusal = (message) => Object.assign(new Error(message), { exitCode: 2 });
 
 function parseChanges(args) {
   const changes = {};
+  let positionalModel = false;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     let field;
     let value = argument;
     if (argument.startsWith('-')) {
-      if (argument !== '--model' && argument !== '--effort') {
+      if (argument !== '--model' && argument !== '--family' && argument !== '--effort') {
         throw new Error(withCommandHelp('model set', `unexpected argument "${argument}".`));
       }
       field = argument.slice(2);
       value = args[++index];
       if (value === undefined || value.startsWith('-')) throw new Error(`missing value for ${argument}.`);
     } else {
-      field = ['model', 'effort'].find((key) => changes[key] === undefined);
+      const fields = changes.family === undefined ? ['model', 'effort'] : ['effort'];
+      field = fields.find((key) => changes[key] === undefined);
       if (!field) throw new Error(withCommandHelp('model set', `unexpected argument "${argument}".`));
+      if (field === 'model') positionalModel = true;
     }
     if (changes[field] !== undefined) throw new Error(`${field} was supplied more than once.`);
-    if (!value || /\s/.test(value)) {
+    if (field !== 'family' && (!value || /\s/.test(value))) {
       throw new Error(`${field} must be a non-empty single word with no whitespace.`);
     }
     changes[field] = value;
   }
-  if (!Object.keys(changes).length) throw new Error('set requires a model or --effort value.');
-  return changes;
+  if (changes.model !== undefined && changes.family !== undefined) {
+    throw new Error('--family cannot be combined with a positional model or --model.');
+  }
+  if (!Object.keys(changes).length) throw new Error('set requires a model, --family or --effort value.');
+  return { changes, positionalModel };
 }
 
 export function readProfiles(configPath) {
@@ -52,9 +58,10 @@ export function readProfiles(configPath) {
 
 // The same sentence the config module already prints for a profile. A serialized object here
 // would be the second spelling of one idea, and the operator reading it is a person, not a parser.
-export function describe(profile) {
+export function describe(profile, candidate) {
   if (!profile || !Object.keys(profile).length) return 'not set (Codex chooses)';
-  const model = profile.model || 'default model';
+  const target = profile.family ? `family ${profile.family}` : profile.model || 'default model';
+  const model = candidate === undefined ? target : `${target} (current candidate ${candidate})`;
   return `${model}${profile.effort ? ` at ${profile.effort} effort` : ''}`
     + (profile.speed ? ` on ${profile.speed} tier` : '');
 }
@@ -64,10 +71,10 @@ export async function editModelProfile(action, argv, options) {
   if (!ROLES.includes(role)) {
     return failure(2, `${role ? `unknown role "${role}"` : 'role is required'}. Allowed roles: ${ROLES.join(', ')}.`);
   }
-  let changes;
+  let selection;
   try {
     if (action === 'unset' && args.length) throw new Error(withCommandHelp('model unset', `unexpected argument "${args[0]}".`));
-    if (action === 'set') changes = parseChanges(args);
+    if (action === 'set') selection = parseChanges(args);
   } catch (error) {
     return failure(2, error.message);
   }
@@ -77,16 +84,24 @@ export async function editModelProfile(action, argv, options) {
     let catalogue;
     if (action === 'set') {
       try {
-        catalogue = await readModelCatalogue(options);
+        catalogue = await readModelSetCatalogue(options);
       } catch (error) {
         if (error instanceof InstalledModelCatalogueError) return { exitCode: 1, output: error.message };
         return failure(1, `live catalogue unavailable; refusing to set ${role}: ${error?.message ?? String(error)}`);
+      }
+      const { changes, positionalModel } = selection;
+      const { rows, isCodexFamilyWord } = catalogue;
+      if (positionalModel && !rows.some(({ slug }) => slug === changes.model)
+        && isCodexFamilyWord(changes.model)) {
+        changes.family = changes.model;
+        delete changes.model;
       }
     }
     let profiles;
     let before;
     let hiddenNotice = '';
-    let catalogueModel;
+    let previousTarget;
+    let candidate;
     await editRunConfig('models', (current) => {
       // An absent key is a config that has no profiles yet, not a malformed one: validating
       // {models: undefined} turned "no configured model" into the validator's own refusal.
@@ -95,21 +110,39 @@ export async function editModelProfile(action, argv, options) {
       before = profiles[role];
       hiddenNotice = '';
       if (action === 'set') {
-        const after = { ...before, ...changes };
-        const modelId = after.model?.trim();
-        const effort = after.effort?.trim();
-        // D40/D41: a retry cannot apply a catalogue decision to a different role model.
-        if (catalogueModel !== undefined && modelId !== catalogueModel) {
+        const { changes } = selection;
+        const { rows, selectFamilyModel } = catalogue;
+        const target = { model: before?.model?.trim(), family: before?.family };
+        // D40/D41 and OW-094: revalidate against the same rows and refuse a concurrent target edit.
+        if (previousTarget && (target.model !== previousTarget.model || target.family !== previousTarget.family)) {
           throw new Error('The profile changed while the catalogue was being read; nothing was written. Run the command again.');
         }
-        if (!modelId) throw refusal(`${role} has no configured model; supply a model or --model.`);
-        const entry = catalogue.find(({ slug }) => slug === modelId);
-        if (!entry) {
-          throw refusal(`unknown model "${after.model}". Available models: ${catalogue.map(({ slug }) => slug).join(', ') || '(empty catalogue)'}. Nothing written.`);
+        const after = { ...before, ...changes };
+        if (changes.family !== undefined) delete after.model;
+        if (changes.model !== undefined) delete after.family;
+        const effort = after.effort?.trim();
+        let entry;
+        if (after.family !== undefined) {
+          try {
+            ({ row: entry, slug: candidate } = selectFamilyModel(rows, after.family));
+          } catch (error) {
+            if (['no-listed-member', 'ambiguous-version', 'invalid-family'].includes(error.code)) {
+              throw refusal(`${error.message} Nothing written.`);
+            }
+            throw error;
+          }
+        } else {
+          const modelId = after.model?.trim();
+          if (!modelId) throw refusal(`${role} has no configured model; supply a model or --model.`);
+          entry = rows.find(({ slug }) => slug === modelId);
+          if (!entry) {
+            throw refusal(`unknown model "${after.model}". Available models: ${rows.map(({ slug }) => slug).join(', ') || '(empty catalogue)'}. Nothing written.`);
+          }
         }
+        const modelName = candidate ?? after.model;
         if (effort !== undefined && !entry.supportedReasoningLevels.includes(effort)) {
           const origin = changes.effort === undefined ? 'existing effort' : 'effort';
-          throw refusal(`${origin} "${after.effort}" is not supported by model "${after.model}". `
+          throw refusal(`${origin} "${after.effort}" is not supported by model "${modelName}". `
             + `Supported depths: ${entry.supportedReasoningLevels.join(', ') || '(no depths advertised)'}. `
             + 'Supply a supported effort explicitly. Nothing written.');
         }
@@ -119,11 +152,11 @@ export async function editModelProfile(action, argv, options) {
           const offered = entry.serviceTiers.length
             ? `Accelerated tiers it does offer: ${entry.serviceTiers.map(({ id }) => id).join(', ')}.`
             : 'That model offers no accelerated tier at all.';
-          throw refusal(`existing speed "${after.speed}" is not supported by model "${after.model}". `
+          throw refusal(`existing speed "${after.speed}" is not supported by model "${modelName}". `
             + `${offered} `
             + `Remove the pin with model speed ${role} unset first. Nothing written.`);
         }
-        catalogueModel = entry.slug;
+        previousTarget = target;
         if (entry.hidden) hiddenNotice = `Model "${entry.slug}" is hidden in the Codex catalogue.\n`;
         profiles[role] = after;
       } else {
@@ -133,7 +166,9 @@ export async function editModelProfile(action, argv, options) {
     }, configPath);
     return {
       exitCode: 0,
-      output: `${hiddenNotice}${role}: ${describe(before)} -> ${describe(profiles[role])}\nConfig file: ${configPath}\n`
+      output: `${hiddenNotice}${role}: ${describe(before)} -> ${describe(profiles[role], candidate)}\n`
+        + (candidate === undefined ? '' : 'The candidate is re-resolved on each fresh launch.\n')
+        + `Config file: ${configPath}\n`
         + 'Machine-wide: shared by every project on this machine, not per-project.',
     };
   } catch (error) {

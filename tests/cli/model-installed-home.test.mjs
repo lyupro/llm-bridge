@@ -11,6 +11,7 @@ import { hostFixture } from './doctor-fixtures.mjs';
 
 const BIN = fileURLToPath(new URL('../../bin/llm-bridge.mjs', import.meta.url));
 const MODULE_FILE = 'lib/model-catalogue.mjs';
+const FAMILY_FILE = 'lib/codex-model-family.mjs';
 const MODEL_ID = 'installed-home-catalogue-only';
 const TIER_ID = 'fixture-tier';
 const TIER_DESCRIPTION = 'Tier from the installed catalogue';
@@ -34,6 +35,7 @@ async function installedHost(t) {
   return {
     root: host.brandRoot,
     cataloguePath: path.join(host.brandRoot, MODULE_FILE),
+    familyPath: path.join(host.brandRoot, FAMILY_FILE),
     configPath: path.join(host.brandRoot, 'config.json'),
   };
 }
@@ -112,3 +114,50 @@ test('missing installation requires install before model set can create config',
   assertUnavailable(runModel(brandRoot, 'set', 'build', MODEL_ID), brandRoot, MODULE_FILE, 'install');
   await assert.rejects(fs.readFile(path.join(brandRoot, 'config.json')), { code: 'ENOENT' });
 });
+
+test('model set previews the candidate from the installed selector and saves the family', async (t) => {
+  const { root, cataloguePath, familyPath, configPath } = await installedHost(t);
+  const fallbackSlug = 'gpt-6.2-sol';
+  await fs.writeFile(cataloguePath, `
+    ${FETCH_EXPORT}
+    ${PARSE_EXPORT}
+    export const readLiveCatalogue = async () => [
+      { slug: ${JSON.stringify(fallbackSlug)}, hidden: false, supportedReasoningLevels: [], serviceTiers: [] },
+      { slug: ${JSON.stringify(MODEL_ID)}, hidden: false, supportedReasoningLevels: [], serviceTiers: [] },
+    ];
+  `, 'utf8');
+  // OW-094 D3: give the installed selector a candidate the bundled selector would never choose.
+  await fs.writeFile(familyPath, `
+    export const isCodexFamilyWord = (word) => word === 'sol';
+    export function selectFamilyModel(rows, word) {
+      if (word !== 'sol') throw new Error('expected the requested family');
+      const row = rows.find(({ slug }) => slug === ${JSON.stringify(MODEL_ID)});
+      return { row, slug: row.slug };
+    }
+  `, 'utf8');
+
+  const set = runModel(root, 'set', 'build', 'sol');
+  assert.equal(set.status, 0, set.stderr || set.stdout);
+  assert.ok(set.stdout.includes(`family sol (current candidate ${MODEL_ID})`), set.stdout);
+  assert.ok(!set.stdout.includes(fallbackSlug), set.stdout);
+  assert.deepEqual(JSON.parse(await fs.readFile(configPath, 'utf8')).models.build, { family: 'sol' });
+
+  const help = runModel(root, 'set', '-h');
+  assert.equal(help.status, 0, help.stderr || help.stdout);
+  assert.ok(help.stdout.includes('model set <role> --family <family>'), help.stdout);
+});
+
+for (const [source, missing] of [
+  ['export const isCodexFamilyWord = () => true;', 'selectFamilyModel'],
+  ['export const selectFamilyModel = () => {};', 'isCodexFamilyWord'],
+]) {
+  test(`model set refuses an installed selector missing ${missing} without changing config`, async (t) => {
+    const { root, cataloguePath, familyPath, configPath } = await installedHost(t);
+    const before = await fs.readFile(configPath);
+    await fs.writeFile(cataloguePath, READER_SOURCE, 'utf8');
+    await fs.writeFile(familyPath, source, 'utf8');
+
+    assertUnavailable(runModel(root, 'set', 'build', 'sol'), root, missing, 'update');
+    assert.deepEqual(await fs.readFile(configPath), before);
+  });
+}
