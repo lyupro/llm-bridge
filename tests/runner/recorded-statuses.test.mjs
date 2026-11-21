@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import {
   CALL_ONLY_EXIT_NAMES,
+  RECORDED_STATUS,
   RECORDED_STATUS_NAMES,
   isRecordedStatus,
   recordedStatus,
@@ -26,6 +27,11 @@ test('recorded descriptors are frozen and keyed in reply-hook priority order', (
     { name: 'UNAVAILABLE', exitCode: EXIT.UNAVAILABLE, stopBlocker: 'unavailable' },
     { name: 'CAPACITY', exitCode: EXIT.CAPACITY, stopBlocker: 'capacity' },
   ]);
+});
+
+test('recorded status constants are frozen and map every recorded name to itself', () => {
+  assert.ok(Object.isFrozen(RECORDED_STATUS));
+  assert.deepEqual(RECORDED_STATUS, Object.fromEntries(RECORDED_STATUS_NAMES.map((name) => [name, name])));
 });
 
 test('recorded statuses and call-only outcomes partition EXIT', () => {

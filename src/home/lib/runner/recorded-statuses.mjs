@@ -13,6 +13,9 @@ const statuses = Object.freeze({
 });
 
 export const RECORDED_STATUS_NAMES = Object.freeze(Object.keys(statuses));
+export const RECORDED_STATUS = Object.freeze(
+  Object.fromEntries(RECORDED_STATUS_NAMES.map((name) => [name, name])),
+);
 export const CALL_ONLY_EXIT_NAMES = Object.freeze(['USAGE', 'PENDING']);
 
 export function isRecordedStatus(value) {
