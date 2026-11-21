@@ -135,7 +135,8 @@ function branchProblems(verdictSource, table, rules) {
       const objectEnd = closingToken(body, index + 1);
       const fields = splitExpressions(body.slice(index + 2, objectEnd));
       const status = fields.find((field) => field[0] === 'status' && field[1] === ':')?.slice(2);
-      if (!status || (status.length === 1 && literal(status[0]) === 'OK')) continue;
+      if (!status || (status.length === 1 && literal(status[0]) === 'OK') ||
+        (status.length === 3 && status[0] === 'RECORDED_STATUS' && status[1] === '.' && status[2] === 'OK')) continue;
       const reason = fields.find((field) => field[0] === 'reason' && field[1] === ':')?.slice(2) ?? [];
       if (!catalogReason(reason, bindings, judge)) problems.push(`branch reason bypasses catalog: ${agent}: ${reason.join(' ')}`);
     }
@@ -273,15 +274,17 @@ test('branch guard accepts literal inline emitters and rejects dynamic keys or a
 
 test('branch guard rejects static template text and permits only a judge reason as its first interpolation', () => {
   for (const reason of ['`prefix ${gap}`', '`${gap} suffix`', '`${hooks}${gap}`', '`${gap.other}${hooks}`']) {
-    const anchor = "if (gap) return { status: 'FAIL', reason: gap.reason, rule: gap.key };\n    const contextGap";
+    const anchor = 'if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap.reason, rule: gap.key };\n    const contextGap';
     const edited = mutated(anchor, `if (gap) return { status: 'FAIL', reason: ${reason} };\n    const contextGap`);
     assert.ok(problemsOf(edited).includes(`branch reason bypasses catalog: codex-scout: ${reason}`));
   }
 });
 
-test('branch guard exempts only literal OK status and handles single-statement agent branches', () => {
-  assert.deepEqual(problemsOf(mutated(scoutBranch, scoutBranch + " return { status: 'OK', reason: 'x' };")), []);
-  for (const status of ["'FAIL'", "'LIMIT'", "'UNAVAILABLE'", 'computed']) {
+test('branch guard exempts literal and recorded OK statuses and handles single-statement agent branches', () => {
+  for (const status of ["'OK'", 'RECORDED_STATUS.OK']) {
+    assert.deepEqual(problemsOf(mutated(scoutBranch, scoutBranch + ` return { status: ${status}, reason: 'x' };`)), []);
+  }
+  for (const status of ["'FAIL'", "'LIMIT'", "'UNAVAILABLE'", 'computed', 'RECORDED_STATUS.FAIL']) {
     const extra = `if (agent === 'codex-scout') return { status: ${status}, reason: 'x' };\n`;
     assert.ok(problemsOf(mutated(scoutBranch, extra + scoutBranch))
       .includes("branch reason bypasses catalog: codex-scout: 'x'"));
@@ -303,7 +306,7 @@ test('branch guard requires every registered entry to be called in its own agent
 test('the OW-097 arbiter branch passes the guard and rejects a non-catalog reason', () => {
   assert.ok(source.includes("if (agent === 'codex-arbiter') {"));
   assert.deepEqual(problemsOf(source), []);
-  const branch = "const gap = arbitrationGap(runDir, result);\n    if (gap) return { status: 'FAIL', reason: gap };";
+  const branch = 'const gap = arbitrationGap(runDir, result);\n    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };';
   const edited = mutated(branch, branch.replace('reason: gap', "reason: 'x'"));
   assert.ok(problemsOf(edited).includes("branch reason bypasses catalog: codex-arbiter: 'x'"));
 });

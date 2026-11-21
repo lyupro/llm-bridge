@@ -201,7 +201,7 @@ test('resolveStatus checks the witness after the transport-error branch and befo
   const transportReturnAt = source.indexOf('reason: transportError.reason,', transportAt);
   const transportEndAt = source.indexOf('\n  }', transportReturnAt);
   const witnessAt = source.indexOf('const witness = sandboxWitnessGap(runDir, { resultOk });', resolveAt);
-  const witnessReturnAt = source.indexOf("if (witness) return { status: 'FAIL', reason: witness };", witnessAt);
+  const witnessReturnAt = source.indexOf('if (witness) return { status: RECORDED_STATUS.FAIL, reason: witness };', witnessAt);
   const absentAt = source.indexOf('if (!resultOk)', resolveAt);
   assert.ok(resolveAt >= 0 && transportAt > resolveAt && transportReturnAt > transportAt);
   assert.ok(transportEndAt > transportReturnAt && witnessAt > transportEndAt);
