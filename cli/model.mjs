@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AGENTS } from '../src/home/lib/agents.mjs';
 import { CONFIG_PATH, readRunConfig } from '../src/home/lib/run-config.mjs';
 import { runProfile } from '../src/home/lib/runner/codex-args.mjs';
-import { InstalledModelCatalogueError, readModelCatalogue } from './installed-model-catalogue.mjs';
+import { InstalledModelCatalogueError, readModelCatalogue, readModelSetCatalogue } from './installed-model-catalogue.mjs';
 import { editModelProfile } from './model-set.mjs';
 import { editModelSpeed } from './model-speed.mjs';
 import { readCodexUserTier } from './codex-user-config.mjs';
@@ -15,14 +15,13 @@ const PROFILE_COLUMNS = ['role', 'model', 'effort', 'speed', 'source']
 const CATALOGUE_COLUMNS = ['slug', 'reasoning levels', 'default level', 'fast tier', 'visibility']
   .map((key) => ({ key, header: key, fixed: true }));
 
-// An unpinned model is not a default this package supplies — Codex picks one, and saying
-// "built-in default" would credit the package with a choice it never made. The three cases stay
-// three, because provenance is half of what this command exists to answer.
+// Codex supplies the unpinned default. OW-094 family rows identify the configured selector.
 const MODEL_SOURCE = { config: 'config file' };
 const EFFORT_SOURCE = { config: 'config file', request: 'this run' };
 
 function profileSource(profile, role, userTier) {
-  const model = MODEL_SOURCE[profile.model_source] ?? 'not set (Codex chooses)';
+  const model = profile.family ? `config file (family ${profile.family})`
+    : MODEL_SOURCE[profile.model_source] ?? 'not set (Codex chooses)';
   const effort = EFFORT_SOURCE[profile.effort_source] ?? 'package default';
   const source = model === effort ? model : `model: ${model}; effort: ${effort}`;
   const speed = profile.speed_source === 'config' ? 'config file'
@@ -63,11 +62,39 @@ export async function model(argv = [], options = {}) {
     const configPath = path.resolve(options.configPath ?? CONFIG_PATH);
     const config = readRunConfig(configPath);
     const userTier = readCodexUserTier(options);
+    const hasFamily = Object.values(config.models).some(({ family }) => family);
+    let catalogue;
+    let lookupError;
+    if (hasFamily) {
+      // Plan_56 D24 keeps exact-only diagnostics offline. Family rows share one lookup (OW-094).
+      try {
+        catalogue = await readModelSetCatalogue(options);
+      } catch (error) {
+        lookupError = error?.message ?? String(error);
+      }
+    }
     const rows = Object.entries(AGENTS).map(([agent, { role }]) => {
-      const profile = runProfile({ agent, models: config.models });
+      const family = config.models[role]?.family;
+      let familyResolution;
+      let reason = lookupError;
+      if (family && catalogue) {
+        try {
+          const { slug } = catalogue.selectFamilyModel(catalogue.rows, family);
+          familyResolution = { family, slug };
+        } catch (error) {
+          reason = error?.message ?? String(error);
+        }
+      }
+      const profile = runProfile({ agent, models: config.models, familyResolution });
+      let model = profile.model || 'Codex default (not pinned)';
+      if (profile.model_source === 'family') {
+        model = `family ${profile.family}: ${profile.model} (current candidate)`;
+      } else if (profile.model_source === 'family-unresolved') {
+        model = `family ${profile.family}: candidate unavailable — ${reason ?? 'The installed selector did not return a candidate slug.'}`;
+      }
       return {
         role,
-        model: profile.model || 'Codex default (not pinned)',
+        model,
         effort: profile.effort,
         speed: profile.speed || 'not pinned',
         source: profileSource(profile, role, userTier),
@@ -75,7 +102,9 @@ export async function model(argv = [], options = {}) {
     });
     return {
       exitCode: 0,
-      output: `${renderTable(PROFILE_COLUMNS, rows, options.terminalWidth)}\n\nConfig file: ${configPath}\n`
+      output: `${renderTable(PROFILE_COLUMNS, rows, options.terminalWidth)}\n\n`
+        + (hasFamily ? 'Family preview: The current candidate is the newest listed model now and is re-resolved on each fresh launch.\n' : '')
+        + `Config file: ${configPath}\n`
         + 'Machine-wide: shared by every project on this machine, not per-project.\n'
         + 'Set: llm-bridge model set <role> <model> [effort] · catalogue: llm-bridge model list',
     };
