@@ -36,6 +36,7 @@ import { readHostObservations } from '../src/home/lib/host-observations.mjs';
 import { activeHostVersions } from './active-hosts.mjs';
 import { otherHostCheck, sessionHostCheck, sessionHostVersions } from './session-hosts.mjs';
 import { liveRunsCheck, projectRunsCheck, retentionCheck, runsRootCheck } from './doctor-runs.mjs';
+import { modelFamilyCheck } from './doctor-model-family.mjs';
 import { scanRunRecords } from './doctor-run-records.mjs';
 
 export { renderDoctor };
@@ -97,6 +98,7 @@ export async function diagnose({
   recoveryBudgetDrift,
   recoveryEnablingGates,
   adviseDeadline,
+  readModelFamilyCatalogue,
   bridgeProbe = probeLlmBridge,
   launcherProbe,
   currentPackage,
@@ -212,6 +214,7 @@ export async function diagnose({
   }
   const retention = retentionCheck(host);
   checks.push(retention);
+  checks.push(await modelFamilyCheck(host, readModelFamilyCatalogue));
   const conventions = await conventionsCheck(host);
   checks.push(conventions);
 
