@@ -4,8 +4,11 @@ import { test } from 'node:test';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import {
   CALL_ONLY_EXIT_NAMES,
+  GRANT_POLICY,
   RECORDED_STATUS,
   RECORDED_STATUS_NAMES,
+  checkStatusDescriptors,
+  grantPolicyOf,
   isRecordedStatus,
   recordedStatus,
   statusDispatch,
@@ -21,12 +24,41 @@ test('recorded descriptors are frozen and keyed in reply-hook priority order', (
     return descriptor;
   });
   assert.deepEqual(descriptors, [
-    { name: 'OK', exitCode: EXIT.OK, stopBlocker: null },
-    { name: 'FAIL', exitCode: EXIT.FAIL, stopBlocker: null },
-    { name: 'LIMIT', exitCode: EXIT.LIMIT, stopBlocker: 'limit' },
-    { name: 'UNAVAILABLE', exitCode: EXIT.UNAVAILABLE, stopBlocker: 'unavailable' },
-    { name: 'CAPACITY', exitCode: EXIT.CAPACITY, stopBlocker: 'capacity' },
+    { name: 'OK', exitCode: EXIT.OK, stopBlocker: null, grantPolicy: 'next-pass' },
+    { name: 'FAIL', exitCode: EXIT.FAIL, stopBlocker: null, grantPolicy: 'repair' },
+    { name: 'LIMIT', exitCode: EXIT.LIMIT, stopBlocker: 'limit', grantPolicy: 'handoff' },
+    { name: 'UNAVAILABLE', exitCode: EXIT.UNAVAILABLE, stopBlocker: 'unavailable', grantPolicy: 'handoff' },
+    { name: 'CAPACITY', exitCode: EXIT.CAPACITY, stopBlocker: 'capacity', grantPolicy: 'capacity-retry' },
   ]);
+});
+
+test('grant policy constants are frozen and define exactly four policies', () => {
+  assert.ok(Object.isFrozen(GRANT_POLICY));
+  assert.deepEqual(GRANT_POLICY, {
+    NEXT_PASS: 'next-pass',
+    REPAIR: 'repair',
+    CAPACITY_RETRY: 'capacity-retry',
+    HANDOFF: 'handoff',
+  });
+});
+
+test('descriptor validation requires a recognized grant policy for each status', () => {
+  const descriptors = Object.fromEntries(RECORDED_STATUS_NAMES.map((name) => [name, recordedStatus(name)]));
+  assert.equal(checkStatusDescriptors(descriptors), descriptors);
+  for (const descriptor of [{}, { grantPolicy: 'retry' }, { grantPolicy: undefined }, undefined]) {
+    assert.throws(() => checkStatusDescriptors({ ...descriptors, NEW_STATUS: descriptor }), {
+      message: 'invalid grant policy for run status "NEW_STATUS"',
+    });
+  }
+});
+
+test('grant policy lookup uses the recorded descriptor and rejects unknown statuses', () => {
+  for (const name of RECORDED_STATUS_NAMES) {
+    assert.equal(grantPolicyOf(name), recordedStatus(name).grantPolicy);
+  }
+  for (const value of ['PENDING', 'ok', null, '__proto__']) {
+    assert.throws(() => grantPolicyOf(value), { message: `unknown run status "${String(value)}"` });
+  }
 });
 
 test('recorded status constants are frozen and map every recorded name to itself', () => {

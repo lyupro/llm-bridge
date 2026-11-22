@@ -1,16 +1,46 @@
 /**
- * Owns the recorded run statuses and enforces exhaustive dispatch because duplicated lists let a
- * new status silently inherit the FAIL reply (OW-075 A5) and left CAPACITY out of the hook (OW-074).
+ * Owns the recorded run statuses, with exhaustive dispatch because duplicated lists let a
+ * new status silently inherit the FAIL reply (OW-075 A5) and left CAPACITY out of the hook (OW-074),
+ * plus explicit grant policies because offered and admitted grants once contradicted the handoff
+ * Action after LIMIT and UNAVAILABLE (OW-098 D14).
  */
 import { EXIT } from './exit-codes.mjs';
 
-const statuses = Object.freeze({
-  OK: Object.freeze({ name: 'OK', exitCode: EXIT.OK, stopBlocker: null }),
-  FAIL: Object.freeze({ name: 'FAIL', exitCode: EXIT.FAIL, stopBlocker: null }),
-  LIMIT: Object.freeze({ name: 'LIMIT', exitCode: EXIT.LIMIT, stopBlocker: 'limit' }),
-  UNAVAILABLE: Object.freeze({ name: 'UNAVAILABLE', exitCode: EXIT.UNAVAILABLE, stopBlocker: 'unavailable' }),
-  CAPACITY: Object.freeze({ name: 'CAPACITY', exitCode: EXIT.CAPACITY, stopBlocker: 'capacity' }),
+export const GRANT_POLICY = Object.freeze({
+  NEXT_PASS: 'next-pass',
+  REPAIR: 'repair',
+  CAPACITY_RETRY: 'capacity-retry',
+  HANDOFF: 'handoff',
 });
+
+export function checkStatusDescriptors(descriptors) {
+  const policies = Object.values(GRANT_POLICY);
+  for (const [name, descriptor] of Object.entries(descriptors)) {
+    if (descriptor == null || !Object.hasOwn(descriptor, 'grantPolicy') || !policies.includes(descriptor.grantPolicy)) {
+      throw new Error(`invalid grant policy for run status "${name}"`);
+    }
+  }
+  return descriptors;
+}
+
+const statuses = Object.freeze({
+  OK: Object.freeze({ name: 'OK', exitCode: EXIT.OK, stopBlocker: null, grantPolicy: GRANT_POLICY.NEXT_PASS }),
+  FAIL: Object.freeze({ name: 'FAIL', exitCode: EXIT.FAIL, stopBlocker: null, grantPolicy: GRANT_POLICY.REPAIR }),
+  LIMIT: Object.freeze({ name: 'LIMIT', exitCode: EXIT.LIMIT, stopBlocker: 'limit', grantPolicy: GRANT_POLICY.HANDOFF }),
+  UNAVAILABLE: Object.freeze({
+    name: 'UNAVAILABLE',
+    exitCode: EXIT.UNAVAILABLE,
+    stopBlocker: 'unavailable',
+    grantPolicy: GRANT_POLICY.HANDOFF,
+  }),
+  CAPACITY: Object.freeze({
+    name: 'CAPACITY',
+    exitCode: EXIT.CAPACITY,
+    stopBlocker: 'capacity',
+    grantPolicy: GRANT_POLICY.CAPACITY_RETRY,
+  }),
+});
+checkStatusDescriptors(statuses);
 
 export const RECORDED_STATUS_NAMES = Object.freeze(Object.keys(statuses));
 export const RECORDED_STATUS = Object.freeze(
@@ -25,6 +55,10 @@ export function isRecordedStatus(value) {
 export function recordedStatus(value) {
   if (!isRecordedStatus(value)) throw new Error(`unknown run status "${String(value)}"`);
   return statuses[value];
+}
+
+export function grantPolicyOf(value) {
+  return recordedStatus(value).grantPolicy;
 }
 
 export function statusDispatch(label, handlers) {
