@@ -45,7 +45,7 @@ import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
 import { cleanupRetention } from '../retention.mjs';
 import { renderConventions } from './conventions.mjs';
-import { validateScope } from './scope-check.mjs';
+import { validateNewScope, validateScope } from './scope-check.mjs';
 import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
 import {
@@ -117,12 +117,12 @@ export async function launcher(argv = process.argv.slice(2)) {
   // already cost 18 minutes before the verdict could prove it matched nothing.
   // Plan_63 D6: only codex-build's header accepts `scope:` and `scope new:`; for the other agents both
   // lists are empty and the check passes. Only paths named in `scope new:` may be absent.
-  const scopeRefusal = validateScope(repoRoot, opts.scopePatterns, opts.scopeNewPatterns);
-  if (scopeRefusal) {
-    die([orderLabelReason(orderInputName(scopeRefusal.label), orderRuleMessage('scope-pattern-refusal', {
-      pattern: scopeRefusal.pattern, reason: scopeRefusal.reason, action: scopeRefusal.action,
+  const refuseScope = (refusal) => {
+    if (refusal) die([orderLabelReason(orderInputName(refusal.label), orderRuleMessage('scope-pattern-refusal', {
+      pattern: refusal.pattern, reason: refusal.reason, action: refusal.action,
     })), orderDiagnosticMessage('run-not-created')].join(' '), { action: 'usage' });
-  }
+  };
+  refuseScope(validateScope(repoRoot, opts.scopePatterns, opts.scopeNewPatterns));
   // Plan_77 D6: project-dir.mjs:84 recursively recreated a retired LLM_BRIDGE_RUNS_ROOT.
   // Refuse before that mkdir, using the same resolution that checked the advice header.
   const stale = staleOverrideRefusal(resolution);
@@ -153,6 +153,9 @@ export async function launcher(argv = process.argv.slice(2)) {
     const gate = await passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait: claim.release });
     if ('exitCode' in gate) return gate.exitCode;
     const { taskHash, chain, startedChain, continuationGrant, advisorTask, arbiterInput, retryOf, resumedFrom, resumeInputs } = gate;
+    // OW-102 D1: later passes carry the same `scope new:` list, already checked against disk
+    // before the first pass could create any of the chain's own files.
+    if (!continuationGrant && !retryOf && !resumedFrom) refuseScope(validateNewScope(repoRoot, opts.scopeNewPatterns));
 
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
     // a PATH miss, after one retry, is the free readiness-unconfirmed refusal (exit 1, Plan_78 D5).
