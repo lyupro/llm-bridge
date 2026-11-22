@@ -98,6 +98,13 @@ test('the contract separates recorded statuses from call outcomes in exit code o
   ].join('\n'));
 });
 
+test('the contract renderer classifies exits without catching errors (OW-098 D9)', () => {
+  const module = new URL('../../src/home/lib/runner/run-contract.mjs', import.meta.url);
+  const source = readFileSync(module, 'utf8');
+  assert.doesNotMatch(source, /\bcatch\s*(?:\(|\{)/);
+  assert.doesNotMatch(source, /\bexitCodeFor\b/);
+});
+
 test('the contract names the projects JSON command in the run rows section', () => {
   const sections = renderRunContract().split('\n\n');
   const rows = sections.find((section) => section.startsWith('Run rows:\n'));

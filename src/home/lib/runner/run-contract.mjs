@@ -3,8 +3,9 @@ import { CLI_NAMES } from '../cli-names.mjs';
 import { RUN_ROW_KEYS } from '../meta/run-rows.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { attachLine, repeatHintLine, runLine, savedReplyNotice, startedLine } from '../run-receipts.mjs';
-import { AGENTS, exitCodeFor, RUNNER_VERSION } from '../write-meta.mjs';
+import { AGENTS, RUNNER_VERSION } from '../write-meta.mjs';
 import { EXIT, EXIT_SUMMARIES } from './exit-codes.mjs';
+import { CALL_ONLY_EXIT_NAMES, isRecordedStatus } from './recorded-statuses.mjs';
 import { NO_WAIT_FLAG, RUN_FLAGS, TASK_FILE_FLAG } from './run-flags.mjs';
 
 export function renderRunContract({ version = true } = {}) {
@@ -26,15 +27,15 @@ export function renderRunContract({ version = true } = {}) {
   const exitNames = Object.fromEntries(exitEntries.map(([name, code]) => [code, name]));
   const recordedStatuses = [];
   const callOutcomes = [];
-  // OW-098 D5 uses the same status boundary as attach so call outcomes cannot become documented verdicts.
+  // OW-098 D5 takes the split from the recorded-status owner so call outcomes cannot become documented verdicts.
   for (const [name] of exitEntries) {
-    try {
-      exitCodeFor(name);
-    } catch {
+    if (isRecordedStatus(name)) {
+      recordedStatuses.push(name);
+    } else if (CALL_ONLY_EXIT_NAMES.includes(name)) {
       callOutcomes.push(name);
-      continue;
+    } else {
+      throw new Error(`Unclassified exit name: ${name}`);
     }
-    recordedStatuses.push(name);
   }
 
   return [
