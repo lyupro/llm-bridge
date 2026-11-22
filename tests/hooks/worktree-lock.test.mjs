@@ -230,6 +230,42 @@ test('the lock allows ignored work but still denies a tracked path beside it', a
   assert.equal(JSON.parse(tracked.stdout).hookSpecificOutput.permissionDecision, 'deny');
 });
 
+test('the lock denies shell writes mixing ignored and tracked paths in either order', async (t) => {
+  const { root, runsRoot } = await fixture(t);
+  const repo = path.join(root, 'repository');
+  await initializeRepository(repo);
+  await fs.writeFile(path.join(repo, '.gitignore'), 'docs/plans/\n');
+  const trackedPath = path.join(repo, 'docs', 'checklists', 'run.md');
+  await fs.mkdir(path.dirname(trackedPath), { recursive: true });
+  await fs.writeFile(trackedPath, 'tracked\n');
+  const add = spawnSync('git', ['-C', repo, 'add', '--', trackedPath], { encoding: 'utf8' });
+  assert.equal(add.status, 0, add.stderr);
+  const runDir = await liveRun(runsRoot, { repo });
+
+  const ignoredWrite = 'printf changed > docs/plans/Plan_49.md';
+  const trackedWrite = 'printf changed > docs/checklists/run.md';
+  for (const command of [`${ignoredWrite}; ${trackedWrite}`, `${trackedWrite}; ${ignoredWrite}`]) {
+    const result = runShell(root, runsRoot, command, repo);
+    assert.equal(result.status, 0, command);
+    assert.notEqual(result.stdout, '', command);
+    const decision = JSON.parse(result.stdout).hookSpecificOutput;
+    assert.equal(decision.permissionDecision, 'deny', command);
+    assert.ok(decision.permissionDecisionReason.startsWith(`Worktree lock denied Bash: ${trackedPath} is inside repository `));
+    assert.ok(decision.permissionDecisionReason.includes(`held by live run folder ${runDir}`));
+  }
+});
+
+test('the lock allows a shell command writing two ignored paths', async (t) => {
+  const { root, runsRoot } = await fixture(t);
+  const repo = path.join(root, 'repository');
+  await initializeRepository(repo);
+  await fs.writeFile(path.join(repo, '.gitignore'), 'docs/plans/\n');
+  await liveRun(runsRoot, { repo });
+
+  const command = 'printf changed > docs/plans/Plan_49.md; printf changed > docs/plans/Plan_50.md';
+  assertPass(runShell(root, runsRoot, command, repo));
+});
+
 test('the lock always denies git metadata paths', async (t) => {
   const { root, runsRoot } = await fixture(t);
   const repo = path.join(root, 'repository');
