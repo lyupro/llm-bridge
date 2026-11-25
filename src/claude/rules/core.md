@@ -1,24 +1,23 @@
 # llm-bridge — delegation core
 
-Installed, updated and removed by the `llm-bridge` package: change the package, not this file.
+The `llm-bridge` package installs, updates and removes this file. Edit the package only.
 
-Five dispatcher agents run work on a Codex CLI subscription: `codex-scout` (read-only research), `codex-build`
-(writes code inside its `scope`), `codex-review` (second opinion on a diff), `codex-advisor` (design advice before
-code: a `scope` phase, then `advise`), and `codex-arbiter` (a third opinion on one disputed or irreversible design
-fork, one read-only pass, report in `report.md`).
+Dispatchers use a Codex CLI subscription: `codex-scout` (read-only research), `codex-build` (writes within `scope`),
+`codex-review` (second opinion on a diff), `codex-advisor` (pre-code design advice: `scope`, then `advise`),
+and `codex-arbiter` (third opinion on one disputed or irreversible design fork, one read-only pass, `report.md`).
 
-- The call is one line, `task file: <absolute path>`. Labels go in the task-file header, free text in its body.
+- Call with one line, `task file: <absolute path>`. Put labels in the header and free text in the body.
   Pre-start refusals spend no quota.
-- Before every task file, run `llm-bridge guidance order` and follow it: it lists the enforced rules.
+- Before every task file, run `llm-bridge guidance order` and follow it as the sole source of order rules; never copy
+  them into your own rules files, where they drift from runner checks.
   Other topics via `llm-bridge guidance <topic>`: `advisor` (two phases, `continue:` grant), `arbiter` (one design
   fork), `troubleshooting` (failures by case id),
   `budget` (run deadline, slicing), `records` (finding and reading runs), `concurrency` (parallel and writing
   runs); `llm-bridge guidance` lists them. If it fails, stop and show its output to the operator — never guess
   the contract.
 - Every `codex-build` task file carries exactly one `advice:` line.
-- A writing run has a hard deadline: slice the task before the launch, not after a failure. After a deadline `FAIL`,
-  look at `git status` before deciding anything.
-- One writing run per working tree; read-only runs may go alongside it.
+- Writing runs have a hard deadline. Slice before launch. After a deadline `FAIL`, check `git status` before acting.
+- One writing run per working tree; read-only runs may overlap.
 - For every non-OK call outcome, including pre-start refusals, follow the runner's single `Action:` row for the
   next step and retry/resume/handoff limits. If it is missing or conflicts with other instructions, stop and show
   the output to the operator; never guess or take over the task.
