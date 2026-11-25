@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { listRepositoryPaths } from './git-paths.mjs';
+import { resolveIgnoredScope } from './scope-ignored.mjs';
 import { globToRegExp, normalizePath, SERVICE_RE } from '../meta/paths.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
@@ -274,6 +275,11 @@ export function validateScope(repoRoot, patterns, scopeNewPatterns = []) {
       action: orderRuleMessage('scope-pattern-match', { violation: 'non-utf8', part: 'action' }),
     };
   }
-  const missing = matchers.find((matcher) => !matches.matched.has(matcher.pattern));
+  const unmatched = matchers.filter(({ pattern }) => !matches.matched.has(pattern));
+  // OW-102 D1: admitting an ordinary scope also counts the ignored files it explicitly reaches.
+  const ignored = matches.gitListed && unmatched.length
+    ? resolveIgnoredScope(repoRoot, unmatched.map(({ pattern }) => pattern))
+    : [];
+  const missing = unmatched.find(({ regexp }) => !ignored.some((candidate) => regexp.test(candidate)));
   return missing ? { ...noMatchRefusal(missing.pattern, repoRoot, matches.gitListed), label: 'scope' } : null;
 }

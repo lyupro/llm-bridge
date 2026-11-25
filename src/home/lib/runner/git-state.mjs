@@ -39,8 +39,9 @@ export function runsPrefixInside(repo) {
  * edits an already-modified file, so comparing codes would report "0 files changed" for
  * a run that did real work.
  */
-export function worktreeSnapshot(repo) {
+export function worktreeSnapshot(repo, ignoredPaths = []) {
   const skip = runsPrefixInside(repo);
+  const ignored = new Set(ignoredPaths);
   // `--no-renames` because every reader of this snapshot compares paths against a scope: with
   // rename detection on, numstat prints one row spelled `old => new` (or `dir/{a => b}/file`),
   // which is not a path and matches no pattern — an in-scope rename would be judged a stray, and
@@ -48,12 +49,14 @@ export function worktreeSnapshot(repo) {
   // deletion plus an addition: two rows, both real paths, both judged on their own merits.
   // Plan_73 D4 preserves the existing git-failure meaning: no rows from that listing.
   const tracked = (numstatRows(repo) ?? [])
-    .filter((row) => !(skip && row.path.startsWith(skip)))
+    .filter((row) => !ignored.has(row.path) && !(skip && row.path.startsWith(skip)))
     .map((row) => ({ path: row.path, state: `${row.added}\t${row.deleted}` }));
   const untracked = (listUntrackedPaths(repo) ?? [])
-    .filter((file) => !(skip && `${file}/`.startsWith(skip)))
-    .map((file) => ({ path: file, state: untrackedState(path.join(repo, file)) }));
-  return encodeSnapshot([...tracked, ...untracked]);
+    .filter((file) => !ignored.has(file) && !(skip && `${file}/`.startsWith(skip)))
+    .map((file) => ({ path: file, state: untrackedState(path.join(repo, file), { followSymlinks: true }) }));
+  // OW-102 D1: a frozen path keeps its content state even if Git reclassifies it during the run.
+  const scoped = [...ignored].map((file) => ({ path: file, state: untrackedState(path.join(repo, file), { repoRoot: repo }) }));
+  return encodeSnapshot([...tracked, ...untracked, ...scoped]);
 }
 
 /**
@@ -61,11 +64,27 @@ export function worktreeSnapshot(repo) {
  * memory. A file that vanished after listing is `missing`; one that cannot be read (on Windows a
  * file held by another process) is `unreadable` rather than an exception that stops the run.
  */
-function untrackedState(file) {
+export function untrackedState(file, { followSymlinks = false, repoRoot } = {}) {
   let fd;
   try {
-    fd = fs.openSync(file, 'r');
     const hash = createHash('sha256');
+    if (!followSymlinks) {
+      // OW-102 D1: a frozen path can be a link or its parent can be replaced with one.
+      if (repoRoot) {
+        const resolvedParent = fs.realpathSync(path.dirname(file));
+        const parent = path.relative(fs.realpathSync(repoRoot), resolvedParent);
+        if (parent === '..' || parent.startsWith(`..${path.sep}`) || path.isAbsolute(parent)) return 'U\tunreadable';
+        file = path.join(resolvedParent, path.basename(file));
+      }
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink()) {
+        const link = fs.readlinkSync(file, { encoding: 'buffer' });
+        return `U\t${link.length}:${hash.update(link).digest('hex')}`;
+      }
+      if (!stat.isFile()) return 'U\tunreadable';
+    }
+    const flags = followSymlinks ? 'r' : fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    fd = fs.openSync(file, flags);
     const chunk = Buffer.alloc(1024 * 1024);
     let bytes = 0;
     for (let read; (read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0; bytes += read) {
@@ -73,7 +92,7 @@ function untrackedState(file) {
     }
     return `U\t${bytes}:${hash.digest('hex')}`;
   } catch (error) {
-    return error.code === 'ENOENT' ? 'U\tmissing' : 'U\tunreadable';
+    return error.code === 'ENOENT' || (!followSymlinks && error.code === 'ENOTDIR') ? 'U\tmissing' : 'U\tunreadable';
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }

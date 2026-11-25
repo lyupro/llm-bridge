@@ -265,8 +265,10 @@ test('build-before writes its state evidence before capturing the baseline', (t)
     writes.push(path.basename(name));
     return writeFile.call(this, name, ...args);
   });
-  writeBuildBefore({ runDir, repoRoot, isGitRepo: true });
-  assert.deepEqual(writes.slice(0, 4), ['head-before.txt', 'branch-before.txt', 'git-before.txt', 'state-before.txt']);
+  writeBuildBefore({ runDir, repoRoot, isGitRepo: true, scopePatterns: [] });
+  assert.deepEqual(writes.slice(0, 5), [
+    'scope-ignored.txt', 'head-before.txt', 'branch-before.txt', 'git-before.txt', 'state-before.txt',
+  ]);
   assert.equal(writes.at(-1), FLAG_BASELINE_MANIFEST);
   assert.equal(readFlagBaseline(runDir).files[0].path, 'new.txt');
 });

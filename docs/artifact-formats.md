@@ -490,6 +490,13 @@ starts and the worker writes `state-after.txt` after it ends; the verdict, `meta
 and the worktree witness compare the two. One module owns the format:
 `src/home/lib/meta/snapshot-format.mjs`.
 
+`scope-ignored.txt` records the existing ignored paths matched by ordinary `scope:` patterns when
+the launcher takes `state-before.txt` (OW-102 D1). It contains one UTF-8 repository-relative path per
+line and is empty when no paths match. Paths containing line breaks or starting with a double quote
+are written as JSON strings. The worker reuses this list for `state-after.txt` so newly created
+ignored paths are outside this measurement. These rows use the untracked content-state format,
+hashing the link text for symbolic links and recording `missing` for deleted paths.
+
 Version 2 (Plan_73), written since 2026-10-01:
 
 ```text

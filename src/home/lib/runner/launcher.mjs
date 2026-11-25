@@ -317,7 +317,7 @@ export async function launcher(argv = process.argv.slice(2)) {
         `${JSON.stringify(schemaFor(opts.agent, opts.phase), null, 2)}\n`,
       );
 
-      if (opts.agent === 'codex-build') writeBuildBefore({ runDir, repoRoot, isGitRepo });
+      if (opts.agent === 'codex-build') writeBuildBefore({ runDir, repoRoot, isGitRepo, scopePatterns: opts.scopePatterns });
     }
 
     // The worker's entire order, on disk. Not passed as arguments: the launcher may be gone
