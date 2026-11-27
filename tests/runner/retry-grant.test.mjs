@@ -16,6 +16,8 @@ import { passGate } from '../../src/home/lib/runner/pass-gate.mjs';
 import {
   continuationRefusal, retryRefusal, readyGrantLines,
 } from '../../src/home/lib/runner/continuation.mjs';
+import { lastRunHints } from '../../src/home/lib/runner/continuation-outcome.mjs';
+import { GRANT_POLICY, RECORDED_STATUS_NAMES, grantPolicyOf } from '../../src/home/lib/runner/recorded-statuses.mjs';
 
 function fixture(t) {
   const root = makeTempTree('retry-grant-');
@@ -294,14 +296,39 @@ test('readyGrantLines: an OK last run offers only the next pass', (t) => {
   assert.equal(readyGrantLines(root, ['S']), 'Ready grant line: continue: S — scope accepted.');
 });
 
-test('readyGrantLines: a finished non-OK last run also names the retry and its order', (t) => {
+test('readyGrantLines: a finished FAIL last run also names the retry and its order', (t) => {
   const root = fixture(t);
-  for (const status of ['FAIL', 'LIMIT', 'UNAVAILABLE']) {
+  run(root, 'A', finished, { status: 'FAIL', reason: 'model at capacity' });
+  assert.equal(readyGrantLines(root, ['A']),
+    'Ready grant line: continue: A — model at capacity. ' +
+    'Ready retry line: retry: A — model at capacity (repeats that pass under order o).');
+});
+
+test('readyGrantLines: LIMIT and UNAVAILABLE offer a handoff', (t) => {
+  const root = fixture(t);
+  for (const [status, recovery] of [['LIMIT', 'quota'], ['UNAVAILABLE', 'Codex access']]) {
     run(root, 'A', finished, { status, reason: 'model at capacity' });
     assert.equal(readyGrantLines(root, ['A']),
-      'Ready grant line: continue: A — model at capacity. ' +
-      'Ready retry line: retry: A — model at capacity (repeats that pass under order o).');
+      `Ready grant line: none after ${status}: hand this order to the next executor; ` +
+      `after ${recovery} returns, the orchestrator may commission a new order id continuing from A.`);
   }
+});
+
+test('continuation outcome loads with wording for every recorded handoff status', (t) => {
+  const root = fixture(t);
+  for (const status of RECORDED_STATUS_NAMES) {
+    if (grantPolicyOf(status) !== GRANT_POLICY.HANDOFF) continue;
+    run(root, status, finished, { status });
+    assert.match(readyGrantLines(root, [status]), new RegExp(`none after ${status}:`));
+  }
+});
+
+test('readyGrantLines: an explicit unrecognized verdict gives a safe refusal hint', (t) => {
+  const root = fixture(t);
+  run(root, 'A', finished, { status: 'PENDING', reason: 'waiting' });
+  const ready = readyGrantLines(root, ['A']);
+  assert.equal(ready, 'Ready grant line: none (run A has no recognized verdict).');
+  assert.equal(lastRunHints(root, ['A']), 'Last run: A. Outcome: PENDING — waiting. ' + ready);
 });
 
 test('readyGrantLines: a failed run without order_id is not advertised for a retry gate d would refuse', (t) => {

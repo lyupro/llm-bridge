@@ -54,9 +54,9 @@ const cases = [
       + 'Action: the ChatGPT quota window is spent; do not retry or resume through this bridge, hand the order to the next executor; for a build, check the Worktree row first\n'
       + 'Worktree: no new changes\n'
       + 'Log: llm-bridge read <run>\n',
-    // Characterized as-is: saved quota replies append ready grants even though the action says to hand off.
-    grant: 'Ready grant line: continue: 2026-08-04_090000_async-start — quota exhausted. '
-      + 'Ready retry line: retry: 2026-08-04_090000_async-start — quota exhausted (repeats that pass under order order-1).\n',
+    // OW-098 D14: saved LIMIT and UNAVAILABLE replies append a handoff that agrees with Action.
+    grant: 'Ready grant line: none after LIMIT: hand this order to the next executor; '
+      + 'after quota returns, the orchestrator may commission a new order id continuing from 2026-08-04_090000_async-start.\n',
   },
   {
     status: 'UNAVAILABLE', workerExit: 1, exit: 5, situation: 'unavailable',
@@ -69,9 +69,8 @@ const cases = [
       + 'Operator check: codex --version; codex login status (sign in with codex login)\n'
       + 'Worktree: no new changes\n'
       + 'Log: llm-bridge read <run>\n',
-    // Characterized as-is: saved sign-out replies also append ready grants.
-    grant: 'Ready grant line: continue: 2026-08-04_090000_async-start — unexpected status 401 Unauthorized: Missing bearer or basic authentication in header. '
-      + 'Ready retry line: retry: 2026-08-04_090000_async-start — unexpected status 401 Unauthorized: Missing bearer or basic authentication in header (repeats that pass under order order-1).\n',
+    grant: 'Ready grant line: none after UNAVAILABLE: hand this order to the next executor; '
+      + 'after Codex access returns, the orchestrator may commission a new order id continuing from 2026-08-04_090000_async-start.\n',
   },
   {
     status: 'CAPACITY', workerExit: 1, exit: 6, situation: 'capacity',

@@ -102,6 +102,15 @@ export const RULES = Object.freeze({
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
           `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
       }
+      if (variant === 'handoff-limit') {
+        return 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
+          `after quota returns, the orchestrator may commission a new order id continuing from ${run}.`;
+      }
+      if (variant === 'handoff-unavailable') {
+        return 'Ready grant line: none after UNAVAILABLE: hand this order to the next executor; ' +
+          `after Codex access returns, the orchestrator may commission a new order id continuing from ${run}.`;
+      }
+      if (variant === 'unrecognized') return `Ready grant line: none (run ${run} has no recognized verdict).`;
       if (variant === 'continue') return `Ready grant line: continue: ${run} — ${reason}.`;
       if (variant === 'retry') {
         return `Ready retry line: retry: ${run} — ${reason} (repeats that pass under order ${orderId}).`;
