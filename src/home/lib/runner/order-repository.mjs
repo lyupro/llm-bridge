@@ -34,6 +34,27 @@ const discoveryFailure = (error) => ({
   violation: 'repository-discovery-failed',
   values: { error: firstLine(error) },
 });
+const dubiousOwnership = (values) => ({ ok: false, violation: 'repository-dubious-ownership', values });
+
+function parseDubiousOwnership(stderr) {
+  const lines = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const ownerMarker = /\bis owned by:$/i;
+  const userMarker = /^but the current user is:$/i;
+  const unquote = (value) => value?.replace(/^'(.*)'$/, '$1').trim() || null;
+  const identityAfter = (marker) => {
+    const index = lines.findIndex((line) => marker.test(line));
+    const value = index < 0 ? undefined : lines[index + 1];
+    // OW-109: an omitted identity must never turn Git's trust advice into refusal evidence.
+    if (!value || ownerMarker.test(value) || userMarker.test(value)
+      || /^(?:to add an exception\b|git config\b)/i.test(value)) return null;
+    return unquote(value);
+  };
+  return {
+    checkout: unquote(lines[0].match(/\bat\s+('.*')$/i)?.[1]),
+    owner: identityAfter(ownerMarker),
+    user: identityAfter(userMarker),
+  };
+}
 
 export function discoverGitRoot(dir) {
   // OW-073: inherited Git overrides must not redirect discovery into another tree.
@@ -51,6 +72,9 @@ export function discoverGitRoot(dir) {
     return { error: firstLine(error.message) };
   }
 
+  if (result.status !== 0 && /detected dubious ownership/i.test(result.stderr || '')) {
+    return { dubious: parseDubiousOwnership(result.stderr) };
+  }
   const stderr = firstLine(result.stderr);
   if (result.error) return { error: stderr || firstLine(result.error.message) };
   if (result.status === 0) {
@@ -81,6 +105,7 @@ export function resolveOrderRepository({ taskFile, label, gitRoot = discoverGitR
       // Use the JS realpath implementation: native adds Windows device/UNC prefixes.
       const realTaskFile = fs.realpathSync(taskFile);
       const found = gitRoot(path.dirname(realTaskFile));
+      if (found.dubious) return dubiousOwnership(found.dubious);
       if (found.error !== undefined) return discoveryFailure(found.error);
       if (found.root) taskFileRoot = path.resolve(found.root);
     } catch (error) {
@@ -97,6 +122,7 @@ export function resolveOrderRepository({ taskFile, label, gitRoot = discoverGitR
   let labelRoot;
   try {
     const found = gitRoot(label);
+    if (found.dubious) return dubiousOwnership(found.dubious);
     if (found.error !== undefined) return discoveryFailure(found.error);
     if (found.root) labelRoot = path.resolve(found.root);
   } catch (error) {

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { before, test } from 'node:test';
 import { makeTempTree } from '../temp-tree.mjs';
 import { discoverGitRoot, resolveOrderRepository } from '../../src/home/lib/runner/order-repository.mjs';
@@ -164,6 +165,48 @@ test('label discovery errors refuse for both stdin and task-file input', () => {
       violation: 'repository-discovery-failed',
       values: { error: 'boom' },
     });
+  }
+});
+
+test('OW-109: dubious ownership is parsed and refuses both task-file and label discovery', (t) => {
+  const windows = {
+    checkout: 'C:/work/sample-repo',
+    owner: 'BUILTIN/Administrators (S-1-5-32-544)',
+    user: 'HOST/CodexSandboxOffline (S-1-5-21-1)',
+  };
+  const linux = { checkout: '/work/sample-repo', owner: '1000', user: '1001' };
+  const firstLine = `fatal: detected dubious ownership in repository at '${windows.checkout}'`;
+  const suggestion = `\tgit config --global --add safe.directory '${windows.checkout}'`;
+  const cases = [
+    [[firstLine, `'${windows.checkout}' is owned by:`, `\t${windows.owner}`, 'but the current user is:',
+      `\t${windows.user}`, '', 'To add an exception for this directory, call:', '', suggestion].join('\r\n'), windows],
+    [[`fatal: DETECTED DUBIOUS OWNERSHIP in repository at '${linux.checkout}'`, `'${linux.checkout}' is owned by:`,
+      '', `  '${linux.owner}'  `, 'but the current user is:', '', `  '${linux.user}'  `].join('\n'), linux],
+    [firstLine, { checkout: windows.checkout, owner: null, user: null }],
+    [['fatal: detected dubious ownership', 'The repository is owned by:', 'but the current user is:', '',
+      'To add an exception for this directory, call:', '', suggestion].join('\n'),
+    { checkout: null, owner: null, user: null }],
+    [[firstLine, 'but the current user is:', '', suggestion].join('\n'),
+      { checkout: windows.checkout, owner: null, user: null }],
+    [['fatal: unrelated repository failure', 'ignored second line'].join('\n'), null],
+  ];
+  let stderr;
+  const spawn = t.mock.method(childProcess, 'spawnSync', () => ({ status: 128, signal: null, stdout: '', stderr }));
+  syncBuiltinESMExports();
+  try {
+    const gitRoot = (dir) => dir === outside ? { outside: true } : discoverGitRoot(dir);
+    for (const [input, values] of cases) {
+      stderr = input;
+      const expected = values === null
+        ? { ok: false, violation: 'repository-discovery-failed', values: { error: 'fatal: unrelated repository failure' } }
+        : { ok: false, violation: 'repository-dubious-ownership', values };
+      assert.deepEqual(resolveOrderRepository({ taskFile, gitRoot }), expected);
+      assert.deepEqual(resolveOrderRepository({ taskFile: outsideTask, label: repoB, gitRoot }), expected);
+    }
+    assert.equal(spawn.mock.callCount(), 2 * cases.length);
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 

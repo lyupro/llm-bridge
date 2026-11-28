@@ -3,6 +3,7 @@
 import { TROUBLESHOOTING_CASES } from '../troubleshooting-cases.mjs';
 
 const writeRefusalCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T01');
+const dubiousOwnershipCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T05');
 
 const NEXT_ACTION_TEXT = Object.freeze({
   'capacity': "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor",
@@ -40,6 +41,9 @@ const NEXT_ACTION_TEXT = Object.freeze({
   'run-in-progress': 'Action: nothing was started and no quota was spent; another run holds this order or writes in this tree: wait for it (repeating the same order attaches to a run of that order), then call again; never stop it without the operator',
   'runs-root-retired': 'Action: nothing was started and no quota was spent; the runs root setting points at a retired location: show this to the operator to fix LLM_BRIDGE_RUNS_ROOT, then repeat the same order',
   'repository-detached': 'Action: nothing was started and no quota was spent; the repository is not on the branch an abandoned run expects: show this to the operator and repair the branch only with their approval, then repeat the same order',
+  'git-dubious-ownership': 'Action: nothing was started and no quota was spent; Git refused the repository as dubious ownership: '
+    + `show the checkout, owner and Git user to the operator and follow llm-bridge guidance troubleshooting, case ${dubiousOwnershipCase.id}; `
+    + 'never change Git trust yourself and never retry around a host refusal; repeat the same order only after the operator has resolved it',
   'sandbox-dead': 'Action: nothing was started and no quota was spent; the Codex sandbox cannot start on this host: show this output to the operator, do not change the order, and hand it to the next executor if it cannot wait',
   'advisor-scope-result': 'Action: nothing was started and no quota was spent; the scope run named in continue: has no usable result: repeat that scope with retry: or under a new order id, then call advise again',
   'runner-fault': 'Action: the runner failed before the work started; show this output to the operator and hand the order to the next executor; do not repeat it unchanged',

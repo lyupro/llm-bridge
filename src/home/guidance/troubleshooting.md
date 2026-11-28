@@ -75,3 +75,43 @@ Codex stalled early in the pass. In November 2026, all 17 measured advise deadli
 **Repair**
 
 Repeat the same pass if the failed run's `Action:` row allows it. Keep the same deadline because the pass spent the remaining time stalled.
+
+## T05 — Git refuses the repository as dubious ownership
+
+**Symptom**
+
+A pre-start refusal of the `repository` label reports that Git detected dubious ownership. The bridge created no run folder and spent no quota.
+
+**Check**
+
+The refusal names the checkout path, the folder owner and the user Git ran as. Compare the owner with that user. On Windows, check the owner with `(Get-Acl -LiteralPath '<checkout>').Owner`.
+
+**Cause**
+
+Git refuses a repository owned by another account. Inside the Codex Windows sandbox, Git runs under a sandbox account such as `CodexSandboxOffline`.
+
+**Repair**
+
+The operator decides how to proceed. The bridge never changes Git trust. If Git ran as a Codex sandbox account, do not add a Git exception for that account. The launch requires the operator's consent to run outside the sandbox through the host's approval flow. If the host refuses the launch, follow T06.
+
+For other accounts, the operator may add an exception only after verifying the checkout and deciding to trust it. Under the identity that runs Git, use `git config --global --add safe.directory "<exact checkout path>"`. Never use the wildcard `*`. Then repeat the same order.
+
+## T06 — The host refuses the launch before the runner starts
+
+**Symptom**
+
+The call returns the host's refusal, such as a Codex guardian denial citing data exfiltration or a missing permission rule. There is no `RUN=`, `ATTACH=` or `Action:` row from the bridge.
+
+**Check**
+
+Confirm that no run folder exists for the order and that the refusal text comes from the host.
+
+**Cause**
+
+The host's policy stopped the command before the runner started. A Codex guardian requires the operator's consent naming the data and its destination. Permission to run a command does not grant that consent.
+
+**Repair**
+
+Stop. Tell the operator that the runner never started and quote the host's reason. Ask one question. “Do you authorize sending this order's data to this recipient, or how should we proceed?” Name the data and recipient in the question.
+
+Never repeat the same launch, change the command, start the runner by path, or switch shells to get around the refusal. Never write consent on the operator's behalf in `AGENTS.md`, a skill or a config. A Claude Code dispatcher keeps its own host-refusal reply.

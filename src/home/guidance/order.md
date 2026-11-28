@@ -80,3 +80,5 @@ A pre-start refusal creates no run folder and spends no quota; the same order id
 A refusal is the dispatcher's whole answer, not a reason to change the call or task file and retry itself.
 Each refusal ends with one `Action:` row naming the next step; the orchestrator, not the dispatcher, follows it.
 Repeating the same call for a run already in flight joins that run and costs no quota; a different piece of work needs a new label.
+
+A refusal by the host itself arrives before the runner starts and without an `Action:` row. Follow case T06 in `llm-bridge guidance troubleshooting` and never retry around the refusal.
