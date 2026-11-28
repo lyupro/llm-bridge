@@ -26,25 +26,21 @@ import { setRun } from './run-context.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
-import { questionsFromTexts, questionListLines } from './question-kind.mjs';
-import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
-import { arbiterInputSection, arbiterStatusFields } from './arbiter-launch.mjs';
-import { schemaFor } from './schemas.mjs';
-import { INSTRUCTIONS } from './prompts.mjs';
-import { git, branchName, worktreeSnapshot, reviewScope } from './git-state.mjs';
+import { arbiterStatusFields } from './arbiter-launch.mjs';
+import { git, branchName, worktreeSnapshot } from './git-state.mjs';
+import { buildLaunchPayload } from './launch-payload.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
 import { agentRole } from '../agents.mjs';
 import { resolveSilencePolicy } from '../silence-policy.mjs';
 import { resolveWatchdogArming } from '../silence-watchdog-arming.mjs';
 import { resolveRecoveryPolicy } from '../recovery-policy.mjs';
-import { codexArgs, runProfile } from './codex-args.mjs';
+import { runProfile } from './codex-args.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
-import { resumeSituationKind, writeResumeArtifacts, resumeWorkerFields } from './resume-launch.mjs';
+import { resumeSituationKind, writeResumeArtifacts } from './resume-launch.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
 import { cleanupRetention } from '../retention.mjs';
-import { renderConventions } from './conventions.mjs';
 import { validateNewScope, validateScope } from './scope-check.mjs';
 import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
@@ -235,11 +231,11 @@ export async function launcher(argv = process.argv.slice(2)) {
     // orchestrator with a folder to look into.
     console.log(`RUN=${runDir} order-id=${opts.orderId}`);
 
-    // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
-    let scope = null;
-    let questions = [];
+    const { reviewScope: scope, questions, taskMarkdown, schemaText, codexArgv, resumedWorker } = buildLaunchPayload({
+      opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs,
+      isolationFlags: CLEAN_ENV,
+    });
     if (!resumedFrom) {
-      scope = opts.agent === 'codex-review' ? reviewScope(repoRoot, opts.changeset) : null;
       if (scope) {
         fs.writeFileSync(
           path.join(runDir, 'scope.txt'),
@@ -247,10 +243,8 @@ export async function launcher(argv = process.argv.slice(2)) {
         );
       }
 
-      // The sub-questions this run will be graded against come only from the task document's
-      // `Questions` section. They are written before the task is assembled so the prompt and verdict
-      // read the same ordered list, including a valid one-question order.
-      questions = opts.agent === 'codex-scout' ? questionsFromTexts(opts.questions) : [];
+      // The prompt and verdict use the same ordered list from the task's `Questions` section,
+      // including a valid one-question order.
       if (opts.agent === 'codex-scout') {
         fs.writeFileSync(path.join(runDir, 'questions.json'), `${JSON.stringify(questions, null, 2)}\n`);
       }
@@ -273,49 +267,8 @@ export async function launcher(argv = process.argv.slice(2)) {
       writeResumeArtifacts({ runDir, inputs: resumeInputs, note: taskText,
         situationKind: resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) });
     } else {
-      // The extra sections carry the two things prose could not enforce: what has to be answered,
-      // and what may be edited. Both also go to disk as questions.json / scope.txt, so the verdict
-      // is computed from the same list Codex was handed, not from a second reading of the wording.
-      const sections = [`## Operator task (verbatim)\n\n${taskText}`];
-      const scopeResults = adviseSection(advisorTask);
-      if (scopeResults) sections.push(scopeResults);
-      const ledger = decisionLedgerSection(advisorTask);
-      if (ledger) sections.push(ledger);
-      const priorAdvice = arbiterInput && arbiterInputSection(arbiterInput.input);
-      if (priorAdvice) sections.push(priorAdvice);
-      if (questions.length) {
-        sections.push(
-          [
-            '## Sub-questions, each requires a separate response',
-            '',
-            questionListLines(questions).join('\n'),
-            '',
-            'A missed sub-question fails the run; a response containing only coordinates counts as missed.',
-          ].join('\n'),
-        );
-      }
-      if (opts.agent === 'codex-build') {
-        sections.push(
-          [
-            '## Scope (hard boundary)',
-            '',
-            'Only these may be changed:',
-            opts.scopePatterns.map((p) => `- ${p}`).join('\n'),
-            '',
-            'Do not touch any file outside this list — even if it blocks the work or looks broken.',
-            'Put the obstacle in leftovers instead of changing the file. The touched worktree is',
-            'checked against this list after the run.',
-          ].join('\n'),
-        );
-      }
-      const conventions = renderConventions(repoRoot);
-      if (conventions) sections.push(conventions);
-      sections.push(`## Instructions for Codex\n\n${INSTRUCTIONS[opts.agent](opts, scope, questions)}`);
-      fs.writeFileSync(path.join(runDir, 'task.md'), `${sections.join('\n\n')}\n`);
-      fs.writeFileSync(
-        path.join(runDir, 'schema.json'),
-        `${JSON.stringify(schemaFor(opts.agent, opts.phase), null, 2)}\n`,
-      );
+      fs.writeFileSync(path.join(runDir, 'task.md'), taskMarkdown);
+      fs.writeFileSync(path.join(runDir, 'schema.json'), schemaText);
 
       if (opts.agent === 'codex-build') writeBuildBefore({ runDir, repoRoot, isGitRepo, scopePatterns: opts.scopePatterns });
     }
@@ -323,10 +276,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     // The worker's entire order, on disk. Not passed as arguments: the launcher may be gone
     // when the worker needs to know what it is doing, and a folder that explains itself is
     // also the only way to read a run back months later.
-    const resumedWorker = resumedFrom
-      ? resumeWorkerFields({ inputs: resumeInputs, runDir, resumedFrom, isolationFlags: CLEAN_ENV })
-      : null;
-    const codexArgv = resumedWorker ? resumedWorker.args : codexArgs({ ...opts, repo: repoRoot }, runDir, isGitRepo);
     const unsafe = process.platform === 'win32' ? unsafeForCmd(codexArgv) : undefined;
     if (unsafe) {
       const { reply } = writeFailure(
