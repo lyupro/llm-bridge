@@ -49,7 +49,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { writeFailure, renderReply, exitCodeFor, readJson } from './write-meta.mjs';
+import { writeFailure, noRecountLine, renderReply, exitCodeFor, readJson } from './write-meta.mjs';
 import { setWorkerDir, getRun, emitReply, emitDiagnostic } from './runner/run-context.mjs';
 import { launcher } from './runner/launcher.mjs';
 import { worker } from './runner/worker.mjs';
@@ -108,7 +108,7 @@ export function installRunnerCrashBoundary() {
           replyWithVerdict(meta);
         }
         const { reply } = writeFailure(currentRun, currentAgent, `Codex runner crashed: ${err.message}`, {
-          action: 'fail-no-result', extraLines: [`Log: llm-bridge read ${currentRun}`],
+          action: 'fail-no-result', extraLines: [`Log: llm-bridge read ${currentRun}`, noRecountLine(currentRun)],
         });
         emitReply(reply);
         process.exit(EXIT.FAIL);
@@ -119,7 +119,7 @@ export function installRunnerCrashBoundary() {
         const diagnostic = withActionRow(`FAIL — Codex runner crashed in run folder ${currentRun}; `
           + `failure could not be recorded: ${
             String(recordError.message).replace(/\s+/g, ' ').slice(0, 150)
-          }`, 'runner-fault');
+          }`, 'runner-fault') + `\n${noRecountLine(currentRun)}`;
         try {
           appendCrashLog(diagnostic);
         } catch {

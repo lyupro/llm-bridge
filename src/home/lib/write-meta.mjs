@@ -60,6 +60,7 @@ export {
   activeRun,
   activeRunDetails,
   markAbandoned,
+  noRecountLine,
   writeFailure,
 } from './meta/run-state.mjs';
 export { outOfScope, reportVersusWork } from './meta/verdict.mjs';

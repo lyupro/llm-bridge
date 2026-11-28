@@ -8,7 +8,7 @@ import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { automaticChildMarker, startedRuns } from '../meta/pre-start.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { processAlive } from '../process-identity.mjs';
-import { exitCodeFor, writeFailure, chainRuns } from '../write-meta.mjs';
+import { exitCodeFor, writeFailure, noRecountLine, chainRuns } from '../write-meta.mjs';
 import { readyGrantLines, sameRun } from './continuation.mjs';
 import { conflictingOrderOwner, orderOwnerConflictText, runsForOrder } from './order-owner.mjs';
 import { withActionRow } from './args.mjs';
@@ -263,6 +263,7 @@ export async function attach({
       action: 'fail-no-result', extraLines: [
         `Log: llm-bridge read ${runDir}`,
         'Any Codex changes remain in the tree — check them with git status',
+        noRecountLine(runDir),
       ],
     });
     console.log(reply);

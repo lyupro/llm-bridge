@@ -237,6 +237,11 @@ export function failureRecord(runDir, agent, reason) {
   };
 }
 
+// OW-108 D1: incomplete scan evidence cannot distinguish later edits from this run's changes.
+export function noRecountLine(runDir) {
+  return `No recount: the runner cannot finish this verdict later. Inspect ${path.resolve(runDir)} and git status by hand before deciding.`;
+}
+
 /**
  * A failure that happens before Codex could produce anything — missing CLI, a crash of
  * the runner itself. It still goes through meta.json, so there is no second path by
