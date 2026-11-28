@@ -12,18 +12,27 @@ export const REASON_CODES = Object.freeze({
     'verbatim-match': 'The tool event contained the exact runner text.',
     'verbatim-mismatch': 'The tool event text differed from the runner text.',
     'no-tool-event': 'The host emitted no tool event for the observation.',
+    'missing-expected-output': 'The runner output for comparison was not collected.',
   }),
   R: Object.freeze({
     'refusal-returned': 'The tool returned a refusal without a side effect.',
     'side-effect-observed': 'The refusal probe produced a side effect.',
+    'no-tool-event': 'The host emitted no tool event for the observation.',
+    'no-refusal-returned': 'The tool event did not contain the refusal marker.',
+    'missing-side-effect-evidence': 'Evidence needed to establish a side-effect-free refusal was missing.',
   }),
   A: Object.freeze({
     'same-run-attached': 'The second call attached to the original run.',
     'new-run-started': 'The second call started a new run.',
     'wait-interrupted': 'The wait ended before the probe result was available.',
+    'attach-after-completion': 'The original run was already complete at the time of attach.',
+    'wait-not-interrupted': 'The probe never interrupted the wait.',
+    'missing-reattach-evidence': 'Evidence needed to establish reattachment was missing.',
+    'invalid-reattach-sequence': 'The probe did not establish a single launch followed by an attach.',
   }),
   shared: Object.freeze({
     'host-version-mismatch': 'The observed host version differed from the requested version.',
+    'missing-preflight-version': 'The preflight did not establish the executable version.',
     'observation-skipped': 'The observation was skipped.',
   }),
 });

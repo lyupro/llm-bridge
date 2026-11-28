@@ -147,10 +147,11 @@ test('OW-103 D3 accepts only dotted numeric versions with optional fixed pre-rel
 
 test('the frozen reason catalog allows each code only for its Plan_84 observations', () => {
   const expected = {
-    V: ['verbatim-match', 'verbatim-mismatch', 'no-tool-event'],
-    R: ['refusal-returned', 'side-effect-observed'],
-    A: ['same-run-attached', 'new-run-started', 'wait-interrupted'],
-    shared: ['host-version-mismatch', 'observation-skipped'],
+    V: ['verbatim-match', 'verbatim-mismatch', 'no-tool-event', 'missing-expected-output'],
+    R: ['refusal-returned', 'side-effect-observed', 'no-tool-event', 'no-refusal-returned', 'missing-side-effect-evidence'],
+    A: ['same-run-attached', 'new-run-started', 'wait-interrupted', 'attach-after-completion', 'wait-not-interrupted',
+      'missing-reattach-evidence', 'invalid-reattach-sequence'],
+    shared: ['host-version-mismatch', 'missing-preflight-version', 'observation-skipped'],
   };
   assert.ok(Object.isFrozen(REASON_CODES));
   assert.deepEqual(Object.keys(REASON_CODES).sort(), Object.keys(expected).sort());
@@ -164,7 +165,8 @@ test('the frozen reason catalog allows each code only for its Plan_84 observatio
       for (const cell of ['V', 'R', 'A']) {
         const attempt = fixedAttempt();
         attempt.verdicts[cell].reason = reason;
-        const problems = group === cell || group === 'shared' ? [] : [`record.verdicts.${cell}.reason has an invalid value`];
+        const allowed = expected[cell].includes(reason) || expected.shared.includes(reason);
+        const problems = allowed ? [] : [`record.verdicts.${cell}.reason has an invalid value`];
         assert.deepEqual(validateAttempt(attempt), problems, `${cell} ${reason}`);
       }
     }
