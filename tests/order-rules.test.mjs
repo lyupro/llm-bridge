@@ -8,6 +8,7 @@ import {
 import {
   DIAGNOSTIC_CATEGORIES, ORDER_DIAGNOSTICS, orderDiagnosticMessage, validateOrderDiagnostics,
 } from '../src/home/lib/order-diagnostics.mjs';
+import { expectedData } from './order-guard/expected-data.mjs';
 
 test('registry maps and entries are frozen and have exactly their contracted fields', () => {
   assert.ok(Object.isFrozen(ORDER_RULES));
@@ -103,6 +104,24 @@ test('rule topics exist in GUIDANCE_TOPICS and rule text is non-empty without pl
     assert.ok(!entry.rule.includes('{{'));
   }
   assert.doesNotThrow(() => validateOrderRules(ORDER_RULES, GUIDANCE_TOPICS, ORDER_DIAGNOSTICS));
+});
+
+test('OW-109: the repository refusal shows only ownership evidence and points to T05', () => {
+  assert.deepEqual(ORDER_RULES['repository-source'].data, expectedData['repository-source']);
+  const cases = [
+    [{ checkout: 'C:\\work\\bridge', owner: 'BUILTIN/Administrators', user: 'HOST/CodexSandboxOffline' },
+      'checkout "C:\\\\work\\\\bridge" is owned by "BUILTIN/Administrators", but Git ran as "HOST/CodexSandboxOffline"'],
+    [{ checkout: null, owner: null, user: null }, 'checkout unknown is owned by unknown, but Git ran as unknown'],
+  ];
+  for (const [values, evidence] of cases) {
+    const data = { violation: 'dubious-ownership', ...values };
+    const reason = orderRuleMessage('repository-source', data);
+    assert.equal(reason, `Git refused the repository as dubious ownership: ${evidence}; the bridge never changes Git trust; ` +
+      'see `llm-bridge guidance troubleshooting`, case T05.');
+    assert.doesNotMatch(reason, /safe\.directory|\*/);
+    assert.equal(orderRuleMessage('repository-source', { ...data, context: 'task-input', label: 'repository:' }),
+      `repository: ${reason}\nThe run folder was not created; quota was not spent.`);
+  }
 });
 
 test('diagnostic categories are closed and frozen', () => {

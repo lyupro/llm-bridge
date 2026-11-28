@@ -163,14 +163,13 @@ for (const name of ['order-rules', 'order-diagnostics']) {
       fs.mkdirSync(installed);
       fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL(`${name}.mjs`, lib)))}, path.join(installed, '${name}.mjs'));
       fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('order-text-record.mjs', lib)))}, path.join(installed, 'order-text-record.mjs'));
+      fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('troubleshooting-cases.mjs', lib)))},
+        path.join(installed, 'troubleshooting-cases.mjs'));
       fs.cpSync(${JSON.stringify(fileURLToPath(new URL(`${name}/`, lib)))}, path.join(installed, '${name}'), { recursive: true });
       if ('${name}' === 'order-rules') {
         fs.mkdirSync(path.join(installed, 'runner'));
         fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('runner/question-kind.mjs', lib)))},
           path.join(installed, 'runner', 'question-kind.mjs'));
-      } else {
-        fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('troubleshooting-cases.mjs', lib)))},
-          path.join(installed, 'troubleshooting-cases.mjs'));
       }
       const owner = path.join(installed, '${name}', '${name === 'order-rules' ? 'call' : 'cli-flags'}.mjs');
       const source = fs.readFileSync(owner, 'utf8');

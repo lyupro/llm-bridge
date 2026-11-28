@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
 
+### Changed
+
+- Git dubious-ownership refusals show the checkout, owner and Git user when available and direct the operator
+  to troubleshooting case T05 (OW-109, Plan_85 S1b).
+
 ## [0.8.3] - 2026-11-20
 
 ### Added

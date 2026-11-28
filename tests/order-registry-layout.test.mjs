@@ -31,6 +31,7 @@ function copyRegistry(t, name) {
   const entryPoint = path.join(installedLib, `${name}.mjs`);
   fs.copyFileSync(path.join(lib, `${name}.mjs`), entryPoint);
   fs.copyFileSync(path.join(lib, 'order-text-record.mjs'), path.join(installedLib, 'order-text-record.mjs'));
+  fs.copyFileSync(path.join(lib, 'troubleshooting-cases.mjs'), path.join(installedLib, 'troubleshooting-cases.mjs'));
   fs.cpSync(path.join(lib, name), path.join(installedLib, name), { recursive: true });
   return { home, installedLib, entryPoint };
 }
@@ -125,7 +126,6 @@ test('the real rule entry point refuses a synthetic duplicate across place modul
 
 test('the real diagnostic entry point refuses a synthetic duplicate across category modules', async (t) => {
   const { installedLib, entryPoint } = copyRegistry(t, 'order-diagnostics');
-  fs.copyFileSync(path.join(lib, 'troubleshooting-cases.mjs'), path.join(installedLib, 'troubleshooting-cases.mjs'));
   fs.writeFileSync(path.join(installedLib, 'order-diagnostics', 'filesystem.mjs'),
     "export const DIAGNOSTICS = Object.freeze({\n" +
     "  'no-wait-grant-conflict': Object.freeze({ category: 'filesystem', message: () => 'duplicate' }),\n" +

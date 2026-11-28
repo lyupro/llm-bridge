@@ -16,7 +16,7 @@ const actionsByExit = {
     'fail-build-write-refusal-confirmed', 'fail-build-write-refusal-not-confirmed', 'fail-build-write-refusal-unmeasured',
     'fail-no-result', 'fail-output-limit', 'runner-fault', 'run-in-progress',
     'runs-root-retired', 'availability-unconfirmed', 'readiness-unconfirmed',
-    'advisor-scope-result', 'grant-decision', 'usage'],
+    'advisor-scope-result', 'grant-decision', 'usage', 'git-dubious-ownership'],
   USAGE: ['usage', 'restart-window', 'grant-decision', 'repository-detached', 'sandbox-dead'],
   LIMIT: ['limit'],
   PENDING: ['pending', 'pending-no-run'],
@@ -55,6 +55,13 @@ test('every next-action variant has a producer string literal outside its regist
   for (const variant of NEXT_ACTION_VARIANTS) {
     assert.ok(used.has(variant), `next-action ${variant} has no producer literal`);
   }
+});
+
+test('OW-109: dubious ownership requires operator resolution before repeating the same order', () => {
+  assert.equal(orderDiagnosticMessage('next-action', { variant: 'git-dubious-ownership' }),
+    'Action: nothing was started and no quota was spent; Git refused the repository as dubious ownership: ' +
+    'show the checkout, owner and Git user to the operator and follow llm-bridge guidance troubleshooting, case T05; ' +
+    'never change Git trust yourself and never retry around a host refusal; repeat the same order only after the operator has resolved it');
 });
 
 for (const agent of Object.keys(AGENTS)) {

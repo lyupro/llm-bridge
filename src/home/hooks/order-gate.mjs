@@ -190,10 +190,16 @@ if (!repository.ok) {
     'repository-mismatch': 'mismatch',
     'repository-label-required': 'label-required',
     'repository-discovery-failed': 'discovery-failed',
+    'repository-dubious-ownership': 'dubious-ownership',
   };
-  deny([orderRuleMessage('repository-source', {
+  const message = [orderRuleMessage('repository-source', {
     ...repository.values, violation: violations[repository.violation],
-  }), orderDiagnosticMessage('run-not-created')].join('\n'), { action: 'usage' });
+  }), orderDiagnosticMessage('run-not-created')].join('\n');
+  if (repository.violation === 'repository-dubious-ownership') {
+    deny(message, { action: 'git-dubious-ownership' });
+  } else {
+    deny(message, { action: 'usage' });
+  }
 }
 // Plan_63 D9 / OW-054: only a validated header grant reaches the runner's grant rules.
 if (parsed.grant) pass();
