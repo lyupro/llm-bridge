@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- After `LIMIT` or `UNAVAILABLE`, the saved reply and every refusal hint show one handoff
+  line in place of `continue:` or `retry:` lines. A `continue:`, `retry:` or `resume:` under
+  the handed-off order id is refused before start with that status's `Action:` row and
+  creates no run folder. Once quota or access returns, return the work to Codex by
+  commissioning a new order id with one `continue:` naming the last run and the identical
+  task. An advisor restarts at `scope`. A cross-order `continue:` is refused if the named
+  run has no verdict, its worker may still be writing, its verdict is unrecognized, or
+  the task text differs after a handoff (run contract 92bb0a3a8c47; OW-098).
+
 - `llm-bridge run --help` now describes the contract for callers: exit 0 on the first call
   confirms launch only, and an identical repeat attaches and returns the recorded outcome. It
   lists the `RUN`, `STARTED` and `ATTACH` receipt forms and the recorded statuses (`OK`, `FAIL`,

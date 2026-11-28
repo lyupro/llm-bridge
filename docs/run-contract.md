@@ -41,6 +41,8 @@ LIMIT:
   LIMIT is reported only after Codex reports a quota failure. It is never predicted.
   LIMIT is distinct from CAPACITY.
   After LIMIT, hand the work on without repeating the call.
+  After LIMIT or UNAVAILABLE, no `continue:`, `retry:` or `resume:` under that order id is admitted.
+  Once quota or access returns, the orchestrator may commission a new order id with one `continue:` naming the last run and the identical task; an advisor starts that order at scope.
 
 Run rows:
   llm-bridge projects --json uses these keys in each run row, in order:

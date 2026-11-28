@@ -73,6 +73,10 @@ export function renderRunContract({ version = true } = {}) {
     `  ${exitNames[EXIT.LIMIT]} is reported only after Codex reports a quota failure. It is never predicted.`,
     `  ${exitNames[EXIT.LIMIT]} is distinct from ${exitNames[EXIT.CAPACITY]}.`,
     `  After ${exitNames[EXIT.LIMIT]}, hand the work on without repeating the call.`,
+    `  After ${exitNames[EXIT.LIMIT]} or ${exitNames[EXIT.UNAVAILABLE]}, no ${orderInputName('continue')}, ` +
+      `${orderInputName('retry')} or ${orderInputName('resume')} under that order id is admitted.`,
+    `  Once quota or access returns, the orchestrator may commission a new order id with one ${orderInputName('continue')} ` +
+      'naming the last run and the identical task; an advisor starts that order at scope.',
     '',
     'Run rows:',
     `  ${CLI_NAMES[0]} projects --json uses these keys in each run row, in order:`,

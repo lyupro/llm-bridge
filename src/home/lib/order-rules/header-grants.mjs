@@ -25,7 +25,9 @@ export const RULES = Object.freeze({
     topic: 'order',
     rule: 'Grant continue to an existing last run of the task chain only when this order has not spent its ' +
       'one continuation and its previous pass has a finished verdict with no running worker; ' +
-      'ask the orchestrator for the run and reason, and use a new order id for any further pass.',
+      'ask the orchestrator for the run and reason, and use a new order id for any further pass. ' +
+      'After LIMIT or UNAVAILABLE no grant under that order continues it; once quota or access returns, ' +
+      'a new order id may continue the last run with the identical task.',
     message: ({ violation, labelName, run, runsRoot, lastRun, orderId, spent, previous, example, hints, successor,
       status, sourceOrder }) => {
       if (violation === 'missing-folder' || violation === 'not-last') {
@@ -73,8 +75,8 @@ export const RULES = Object.freeze({
     data: Object.freeze(['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor', 'status']),
     topic: 'order',
     rule: 'Grant retry to a bare existing last run of the task chain under its own recorded order id, ' +
-      'only after a non-OK finished verdict and after its worker has stopped and not after a second consecutive CAPACITY; retry repeats that pass, ' +
-      'while continue grants the next pass.',
+      'only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker ' +
+      'has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass.',
     message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, successor, status, hints }) => {
       if (violation === 'missing-folder') {
         return `Retry is refused: ${run} is not a bare existing run folder in ${runsRoot}.`;
@@ -112,7 +114,8 @@ export const RULES = Object.freeze({
     data: Object.freeze(['variant', 'run', 'reason', 'orderId']),
     topic: 'order',
     rule: 'Write a ready continue grant with the latest run and the orchestrator\'s reason, or a retry grant ' +
-      'with that failed pass\'s recorded reason and order id; without a run there is no ready grant.',
+      'with that failed pass\'s recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the ' +
+      'handoff instead of a grant; without a run there is no ready grant.',
     message: ({ variant, run, reason, orderId }) => {
       if (variant === 'none') return 'Ready grant line: none (there is no run to continue).';
       if (variant === 'capacity') {
@@ -151,7 +154,8 @@ export const RULES = Object.freeze({
   'advisor-scope-continuation': Object.freeze({
     data: Object.freeze(['phaseLabel', 'continueLabel']),
     topic: 'order',
-    rule: 'Never continue an advisor scope pass; repeat failed scope with retry, or use a new order id without continue.',
+    rule: 'Never continue an advisor scope pass under its own order; repeat failed scope with retry, or start a ' +
+      'new order id, which may continue the last run of a handed-off or spent order with the identical scope task.',
     message: ({ phaseLabel, continueLabel }) =>
       `codex-advisor ${phaseLabel} scope refuses ${continueLabel}: a scope pass is never continued, and continuing one ` +
       "spends the order's single continuation that its advise phase needs. Fix: repeat the scope under a new order id " +
@@ -170,7 +174,8 @@ export const RULES = Object.freeze({
       'status']),
     topic: 'order',
     rule: 'Grant resume only to the last run of the task chain under its own order id, after a finished non-OK ' +
-      'verdict with its worker stopped, when the run is eligible by its recorded stop facts and its Codex thread ' +
+      'verdict other than LIMIT or UNAVAILABLE with its worker stopped, when the run is eligible by its recorded ' +
+      'stop facts and its Codex thread ' +
       'has not advanced since it stopped; resume continues that pass\'s thread, retry repeats it on a fresh ' +
       'thread, continue grants the next pass.',
     message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, blockers, state, reason,
