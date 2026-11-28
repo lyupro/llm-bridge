@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseJsonText } from './json-file.mjs';
 import { retiredPathRefusal, runsRootResolution } from './runner/runs-root.mjs';
+import { RECORDED_STATUS } from './runner/recorded-statuses.mjs';
 
 export function checkAdvice(value, { resolution } = {}) {
   const result = {
@@ -59,7 +60,7 @@ export function checkAdvice(value, { resolution } = {}) {
   // any codex-advisor folder, so a scope run or a FAIL advice would have passed as a second opinion.
   if (meta.agent !== 'codex-advisor') return { ...result, ok: false, reason: 'wrong-agent' };
   if (meta.phase !== 'advise') return { ...result, ok: false, reason: 'wrong-phase' };
-  if (meta.status !== 'OK') return { ...result, ok: false, reason: 'wrong-verdict' };
+  if (meta.status !== RECORDED_STATUS.OK) return { ...result, ok: false, reason: 'wrong-verdict' };
   // Plan_68 D4: retention keeps meta.json, so transport presence and run age cannot change validity.
   return { ...result, ok: true, reason: 'valid-run' };
 }
