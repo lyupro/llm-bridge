@@ -80,6 +80,63 @@ const familyOpts = { agent: 'codex-scout', repo: '/repo', models: { scout: { fam
 const familyResolution = { family: 'sol', slug: 'gpt-1-sol' };
 const resumeOpts = { agent: 'codex-scout', threadId: randomUUID(), runDir: '/run', isolationFlags: [] };
 
+const pins = [
+  '-c', 'model_provider=openai', '-c', 'forced_login_method=chatgpt',
+  '-c', 'forced_chatgpt_workspace_id=12345678-1234-1234-1234-123456789abc',
+];
+const freshOptions = { repo: '/repo', effort: 'high', models: {} };
+const frozenOptions = { ...resumeOpts, profile: { effort: 'high' }, isolationFlags: ['--ignore-rules'] };
+const argvShapes = {
+  scout: (options) => codexArgs({ ...freshOptions, agent: 'codex-scout', ...options }, '/run', true),
+  build: (options) => codexArgs({ ...freshOptions, agent: 'codex-build', ...options }, '/run', false),
+  review: (options) => codexArgs({ ...freshOptions, agent: 'codex-review', ...options }, '/run', true),
+  resume: (options) => resumeArgs({ ...frozenOptions, ...options }),
+};
+
+const expectedArgv = {
+  scout: [
+    'exec', '--json', ...CLEAN_ENV, '--ignore-user-config', '-c', 'model_reasoning_effort=high',
+    '-c', 'agents.enabled=false', ...runSandboxArgs(), '--sandbox', 'read-only', '--skip-git-repo-check',
+    '-C', '/repo', '--output-schema', path.join('/run', 'schema.json'), '-o', path.join('/run', 'result.json'), '-',
+  ],
+  build: [
+    'exec', '--json', ...CLEAN_ENV, '-c', 'model_reasoning_effort=high',
+    '-c', 'agents.enabled=false', ...runSandboxArgs(), '--sandbox', 'workspace-write', '-C', '/repo',
+    '--skip-git-repo-check', '--output-schema', path.join('/run', 'schema.json'),
+    '-o', path.join('/run', 'result.json'), '-',
+  ],
+  review: [
+    'exec', '--json', ...CLEAN_ENV, '--ignore-user-config', '-c', 'model_reasoning_effort=high',
+    '-c', 'agents.enabled=false', ...runSandboxArgs(), '--sandbox', 'read-only', '-C', '/repo',
+    '--output-schema', path.join('/run', 'schema.json'), '-o', path.join('/run', 'review.json'), '-',
+  ],
+  resume: [
+    'exec', 'resume', frozenOptions.threadId, '--json', '--ignore-rules', '--ignore-user-config',
+    '-c', 'model_reasoning_effort=high', '-c', 'agents.enabled=false', ...runSandboxArgs(),
+    '-c', 'sandbox_mode=read-only', '--skip-git-repo-check', '--output-schema', path.join('/run', 'schema.json'),
+    '-o', path.join('/run', 'result.json'), '-',
+  ],
+};
+
+for (const [shape, argv] of Object.entries(argvShapes)) {
+  test(`${shape} keeps its legacy argv and inserts only one pin block after the no-subagents flags`, () => {
+    const expected = expectedArgv[shape];
+    assert.deepEqual(argv(), expected);
+    const pinIndex = expected.indexOf('agents.enabled=false') + 1;
+    assert.deepEqual(argv({ recipientPins: pins }), [
+      ...expected.slice(0, pinIndex), ...pins, ...expected.slice(pinIndex),
+    ]);
+  });
+}
+
+test('fresh and resume argv reject malformed recipientPins arrays', () => {
+  for (const argv of [argvShapes.scout, argvShapes.resume]) {
+    for (const recipientPins of [null, '-c', [1], [''], Array(1)]) {
+      assert.throws(() => argv({ recipientPins }), TypeError);
+    }
+  }
+});
+
 // OW-094 D1: either builder would return argv without -m if it let an unresolved family through.
 for (const [kind, buildArgs] of [
   ['fresh', (opts) => codexArgs(opts, '/run', true)],

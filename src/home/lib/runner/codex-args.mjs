@@ -36,6 +36,13 @@ const FALLBACK_EFFORT = 'medium';
  */
 const NO_SUBAGENTS = ['-c', 'agents.enabled=false'];
 
+function recipientArgs(pins = []) {
+  if (!Array.isArray(pins) || ![...pins].every((pin) => typeof pin === 'string' && pin.length > 0)) {
+    throw new TypeError('Recipient pins must be an array of non-empty strings.');
+  }
+  return pins;
+}
+
 /**
  * Which model, depth and tier this run requests, and where each came from.
  *
@@ -94,7 +101,7 @@ function modelArgsFor(agent, profile) {
  * Isolation flags are explicit because the worker builds a continuation without loadRunEnv(),
  * from the parent's frozen env.json (Plan_80 E17): a CLEAN_ENV default would be undefined there.
  */
-export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags }) {
+export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags, recipientPins }) {
   if (sandboxModeFor(agent) !== 'read-only') {
     throw new RangeError('Only read-only agents can be resumed.');
   }
@@ -121,6 +128,7 @@ export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags })
     `model_reasoning_effort=${profile.effort}`,
     ...(profile.speed ? ['-c', `service_tier=${profile.speed}`] : []),
     ...NO_SUBAGENTS,
+    ...recipientArgs(recipientPins),
     ...runSandboxArgs(),
     ...modelArgsFor(agent, profile),
     '-c',
@@ -142,6 +150,7 @@ export function codexArgs(opts, runDir, isGitRepo) {
   const modelArgs = modelArgsFor(opts.agent, profile);
   // Plan_56 D35: there is no identifier for ordinary speed; an unpinned tier adds no override.
   const speedArgs = profile.speed ? ['-c', `service_tier=${profile.speed}`] : [];
+  const pins = recipientArgs(opts.recipientPins);
   // Plan_59: advisor uses schema-backed plain exec with the same read-only isolation as scout.
   // OW-097 D1: arbiter needs the same isolation for read-only probes and its own output schema.
   if (opts.agent === 'codex-scout' || opts.agent === 'codex-advisor' || opts.agent === 'codex-arbiter') {
@@ -154,6 +163,7 @@ export function codexArgs(opts, runDir, isGitRepo) {
       effort,
       ...speedArgs,
       ...NO_SUBAGENTS,
+      ...pins,
       ...runSandboxArgs(),
       ...modelArgs,
       '--sandbox',
@@ -179,6 +189,7 @@ export function codexArgs(opts, runDir, isGitRepo) {
       effort,
       ...speedArgs,
       ...NO_SUBAGENTS,
+      ...pins,
       ...runSandboxArgs(),
       ...modelArgs,
       '--sandbox',
@@ -213,6 +224,7 @@ export function codexArgs(opts, runDir, isGitRepo) {
     effort,
     ...speedArgs,
     ...NO_SUBAGENTS,
+    ...pins,
     ...runSandboxArgs(),
     ...modelArgs,
     '--sandbox',
