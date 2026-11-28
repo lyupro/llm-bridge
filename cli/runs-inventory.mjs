@@ -147,3 +147,18 @@ export function listProjectRuns(runsRootPath, projectName, judge) {
   if (details === null) return null;
   return details.map((row) => Object.fromEntries(judge.RUN_ROW_KEYS.map((key) => [key, row[key]])));
 }
+
+/** Projects the installed home's order rows, including unknown membership under OW-098 D13. */
+export function listProjectOrderRuns(runsRootPath, projectName, orderId, judge) {
+  if (typeof judge?.projectOrderRunRows !== 'function') {
+    throw new TypeError('The installed home lacks the order filter. Run llm-bridge update.');
+  }
+  const projectDir = projectDirectory(normalizeRoot(runsRootPath), projectName);
+  if (projectDir === null) return null;
+
+  return judge.projectOrderRunRows(projectDir, orderId).map((row) => {
+    const runPath = path.resolve(projectDir, row.run);
+    const details = { ...row, path: runPath, size: recursiveSize(runPath) };
+    return Object.fromEntries(judge.RUN_ROW_KEYS.map((key) => [key, details[key]]));
+  });
+}
