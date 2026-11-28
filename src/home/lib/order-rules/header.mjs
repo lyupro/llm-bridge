@@ -217,12 +217,21 @@ export const RULES = Object.freeze({
     data: Object.freeze(['violation', 'part', 'repoRoot', 'labelName', 'message']),
     topic: 'order',
     rule: 'Each ordinary scope pattern must parse and match an existing repository path; ' +
-      'start from the git repository root, use UTF-8 file names, and declare intentionally new paths with scope new.',
+      'start from the git repository root, use UTF-8 file names, and use scope new only for patterns with no existing file on disk.',
     message: ({ violation, part, repoRoot, labelName, message }) => {
       if (part !== 'reason' && part !== 'action') throw new Error(`unknown scope-pattern-match part: ${part}`);
       if (violation === 'missing') return part === 'reason'
         ? 'does not match any existing path in the repository'
         : `correct the pattern or declare an intentionally new path with ${labelName}`;
+      if (violation === 'existing') {
+        if (!message || (!labelName && labelName !== null)) {
+          throw new TypeError('existing scope match requires a path and scope label');
+        }
+        if (part === 'reason') return `matches existing path ${JSON.stringify(message)}`;
+        return labelName === null
+          ? 'narrow the new-file pattern to exclude the protected service directory, which delegated builds cannot edit'
+          : `move the existing file to ${labelName} and narrow the new-file pattern to exclude it`;
+      }
       if (violation === 'not-repository') return part === 'reason'
         ? `does not match any existing path under ${repoRoot}; ` +
           'git could not list that folder as a repository, so it was walked instead'

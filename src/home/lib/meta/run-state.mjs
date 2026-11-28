@@ -13,7 +13,10 @@ import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { changedPaths, line, normalizePath, readJson, readText, size } from './paths.mjs';
 import { withLaunchRows } from './launch-rows.mjs';
 import { runLiveness } from './run-liveness.mjs';
+import { decodeSnapshot, encodeSnapshot } from './snapshot-format.mjs';
+import { readIgnoredScope } from '../runner/build-evidence.mjs';
 import { removeFlagBaselineCopies } from '../runner/flag-baseline.mjs';
+import { untrackedState } from '../runner/git-state.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
 
@@ -33,6 +36,19 @@ export function writeStatus(runDir, patch) {
   // OW-067 / Plan_81 D2: a killed writer must leave a whole record for the next reader.
   writeRunJsonAtomic(path.join(runDir, 'status.json'), next);
   return next;
+}
+
+function withIgnoredScope(currentTree, runDir, repo) {
+  const ignoredPaths = readIgnoredScope(runDir);
+  if (ignoredPaths.length === 0) return currentTree;
+  const live = decodeSnapshot(currentTree);
+  if (!live.ok || live.version !== 2) return currentTree;
+
+  // OW-102 D1: use each run's frozen paths and content states even if Git reclassified them.
+  for (const file of ignoredPaths) {
+    live.rows.set(file, untrackedState(path.join(repo, file), { repoRoot: repo }));
+  }
+  return encodeSnapshot(Array.from(live.rows, ([path, state]) => ({ path, state })));
 }
 
 /**
@@ -101,7 +117,7 @@ export function markAbandoned(runsRoot, currentTree) {
         const beforePath = path.join(runDir, 'state-before.txt');
         const hasBeforeSnapshot = fs.existsSync(beforePath);
         const files = hasCurrentTree && hasBeforeSnapshot
-          ? changedPaths(readText(beforePath), currentTree)
+          ? changedPaths(readText(beforePath), withIgnoredScope(currentTree, runDir, status.repo))
           : [];
         const treeReason = hasCurrentTree && hasBeforeSnapshot
           ? files.length
@@ -220,6 +236,11 @@ export function failureRecord(runDir, agent, reason) {
     session_id: null,
     env: readJson(path.join(runDir, 'env.json')),
   };
+}
+
+// OW-108 D1: incomplete scan evidence cannot distinguish later edits from this run's changes.
+export function noRecountLine(runDir) {
+  return `No recount: the runner cannot finish this verdict later. Inspect ${path.resolve(runDir)} and git status by hand before deciding.`;
 }
 
 /**

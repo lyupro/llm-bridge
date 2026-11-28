@@ -490,6 +490,13 @@ starts and the worker writes `state-after.txt` after it ends; the verdict, `meta
 and the worktree witness compare the two. One module owns the format:
 `src/home/lib/meta/snapshot-format.mjs`.
 
+`scope-ignored.txt` records the existing ignored paths matched by ordinary `scope:` patterns when
+the launcher takes `state-before.txt` (OW-102 D1). It contains one UTF-8 repository-relative path per
+line and is empty when no paths match. Paths containing line breaks or starting with a double quote
+are written as JSON strings. The worker reuses this list for `state-after.txt` so newly created
+ignored paths are outside this measurement. These rows use the untracked content-state format,
+hashing the link text for symbolic links and recording `missing` for deleted paths.
+
 Version 2 (Plan_73), written since 2026-10-01:
 
 ```text
@@ -998,8 +1005,10 @@ and other identities are never returned.
 - `meta.json` answers “why was this verdict reached, and what supports it?”
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
-  refusals from a live run. A person reads a run with `llm-bridge read <run>`, which renders events
-  on demand.
+  refusals from a live run. If temporary flag evidence cannot be removed, the runner appends
+  `Warning: flag cleanup <operation> "<path>" (<error code>)` to `stderr.log` when possible.
+  The warning leaves the scan results and coverage intact (OW-108). A person reads a run with
+  `llm-bridge read <run>`, which renders events on demand.
 - The indication that a run was required to leave events is the `--json` flag in its own
   `worker.json#args`. A run with the flag but without `events.jsonl` is corrupt, not archival, and is
   judged as `FAIL`; the same applies to a `stopped_on_deadline` field without `stderr.log`. See `verdict.md`.

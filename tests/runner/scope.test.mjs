@@ -357,7 +357,7 @@ test('a scout scope is refused: the label binds only codex-build', (t) => {
   assert.equal(fs.existsSync(runsRoot), false);
 });
 
-test('the file list comes from git, so an ignored path cannot satisfy a pattern', (t) => {
+test('ordinary scope admits existing ignored paths and still refuses missing ignored paths', (t) => {
   const { repo } = repository(t, 'git-list');
   // raw argv: Git is confined to the fixture repository for its ignored-path listing contract.
   const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
@@ -375,11 +375,15 @@ test('the file list comes from git, so an ignored path cannot satisfy a pattern'
   fs.mkdirSync(path.join(repo, 'build'));
   fs.writeFileSync(path.join(repo, 'build', 'generated.mjs'), 'export default 2;\n');
 
-  // Ignored output is not repository content: a scope naming it would describe work the verdict
-  // cannot see afterwards. The walk this replaced counted it, and counted node_modules with it.
-  const refusal = validateScope(repo, ['build/**'], []);
-  assert.ok(refusal, 'an ignored path must not satisfy a scope pattern');
-  assert.match(refusal.reason, /does not match any existing path/i);
+  // OW-102 D1: both literal and glob scopes may name ignored files already on disk.
+  assert.equal(validateScope(repo, ['build/generated.mjs'], []), null);
+  assert.equal(validateScope(repo, ['build/**'], []), null);
+  for (const pattern of ['build/missing.mjs', 'build/missing*.mjs']) {
+    assert.deepEqual(validateScope(repo, ['build/generated.mjs', pattern], []), {
+      pattern, label: 'scope', reason: 'does not match any existing path in the repository',
+      action: 'correct the pattern or declare an intentionally new path with `scope new:`',
+    });
+  }
   // An untracked file still counts: work in progress is repository content, and requiring a commit
   // first would refuse the second pass of every task.
   assert.equal(validateScope(repo, ['src/existing.mjs'], []), null);

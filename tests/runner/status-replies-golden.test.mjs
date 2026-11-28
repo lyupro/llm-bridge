@@ -179,6 +179,7 @@ test('worker death without meta.json records and prints FAIL', async (t) => {
       + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself\n'
       + 'Log: llm-bridge read <run>\n'
       + 'Any Codex changes remain in the tree — check them with git status\n'
+      + 'No recount: the runner cannot finish this verdict later. Inspect <run> and git status by hand before deciding.\n'
       + 'Run: <run>\n',
   });
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));

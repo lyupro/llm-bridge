@@ -1,5 +1,5 @@
 /**
- * Answers whether each scope pattern can match an existing repository file.
+ * Checks scope declarations against repository paths and fresh new-file declarations against disk.
  *
  * Plan_27 moved impossible scope failures before the run folder: an absolute pattern had already
  * spent 18 minutes before the verdict proved that it matched nothing.
@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { listRepositoryPaths } from './git-paths.mjs';
+import { resolveIgnoredScope } from './scope-ignored.mjs';
 import { globToRegExp, normalizePath, SERVICE_RE } from '../meta/paths.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
@@ -164,10 +165,67 @@ function patternList(value, label) {
   });
 }
 
+function readIfPresent(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }
+}
+
+function existingPath(repoRoot, pattern) {
+  if (!/[*?]/.test(pattern)) {
+    const absolute = path.join(repoRoot, pattern);
+    const entry = readIfPresent(() => fs.lstatSync(absolute));
+    return entry && !entry.isDirectory() ? path.relative(repoRoot, absolute).split(path.sep).join('/') : null;
+  }
+
+  const file = globToRegExp(pattern);
+  // OW-102 D1: descend only at a slash in the pattern or within a globstar, which can span slashes.
+  // Use the same glob dialect for both checks, including its optional slash after a globstar.
+  const directories = Array.from(pattern.matchAll(/\*\*\/?|\//g), ({ 0: token, index }) => {
+    const prefix = pattern.slice(0, index + token.length);
+    return globToRegExp(token.endsWith('/') ? prefix : `${prefix}/`);
+  });
+  const pending = [''];
+  while (pending.length) {
+    const directory = pending.pop();
+    const entries = readIfPresent(() => fs.readdirSync(path.join(repoRoot, directory), { withFileTypes: true }));
+    if (!entries) continue;
+    for (const entry of entries) {
+      const relative = directory + entry.name;
+      if (entry.isDirectory()) {
+        const child = relative + '/';
+        if (directories.some((prefix) => prefix.test(child))) pending.push(child);
+      } else if (file.test(relative)) {
+        return relative;
+      }
+    }
+  }
+  return null;
+}
+
+/** Checks structurally validated new-file patterns before registering a fresh run. */
+export function validateNewScope(repoRoot, scopeNewPatterns) {
+  for (const pattern of patternList(scopeNewPatterns, 'scopeNewPatterns')) {
+    const match = existingPath(repoRoot, pattern);
+    if (match === null) continue;
+    const labelName = SERVICE_RE.test(normalizePath(match)) ? null : orderInputName('scope');
+    const values = { violation: 'existing', message: match, labelName };
+    return {
+      pattern,
+      label: 'scope new',
+      reason: orderRuleMessage('scope-pattern-match', { ...values, part: 'reason' }),
+      action: orderRuleMessage('scope-pattern-match', { ...values, part: 'action' }),
+    };
+  }
+  return null;
+}
+
 /**
  * Returns the first scope refusal, or null when every ordinary pattern can match a repository
- * path. New-file declarations are still structurally checked; only their existence check is
- * exempted.
+ * path. New-file declarations are structurally checked here, with disk checks at fresh admission.
  */
 export function validateScope(repoRoot, patterns, scopeNewPatterns = []) {
   if (typeof repoRoot !== 'string' || !repoRoot) throw new TypeError('repoRoot must be a non-empty string');
@@ -217,6 +275,11 @@ export function validateScope(repoRoot, patterns, scopeNewPatterns = []) {
       action: orderRuleMessage('scope-pattern-match', { violation: 'non-utf8', part: 'action' }),
     };
   }
-  const missing = matchers.find((matcher) => !matches.matched.has(matcher.pattern));
+  const unmatched = matchers.filter(({ pattern }) => !matches.matched.has(pattern));
+  // OW-102 D1: admitting an ordinary scope also counts the ignored files it explicitly reaches.
+  const ignored = matches.gitListed && unmatched.length
+    ? resolveIgnoredScope(repoRoot, unmatched.map(({ pattern }) => pattern))
+    : [];
+  const missing = unmatched.find(({ regexp }) => !ignored.some((candidate) => regexp.test(candidate)));
   return missing ? { ...noMatchRefusal(missing.pattern, repoRoot, matches.gitListed), label: 'scope' } : null;
 }

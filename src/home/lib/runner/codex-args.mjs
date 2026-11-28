@@ -42,16 +42,28 @@ const NO_SUBAGENTS = ['-c', 'agents.enabled=false'];
  * The provenance is not decoration. A configured profile failed to reach any run for three
  * releases (2026-08-26) and nothing said so: the reply named no model, meta.json recorded none,
  * and a depth silently served by the fallback is indistinguishable from one the operator chose.
- * `model_source` and `speed_source` are `config` or `codex default`; `effort_source` is
+ * `model_source` and `speed_source` can be `config` or `codex default`; `effort_source` is
  * `request`, `config` or `fallback`, in the order the values are consulted above.
+ * OW-094 D1: launch supplies `familyResolution: { family, slug }` for a configured family.
+ * Keep the family and mark it `family-unresolved` until it has a slug for that family.
  */
 export function runProfile(opts) {
   const role = agentRole(opts.agent);
   // opts.models is how tests state a configuration; a real run reads the one loaded for it.
   const configured = (opts.models || RUN_ENV?.models || {})[role] || {};
+  const { family } = configured;
+  let model = configured.model || '';
+  let modelSource = model ? 'config' : 'codex default';
+  if (family) {
+    const resolution = opts.familyResolution;
+    model = resolution?.family === family && typeof resolution.slug === 'string' && resolution.slug.trim()
+      ? resolution.slug : '';
+    modelSource = model ? 'family' : 'family-unresolved';
+  }
   return {
-    model: configured.model || '',
-    model_source: configured.model ? 'config' : 'codex default',
+    model,
+    model_source: modelSource,
+    ...(family ? { family } : {}),
     effort: opts.effort || configured.effort || FALLBACK_EFFORT,
     effort_source: opts.effort ? 'request' : configured.effort ? 'config' : 'fallback',
     speed: configured.speed || '',
@@ -65,6 +77,14 @@ export function sandboxModeFor(agent) {
   if (agent === 'codex-scout' || agent === 'codex-review' || agent === 'codex-advisor' ||
       agent === 'codex-arbiter') return 'read-only';
   throw new Error(`unknown agent for sandbox mode: ${agent}`);
+}
+
+// OW-094 D1: omitting -m for an unresolved family silently lets Codex pick its default.
+function modelArgsFor(agent, profile) {
+  if (profile.model_source === 'family-unresolved') {
+    throw new Error(`Role ${agentRole(agent)}: family ${profile.family} must be resolved at launch (OW-094).`);
+  }
+  return profile.model ? ['-m', profile.model] : [];
 }
 
 /**
@@ -102,7 +122,7 @@ export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags })
     ...(profile.speed ? ['-c', `service_tier=${profile.speed}`] : []),
     ...NO_SUBAGENTS,
     ...runSandboxArgs(),
-    ...(profile.model ? ['-m', profile.model] : []),
+    ...modelArgsFor(agent, profile),
     '-c',
     'sandbox_mode=read-only',
     '--skip-git-repo-check',
@@ -119,7 +139,7 @@ export function codexArgs(opts, runDir, isGitRepo) {
   const schema = path.join(runDir, 'schema.json');
   const profile = runProfile(opts);
   const effort = `model_reasoning_effort=${profile.effort}`;
-  const modelArgs = profile.model ? ['-m', profile.model] : [];
+  const modelArgs = modelArgsFor(opts.agent, profile);
   // Plan_56 D35: there is no identifier for ordinary speed; an unpinned tier adds no override.
   const speedArgs = profile.speed ? ['-c', `service_tier=${profile.speed}`] : [];
   // Plan_59: advisor uses schema-backed plain exec with the same read-only isolation as scout.

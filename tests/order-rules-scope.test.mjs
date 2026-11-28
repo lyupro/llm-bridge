@@ -36,6 +36,12 @@ const shapeMessages = [
 const matchMessages = [
   ['missing', { labelName: '`scope new:`' }, 'does not match any existing path in the repository',
     'correct the pattern or declare an intentionally new path with `scope new:`'],
+  ['existing', { message: 'settings/Local.json', labelName: '`scope:`' },
+    'matches existing path "settings/Local.json"',
+    'move the existing file to `scope:` and narrow the new-file pattern to exclude it'],
+  ['existing', { message: '.codex/settings.json', labelName: null },
+    'matches existing path ".codex/settings.json"',
+    'narrow the new-file pattern to exclude the protected service directory, which delegated builds cannot edit'],
   ['not-repository', { repoRoot: 'C:/work/Ω repo', labelName: '`repository:`' },
     'does not match any existing path under C:/work/Ω repo; ' +
       'git could not list that folder as a repository, so it was walked instead',
@@ -96,6 +102,8 @@ test('scope selectors refuse absent and unknown violations or parts without a de
       }
     }
   }
+  assert.throws(() => orderRuleMessage('scope-pattern-match', { violation: 'existing', part: 'reason' }),
+    /requires a path and scope label/);
 });
 
 test('scope-check passes the static admission guard without pending migration or opt-outs', () => {

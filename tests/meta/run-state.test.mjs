@@ -20,6 +20,8 @@ import {
 import { HEARTBEAT_FILE, HEARTBEAT_STALE_MS } from '../../src/home/lib/heartbeat.mjs';
 import { makeChainRoot } from './test-fixtures.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
+import { encodeSnapshot } from '../../src/home/lib/meta/snapshot-format.mjs';
+import { untrackedState } from '../../src/home/lib/runner/git-state.mjs';
 
 // A dispatcher pid this OS will never hand out, so pidAlive() reads it as dead everywhere
 // these tests run (verified against the real implementation, not assumed).
@@ -199,22 +201,28 @@ test('an abandoned run says its tree was never snapshotted either', () => {
   assert.match(status.abandoned_reason, /will enter the baseline of the next run/);
 });
 
-test('markAbandoned writes a FAIL verdict with the later worktree file list', () => {
+for (const [change, changedFiles] of [
+  ['no scope file', 'tracked.txt, new.txt'], ['unchanged ignored file', ''], ['changed ignored file', 'ignored.txt'],
+]) test(`markAbandoned reports the later worktree for a run with ${change}`, () => {
   const runsRoot = makeTempTree('codex-runs-');
-  const runDir = path.join(runsRoot, 'run-files');
-  fs.mkdirSync(runDir);
-  writeStatus(runDir, { state: 'running', pid: DEAD_PID, repo: '/repo', agent: 'codex-build' });
-  fs.writeFileSync(path.join(runDir, 'state-before.txt'), '0\t0\ttracked.txt\nU\t4\told.txt\n');
-  const currentTree = '1\t0\ttracked.txt\nU\t4\told.txt\nU\t3\tnew.txt\n';
-
+  const runDir = fs.mkdirSync(path.join(runsRoot, 'run-files'), { recursive: true });
+  writeStatus(runDir, { state: 'running', pid: DEAD_PID, repo: runsRoot, agent: 'codex-build' });
+  let before = '0\t0\ttracked.txt\nU\t4\told.txt\n';
+  const currentTree = change === 'no scope file' ? '1\t0\ttracked.txt\nU\t4\told.txt\nU\t3\tnew.txt\n' : encodeSnapshot([]);
+  if (change !== 'no scope file') {
+    const file = path.join(runsRoot, 'ignored.txt');
+    fs.writeFileSync(file, 'before', 'utf8');
+    fs.writeFileSync(path.join(runDir, 'scope-ignored.txt'), '"ignored.txt"\n', 'utf8');
+    before = encodeSnapshot([{ path: 'ignored.txt', state: untrackedState(file, { repoRoot: runsRoot }) }]);
+    if (change === 'changed ignored file') fs.writeFileSync(file, 'after!', 'utf8');
+  }
+  fs.writeFileSync(path.join(runDir, 'state-before.txt'), before, 'utf8');
   markAbandoned(runsRoot, currentTree);
-
   const meta = JSON.parse(fs.readFileSync(path.join(runDir, 'meta.json'), 'utf8'));
   assert.equal(meta.status, 'FAIL');
-  assert.match(meta.reason, /tracked\.txt/);
-  assert.match(meta.reason, /new\.txt/);
-  assert.match(meta.reason, /later run/);
-  assert.match(meta.reason, /not a definitive list/);
+  const expected = changedFiles ? `differs from state-before.txt in: ${changedFiles}.` : 'has no files differing from state-before.txt.';
+  assert.ok(meta.reason.includes(`the current worktree ${expected}`), meta.reason);
+  assert.match(meta.reason, /later run.*not a definitive list/);
   assert.equal(fs.existsSync(path.join(runDir, 'state-after.txt')), false);
 });
 

@@ -58,7 +58,7 @@ try {
 } catch {
   pass();
 }
-let match;
+const matches = [];
 for (const rawPath of rawPaths) {
   let targetPath;
   try {
@@ -75,14 +75,11 @@ for (const rawPath of rawPaths) {
     const repository = normalizePath(status.repo);
     return Boolean(repository) && (target === repository || target.startsWith(`${repository}/`));
   });
-  if (owner) {
-    match = { owner, targetPath };
-    break;
-  }
+  if (owner) matches.push({ owner, targetPath });
 }
-if (!match) pass();
 
-const { status, dir } = match.owner;
+// OW-093 D1: check every held target before allowing the call. Checking only the first let a
+// mixed shell command through when an ignored write preceded a tracked write.
 // A run is only ever failed for what `git status --porcelain` reports, and an ignored path never
 // appears there — the witness that grades a run does not see it either. Meanwhile the working
 // order for a live run is to touch exactly those files: plans and checklists live in ignored
@@ -90,16 +87,20 @@ const { status, dir } = match.owner;
 // a miss: a miss has the witness behind it, a false refusal has nothing and reads as a broken
 // tool. Only a proven `ignored` passes — anything else (not a repository, git absent, any other
 // error) keeps the refusal, because "no proof it is ignored" is not "proof it is harmless".
-const repository = normalizePath(status.repo);
-const target = normalizePath(match.targetPath);
-const gitMetadata = target === `${repository}/.git` || target.startsWith(`${repository}/.git/`);
-if (!gitMetadata) {
-  const ignored = spawnSync('git', ['-C', status.repo, 'check-ignore', '--quiet', '--', match.targetPath], {
+const match = matches.find(({ owner: { status }, targetPath }) => {
+  const repository = normalizePath(status.repo);
+  const target = normalizePath(targetPath);
+  const gitMetadata = target === `${repository}/.git` || target.startsWith(`${repository}/.git/`);
+  if (gitMetadata) return true;
+  const ignored = spawnSync('git', ['-C', status.repo, 'check-ignore', '--quiet', '--', targetPath], {
     stdio: 'ignore',
     windowsHide: true,
   });
-  if (ignored.status === 0) pass();
-}
+  return ignored.status !== 0;
+});
+if (!match) pass();
+
+const { status, dir } = match.owner;
 process.stdout.write(JSON.stringify({
   hookSpecificOutput: {
     hookEventName: 'PreToolUse',

@@ -24,6 +24,8 @@ const BASELINE = {
   'tests/cli/llm-bridge.test.mjs': 1,
   'tests/cli/model-concurrent-edits.test.mjs': 3,
   'tests/cli/model.test.mjs': 5,
+  // +3 (OW-094 B4b): `--effort` here is the `model set` profile flag, the command line under test, not an order.
+  'tests/cli/model-set-family.test.mjs': 3,
   // +1 (OW-081): `--scope user|project` of `settings export` is the install scope, not the order scope.
   'tests/cli/settings-export.test.mjs': 1,
   'tests/cli/uninstall-purge.test.mjs': 1,

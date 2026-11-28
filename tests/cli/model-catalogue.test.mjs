@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { model } from '../../cli/model.mjs';
-import { fetchCatalogue, parseCatalogue } from '../../cli/model-catalogue.mjs';
+import { fetchCatalogue, parseCatalogue, readLiveCatalogue } from '../../src/home/lib/model-catalogue.mjs';
 
 function entry(overrides = {}) {
   return {
@@ -187,4 +187,71 @@ test('transport errors, exit failures and signals refuse even with usable stdout
     assert.match(result.output, cause);
     assert.ok(!result.output.includes(available.slug));
   }
+});
+
+test('the shared reader returns parsed rows on the first success without waiting', async (t) => {
+  const payload = json(entry());
+  const fetch = t.mock.fn(() => payload);
+  const wait = t.mock.fn();
+
+  assert.deepEqual(await readLiveCatalogue({ fetch, wait }), parseCatalogue(payload));
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(wait.mock.callCount(), 0);
+});
+
+test('the shared reader waits before retrying a failed fetch once', async () => {
+  const payload = json(entry());
+  const calls = [];
+  const fetch = async () => {
+    calls.push('fetch');
+    if (calls.length === 1) throw new Error('transient network failure');
+    return payload;
+  };
+  const wait = async (ms) => {
+    assert.ok(ms > 0 && ms <= 1_000);
+    await Promise.resolve();
+    calls.push('wait');
+  };
+
+  assert.deepEqual(await readLiveCatalogue({ fetch, wait }), parseCatalogue(payload));
+  assert.deepEqual(calls, ['fetch', 'wait', 'fetch']);
+});
+
+test('the shared reader reports two attempts and preserves the final cause verbatim', async (t) => {
+  const finalError = new Error('refresh rejected: "credential expired"\n  Sign in again.');
+  const fetch = t.mock.fn(() => { throw finalError; });
+  fetch.mock.mockImplementationOnce(() => { throw new Error('initial network failure'); });
+  const wait = t.mock.fn();
+
+  await assert.rejects(readLiveCatalogue({ fetch, wait }), (error) => {
+    assert.match(error.message, /two attempts/);
+    assert.ok(error.message.endsWith(finalError.message), error.message);
+    assert.doesNotMatch(error.message, /initial network failure/);
+    return true;
+  });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(wait.mock.callCount(), 1);
+});
+
+test('the shared reader retries a status-zero refresh failure with valid bundled JSON', async (t) => {
+  const payload = json(entry());
+  const run = t.mock.fn(() => ({ status: 0, stdout: payload, stderr: '' }));
+  run.mock.mockImplementationOnce(() => ({
+    status: 0, stdout: json(entry()), stderr: 'ERROR failed to refresh available models: request timed out',
+  }));
+  const wait = t.mock.fn();
+
+  const rows = await readLiveCatalogue({ fetch: () => fetchCatalogue({ run }), wait });
+  assert.deepEqual(rows, parseCatalogue(payload));
+  assert.equal(run.mock.callCount(), 2);
+  assert.equal(wait.mock.callCount(), 1);
+});
+
+test('the shared reader refuses a parse failure without retrying', async (t) => {
+  const fetch = t.mock.fn(() => '{broken');
+  const wait = t.mock.fn();
+
+  await assert.rejects(readLiveCatalogue({ fetch, wait }), /cannot parse codex debug models/);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(wait.mock.callCount(), 0);
 });

@@ -266,6 +266,7 @@ ${SETTINGS_SUMMARY}`);
         usage: [
           `${CLI_NAME} model set <role> <model> [effort]`,
           `${CLI_NAME} model set <role> --model <model> [--effort <effort>]`,
+          `${CLI_NAME} model set <role> --family <family> [--effort <effort>]`,
         ],
       },
       unset: {
