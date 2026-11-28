@@ -2,10 +2,11 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
 
 // OW-097 D4 binds re-delivery and export to the bytes verified at publication.
 export function arbiterReportMismatch({ runDir, meta, reportBytes } = {}) {
-  if (meta?.agent !== 'codex-arbiter' || meta.status !== 'OK') return null;
+  if (meta?.agent !== 'codex-arbiter' || meta.status !== RECORDED_STATUS.OK) return null;
   const expected = meta.report_sha256;
   if (typeof expected !== 'string' || expected.length !== 64 || /[^0-9a-f]/.test(expected)) {
     return 'meta.json has no report_sha256';

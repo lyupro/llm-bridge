@@ -9,6 +9,7 @@ import { ORDER_RULES, orderRuleMessage } from '../src/home/lib/order-rules.mjs';
 import { RULES as GRANT_RULES } from '../src/home/lib/order-rules/header-grants.mjs';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
 import { continuationRefusal, retryRefusal, readyGrantLines } from '../src/home/lib/runner/continuation.mjs';
+import { handoffRefusal } from '../src/home/lib/runner/handoff-refusal.mjs';
 import { advisorTaskArtifact, advisorTaskOrRefuse, adviseSection } from '../src/home/lib/runner/advise-carry.mjs';
 import { ADMISSION_FILES } from './order-guard/admission-files.mjs';
 import { checkRefusalSites } from './order-guard/refusal-checker.mjs';
@@ -25,6 +26,14 @@ const repairMessages = [
     'Last run: B. Outcome: FAIL — capacity.'],
   ['ready-grant-line', { variant: 'resume', run: 'B', reason: 'finish advice', orderId: 'o' },
     "Ready resume line: resume: B — finish advice (continues that pass's Codex thread under order o)."],
+  ['ready-grant-line', { variant: 'handoff-limit', run: 'B' },
+    'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
+      'after quota returns, the orchestrator may commission a new order id continuing from B.'],
+  ['ready-grant-line', { variant: 'handoff-unavailable', run: 'B' },
+    'Ready grant line: none after UNAVAILABLE: hand this order to the next executor; ' +
+      'after Codex access returns, the orchestrator may commission a new order id continuing from B.'],
+  ['ready-grant-line', { variant: 'unrecognized', run: 'B' },
+    'Ready grant line: none (run B has no recognized verdict).'],
 ];
 const hints = [4, 1, 2].map((index) => {
   const [key, values] = repairMessages[index];
@@ -243,9 +252,13 @@ test('retry callers preserve every complete refusal, gate priority and null succ
   writeRun(root, 'B', status, { status: 'OK' });
   assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => true), retryMessages[4][2] + suffix);
   assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), retryMessages[5][2] + suffix);
-  for (const verdict of ['FAIL', 'LIMIT', 'UNAVAILABLE']) {
+  writeRun(root, 'B', status, { status: 'FAIL' });
+  assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), null);
+  for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     writeRun(root, 'B', status, { status: verdict });
-    assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), null);
+    const refusal = handoffRefusal(root, ['B'], 'o', { ...grant('B'), kind: 'retry' });
+    assert.ok(refusal.message.startsWith(`Retry is refused: run B ended ${verdict} and order o was handed off to the next executor; a retry would repeat it on the same bridge. `));
+    assert.ok(refusal.message.endsWith(suffix));
   }
   assert.deepEqual(fs.readdirSync(root).sort(), ['A', 'B']);
 });
@@ -254,8 +267,13 @@ test('ready grant callers preserve reason selection and retry eligibility', () =
   const root = makeTempTree('order-rules-grants-ready-');
   assert.equal(readyGrantLines(root, []), repairMessages[0][2]);
   const status = { state: 'finished', order_id: ' o ', reason: 'status reason' };
-  for (const verdict of ['FAIL', 'LIMIT', 'UNAVAILABLE']) {
+  for (const [verdict, handoff] of [['FAIL'], ['LIMIT', repairMessages[6][2]], ['UNAVAILABLE', repairMessages[7][2]]]) {
     writeRun(root, 'B', status, { status: verdict, reason: ' capacity ' });
+    if (handoff) {
+      assert.equal(readyGrantLines(root, ['B'], ' finish tests '), handoff);
+      assert.equal(readyGrantLines(root, ['B'], ' '), handoff);
+      continue;
+    }
     assert.equal(readyGrantLines(root, ['B'], ' finish tests '), repairMessages[1][2] + ' ' + repairMessages[2][2]);
     assert.equal(readyGrantLines(root, ['B'], ' '),
       'Ready grant line: continue: B — capacity. Ready retry line: retry: B — capacity (repeats that pass under order o).');

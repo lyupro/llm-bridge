@@ -1,4 +1,4 @@
-/** Guards Plan_80 S1/E10/A4 receipt diagnostics without changing stdout or run decisions. */
+/** Guards Plan_80 S1/E10/A4 arrival diagnostics without changing stdout or run decisions. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
@@ -10,14 +10,14 @@ import { PassThrough, Writable } from 'node:stream';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { MAX_LOG } from '../../src/home/lib/runner/git-state.mjs';
-import { createStdoutReceipts } from '../../src/home/lib/runner/stdout-receipts.mjs';
+import { createStdoutArrivals } from '../../src/home/lib/runner/stdout-arrivals.mjs';
 
 const FIRST = '2026-10-15T10:00:00.000Z';
 const SECOND = '2026-10-15T10:00:01.000Z';
 const FINISH = '2026-10-15T10:00:09.000Z';
 
 function fixture(t) {
-  const root = makeTempTree('stdout-receipts-');
+  const root = makeTempTree('stdout-arrivals-');
   t.after(() => removeTempTree(root));
   return root;
 }
@@ -61,7 +61,7 @@ async function finish(child, result, code = 23) {
   return result;
 }
 
-const readReceipts = (root) => fs.readFileSync(path.join(root, 'stdout-receipts.jsonl'), 'utf8')
+const readArrivals = (root) => fs.readFileSync(path.join(root, 'stdout-arrivals.jsonl'), 'utf8')
   .trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
 test('a split line receives the completing chunk time, not its first byte time', async (t) => {
@@ -75,11 +75,11 @@ test('a split line receives the completing chunk time, not its first byte time',
   child.stdout.write(Buffer.from('line\n'));
   setTime(FINISH);
   const run = await finish(child, result);
-  assert.deepEqual(readReceipts(root), [
+  assert.deepEqual(readArrivals(root), [
     { seq: 1, offset: 0, bytes: 11, received_at: SECOND },
   ]);
   assert.equal(fs.readFileSync(events, 'utf8'), 'split line\n');
-  assert.deepEqual(run.receipts, {
+  assert.deepEqual(run.arrivals, {
     lines: 1, last_received_at: SECOND, incomplete: false, truncated: false, write_error: null,
   });
 });
@@ -94,12 +94,12 @@ test('two lines in one chunk share a time and use consecutive byte positions', a
   const second = Buffer.from('😀\n');
   child.stdout.write(Buffer.concat([first, second]));
   const run = await finish(child, result);
-  assert.deepEqual(readReceipts(root), [
+  assert.deepEqual(readArrivals(root), [
     { seq: 1, offset: 0, bytes: first.length, received_at: FIRST },
     { seq: 2, offset: first.length, bytes: second.length, received_at: FIRST },
   ]);
   assert.deepEqual(fs.readFileSync(events), Buffer.concat([first, second]));
-  assert.equal(run.receipts.lines, 2);
+  assert.equal(run.arrivals.lines, 2);
 });
 
 test('a trailing fragment keeps its last nonempty chunk time through finish', async (t) => {
@@ -114,12 +114,12 @@ test('a trailing fragment keeps its last nonempty chunk time through finish', as
   setTime(FINISH);
   child.stdout.emit('data', Buffer.alloc(0));
   const run = await finish(child, result);
-  assert.deepEqual(readReceipts(root), [
+  assert.deepEqual(readArrivals(root), [
     { seq: 1, offset: 0, bytes: 3, received_at: FIRST },
     { seq: 2, offset: 3, bytes: 7, received_at: SECOND, incomplete: true },
   ]);
   assert.equal(fs.readFileSync(events, 'utf8'), 'ok\npartial');
-  assert.deepEqual(run.receipts, {
+  assert.deepEqual(run.arrivals, {
     lines: 2, last_received_at: SECOND, incomplete: true, truncated: false, write_error: null,
   });
 });
@@ -137,12 +137,12 @@ for (const newline of [true, false]) {
     setTime(FINISH);
     child.stdout.write('ignored\n');
     const run = await finish(child, result);
-    assert.deepEqual(readReceipts(root), [
+    assert.deepEqual(readArrivals(root), [
       { seq: 1, offset: 0, bytes: 3, received_at: FIRST },
       { truncated: true, received_at: SECOND, written_bytes: 3 },
     ]);
     assert.equal(fs.readFileSync(events, 'utf8'), 'ok\n');
-    assert.deepEqual(run.receipts, {
+    assert.deepEqual(run.arrivals, {
       lines: 1, last_received_at: SECOND, incomplete: false, truncated: true, write_error: null,
     });
   });
@@ -161,17 +161,17 @@ test('a line exactly at MAX_LOG is retained before the next byte triggers trunca
   child.stdout.write('x');
   await finish(child, result);
   assert.deepEqual(fs.readFileSync(events), line);
-  assert.deepEqual(readReceipts(root), [
+  assert.deepEqual(readArrivals(root), [
     { seq: 1, offset: 0, bytes: MAX_LOG, received_at: FIRST },
     { truncated: true, received_at: SECOND, written_bytes: MAX_LOG },
   ]);
 });
 
-test('an unopenable receipts file leaves events and the run result intact', async (t) => {
+test('an unopenable arrivals file leaves events and the run result intact', async (t) => {
   const root = fixture(t);
   clock(t);
   const { child, kills } = fakeCodex(t);
-  fs.mkdirSync(path.join(root, 'stdout-receipts.jsonl'));
+  fs.mkdirSync(path.join(root, 'stdout-arrivals.jsonl'));
   const events = path.join(root, 'events.jsonl');
   const result = runCodex([], 'fixture', events, 1);
   // Wait for the actual failed open before testing output that follows the failure.
@@ -184,26 +184,26 @@ test('an unopenable receipts file leaves events and the run result intact', asyn
   assert.equal(run.stoppedOnDeadline, false);
   assert.equal(run.stdioDrained, true);
   assert.equal(run.elapsedMs, 0);
-  assert.equal(run.receipts.lines, 1);
-  assert.match(run.receipts.write_error, /EISDIR|EPERM|EACCES/);
+  assert.equal(run.arrivals.lines, 1);
+  assert.match(run.arrivals.write_error, /EISDIR|EPERM|EACCES/);
   assert.equal(fs.readFileSync(path.join(root, 'stderr.log'), 'utf8'),
-    `run-codex: cannot write stdout-receipts.jsonl: ${run.receipts.write_error}\n`);
+    `run-codex: cannot write stdout-arrivals.jsonl: ${run.arrivals.write_error}\n`);
 });
 
 for (const stage of ['write', 'final']) {
-  test(`a receipts ${stage} error is logged once before stderr closes and does not stop Codex`, async (t) => {
+  test(`an arrivals ${stage} error is logged once before stderr closes and does not stop Codex`, async (t) => {
     const root = fixture(t);
     const { child, kills } = fakeCodex(t);
     const realCreate = fs.createWriteStream;
     let attempts = 0;
     t.mock.method(fs, 'createWriteStream', (file, options) => {
-      if (path.basename(file) !== 'stdout-receipts.jsonl') return realCreate(file, options);
+      if (path.basename(file) !== 'stdout-arrivals.jsonl') return realCreate(file, options);
       return new Writable({
         write(_chunk, _encoding, callback) {
           attempts += 1;
-          callback(stage === 'write' ? new Error('receipt disk full') : null);
+          callback(stage === 'write' ? new Error('arrival disk full') : null);
         },
-        final(callback) { callback(stage === 'final' ? new Error('receipt close failed') : null); },
+        final(callback) { callback(stage === 'final' ? new Error('arrival close failed') : null); },
       });
     });
     const events = path.join(root, 'events.jsonl');
@@ -219,12 +219,12 @@ for (const stage of ['write', 'final']) {
     assert.equal(attempts, stage === 'write' ? 1 : 2);
     assert.equal(fs.readFileSync(events, 'utf8'), 'first\nsecond\n');
     assert.equal(fs.readFileSync(path.join(root, 'stderr.log'), 'utf8'),
-      `run-codex: cannot write stdout-receipts.jsonl: ${run.receipts.write_error}\n`);
-    assert.equal(run.receipts.write_error, stage === 'write' ? 'receipt disk full' : 'receipt close failed');
+      `run-codex: cannot write stdout-arrivals.jsonl: ${run.arrivals.write_error}\n`);
+    assert.equal(run.arrivals.write_error, stage === 'write' ? 'arrival disk full' : 'arrival close failed');
   });
 }
 
-test('events bytes are identical with and without writable receipts, including split UTF-8', async (t) => {
+test('events bytes are identical with and without writable arrivals, including split UTF-8', async (t) => {
   const root = fixture(t);
   const { child, kills } = fakeCodex(t);
   const bytes = Buffer.from('é\r\n\n😀\nfragment');
@@ -233,7 +233,7 @@ test('events bytes are identical with and without writable receipts, including s
   for (const enabled of [true, false]) {
     const dir = path.join(root, String(enabled));
     fs.mkdirSync(dir);
-    if (!enabled) fs.mkdirSync(path.join(dir, 'stdout-receipts.jsonl'));
+    if (!enabled) fs.mkdirSync(path.join(dir, 'stdout-arrivals.jsonl'));
     const result = runCodex([], 'fixture', path.join(dir, 'events.jsonl'), 1);
     for (const chunk of chunks) child.stdout.emit('data', chunk);
     child.emit('exit', 23);
@@ -244,26 +244,26 @@ test('events bytes are identical with and without writable receipts, including s
     child.removeAllListeners();
     child.stdout.removeAllListeners();
     child.stderr.removeAllListeners();
-    assert.equal(run.receipts.write_error === null, enabled);
+    assert.equal(run.arrivals.write_error === null, enabled);
   }
   assert.deepEqual(outputs[0], bytes);
   assert.deepEqual(outputs[1], outputs[0]);
   assert.deepEqual(kills, []);
 });
 
-test('the receipt recorder ignores all records after truncation or close', async (t) => {
+test('the arrival recorder ignores all records after truncation or close', async (t) => {
   const root = fixture(t);
   const errors = [];
-  const receipts = createStdoutReceipts(root, (note) => errors.push(note));
-  receipts.recordTruncation(FIRST, 0);
-  receipts.recordLine(0, 2, SECOND);
-  receipts.recordFragment(0, 1, SECOND);
-  receipts.recordTruncation(SECOND, 99);
-  await receipts.close();
-  receipts.recordLine(0, 2, FINISH);
-  await receipts.close();
-  assert.deepEqual(readReceipts(root), [{ truncated: true, received_at: FIRST, written_bytes: 0 }]);
-  assert.deepEqual(receipts.summary, {
+  const arrivals = createStdoutArrivals(root, (note) => errors.push(note));
+  arrivals.recordTruncation(FIRST, 0);
+  arrivals.recordLine(0, 2, SECOND);
+  arrivals.recordFragment(0, 1, SECOND);
+  arrivals.recordTruncation(SECOND, 99);
+  await arrivals.close();
+  arrivals.recordLine(0, 2, FINISH);
+  await arrivals.close();
+  assert.deepEqual(readArrivals(root), [{ truncated: true, received_at: FIRST, written_bytes: 0 }]);
+  assert.deepEqual(arrivals.summary, {
     lines: 0, last_received_at: FIRST, incomplete: false, truncated: true, write_error: null,
   });
   assert.deepEqual(errors, []);

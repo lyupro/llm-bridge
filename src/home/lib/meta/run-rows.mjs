@@ -1,0 +1,99 @@
+/** Judges a project's run rows for every reader because a second judge in the package could call a live run dead (OW-098 D4). */
+import fs from 'node:fs';
+import path from 'node:path';
+import { liveRuns } from '../../hooks/live-runs.mjs';
+import { readJsonFileSync } from '../json-file.mjs';
+import { runLiveness, workerMayBeAlive } from './run-liveness.mjs';
+
+// Published contract for unattended callers: only append keys, never rename or remove them.
+export const RUN_ROW_KEYS = Object.freeze([
+  'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
+]);
+export const RUN_ROWS_PROTOCOL = 1;
+
+const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
+const number = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+function readRecord(file) {
+  try {
+    const value = readJsonFileSync(file);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function directoryEntries(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .sort((left, right) => left.name.localeCompare(right.name));
+  } catch {
+    return [];
+  }
+}
+
+function pathKey(value) {
+  const resolved = path.resolve(value);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function runTimestamp(name, meta, status) {
+  return text(meta?.finished_at)
+    || text(status?.finished_at)
+    || text(status?.started_at)
+    || /^\d{4}-\d{2}-\d{2}_\d{6}/.exec(name)?.[0]
+    || null;
+}
+
+function liveRunPaths(projectDir, options) {
+  try {
+    return new Set(liveRuns(projectDir, options).map(({ dir }) => pathKey(dir)));
+  } catch {
+    // OW-098 D4 protects every row when the project-wide live judge fails.
+    return null;
+  }
+}
+
+function judgeRun(runDir, status, meta, live, liveScanFailed, options) {
+  if (live) return { verdict: 'running', keep: true };
+
+  let verdict = text(meta?.status);
+  try {
+    const evidence = { ...options, runDir, status };
+    const liveness = runLiveness(evidence);
+    if (!meta) verdict = text(liveness.state);
+    const keep = liveScanFailed || liveness.processMayBeAlive === true || workerMayBeAlive(evidence);
+    return { verdict, keep };
+  } catch {
+    // OW-098 D4 resolves a failed liveness judgment in favor of keeping the run.
+    return { verdict, keep: true };
+  }
+}
+
+export function projectRunRows(projectDir, options = {}) {
+  const root = path.resolve(projectDir);
+  const entries = directoryEntries(root);
+  const livePaths = liveRunPaths(root, options);
+
+  return entries.map(({ name: run }) => {
+    const dir = path.join(root, run);
+    // Damaged artifacts still get a row so operators can see the affected run.
+    const meta = readRecord(path.join(dir, 'meta.json'));
+    const status = readRecord(path.join(dir, 'status.json'));
+    const live = livePaths?.has(pathKey(dir)) ?? false;
+    const { verdict, keep } = judgeRun(dir, status, meta, live, livePaths === null, options);
+    return {
+      run,
+      dir,
+      agent: text((meta || status)?.agent),
+      verdict,
+      tokens: meta ? number(meta.tokens) : null,
+      timestamp: runTimestamp(run, meta, status),
+      live,
+      order_id: text(status?.order_id),
+      phase: text(meta?.phase) ?? text(status?.phase),
+      keep,
+    };
+  });
+}

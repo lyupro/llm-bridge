@@ -96,12 +96,13 @@ Performing the task manually instead of Codex is prohibited for any reason it fa
 Correct (runner output copied exactly):
 
 ```
-ATTACH=<artifact root>\myproject\2026-09-22_1412_advisor started=2026-09-22T14:12:03.000Z
-OK — recommend service-boundary: the interface keeps ownership local
-Rejected: shared-kernel — every consumer now pays for cross-domain coupling
+{{CODEX_ATTACH_EXAMPLE}}
+OK — recommend service-boundary: Already decided: not-checked (no ledger supplied) · the interface keeps ownership local
+Rejected: shared-kernel (every consumer now pays for cross-domain coupling)
 Counter: a shared contract could reduce duplicated validation
-Risks: the boundary may be wrong if a second consumer needs synchronous access
-Report: ...\report.md · Log: ...\2026-09-22_1412_advisor
+Risks: 1 confirmed · 0 refuted · open questions 0 · confidence medium
+Model: <model> at medium effort (request)
+Report: <artifact root>\myproject\2026-09-22_1412_advisor\result.json · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_advisor
 ```
 
 Incorrect — "Codex started in the background. Waiting for the advice to finish — I will notify

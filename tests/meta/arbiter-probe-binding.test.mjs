@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   bindArbiterProbes, isProbeTag, PROBE_LIMITS, PROBE_TAG_PREFIX,
-} from '../../src/home/lib/meta/arbiter-probe-receipts.mjs';
+} from '../../src/home/lib/meta/arbiter-probe-binding.mjs';
 import { COMPLETED_COMMAND } from './test-fixtures.mjs';
 
 const tag = 'ARBITER_PROBE_0123456789abcdef';

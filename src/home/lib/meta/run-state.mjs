@@ -18,6 +18,7 @@ import { readIgnoredScope } from '../runner/build-evidence.mjs';
 import { removeFlagBaselineCopies } from '../runner/flag-baseline.mjs';
 import { untrackedState } from '../runner/git-state.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
 
 /**
  * Run state on disk, merged over whatever is already there. A killed runner leaves no
@@ -134,7 +135,7 @@ export function markAbandoned(runsRoot, currentTree) {
         const failure = failureRecord(runDir, status.agent, reason);
         writeRunJsonAtomic(metaPath, { ...failure, reason });
         patch = {
-          state: 'abandoned', status: 'FAIL', finished_at: failure.finished_at,
+          state: 'abandoned', status: RECORDED_STATUS.FAIL, finished_at: failure.finished_at,
           ...patch, abandoned_reason: reason, abandoned_at: failure.finished_at,
         };
       }
@@ -223,7 +224,7 @@ export function failureRecord(runDir, agent, reason) {
     run: path.basename(runDir),
     finished_at: new Date().toISOString(),
     exit: null,
-    status: 'FAIL',
+    status: RECORDED_STATUS.FAIL,
     reason: line(reason, 300),
     result_ok: false,
     events_bytes: size(path.join(runDir, 'events.jsonl')),
@@ -259,7 +260,7 @@ export function writeFailure(runDir, agent, reason, options) {
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   writeStatus(runDir, {
     state: preStart ? 'aborted_pre_start' : 'failed',
-    status: 'FAIL',
+    status: RECORDED_STATUS.FAIL,
     finished_at: meta.finished_at,
   });
   const reply = withLaunchRows(

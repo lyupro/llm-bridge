@@ -7,6 +7,7 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { grantBlockers, assessStop } from '../../src/home/lib/meta/stop-assessment.mjs';
 import { orderRuleMessage } from '../../src/home/lib/order-rules.mjs';
 import { retryRefusal, resumeRefusal } from '../../src/home/lib/runner/continuation.mjs';
+import { handoffRefusal } from '../../src/home/lib/runner/handoff-refusal.mjs';
 import { readyGrantLines, lastRunHints } from '../../src/home/lib/runner/continuation-outcome.mjs';
 
 const timestamp = '2026-10-26T09:00:00.000Z';
@@ -110,9 +111,12 @@ test('capacity following a plain FAIL retry remains retryable', (t) => {
 test('capacity predecessor does not change other verdicts or bypass earlier gates', (t) => {
   const root = fixture(t);
   writeRun(root, 'A', 'CAPACITY');
-  for (const verdict of ['FAIL', 'LIMIT', 'UNAVAILABLE']) {
+  writeRun(root, 'B', 'FAIL', { retry_of: 'A' });
+  assert.equal(retryRefusal(root, ['A', 'B'], true, 'o', grant('B'), () => false), null);
+  for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     writeRun(root, 'B', verdict, { retry_of: 'A' });
-    assert.equal(retryRefusal(root, ['A', 'B'], true, 'o', grant('B'), () => false), null);
+    const refusal = handoffRefusal(root, ['A', 'B'], 'o', { ...grant('B'), kind: 'retry' });
+    assert.match(refusal.message, /was handed off to the next executor/);
   }
   writeRun(root, 'B', 'OK', { retry_of: 'A' });
   assert.match(retryRefusal(root, ['A', 'B'], true, 'o', grant('B'), () => false), /ended OK/);

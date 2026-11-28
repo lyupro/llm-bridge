@@ -7,6 +7,7 @@
  * a real run satisfied every schema while doing something other than the job.
  */
 import path from 'node:path';
+import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
 import {
   SERVICE_RE,
   declaredHits,
@@ -231,22 +232,22 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
   // a commit, a moved branch — and HEAD moving while Codex was absent is somebody else's doing.
   // Blaming a run that did not exist is the same class of lie every other check here prevents.
   const startup = startupGap(runDir, eventData);
-  if (startup) return { status: 'FAIL', reason: startup };
+  if (startup) return { status: RECORDED_STATUS.FAIL, reason: startup };
   // Ahead of everything else, including LIMIT: a commit under an explicit ban is a broken
   // contract, not a grade for the work. Whatever else the run produced, the orchestrator has
   // to learn first that history moved under it.
   if (agent === 'codex-build') {
     const committed = commitDuringRun(runDir);
-    if (committed) return { status: 'FAIL', reason: committed };
+    if (committed) return { status: RECORDED_STATUS.FAIL, reason: committed };
     const branched = branchDuringRun(runDir);
-    if (branched) return { status: 'FAIL', reason: branched };
+    if (branched) return { status: RECORDED_STATUS.FAIL, reason: branched };
   }
   const deadlineStopReason = deadlineReason(runDir);
-  if (deadlineStopReason) return { status: 'FAIL', reason: deadlineStopReason };
+  if (deadlineStopReason) return { status: RECORDED_STATUS.FAIL, reason: deadlineStopReason };
   // Damaged transport evidence is not archived transport evidence. Checked before LIMIT, since
   // the fallback it guards is what LIMIT would otherwise use.
   const transport = transportGap(runDir, eventData);
-  if (transport) return { status: 'FAIL', reason: transport };
+  if (transport) return { status: RECORDED_STATUS.FAIL, reason: transport };
   // Only a run with nothing to show is judged by its transport errors. The CLI prints an error
   // event for a dropped stream and then retries it, so a run that recovered, filled its result
   // and exited zero did the job — turning that survived error into a verdict would fail honest
@@ -261,30 +262,30 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     // signed-out sample (events.mjs); an unfamiliar failure stays FAIL with its raw CLI text.
     // OW-074: capacity only on a measured sample in events.mjs.
     return {
-      status: transportError.quota ? 'LIMIT' : transportError.unavailable ? 'UNAVAILABLE' :
-        transportError.capacity ? 'CAPACITY' : 'FAIL',
+      status: transportError.quota ? RECORDED_STATUS.LIMIT : transportError.unavailable ? RECORDED_STATUS.UNAVAILABLE :
+        transportError.capacity ? RECORDED_STATUS.CAPACITY : RECORDED_STATUS.FAIL,
       reason: transportError.reason,
     };
   }
   // Plan_80 E13/O9: a result produced outside the resumed turn's read-only sandbox is untrusted.
   const witness = sandboxWitnessGap(runDir, { resultOk });
-  if (witness) return { status: 'FAIL', reason: witness };
+  if (witness) return { status: RECORDED_STATUS.FAIL, reason: witness };
   // OW-092 D1: prefer a witnessed refusal to generic failure reasons, and allow recovery.
   if (agent === 'codex-build') {
     const gap = writeRefusalGap(writeRefusal, { resultOk, exit, result, runDir });
-    if (gap) return { status: 'FAIL', reason: gap.reason, rule: gap.key };
+    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap.reason, rule: gap.key };
   }
   if (!resultOk) {
-    return { status: 'FAIL', reason: reasonFrom(runDir, eventData) || `result is empty, exit=${exit}` };
+    return { status: RECORDED_STATUS.FAIL, reason: reasonFrom(runDir, eventData) || `result is empty, exit=${exit}` };
   }
   if (exit !== 0) {
-    return { status: 'FAIL', reason: `result exists, but exit=${exit}: ${reasonFrom(runDir, eventData)}` };
+    return { status: RECORDED_STATUS.FAIL, reason: `result exists, but exit=${exit}: ${reasonFrom(runDir, eventData)}` };
   }
   // A red verification is a failed job, not an OK with a footnote. The orchestrator
   // reads the first word; burying "fail" in line three is how a broken build passes.
   if (agent === 'codex-build' && result?.verify_passed === false) {
     return {
-      status: 'FAIL',
+      status: RECORDED_STATUS.FAIL,
       reason: buildReason('build-verify-failed', { command: line(result.verify_command || 'no command', 60) }),
     };
   }
@@ -293,33 +294,33 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
   // demanded the field are judged by it — see outcome.mjs.
   if (agent === 'codex-build') {
     const declared = outcomeGap(runDir, result);
-    if (declared) return { status: 'FAIL', reason: declared };
+    if (declared) return { status: RECORDED_STATUS.FAIL, reason: declared };
   }
   // Answers that never arrived, or arrived as coordinates. Scout-only, and per-question
   // only when questions.json is absent — see scoutCoverageGap().
   if (agent === 'codex-scout') {
     const questions = questionsOf(runDir);
     const executionGap = scoutExecutionGap({ execution, questions });
-    if (executionGap) return { status: 'FAIL', reason: executionGap.reason, rule: executionGap.key };
+    if (executionGap) return { status: RECORDED_STATUS.FAIL, reason: executionGap.reason, rule: executionGap.key };
     const gap = scoutCoverageGap(questions, result);
-    if (gap) return { status: 'FAIL', reason: gap.reason, rule: gap.key };
+    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap.reason, rule: gap.key };
     const contextGap = contextOnlyGap({
       questions, result, commandsExecuted: execution.chain,
     });
-    if (contextGap) return { status: 'FAIL', reason: contextGap.reason, rule: contextGap.key };
+    if (contextGap) return { status: RECORDED_STATUS.FAIL, reason: contextGap.reason, rule: contextGap.key };
     const webGap = webResearchGap({ questions, result, web: execution.web });
-    if (webGap) return { status: 'FAIL', reason: webGap.reason, rule: webGap.key };
+    if (webGap) return { status: RECORDED_STATUS.FAIL, reason: webGap.reason, rule: webGap.key };
   }
   // Plan_59 D3/D4/D5/D10: a schema-valid agreement still needs evidence and decision checks.
   // Place the advisor judge before the build-only scope check, alongside the other agent contracts.
   if (agent === 'codex-advisor') {
     const gap = adviceGap(runDir, result, eventData, execution);
-    if (gap) return { status: 'FAIL', reason: gap };
+    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };
   }
   // OW-097 D4: earlier run failures keep precedence over the arbiter judge.
   if (agent === 'codex-arbiter') {
     const gap = arbitrationGap(runDir, result);
-    if (gap) return { status: 'FAIL', reason: gap };
+    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };
   }
   // Files the task never authorised. Checked before the mismatch below, because a run that
   // did the job AND edited three unrelated files passes reportVersusWork() — one matching
@@ -336,12 +337,12 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
       // see the "Environment" line in reply.mjs and environment_changes in meta.json.
       const snapshots = readRunSnapshots(runDir);
       const comparison = compareSnapshots(snapshots.before, snapshots.after);
-      if (!comparison.ok) return { status: 'FAIL', reason: snapshotRefusal(comparison) };
+      if (!comparison.ok) return { status: RECORDED_STATUS.FAIL, reason: snapshotRefusal(comparison) };
       const { work } = splitRunChanges(runDir, comparison.changed, snapshots);
       const strays = outOfScope(work, patterns);
       if (strays.length) {
         return {
-          status: 'FAIL',
+          status: RECORDED_STATUS.FAIL,
           reason: buildReason('build-out-of-scope', { files: strays }),
         };
       }
@@ -353,7 +354,7 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
   if (agent === 'codex-build') {
     // OW-089 D1: scope wins; proven mojibake must also block the carried OK below.
     const encoding = encodingGap(runDir);
-    if (encoding) return { status: 'FAIL', reason: encoding.reason, rule: encoding.key };
+    if (encoding) return { status: RECORDED_STATUS.FAIL, reason: encoding.reason, rule: encoding.key };
     const verdict = reportVersusWork(runDir, result, chainContextOf(runDir));
     if (!verdict.ok) {
       // Hooks on is the known cause of this exact failure, so the reason says so instead
@@ -361,11 +362,11 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
       const hooks = readJson(path.join(runDir, 'env.json'))?.hooks
         ? ' (hooks are enabled in config.json — a likely cause)'
         : '';
-      return { status: 'FAIL', reason: `${verdict.reason}${hooks}` };
+      return { status: RECORDED_STATUS.FAIL, reason: `${verdict.reason}${hooks}` };
     }
     // Work found in the chain but not in this run's delta is done work, not a lie: the
     // second pass of a task legitimately has little left to change.
-    if (verdict.carried) return { status: 'OK', reason: null, carried: true };
+    if (verdict.carried) return { status: RECORDED_STATUS.OK, reason: null, carried: true };
   }
-  return { status: 'OK', reason: null };
+  return { status: RECORDED_STATUS.OK, reason: null };
 }

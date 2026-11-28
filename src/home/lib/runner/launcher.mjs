@@ -19,6 +19,7 @@ import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
@@ -233,7 +234,7 @@ export async function launcher(argv = process.argv.slice(2)) {
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
-    console.log(`RUN=${runDir} order-id=${opts.orderId}`);
+    console.log(runLine(runDir, opts.orderId));
 
     // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
     let scope = null;
@@ -383,12 +384,10 @@ export async function launcher(argv = process.argv.slice(2)) {
     worker.unref();
     writeStatus(runDir, { pid: worker.pid, runner_pid: worker.pid, process_started_at: null });
 
-    console.log(
-      `STARTED agent=${opts.agent} slug=${opts.slug} order-id=${opts.orderId} worker-pid=${worker.pid}`,
-    );
-    console.log(
-      `To get the verdict, repeat the identical command with the same ${orderInputName('order id')}; it will attach to this run and will not start a second run.`,
-    );
+    console.log(startedLine({
+      agent: opts.agent, slug: opts.slug, orderId: opts.orderId, workerPid: worker.pid,
+    }));
+    console.log(repeatHintLine(orderInputName('order id')));
     return EXIT.OK;
   } finally {
     // Plan_60 D4c: release on refusals too; a registered worker must be able to claim admission.

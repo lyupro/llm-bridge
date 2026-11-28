@@ -1,12 +1,13 @@
 /**
- * Records the receipt time of Codex stdout in the run folder.
+ * Records the arrival time of Codex stdout in the run folder.
  * Plan_80 S1: stdout lines carry no time, and stdout goes silent earlier than the Codex
- * session log, so receipt times are diagnostics, never the silence signal.
+ * session log, so arrival times are diagnostics, never the silence signal.
+ * OW-098 D7 reserves "receipt" for the call lines of llm-bridge run.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function createStdoutReceipts(runDir, onWriteError) {
+export function createStdoutArrivals(runDir, onWriteError) {
   const summary = {
     lines: 0, last_received_at: null, incomplete: false, truncated: false, write_error: null,
   };
@@ -15,13 +16,13 @@ export function createStdoutReceipts(runDir, onWriteError) {
   const fail = (error) => {
     if (summary.write_error !== null) return;
     summary.write_error = error.message;
-    // Plan_80 E10/A4: receipts are diagnostics; unlike events.jsonl, their failure must
+    // Plan_80 E10/A4: arrivals are diagnostics; unlike events.jsonl, their failure must
     // never stop Codex because the verdict does not read them.
-    onWriteError(`run-codex: cannot write stdout-receipts.jsonl: ${error.message}\n`);
+    onWriteError(`run-codex: cannot write stdout-arrivals.jsonl: ${error.message}\n`);
     stream?.destroy();
   };
   try {
-    stream = fs.createWriteStream(path.join(runDir, 'stdout-receipts.jsonl'), { flags: 'a' });
+    stream = fs.createWriteStream(path.join(runDir, 'stdout-arrivals.jsonl'), { flags: 'a' });
     stream.on('error', fail);
   } catch (error) {
     fail(error);

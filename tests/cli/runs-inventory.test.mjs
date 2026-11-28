@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProjectRuns, listProjects, recursiveSize } from '../../cli/runs-inventory.mjs';
+import { listProjectRunDetails, listProjectRuns, listProjects, recursiveSize } from '../../cli/runs-inventory.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { allLiveRuns, liveRuns } from '../../src/home/hooks/live-runs.mjs';
+import * as runRows from '../../src/home/lib/meta/run-rows.mjs';
 
 function fixture(t) {
   const root = makeTempTree('runs-inventory-');
@@ -56,7 +57,7 @@ test('lists one measured summary per project and marks live runs', (t) => {
     }),
   });
 
-  const rows = listProjects(root);
+  const rows = listProjects(root, runRows);
 
   assert.deepEqual(rows.map((row) => row.project), ['alpha', 'beta']);
   assert.deepEqual(rows[0], {
@@ -83,15 +84,20 @@ test('lists one measured summary per project and marks live runs', (t) => {
 test('JSON run rows carry an absolute existing path even when the store root is relative', (t) => {
   const root = fixture(t);
   const dir = makeRun(root, 'project', 'finished', {
-    'meta.json': JSON.stringify({ agent: 'codex-build', status: 'PASS', tokens: 12 }),
+    'meta.json': JSON.stringify({ agent: 'codex-build', status: 'PASS', tokens: 12, phase: 'review' }),
+    'status.json': JSON.stringify({ order_id: 'OW-098' }),
   });
 
-  const [row] = JSON.parse(JSON.stringify(listProjectRuns(path.relative(process.cwd(), root), 'project')));
+  const [row] = JSON.parse(JSON.stringify(listProjectRuns(path.relative(process.cwd(), root), 'project', runRows)));
 
   assert.equal(path.isAbsolute(row.path), true);
   assert.equal(row.path, path.resolve(dir));
   assert.equal(fs.statSync(row.path).isDirectory(), true);
-  assert.deepEqual(Object.keys(row), ['run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live']);
+  assert.deepEqual(Object.keys(row), [
+    'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
+  ]);
+  assert.equal(row.order_id, 'OW-098');
+  assert.equal(row.phase, 'review');
 });
 
 test('uses status facts when meta is missing and keeps unreadable runs as unknown rows', (t) => {
@@ -108,7 +114,7 @@ test('uses status facts when meta is missing and keeps unreadable runs as unknow
     'status.json': '[not an object]',
   });
 
-  const rows = listProjectRuns(root, 'legacy');
+  const rows = listProjectRuns(root, 'legacy', runRows);
 
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[0], {
@@ -119,6 +125,8 @@ test('uses status facts when meta is missing and keeps unreadable runs as unknow
     tokens: null,
     size: recursiveSize(path.join(root, 'legacy', '2026-08-05_110000_fallback')),
     live: false,
+    order_id: null,
+    phase: null,
   });
   assert.deepEqual(rows[1], {
     run: '2026-08-05_120000_damaged',
@@ -128,6 +136,8 @@ test('uses status facts when meta is missing and keeps unreadable runs as unknow
     tokens: null,
     size: recursiveSize(damaged),
     live: false,
+    order_id: null,
+    phase: null,
   });
   assert.equal(path.isAbsolute(rows[1].path), true);
   assert.equal(fs.statSync(rows[1].path).isDirectory(), true);
@@ -137,7 +147,63 @@ test('returns null for an unknown project without throwing', (t) => {
   const root = fixture(t);
   fs.mkdirSync(path.join(root, 'known'), { recursive: true });
 
-  assert.equal(listProjectRuns(root, 'missing'), null);
+  assert.equal(listProjectRuns(root, 'missing', runRows), null);
+  assert.equal(listProjectRunDetails(root, 'missing', runRows), null);
+});
+
+test('requires both judge members even when the store has no projects', (t) => {
+  const root = fixture(t);
+  const readers = [
+    [listProjects, [root]],
+    [listProjectRuns, [root, 'missing']],
+    [listProjectRunDetails, [root, 'missing']],
+  ];
+  for (const [read, args] of readers) {
+    const missingRows = { name: 'TypeError', message: /projectRunRows/ };
+    assert.throws(() => read(...args), missingRows);
+    assert.throws(() => read(...args, { RUN_ROW_KEYS: [] }), missingRows);
+    assert.throws(() => read(...args, { projectRunRows: runRows.projectRunRows }), {
+      name: 'TypeError', message: /RUN_ROW_KEYS/,
+    });
+  }
+});
+
+test('rejects missing, extra, and duplicate judge rows with the project and both counts', (t) => {
+  const root = fixture(t);
+  makeRun(root, 'project', 'first');
+  makeRun(root, 'project', 'second');
+  const cases = [
+    [{ run: 'first' }],
+    [{ run: 'first' }, { run: 'second' }, { run: 'extra' }],
+    [{ run: 'first' }, { run: 'first' }],
+    [{ run: 'first' }, { run: 'extra' }],
+  ];
+  for (const rows of cases) {
+    const judge = { RUN_ROW_KEYS: runRows.RUN_ROW_KEYS, projectRunRows: () => rows };
+    const error = new RegExp(`"project".*2 run folders.*${rows.length} judge rows.*Run llm-bridge update\\.$`);
+    assert.throws(() => listProjects(root, judge), error);
+    assert.throws(() => listProjectRuns(root, 'project', judge), error);
+    assert.throws(() => listProjectRunDetails(root, 'project', judge), error);
+  }
+});
+
+test('preserves judge details and projects public keys in the supplied order', (t) => {
+  const root = fixture(t);
+  const dir = makeRun(root, 'project', 'run', { 'payload.txt': 'data' });
+  const facts = { run: 'run', keep: true, dir: 'judge-dir', timestamp: 'judge-timestamp' };
+  const judge = {
+    RUN_ROW_KEYS: ['size', 'run', 'path'],
+    projectRunRows: () => [facts],
+  };
+
+  assert.deepEqual(listProjectRunDetails(root, 'project', judge), [
+    { ...facts, path: path.resolve(dir), size: 4 },
+  ]);
+  const [row] = listProjectRuns(root, 'project', judge);
+  assert.deepEqual(Object.keys(row), ['size', 'run', 'path']);
+  for (const key of ['keep', 'dir', 'timestamp']) {
+    assert.equal(Object.hasOwn(row, key), false);
+  }
 });
 
 test('reports a dead running record without meta as abandoned without counting it live', (t) => {
@@ -152,11 +218,11 @@ test('reports a dead running record without meta as abandoned without counting i
     }),
   });
 
-  const [row] = listProjectRuns(root, 'project');
+  const [row] = listProjectRuns(root, 'project', runRows);
 
   assert.equal(row.verdict, 'abandoned');
   assert.equal(row.live, false);
-  assert.equal(listProjects(root)[0].liveNow, 0);
+  assert.equal(listProjects(root, runRows)[0].liveNow, 0);
 });
 
 test('keeps meta verdict ahead of a dead running record', (t) => {
@@ -172,11 +238,11 @@ test('keeps meta verdict ahead of a dead running record', (t) => {
     'meta.json': JSON.stringify({ status: 'FAIL' }),
   });
 
-  const [row] = listProjectRuns(root, 'project');
+  const [row] = listProjectRuns(root, 'project', runRows);
 
   assert.equal(row.verdict, 'FAIL');
   assert.equal(row.live, false);
-  assert.equal(listProjects(root)[0].liveNow, 0);
+  assert.equal(listProjects(root, runRows)[0].liveNow, 0);
 });
 
 test('keeps missing and non-object status verdicts unknown', (t) => {
@@ -188,8 +254,8 @@ test('keeps missing and non-object status verdicts unknown', (t) => {
     });
   }
 
-  assert.deepEqual(listProjectRuns(root, 'project').map((row) => row.verdict), Array(6).fill(null));
-  assert.equal(listProjects(root)[0].liveNow, 0);
+  assert.deepEqual(listProjectRuns(root, 'project', runRows).map((row) => row.verdict), Array(6).fill(null));
+  assert.equal(listProjects(root, runRows)[0].liveNow, 0);
 });
 
 test('the moved store git directory is not listed or addressable as a project', (t) => {
@@ -197,9 +263,9 @@ test('the moved store git directory is not listed or addressable as a project', 
   makeRun(root, '.git', 'objects');
   makeRun(root, 'real-project', 'run');
 
-  assert.deepEqual(listProjects(root).map((row) => row.project), ['real-project']);
-  assert.equal(listProjectRuns(root, '.git'), null);
-  assert.equal(listProjectRuns(root, 'real-project').length, 1);
+  assert.deepEqual(listProjects(root, runRows).map((row) => row.project), ['real-project']);
+  assert.equal(listProjectRuns(root, '.git', runRows), null);
+  assert.equal(listProjectRuns(root, 'real-project', runRows).length, 1);
 });
 
 test('allLiveRuns skips git metadata while retaining real live projects', (t) => {

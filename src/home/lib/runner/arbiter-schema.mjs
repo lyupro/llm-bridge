@@ -1,5 +1,5 @@
 /** Defines the OW-097 structured arbiter result chosen by the advise run named in `advice:`. */
-import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../meta/arbiter-probe-receipts.mjs';
+import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../meta/arbiter-probe-binding.mjs';
 import { EVIDENCE_LOCATION } from './evidence-location.mjs';
 
 export const ARBITER_SCHEMA = {

@@ -68,11 +68,12 @@ function assertAction(args, name = 'die') {
     property[0]?.value === 'action' && property[1]?.value === ':');
   assert.equal(actions.length, 1, 'object must have one action: key');
   const value = actions[0].slice(2);
-  if (name === 'die' && value.map((token) => token.value).join('') === 'availability.action') {
+  // OW-098 D14: handoff-refusal.mjs validates the action against the next-action variants at import.
+  if (name === 'die' && ['availability.action', 'handoff.action'].includes(value.map((token) => token.value).join(''))) {
     assert.equal(value.length, 3);
     return;
   }
-  assert.equal(value.length, 1, 'action must be a string literal or availability.action');
+  assert.equal(value.length, 1, 'action must be a string literal, availability.action, or handoff.action');
   assert.ok(value[0].literal && /^(['"])[a-z][a-z-]*\1$/.test(value[0].value),
     'action must name a literal next-action variant');
   assert.doesNotThrow(() => orderDiagnosticMessage('next-action', { variant: value[0].value.slice(1, -1) }));
@@ -102,9 +103,10 @@ test('scanner skips definitions, comments and strings and balances complete call
     "const template = `die('template')`;",
     "die(build(nested('),'), { items: [one(), two()] }), { action: 'usage' });",
     "die(`text ${nested(')', 2)}`, { action: availability.action, exit: 1 });",
+    'die(handoff.message, { action: handoff.action });',
   ].join('\n');
   const calls = dieCalls(source);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   for (const { args } of calls) assertAction(args);
 });
 
@@ -154,6 +156,7 @@ test('deny scanner rejects missing, computed, unknown and actionless options', (
     'deny(x);', 'deny(x, { action: variable });',
     "deny(x, { action: 'bogus' });", 'deny(x, {});',
     'deny(x, { action: availability.action });',
+    'deny(x, { action: handoff.action });',
   ]) {
     const calls = dieCalls(source, 'deny');
     assert.equal(calls.length, 1);
@@ -192,6 +195,7 @@ test('every writeFailure call under src/home/lib passes an explicit known litera
 test('writeFailure scanner rejects positional, missing, nested, unknown and computed actions', () => {
   for (const options of ['', ', []', ', [], true', ', {}', ", { nested: { action: 'usage' } }",
     ", { action: 'unknown' }", ', { action: chosen }', ', { action: availability.action }',
+    ', { action: handoff.action }',
     ", { action: 'usage' + suffix }"]) {
     const calls = dieCalls('writeFailure(dir, agent, reason' + options + ');', 'writeFailure');
     assert.equal(calls.length, 1);

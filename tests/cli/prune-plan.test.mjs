@@ -5,11 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { parsePruneArgs } from '../../cli/prune-args.mjs';
-import { prunePlan, runIsOlderThan, TRANSPORT_FILES } from '../../cli/prune-plan.mjs';
+import { prunePlan } from '../../cli/prune-plan.mjs';
 import { recursiveSize } from '../../cli/runs-inventory.mjs';
-import { TRANSPORT_FILES as RETENTION_FILES } from '../../src/home/lib/retention.mjs';
+import * as judge from '../../src/home/lib/meta/run-rows.mjs';
+import * as retention from '../../src/home/lib/retention.mjs';
 
 const NOW = Date.parse('2026-08-06T12:00:00.000Z');
+const home = { judge, retention };
 
 function fixture(t) {
   const root = makeTempTree('prune-plan-');
@@ -26,9 +28,9 @@ function makeRun(root, project, run, files = {}) {
 
 test('gentle plans name only transport files and leave the rest outside targets', (t) => {
   const root = fixture(t);
-  assert.strictEqual(TRANSPORT_FILES, RETENTION_FILES);
   const run = makeRun(root, 'alpha', '2026-07-01_090000_old', {
     'events.jsonl': 'events',
+    'stdout-arrivals.jsonl': 'arrivals',
     'stdout-receipts.jsonl': 'receipts',
     'stderr.log': 'stderr',
     'raw.log': 'raw',
@@ -37,12 +39,19 @@ test('gentle plans name only transport files and leave the rest outside targets'
     'report.md': 'report',
   });
 
-  const plan = prunePlan(parsePruneArgs(['alpha']), { runsRootPath: root, now: NOW });
+  const plan = prunePlan(parsePruneArgs(['alpha']), { runsRootPath: root, now: NOW, home });
 
   assert.equal(plan.strategy, 'gentle');
   assert.equal(plan.actions.length, 1);
   assert.equal(plan.actions[0].strategy, 'gentle');
-  assert.deepEqual(plan.actions[0].targets, TRANSPORT_FILES.map((name) => path.join(run, name)));
+  assert.deepEqual(plan.actions[0].targets, [
+    'events.jsonl',
+    'stdout-arrivals.jsonl',
+    'stdout-receipts.jsonl',
+    'stderr.log',
+    'raw.log',
+  ].map((name) => path.join(run, name)));
+  assert.equal(plan.bytes, Buffer.byteLength('eventsarrivalsreceiptsstderrraw'));
   assert.equal(fs.existsSync(path.join(run, 'meta.json')), true);
   assert.equal(fs.existsSync(path.join(run, 'state-before.txt')), true);
   assert.equal(fs.existsSync(path.join(run, 'report.md')), true);
@@ -56,13 +65,14 @@ test('duration and exact-date age filters use folder names, never mtimes', (t) =
   const oldTime = new Date('2020-01-01T00:00:00.000Z');
   fs.utimesSync(old, oldTime, oldTime);
 
-  assert.equal(runIsOlderThan(path.basename(old), { kind: 'duration', amount: 12, unit: 'h' }, NOW), true);
-  assert.equal(runIsOlderThan(path.basename(recent), { kind: 'date', date: '2026-08-06' }, NOW), false);
-  assert.equal(runIsOlderThan(path.basename(undated), { kind: 'duration', amount: 1, unit: 'h' }, NOW), false);
+  assert.equal(retention.runIsOlderThan(path.basename(old), { kind: 'duration', amount: 12, unit: 'h' }, NOW), true);
+  assert.equal(retention.runIsOlderThan(path.basename(recent), { kind: 'date', date: '2026-08-06' }, NOW), false);
+  assert.equal(retention.runIsOlderThan(path.basename(undated), { kind: 'duration', amount: 1, unit: 'h' }, NOW), false);
 
   const plan = prunePlan(parsePruneArgs(['alpha', '--older-than', '12h']), {
     runsRootPath: root,
     now: NOW,
+    home,
   });
   assert.deepEqual(plan.actions.map((action) => action.run), [path.basename(old)]);
   assert.equal(fs.existsSync(path.join(recent, 'events.jsonl')), true);
@@ -76,7 +86,7 @@ test('project purge plans one project-folder target and uses inventory sizing', 
     'report.md': 'report',
   });
 
-  const plan = prunePlan(parsePruneArgs(['alpha', '--purge']), { runsRootPath: root, now: NOW });
+  const plan = prunePlan(parsePruneArgs(['alpha', '--purge']), { runsRootPath: root, now: NOW, home });
 
   assert.equal(plan.strategy, 'purge');
   assert.equal(plan.actions.length, 1);
@@ -92,7 +102,7 @@ test('all-projects plan is gentle and excludes a recent or undated run', (t) => 
   makeRun(root, 'beta', '2026-08-06_110000_recent', { 'events.jsonl': 'recent' });
   makeRun(root, 'gamma', 'manual-run', { 'events.jsonl': 'manual' });
 
-  const plan = prunePlan(parsePruneArgs(['--all-projects']), { runsRootPath: root, now: NOW });
+  const plan = prunePlan(parsePruneArgs(['--all-projects']), { runsRootPath: root, now: NOW, home });
 
   assert.equal(plan.strategy, 'gentle');
   assert.deepEqual(plan.actions.map((action) => action.project), ['alpha']);
@@ -104,7 +114,7 @@ test('a young project can still be purged: the age default belongs to gentle cle
   const root = fixture(t);
   makeRun(root, 'sbx2', '2026-08-06_010000_fresh', { 'meta.json': '{}', 'events.jsonl': 'e' });
 
-  const plan = prunePlan(parsePruneArgs(['sbx2', '--purge']), { runsRootPath: root, now: NOW });
+  const plan = prunePlan(parsePruneArgs(['sbx2', '--purge']), { runsRootPath: root, now: NOW, home });
 
   // Before 2026-08-06 the implicit 30-day filter reached purges too, so the plan's own fourth
   // scenario answered "nothing to remove" on any project younger than a month.
@@ -119,7 +129,7 @@ test('a refused whole-project purge says why instead of returning an empty plan'
   makeRun(root, 'mixed', '2026-08-05_090000_new', { 'meta.json': '{}' });
 
   const args = parsePruneArgs(['mixed', '--purge', '--older-than', '30d']);
-  const plan = prunePlan(args, { runsRootPath: root, now: NOW });
+  const plan = prunePlan(args, { runsRootPath: root, now: NOW, home });
 
   assert.equal(plan.actions.length, 0);
   assert.match(plan.note, /1 of 2 runs .* newer than the age filter/);
@@ -139,16 +149,65 @@ test('a live run is never a prune target, however the scope is spelled', (t) => 
     repo: root,
   }));
 
-  const gentle = prunePlan(parsePruneArgs(['busy']), { runsRootPath: root, now: NOW });
+  const gentle = prunePlan(parsePruneArgs(['busy']), { runsRootPath: root, now: NOW, home });
   assert.deepEqual(gentle.actions, []);
 
   const named = prunePlan(
     parsePruneArgs(['busy', '2026-01-01_090000_live']),
-    { runsRootPath: root, now: NOW },
+    { runsRootPath: root, now: NOW, home },
   );
   assert.match(named.error, /still going/);
 
-  const purge = prunePlan(parsePruneArgs(['busy', '--purge']), { runsRootPath: root, now: NOW });
+  const purge = prunePlan(parsePruneArgs(['busy', '--purge']), { runsRootPath: root, now: NOW, home });
   assert.deepEqual(purge.actions, []);
   assert.match(purge.note, /still going/);
+});
+
+test('prune planning requires a home with a judge and retention rules', () => {
+  const args = parsePruneArgs(['alpha']);
+  assert.throws(() => prunePlan(args), { name: 'TypeError', message: /options\.home is required/ });
+  assert.throws(() => prunePlan(args, { home: { retention } }), { name: 'TypeError', message: /home\.judge/ });
+  assert.throws(() => prunePlan(args, { home: { judge } }), { name: 'TypeError', message: /home\.retention/ });
+});
+
+test('prune uses the injected transport list and age rule', (t) => {
+  const root = fixture(t);
+  const name = 'manual-run';
+  const dir = makeRun(root, 'alpha', name, { 'events.jsonl': 'events', 'custom.log': 'transport' });
+  const rules = {
+    TRANSPORT_FILES: ['custom.log'],
+    runIsOlderThan: (run) => run === name,
+  };
+  const options = { runsRootPath: root, now: NOW, home: { judge, retention: rules } };
+
+  for (const scope of [['alpha'], ['alpha', name]]) {
+    const plan = prunePlan(parsePruneArgs([...scope, '--older-than', '30d']), options);
+    assert.deepEqual(plan.actions.map((action) => action.targets), [[path.join(dir, 'custom.log')]]);
+  }
+});
+
+test('a run the judge keeps may still be alive and is protected in every scope', (t) => {
+  const root = fixture(t);
+  const run = '2026-01-01_090000_kept';
+  makeRun(root, 'busy', run, { 'meta.json': '{}', 'events.jsonl': 'events' });
+  const keepingJudge = {
+    ...judge,
+    projectRunRows: (dir) => judge.projectRunRows(dir).map((row) => {
+      assert.equal(row.live, false);
+      return { ...row, keep: true };
+    }),
+  };
+  const options = { runsRootPath: root, now: NOW, home: { judge: keepingJudge, retention } };
+
+  for (const scope of [['busy'], ['--all-projects']]) {
+    assert.deepEqual(prunePlan(parsePruneArgs(scope), options).actions, []);
+  }
+  const purge = prunePlan(parsePruneArgs(['busy', '--purge']), options);
+  assert.deepEqual(purge.actions, []);
+  assert.match(purge.note, /1 run\(s\) in "busy" are still going or may still be alive/);
+
+  for (const flags of [[], ['--purge']]) {
+    const named = prunePlan(parsePruneArgs(['busy', run, ...flags]), options);
+    assert.equal(named.error, `llm-bridge prune: run "${run}" may still be alive; stop it or wait before pruning`);
+  }
 });

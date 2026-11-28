@@ -1,6 +1,6 @@
 /** Judges OW-097 arbiter results against the brief and frozen evidence using the same answer rules as the prompt. */
 import { answerRuleMessage } from '../answer-rules.mjs';
-import { bindArbiterProbes } from './arbiter-probe-receipts.mjs';
+import { bindArbiterProbes } from './arbiter-probe-binding.mjs';
 import { checkTextIntegrity, createCitationCheck, strings } from './citation-check.mjs';
 
 const reason = (key, values) => answerRuleMessage('codex-arbiter', key, values);

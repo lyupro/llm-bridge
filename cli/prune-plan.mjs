@@ -1,12 +1,9 @@
 /** Builds a read-only prune plan from run inventory data and folder-name ages. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProjectRuns, listProjects, recursiveSize } from './runs-inventory.mjs';
+import { listProjectRunDetails, listProjects, recursiveSize } from './runs-inventory.mjs';
 import { parseOlderThan } from './prune-args.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
-import { runIsOlderThan, TRANSPORT_FILES } from '../src/home/lib/retention.mjs';
-
-export { runIsOlderThan, TRANSPORT_FILES };
 
 function safeFolderName(value) {
   return typeof value === 'string'
@@ -26,8 +23,8 @@ function normalizeOlderThan(value) {
   return value;
 }
 
-function fileDetails(runDir) {
-  return TRANSPORT_FILES.flatMap((name) => {
+function fileDetails(runDir, retention) {
+  return retention.TRANSPORT_FILES.flatMap((name) => {
     const target = path.join(runDir, name);
     try {
       const stat = fs.lstatSync(target);
@@ -45,9 +42,9 @@ function sumBytes(items) {
     : null;
 }
 
-function gentleAction(root, project, run) {
+function gentleAction(root, project, run, retention) {
   const runDir = path.join(root, project, run.run);
-  const files = fileDetails(runDir);
+  const files = fileDetails(runDir, retention);
   if (!files.length) return null;
   return {
     kind: 'run',
@@ -90,42 +87,28 @@ function projectPurgeAction(root, project, runs) {
   };
 }
 
-function selectedRuns(runs, olderThan, now) {
-  return olderThan ? runs.filter((run) => runIsOlderThan(run.run, olderThan, now)) : runs;
+function selectedRuns(runs, olderThan, now, retention) {
+  return olderThan ? runs.filter((run) => retention.runIsOlderThan(run.run, olderThan, now)) : runs;
 }
 
-/**
- * A live run is never a prune target. Its events.jsonl is the verdict being written: delete it and
- * the run ends with "artifacts disagree" over work that was actually done — the exact loss this
- * package spent Plan_15 and Plan_16 removing. The inventory already marks liveness through
- * hooks/live-runs.mjs, so this costs nothing and asks no second opinion.
- */
-function withoutLiveRuns(runs) {
-  // By the pid probe, not by status.json: an abandoned run also reads `running` there, and those
-  // are exactly the folders worth cleaning.
-  return runs.filter((run) => run.live !== true);
-}
-
-function projectNames(root) {
-  return listProjects(root).map((project) => project.project);
-}
-
-function projectRuns(root, project) {
-  return listProjectRuns(root, project);
-}
-
-function broadProjectPlan(root, project, args, age, now) {
-  const all = projectRuns(root, project);
+function broadProjectPlan(root, project, args, age, now, home) {
+  const all = listProjectRunDetails(root, project, home.judge);
   if (all === null) return { error: `llm-bridge prune: unknown project "${project}"` };
-  const live = all.filter((run) => run.live === true);
-  if (args.purge && live.length) {
+  // A run that may still be alive is never a prune target. Its events.jsonl is the verdict being
+  // written. Deleting it ends the run with "artifacts disagree" over work that was actually done,
+  // the loss Plan_15 and Plan_16 removed. The installed judge probes the pid for liveness because
+  // status.json still says "running" for an abandoned run, exactly the kind worth cleaning up.
+  // OW-098 D4 widens "live" to "may be alive" through the judge's keep decision.
+  const kept = all.filter((run) => run.keep === true);
+  if (args.purge && kept.length) {
+    const state = kept.every((run) => run.live === true) ? 'still going' : 'still going or may still be alive';
     return {
       actions: [],
-      note: `${live.length} run(s) in "${project}" are still going; a project purge would delete a run that is writing right now`,
+      note: `${kept.length} run(s) in "${project}" are ${state}; a project purge would delete a run that is writing right now`,
     };
   }
-  const runs = withoutLiveRuns(all);
-  const selected = selectedRuns(runs, age, now);
+  const runs = all.filter((run) => run.keep !== true);
+  const selected = selectedRuns(runs, age, now, home.retention);
   if (args.purge) {
     // A whole-project purge must not let a recent or undated run hide behind an old one. Saying
     // why matters as much as refusing: an empty plan without a reason reads as a broken command,
@@ -139,29 +122,41 @@ function broadProjectPlan(root, project, args, age, now) {
     return { actions: [projectPurgeAction(root, project, runs)] };
   }
   return {
-    actions: selected.map((run) => gentleAction(root, project, run)).filter(Boolean),
+    actions: selected.map((run) => gentleAction(root, project, run, home.retention)).filter(Boolean),
   };
 }
 
-function namedRunPlan(root, project, runName, args, age, now) {
-  const runs = projectRuns(root, project);
+function namedRunPlan(root, project, runName, args, age, now, home) {
+  const runs = listProjectRunDetails(root, project, home.judge);
   if (runs === null) return { error: `llm-bridge prune: unknown project "${project}"` };
   const run = runs.find((entry) => entry.run === runName);
   if (!run) return { error: `llm-bridge prune: unknown run "${runName}" in project "${project}"` };
-  if (run.live === true) {
+  if (run.keep === true) {
     return {
-      error: `llm-bridge prune: run "${runName}" is still going; its events.jsonl is the verdict being written`,
+      error: run.live === true
+        ? `llm-bridge prune: run "${runName}" is still going; its events.jsonl is the verdict being written`
+        : `llm-bridge prune: run "${runName}" may still be alive; stop it or wait before pruning`,
     };
   }
-  if (age && !runIsOlderThan(run.run, age, now)) return { actions: [] };
+  if (age && !home.retention.runIsOlderThan(run.run, age, now)) return { actions: [] };
   const action = args.purge
     ? runPurgeAction(root, project, run)
-    : gentleAction(root, project, run);
+    : gentleAction(root, project, run, home.retention);
   return { actions: action ? [action] : [] };
 }
 
 /** Purely decides what prune would remove; it never writes or deletes a filesystem entry. */
-export function prunePlan(args = {}, options = {}) {
+export function prunePlan(args = {}, options) {
+  const home = options?.home;
+  if (!home) throw new TypeError('options.home is required');
+  if (!home.judge) throw new TypeError('options.home.judge is required');
+  if (!home.retention) throw new TypeError('options.home.retention is required');
+  if (!Array.isArray(home.retention.TRANSPORT_FILES)) {
+    throw new TypeError('options.home.retention.TRANSPORT_FILES must be an array');
+  }
+  if (typeof home.retention.runIsOlderThan !== 'function') {
+    throw new TypeError('options.home.retention.runIsOlderThan must be a function');
+  }
   const root = path.resolve(options.runsRootPath || args.runsRootPath || runsRoot());
   const now = options.now ?? Date.now();
   const scope = args.allProjects ? 'all-projects' : args.runName ? 'run' : 'project';
@@ -170,8 +165,8 @@ export function prunePlan(args = {}, options = {}) {
   let actions = [];
   let note = null;
   if (args.allProjects) {
-    for (const project of projectNames(root)) {
-      const result = broadProjectPlan(root, project, { ...args, purge: false }, age, now);
+    for (const { project } of listProjects(root, home.judge)) {
+      const result = broadProjectPlan(root, project, { ...args, purge: false }, age, now, home);
       if (result.error) return result;
       actions.push(...result.actions);
     }
@@ -181,11 +176,11 @@ export function prunePlan(args = {}, options = {}) {
     if (!safeFolderName(args.runName)) {
       return { error: 'llm-bridge prune: a bare run folder name is required' };
     }
-    const result = namedRunPlan(root, args.projectName, args.runName, args, age, now);
+    const result = namedRunPlan(root, args.projectName, args.runName, args, age, now, home);
     if (result.error) return result;
     actions = result.actions;
   } else {
-    const result = broadProjectPlan(root, args.projectName, args, age, now);
+    const result = broadProjectPlan(root, args.projectName, args, age, now, home);
     if (result.error) return result;
     actions = result.actions;
     note = result.note ?? null;

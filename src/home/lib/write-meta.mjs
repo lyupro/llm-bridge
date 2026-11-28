@@ -20,6 +20,7 @@
  * renders the lines. Importers name this file and nothing below it.
  */
 import { EXIT } from './runner/exit-codes.mjs';
+import { RECORDED_STATUS, isRecordedStatus, recordedStatus, statusDispatch } from './runner/recorded-statuses.mjs';
 import { orderDiagnosticMessage } from './order-diagnostics.mjs';
 import { writeRunJsonAtomic } from './atomic-json.mjs';
 import path from 'node:path';
@@ -39,6 +40,14 @@ import { consecutiveEmptyResumes } from './meta/empty-resumes.mjs';
 import { AGENTS, capacityReply, failReply, limitReply, unavailableReply, withProfileRow } from './meta/reply.mjs';
 import { withLaunchRows } from './meta/launch-rows.mjs';
 
+const replyRenderer = statusDispatch('reply renderer', {
+  OK: (ctx, _meta, cfg) => cfg.reply(ctx),
+  FAIL: failReply,
+  LIMIT: limitReply,
+  UNAVAILABLE: unavailableReply,
+  CAPACITY: capacityReply,
+});
+
 function readRunnerVersion() {
   try {
     return readJsonFileSync(new URL('../package.json', import.meta.url)).version;
@@ -50,7 +59,7 @@ function readRunnerVersion() {
   }
 }
 
-const RUNNER_VERSION = readRunnerVersion();
+export const RUNNER_VERSION = readRunnerVersion();
 
 export { expandDeclared, globToRegExp, readJson } from './meta/paths.mjs';
 export { chainBaseline, chainRuns, taskFingerprint } from './meta/chain.mjs';
@@ -115,12 +124,12 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
   let { status, reason, rule } = verdict;
   let reportSha256;
   // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
-  if (agent === 'codex-arbiter' && status === 'OK') {
+  if (agent === 'codex-arbiter' && status === RECORDED_STATUS.OK) {
     const publication = publishArbiterReport({ runDir, result });
     if (publication.ok) {
       reportSha256 = publication.sha256;
     } else {
-      status = 'FAIL';
+      status = RECORDED_STATUS.FAIL;
       reason = publication.reason;
       rule = null;
     }
@@ -214,6 +223,8 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
     emptyResumes: consecutiveEmptyResumes({ runsRoot: path.dirname(runDir), run: path.basename(runDir) }),
   }));
 
+  // OW-098 D9: an invented status throws here, before any verdict reaches disk.
+  recordedStatus(status);
   // OW-067 / Plan_81 D2: publish the whole verdict before closing status.json.
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   // meta.json first, status.json after it: status only ever claims a verdict that is
@@ -234,7 +245,7 @@ export function renderReply(runDir, agent, meta) {
   const result = readJson(resultPath);
   const status = meta.status;
   // OW-075 A5: a new status must never silently inherit FAIL's reply or next action.
-  if (!['OK', 'FAIL', 'LIMIT', 'UNAVAILABLE', 'CAPACITY'].includes(status)) {
+  if (!isRecordedStatus(status)) {
     throw new Error(orderDiagnosticMessage('run-status-known', { status }));
   }
 
@@ -249,15 +260,7 @@ export function renderReply(runDir, agent, meta) {
   const reply =
     withProfileRow(
       withLaunchRows(
-        status === 'OK'
-          ? cfg.reply(ctx)
-          : status === 'LIMIT'
-            ? limitReply(ctx, meta)
-            : status === 'UNAVAILABLE'
-              ? unavailableReply(ctx, meta)
-              : status === 'CAPACITY'
-                ? capacityReply(ctx, meta)
-                : failReply(ctx, meta),
+        replyRenderer.get(status)(ctx, meta, cfg),
         runDir,
       ),
       meta,
@@ -271,17 +274,12 @@ export function renderReply(runDir, agent, meta) {
  * USAGE is the launcher's argument error and never comes from here.
  */
 export function exitCodeFor(status) {
-  switch (status) {
-    case 'OK': return EXIT.OK;
-    case 'FAIL': return EXIT.FAIL;
-    case 'LIMIT': return EXIT.LIMIT;
-    case 'UNAVAILABLE': return EXIT.UNAVAILABLE;
-    case 'CAPACITY': return EXIT.CAPACITY;
-    // attach.mjs can have no recorded meta; absence is not an unknown status.
-    case undefined:
-    case null: return EXIT.FAIL;
-    default: throw new Error(orderDiagnosticMessage('run-status-known', { status }));
+  // attach.mjs can have no recorded meta; absence is not an unknown status.
+  if (status === null || status === undefined) return EXIT.FAIL;
+  if (!isRecordedStatus(status)) {
+    throw new Error(orderDiagnosticMessage('run-status-known', { status }));
   }
+  return recordedStatus(status).exitCode;
 }
 
 const invokedDirectly =

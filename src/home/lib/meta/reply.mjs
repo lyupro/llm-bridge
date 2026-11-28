@@ -17,6 +17,7 @@ import { splitRunChanges } from './environment.mjs';
 import { scoutCoverage } from './verdict.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { RECORDED_STATUS_NAMES, statusDispatch } from '../runner/recorded-statuses.mjs';
 import { unavailableRows } from './unavailable-rows.mjs';
 import { stopRows } from './stop-rows.mjs';
 import { alreadyDecidedRow } from './already-decided-row.mjs';
@@ -31,9 +32,11 @@ const runChanges = (runDir) => {
   return splitRunChanges(runDir, changedPaths(before, after), { before, after });
 };
 
+const verdictPrefix = new RegExp(`^(?:${RECORDED_STATUS_NAMES.join('|')})(?: — | - |: )`);
+
+// Run 2026-10-01_114244_plan72-r3q-live-probe-20261001 repeated OK because the model prefixed its summary.
 function stripVerdict(value) {
-  // Run 2026-10-01_114244_plan72-r3q-live-probe-20261001 repeated OK because the model prefixed its summary.
-  return String(value ?? '').replace(/^(?:OK|FAIL|LIMIT|UNAVAILABLE|CAPACITY)(?: — | - |: )/, '');
+  return String(value ?? '').replace(verdictPrefix, '');
 }
 
 export const AGENTS = {
@@ -232,14 +235,19 @@ export function failActionVariant(meta) {
   return meta.situation?.kind === 'output-limit' ? 'fail-output-limit' : 'fail-no-result';
 }
 
+const postRunActions = statusDispatch('post-run action', {
+  OK: () => null,
+  FAIL: failActionVariant,
+  LIMIT: () => 'limit',
+  UNAVAILABLE: () => 'unavailable',
+  CAPACITY: () => 'capacity',
+});
+
 export function postRunActionVariant(meta) {
-  switch (meta.status) {
-    case 'CAPACITY': return 'capacity';
-    case 'LIMIT': return 'limit';
-    case 'UNAVAILABLE': return 'unavailable';
-    case 'FAIL': return failActionVariant(meta);
-    default: return null;
-  }
+  const { status } = meta;
+  // Worker-death replies can read meta.json before a status is recorded (OW-098 step 5.1).
+  if (status === null || status === undefined) return null;
+  return postRunActions.get(status)(meta);
 }
 
 export function failReply(ctx, meta) {

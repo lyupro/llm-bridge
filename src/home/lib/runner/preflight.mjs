@@ -15,6 +15,7 @@ import { orderInputName } from '../order-schema.mjs';
 import { retiredPathRefusal, runsRootResolution } from './runs-root.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { RECORDED_STATUS } from './recorded-statuses.mjs';
 
 /** Plan_60 D2: only conclusive evidence says UNAVAILABLE; a PATH miss is inconclusive (Plan_78 D5). */
 export async function codexAvailabilityRefusal({ probe = probeCodexAvailability } = {}) {
@@ -63,7 +64,7 @@ export function scopeRunRefusal({ agent, phase, runsRoot, grantRun }) {
   const failed = [
     meta?.agent === 'codex-advisor' ? null : orderRuleMessage('advise-scope-run-required', { violation: 'agent' }),
     meta?.phase === 'scope' ? null : orderRuleMessage('advise-scope-run-required', { violation: 'phase' }),
-    meta?.status === 'OK' ? null : orderRuleMessage('advise-scope-run-required', { violation: 'status' }),
+    meta?.status === RECORDED_STATUS.OK ? null : orderRuleMessage('advise-scope-run-required', { violation: 'status' }),
   ].filter(Boolean);
   if (!failed.length) return null;
   return [orderRuleMessage('advise-scope-run-required', {
