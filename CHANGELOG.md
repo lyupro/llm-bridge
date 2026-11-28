@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
+- `llm-bridge projects <project> --json --order <id>` returns exact, case-sensitive matches after trimming
+  whitespace from the supplied ID, plus every row with a null `order_id`, in folder-name order without
+  selecting a latest run. A null `order_id` means the folder's order could not be read, so stop and inspect
+  that folder before acting on the order. `[]` means every run folder was listed and had a readable
+  `order_id` different from `<id>`. Exit 1 prints no rows if the project is unknown, its folder cannot be
+  listed, or the installed home lacks the filter. Exit 2 reports invalid usage, including a missing, blank,
+  or option-like ID, a repeated `--order`, or use of the filter without a project or `--json`.
+  (run contract 512354a87f42; OW-098)
 
 ### Changed
 

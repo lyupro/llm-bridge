@@ -48,6 +48,15 @@ Run rows:
   llm-bridge projects --json uses these keys in each run row, in order:
   run, path, agent, verdict, tokens, size, live, order_id, phase
   Keys are only ever added.
+  llm-bridge projects <project> --json --order <id> returns rows whose order_id
+  equals <id> exactly (case-sensitive, after trimming whitespace from <id>), plus every row
+  whose order_id is null, in folder-name order. It never picks a latest run.
+  A row with order_id null is a run folder whose order could not be read.
+  Stop and inspect that folder before acting on the order.
+  [] means every run folder of the project was listed and each had a readable order_id
+  different from <id>.
+  Exit 1 (unknown project, a project folder that cannot be listed, or an installed home
+  without the filter) prints no rows. Never read it as [].
 
 Parallel calls:
   Read-only runs may run alongside each other and alongside one writing run.

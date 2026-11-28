@@ -10,6 +10,7 @@ import { NO_WAIT_FLAG, RUN_FLAGS, TASK_FILE_FLAG } from './run-flags.mjs';
 
 export function renderRunContract({ version = true } = {}) {
   const command = `${CLI_NAMES[0]} run`;
+  const orderIdKey = RUN_ROW_KEYS[7];
   const usage = RUN_FLAGS.map((flag) => {
     const option = `--${flag.name}`;
     if (flag.boolean) return `[${option}]`;
@@ -82,6 +83,15 @@ export function renderRunContract({ version = true } = {}) {
     `  ${CLI_NAMES[0]} projects --json uses these keys in each run row, in order:`,
     `  ${RUN_ROW_KEYS.join(', ')}`,
     '  Keys are only ever added.',
+    `  ${CLI_NAMES[0]} projects <project> --json --order <id> returns rows whose ${orderIdKey}`,
+    '  equals <id> exactly (case-sensitive, after trimming whitespace from <id>), plus every row',
+    `  whose ${orderIdKey} is null, in folder-name order. It never picks a latest run.`,
+    `  A row with ${orderIdKey} null is a run folder whose order could not be read.`,
+    '  Stop and inspect that folder before acting on the order.',
+    `  [] means every run folder of the project was listed and each had a readable ${orderIdKey}`,
+    '  different from <id>.',
+    '  Exit 1 (unknown project, a project folder that cannot be listed, or an installed home',
+    '  without the filter) prints no rows. Never read it as [].',
     '',
     'Parallel calls:',
     '  Read-only runs may run alongside each other and alongside one writing run.',
