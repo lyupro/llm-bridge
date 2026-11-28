@@ -28,5 +28,6 @@ test('npm dry-run excludes release-check scripts while retaining the shipped tes
     const files = packed[0].files.map((entry) => entry.path.replaceAll('\\', '/'));
     assert.ok(files.includes('scripts/run-tests.mjs'));
     assert.equal(files.some((file) => file.startsWith('scripts/release-check/')), false);
+    assert.equal(files.some((file) => file.includes('host-tool-records')), false, 'OW-103 D3 keeps attempt records out of the package');
   }
 });
