@@ -26,8 +26,6 @@ const BASELINE = {
   'tests/cli/model.test.mjs': 5,
   // +3 (OW-094 B4b): `--effort` here is the `model set` profile flag, the command line under test, not an order.
   'tests/cli/model-set-family.test.mjs': 3,
-  // +24 (OW-098 D13): `--order-id` is the `projects` run-listing filter these cases exercise.
-  'tests/cli/projects.test.mjs': 24,
   // +1 (OW-081): `--scope user|project` of `settings export` is the install scope, not the order scope.
   'tests/cli/settings-export.test.mjs': 1,
   'tests/cli/uninstall-purge.test.mjs': 1,

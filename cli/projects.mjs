@@ -73,14 +73,14 @@ function parseArgs(args) {
       json = true;
       continue;
     }
-    if (arg === '--order-id') {
+    if (arg === '--order') {
       if (orderId !== null) {
-        return { error: withCommandHelp('projects', 'llm-bridge projects: --order-id may only be given once.') };
+        return { error: withCommandHelp('projects', 'llm-bridge projects: --order may only be given once.') };
       }
       const value = args[index + 1];
       if (value === undefined || !value.trim() || value.startsWith('-')) {
         return { error: withCommandHelp('projects',
-          'llm-bridge projects: --order-id requires a non-blank value that does not start with "-".') };
+          'llm-bridge projects: --order requires a non-blank value that does not start with "-".') };
       }
       orderId = value;
       index++;
@@ -96,10 +96,10 @@ function parseArgs(args) {
   }
   const projectName = positional[0] || null;
   if (orderId !== null && !projectName) {
-    return { error: withCommandHelp('projects', 'llm-bridge projects: --order-id requires a project name.') };
+    return { error: withCommandHelp('projects', 'llm-bridge projects: --order requires a project name.') };
   }
   if (orderId !== null && !json) {
-    return { error: withCommandHelp('projects', 'llm-bridge projects: --order-id requires --json.') };
+    return { error: withCommandHelp('projects', 'llm-bridge projects: --order requires --json.') };
   }
   return { json, projectName, orderId };
 }

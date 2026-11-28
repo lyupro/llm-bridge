@@ -304,7 +304,7 @@ ${SETTINGS_SUMMARY}`);
   {
     name: 'projects',
     summary: 'List projects or runs from the run store',
-    usage: [`${CLI_NAME} projects [<name>] [--json] [--order-id <id>]`],
+    usage: [`${CLI_NAME} projects [<name>] [--json] [--order <id>]`],
     section: 'public',
     async handler(argv, io) {
       const result = await projects(argv);

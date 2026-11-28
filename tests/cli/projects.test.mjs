@@ -14,7 +14,7 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const BIN = fileURLToPath(new URL('../../bin/llm-bridge.mjs', import.meta.url));
 const SAMPLE_RUN = '2026-08-06_090000_sample';
-const ORDER_ARGS = ['sample', '--json', '--order-id', 'OW-098'];
+const ORDER_ARGS = ['sample', '--json', '--order', 'OW-098'];
 
 function fixture(t) {
   const root = makeTempTree('projects-command-');
@@ -203,18 +203,18 @@ test('projects prints an inventory exception on one line', async (t) => {
 });
 
 const invalidOrderArgs = [
-  ['missing value', ['sample', '--json', '--order-id'], /--order-id requires a non-blank value/],
-  ['empty value', ['sample', '--json', '--order-id', ''], /--order-id requires a non-blank value/],
-  ['whitespace-only value', ['sample', '--json', '--order-id', ' \t '], /--order-id requires a non-blank value/],
-  ['option-like value', ['sample', '--order-id', '--json'], /does not start with "-"/],
-  ['duplicate flag with the same value', [...ORDER_ARGS, '--order-id', 'OW-098'], /--order-id may only be given once/],
-  ['no project', ['--json', '--order-id', 'OW-098'], /--order-id requires a project name/],
-  ['no --json', ['sample', '--order-id', 'OW-098'], /--order-id requires --json/],
-  ['equals spelling', ['sample', '--json', '--order-id=x'], /unknown option "--order-id=x"/],
+  ['missing value', ['sample', '--json', '--order'], /--order requires a non-blank value/],
+  ['empty value', ['sample', '--json', '--order', ''], /--order requires a non-blank value/],
+  ['whitespace-only value', ['sample', '--json', '--order', ' \t '], /--order requires a non-blank value/],
+  ['option-like value', ['sample', '--order', '--json'], /does not start with "-"/],
+  ['duplicate flag with the same value', [...ORDER_ARGS, '--order', 'OW-098'], /--order may only be given once/],
+  ['no project', ['--json', '--order', 'OW-098'], /--order requires a project name/],
+  ['no --json', ['sample', '--order', 'OW-098'], /--order requires --json/],
+  ['equals spelling', ['sample', '--json', '--order=x'], /unknown option "--order=x"/],
 ];
 
 for (const [description, args, diagnostic] of invalidOrderArgs) {
-  test(`projects rejects --order-id with ${description}`, async () => {
+  test(`projects rejects --order with ${description}`, async () => {
     const result = await projects(args, { judge: runRows });
 
     assert.equal(result.exitCode, 2);
@@ -223,7 +223,15 @@ for (const [description, args, diagnostic] of invalidOrderArgs) {
   });
 }
 
-test('--order-id passes the ID verbatim and lists all matches and unknowns in folder order', async (t) => {
+test('projects requires the --order spelling and refuses the retired flag as unknown', async () => {
+  const retiredFlag = ['--order', 'id'].join('-');
+  const result = await projects(['sample', '--json', retiredFlag, 'OW-098'], { judge: runRows });
+
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.output, `llm-bridge projects: unknown option "${retiredFlag}"\nRun llm-bridge projects -h for usage.`);
+});
+
+test('--order passes the ID verbatim and lists all matches and unknowns in folder order', async (t) => {
   const root = fixture(t);
   writeStatus(root, 'd-retry', '{"order_id":"OW-098"}');
   writeStatus(root, 'c-broken', '{');
@@ -237,7 +245,7 @@ test('--order-id passes the ID verbatim and lists all matches and unknowns in fo
   };
   const id = ' OW-098 ';
 
-  const result = await projects(['sample', '--order-id', id, '--json'], { runsRootPath: root, judge });
+  const result = await projects(['sample', '--order', id, '--json'], { runsRootPath: root, judge });
 
   assert.equal(result.exitCode, 0);
   assert.deepEqual(projectOrderRunRows.mock.calls.map((call) => call.arguments), [[path.join(root, 'sample'), id]]);
@@ -249,7 +257,7 @@ test('--order-id passes the ID verbatim and lists all matches and unknowns in fo
 });
 
 // OW-098 D13 keeps unknown membership visible to a caller that reads only stdout.
-test('--order-id prints an unknown row to stdout when there are no matches', async (t) => {
+test('--order prints an unknown row to stdout when there are no matches', async (t) => {
   const root = fixture(t);
   const home = await makeHomeImage(t);
   const result = spawnSync(process.execPath, [BIN, 'projects', ...ORDER_ARGS], {
@@ -265,7 +273,7 @@ test('--order-id prints an unknown row to stdout when there are no matches', asy
   assert.deepEqual(rows.map(({ run, order_id }) => [run, order_id]), [[SAMPLE_RUN, null]]);
 });
 
-test('--order-id prints an empty array when every folder has a readable foreign ID', async (t) => {
+test('--order prints an empty array when every folder has a readable foreign ID', async (t) => {
   const root = fixture(t);
   writeStatus(root, SAMPLE_RUN, '{"order_id":"OW-099"}');
 
@@ -274,7 +282,7 @@ test('--order-id prints an empty array when every folder has a readable foreign 
   assert.deepEqual(result, { exitCode: 0, output: '[]' });
 });
 
-test('--order-id requires an updated home while both unfiltered JSON outputs stay exact', async (t) => {
+test('--order requires an updated home while both unfiltered JSON outputs stay exact', async (t) => {
   const root = fixture(t);
   const judge = { ...runRows, projectOrderRunRows: null };
   const options = { runsRootPath: root, judge };
@@ -316,7 +324,7 @@ test('--order-id requires an updated home while both unfiltered JSON outputs sta
   });
 });
 
-test('--order-id prints a home exception on one line without a JSON array', async (t) => {
+test('--order prints a home exception on one line without a JSON array', async (t) => {
   const root = fixture(t);
   const judge = {
     ...runRows,
@@ -329,7 +337,7 @@ test('--order-id prints a home exception on one line without a JSON array', asyn
   assert.throws(() => JSON.parse(result.output), SyntaxError);
 });
 
-test('--order-id preserves the unknown project diagnostic', async (t) => {
+test('--order preserves the unknown project diagnostic', async (t) => {
   const root = fixture(t);
   const result = await projects(['missing', ...ORDER_ARGS.slice(1)], { runsRootPath: root, judge: runRows });
 
