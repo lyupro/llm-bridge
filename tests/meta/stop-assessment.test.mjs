@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { assessStop } from '../../src/home/lib/meta/stop-assessment.mjs';
+import { assessStop, grantBlockers } from '../../src/home/lib/meta/stop-assessment.mjs';
+import { RECORDED_STATUS_NAMES, recordedStatus } from '../../src/home/lib/runner/recorded-statuses.mjs';
 
 const stopFacts = () => ({
   trigger: 'deadline',
@@ -356,20 +357,40 @@ test('arrival independence across every kind and arbitrary arrival summaries', (
 function guardSource(source) {
   const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '');
   const permitted = /\bimport\s*\{\s*silenceAgeMs\s*\}\s*from\s*(['"])\.\.\/codex-session-log\.mjs\1\s*;/g;
-  assert.equal([...code.matchAll(permitted)].length, 1, 'only the silenceAgeMs import is permitted');
-  assert.doesNotMatch(code.replace(permitted, ''), /\bimport\b/, 'no other imports are permitted');
+  const statusOwner = /^\s*import\s*\{\s*isRecordedStatus\s*,\s*recordedStatus\s*,\s*RECORDED_STATUS\s*\}\s*from\s*(['"])\.\.\/runner\/recorded-statuses\.mjs\1\s*;/gm;
+  assert.equal([...code.matchAll(permitted)].length, 1, 'exactly one silenceAgeMs import is required');
+  assert.equal([...code.matchAll(statusOwner)].length, 1, 'exactly one status owner import is required');
+  assert.doesNotMatch(code.replace(permitted, '').replace(statusOwner, ''), /\bimport\b/, 'no other imports are permitted');
   assert.doesNotMatch(code, /\b(?:arrivals|receipts|events|heartbeat)\b|node:fs/, 'frozen session facts only');
 }
 
-test('static guard allows only silenceAgeMs and no alternate activity sources', () => {
+test('static guard allows only silenceAgeMs and the status owner, with no alternate activity sources', () => {
   const source = fs.readFileSync(new URL('../../src/home/lib/meta/stop-assessment.mjs', import.meta.url), 'utf8');
   guardSource(source);
   for (const mutation of ['stop.arrivals;', 'stop.receipts;']) {
     assert.throws(() => guardSource(`${source}\n${mutation}`), /frozen session facts only/);
   }
   for (const mutation of ["import fs from 'node:fs';", "import 'another-module';",
+    "import { isRecordedStatus, recordedStatus, RECORDED_STATUS } from '../runner/recorded-statuses.mjs';",
+    "import { EXIT } from '../runner/exit-codes.mjs';",
     "import('another-module');", 'stop.events;', 'stop.heartbeat;']) {
     assert.throws(() => guardSource(`${source}\n${mutation}`));
   }
   assert.throws(() => guardSource(source.replace('{ silenceAgeMs }', '{ silenceAgeMs, readSessionActivity }')));
+});
+
+test('stop blockers follow the status owner for every recorded status', () => {
+  for (const [status, blocker] of [
+    ...RECORDED_STATUS_NAMES.map((name) => [name, recordedStatus(name).stopBlocker]),
+    ['PENDING', null], [undefined, null],
+  ]) {
+    const args = cleanInput({ status });
+    const expectedGrant = blocker === null ? [] : [blocker];
+    const expectedAutomatic = blocker === null ? [] : [blocker, 'not-silent-stall'];
+    assert.deepEqual(grantBlockers(args), expectedGrant, String(status));
+    const { situation, continuation_eligibility } = assessStop(args);
+    assert.deepEqual(continuation_eligibility.grant.blocking_reasons, expectedGrant, String(status));
+    assert.deepEqual(continuation_eligibility.automatic.blocking_reasons, expectedAutomatic, String(status));
+    assert.equal(situation.kind, blocker ?? 'silent-stall-candidate', String(status));
+  }
 });
