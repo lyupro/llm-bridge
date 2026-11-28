@@ -1001,8 +1001,10 @@ and other identities are never returned.
 - `meta.json` answers “why was this verdict reached, and what supports it?”
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
-  refusals from a live run. A person reads a run with `llm-bridge read <run>`, which renders events
-  on demand.
+  refusals from a live run. If temporary flag evidence cannot be removed, the runner appends
+  `Warning: flag cleanup <operation> "<path>" (<error code>)` to `stderr.log` when possible.
+  The warning leaves the scan results and coverage intact (OW-108). A person reads a run with
+  `llm-bridge read <run>`, which renders events on demand.
 - The indication that a run was required to leave events is the `--json` flag in its own
   `worker.json#args`. A run with the flag but without `events.jsonl` is corrupt, not archival, and is
   judged as `FAIL`; the same applies to a `stopped_on_deadline` field without `stderr.log`. See `verdict.md`.

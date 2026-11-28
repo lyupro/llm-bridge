@@ -209,6 +209,54 @@ test('removing temporary copies preserves the manifest and tolerates an already 
   assert.deepEqual(readFlagBaseline(runDir), manifest);
 });
 
+// OW-108: force filesystem errors without relying on Windows locks or real retry delays.
+// The real-removal test above covers deletion, so this fake only records attempts.
+for (const { name, code, failures, attempts, warn = false, brokenLog = false } of [
+  { name: 'transient EPERM', code: 'EPERM', failures: 3, attempts: 4 },
+  { name: 'transient EBUSY', code: 'EBUSY', failures: 3, attempts: 4 },
+  { name: 'transient ENOTEMPTY', code: 'ENOTEMPTY', failures: 3, attempts: 4 },
+  { name: 'already absent', code: 'ENOENT', failures: Infinity, attempts: 1 },
+  { name: 'non-retryable EACCES', code: 'EACCES', failures: Infinity, attempts: 1, warn: true },
+  { name: 'persistent EPERM', code: 'EPERM', failures: Infinity, attempts: 81, warn: true },
+  { name: 'broken warning sink', code: 'EACCES', failures: Infinity, attempts: 1, warn: true, brokenLog: true },
+]) {
+  test(`baseline cleanup handles ${name}`, (t) => {
+    const { runDir } = fixture(t, { initialize: false });
+    const copies = path.join(runDir, FLAG_BASELINE_DIR);
+    const log = path.join(runDir, 'stderr.log');
+    const removals = [];
+    const waits = [];
+    const warnings = [];
+    let time = 0;
+    const cleanup = {
+      fileSystem: {
+        rmSync(file, options) {
+          removals.push({ file, options });
+          if (removals.length <= failures) throw Object.assign(new Error(code), { code });
+        },
+        appendFileSync(file, text, encoding) {
+          warnings.push({ file, text, encoding });
+          if (brokenLog) throw Object.assign(new Error('log is locked'), { code: 'EPERM' });
+          fs.appendFileSync(file, text, encoding);
+        },
+      },
+      now: () => time,
+      sleep(ms) {
+        waits.push(ms);
+        time += ms;
+      },
+    };
+
+    assert.doesNotThrow(() => removeFlagBaselineCopies(runDir, cleanup));
+    assert.deepEqual(removals, Array(attempts).fill({ file: copies, options: { recursive: true, force: true } }));
+    assert.deepEqual(waits, Array(attempts - 1).fill(25));
+    const warning = `\nWarning: flag cleanup recursive removal ${JSON.stringify(copies)} (${code})\n`;
+    assert.deepEqual(warnings, warn ? [{ file: log, text: warning, encoding: 'utf8' }] : []);
+    if (warn && !brokenLog) assert.equal(fs.readFileSync(log, 'utf8'), warning);
+    else assert.equal(fs.existsSync(log), false);
+  });
+}
+
 test('an untracked file gone after listing is absent and still complete', (t) => {
   const { repoRoot, write, capture } = fixture(t);
   write('gone.txt', 'content\n');

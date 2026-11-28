@@ -100,6 +100,49 @@ export function readFlagBaseline(runDir) {
   }
 }
 
-export function removeFlagBaselineCopies(runDir) {
-  fs.rmSync(path.join(runDir, FLAG_BASELINE_DIR), { recursive: true, force: true });
+const CLEANUP_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY']);
+const CLEANUP_WAIT = new Int32Array(new SharedArrayBuffer(4));
+const CLEANUP_FILE_SYSTEM = {
+  unlinkSync: (file) => fs.unlinkSync(file),
+  rmSync: (file, options) => fs.rmSync(file, options),
+  appendFileSync: (file, text, encoding) => fs.appendFileSync(file, text, encoding),
+};
+
+// OW-108: Windows locks on temporary evidence must not discard results or mask the scan error.
+function removeFlagEvidence(runDir, target, operation, {
+  fileSystem = CLEANUP_FILE_SYSTEM,
+  now = () => performance.now(),
+  sleep = (ms) => Atomics.wait(CLEANUP_WAIT, 0, 0, ms),
+} = {}) {
+  try {
+    const deadline = now() + 2_000;
+    for (;;) {
+      try {
+        if (operation === 'unlink') fileSystem.unlinkSync(target);
+        else fileSystem.rmSync(target, { recursive: true, force: true });
+        return;
+      } catch (error) {
+        if (error?.code === 'ENOENT') return;
+        if (!CLEANUP_RETRY_CODES.has(error?.code)) throw error;
+        const remaining = deadline - now();
+        if (remaining <= 0) throw error;
+        sleep(Math.min(25, remaining));
+      }
+    }
+  } catch (error) {
+    try {
+      fileSystem.appendFileSync(path.join(runDir, 'stderr.log'),
+        `\nWarning: flag cleanup ${operation} ${JSON.stringify(target)} (${error?.code ?? 'UNKNOWN'})\n`, 'utf8');
+    } catch {
+      // OW-108: even an inaccessible log must leave the scan's result or error intact.
+    }
+  }
+}
+
+export function removeFlagHeadCopy(runDir, file, cleanup) {
+  removeFlagEvidence(runDir, file, 'unlink', cleanup);
+}
+
+export function removeFlagBaselineCopies(runDir, cleanup = undefined) {
+  removeFlagEvidence(runDir, path.join(runDir, FLAG_BASELINE_DIR), 'recursive removal', cleanup);
 }
