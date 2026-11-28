@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The package ships an empty list of accepted host versions for the future host-tool channel, generated from probe records and not yet read at runtime (Plan_84 S2, OW-103 D4).
+
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
 - `llm-bridge projects <project> --json --order <id>` returns exact, case-sensitive matches after trimming

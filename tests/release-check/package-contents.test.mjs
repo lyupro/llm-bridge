@@ -30,6 +30,7 @@ test('npm dry-run excludes release-check scripts while retaining the shipped tes
     assert.ok(files.includes('scripts/run-tests.mjs'));
     assert.equal(files.some((file) => file.startsWith('scripts/release-check/')), false);
     assert.equal(files.some((file) => file.includes('host-tool-records')), false, 'OW-103 D3 keeps attempt records out of the package');
+    assert.equal(files.filter((file) => file === 'src/home/host-tool-versions.json').length, 1, 'Plan_84 D4 ships the allowlist in the home image');
     assert.ok(files.includes('src/home/lib/runner/run-contract.mjs'));
     for (const repositoryFile of ['tests/runner/run-contract-snapshot.mjs', 'docs/run-contract.md']) {
       assert.ok(existsSync(path.join(repositoryRoot, repositoryFile)), `${repositoryFile} must exist on disk`);

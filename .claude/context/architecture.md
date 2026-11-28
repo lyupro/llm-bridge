@@ -131,6 +131,13 @@ folder never feeds two hosts:
   `doctor --probe-contract`; `cli/host-contract.mjs` judges the refusal contract,
   `cli/dispatcher-contract.mjs` the four dispatcher contracts, `cli/dispatcher-contract-record.mjs` keeps
   their verdicts in `state/dispatcher-contract.json` (D19). Both records are keyed by host version.
+- **Accepted host versions for the host-tool channel ship as data in the home image** (Plan_84 D4).
+  `src/home/host-tool-versions.json` is generated from the git-tracked probe records in
+  `scripts/release-check/host-tool-records/` by `scripts/release-check/host-tool-versions.mjs` and copied into the
+  home like any other image file, so a future adapter reads it beside its own code (the home has no `cli/`). A pair is
+  listed only when one attempt has V, R and A all `verified`. The suite's byte check fails when the list and the
+  records disagree, and the check never regenerates the list. Nothing reads the list yet: install, update, doctor and
+  the adapter belong to the adapter plan (D5: an unlisted version falls back to the proven path, it is not refused).
 - **The judged host is the one sessions ran on, named by its transcript** (Plan_66). `lib/host-version.mjs`
   reads the `version` the host writes into its own transcript; `lib/host-observations.mjs` records it once
   per session from the gate, before its dispatcher filter (`state/host-observations.json`).
