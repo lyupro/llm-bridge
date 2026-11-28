@@ -1,7 +1,7 @@
 /** Implements the projects command. */
 import { withCommandHelp } from './command-help.mjs';
 import { loadHomeRunRows } from './home-run-rows.mjs';
-import { listProjectRuns, listProjects } from './runs-inventory.mjs';
+import { listProjectOrderRuns, listProjectRuns, listProjects } from './runs-inventory.mjs';
 import { renderTable } from './table.mjs';
 import { allLiveRuns } from '../src/home/hooks/live-runs.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
@@ -66,9 +66,24 @@ const RUN_COLUMNS = [
 function parseArgs(args) {
   const positional = [];
   let json = false;
-  for (const arg of args) {
+  let orderId = null;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
     if (arg === '--json') {
       json = true;
+      continue;
+    }
+    if (arg === '--order-id') {
+      if (orderId !== null) {
+        return { error: withCommandHelp('projects', 'llm-bridge projects: --order-id may only be given once.') };
+      }
+      const value = args[index + 1];
+      if (value === undefined || !value.trim() || value.startsWith('-')) {
+        return { error: withCommandHelp('projects',
+          'llm-bridge projects: --order-id requires a non-blank value that does not start with "-".') };
+      }
+      orderId = value;
+      index++;
       continue;
     }
     if (arg.startsWith('-')) {
@@ -79,7 +94,14 @@ function parseArgs(args) {
   if (positional.length > 1) {
     return { error: withCommandHelp('projects', 'llm-bridge projects accepts at most one project name.') };
   }
-  return { json, projectName: positional[0] || null };
+  const projectName = positional[0] || null;
+  if (orderId !== null && !projectName) {
+    return { error: withCommandHelp('projects', 'llm-bridge projects: --order-id requires a project name.') };
+  }
+  if (orderId !== null && !json) {
+    return { error: withCommandHelp('projects', 'llm-bridge projects: --order-id requires --json.') };
+  }
+  return { json, projectName, orderId };
 }
 
 /**
@@ -111,13 +133,17 @@ export async function projects(argv = [], options = {}) {
     judge = loaded.judge;
   }
 
-  const { projectName } = parsed;
+  const { projectName, orderId } = parsed;
   const root = options.runsRootPath || runsRoot();
   const renderOptions = { json: parsed.json, terminalWidth: options.terminalWidth };
 
   let rows;
   try {
-    rows = projectName ? listProjectRuns(root, projectName, judge) : listProjects(root, judge);
+    if (orderId !== null) {
+      rows = listProjectOrderRuns(root, projectName, orderId, judge);
+    } else {
+      rows = projectName ? listProjectRuns(root, projectName, judge) : listProjects(root, judge);
+    }
   } catch (error) {
     return { exitCode: 1, output: String(error?.message ?? error).replace(/[\r\n\u2028\u2029]+/g, ' ') };
   }
