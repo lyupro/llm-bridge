@@ -31,6 +31,7 @@ function copyRegistry(t, name) {
   const entryPoint = path.join(installedLib, `${name}.mjs`);
   fs.copyFileSync(path.join(lib, `${name}.mjs`), entryPoint);
   fs.copyFileSync(path.join(lib, 'order-text-record.mjs'), path.join(installedLib, 'order-text-record.mjs'));
+  fs.copyFileSync(path.join(lib, 'troubleshooting-cases.mjs'), path.join(installedLib, 'troubleshooting-cases.mjs'));
   fs.cpSync(path.join(lib, name), path.join(installedLib, name), { recursive: true });
   return { home, installedLib, entryPoint };
 }

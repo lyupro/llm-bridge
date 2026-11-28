@@ -1,4 +1,8 @@
 /** Plan_79 D4: owns rules for values and placement of task-header labels. */
+import { TROUBLESHOOTING_CASES } from '../troubleshooting-cases.mjs';
+
+const dubiousOwnershipCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T05');
+
 export const RULES = Object.freeze({
   'order-header-label-shape': Object.freeze({
     data: Object.freeze(['label', 'violation']),
@@ -119,11 +123,12 @@ export const RULES = Object.freeze({
     },
   }),
   'repository-source': Object.freeze({
-    data: Object.freeze(['violation', 'taskFile', 'taskFileRoot', 'labelRepo', 'error', 'context', 'label', 'run', 'runRepo']),
+    data: Object.freeze(['violation', 'taskFile', 'taskFileRoot', 'labelRepo', 'error', 'context', 'label', 'run', 'runRepo',
+      'checkout', 'owner', 'user']),
     topic: 'order',
     rule: 'The repository is the git worktree that owns the task file; a repository label must name that same ' +
       'worktree, and stdin or a task file outside git requires the label.',
-    message: ({ violation, taskFile, taskFileRoot, labelRepo, error, context, label, run, runRepo }) => {
+    message: ({ violation, taskFile, taskFileRoot, labelRepo, error, context, label, run, runRepo, checkout, owner, user }) => {
       let reason;
       if (violation === 'mismatch') {
         reason = `task file worktree ${JSON.stringify(taskFileRoot)} does not match repository label ` +
@@ -132,6 +137,11 @@ export const RULES = Object.freeze({
         reason = `${JSON.stringify(taskFile ?? 'stdin')} requires a repository label; add repository: <absolute path>.`;
       } else if (violation === 'discovery-failed') {
         reason = `repository discovery failed: ${JSON.stringify(error)}.`;
+      } else if (violation === 'dubious-ownership') {
+        const evidence = (value) => value === null ? 'unknown' : JSON.stringify(value);
+        reason = `Git refused the repository as dubious ownership: checkout ${evidence(checkout)} is owned by ${evidence(owner)}, ` +
+          `but Git ran as ${evidence(user)}; the bridge never changes Git trust; ` +
+          `see \`llm-bridge guidance troubleshooting\`, case ${dubiousOwnershipCase.id}.`;
       } else if (violation === 'grant-mismatch') {
         reason = `the named run ${JSON.stringify(run)} was recorded for repository ${JSON.stringify(runRepo)}, ` +
           `but this task file belongs to ${JSON.stringify(taskFileRoot)}; a grant cannot move an order to another ` +

@@ -4,4 +4,6 @@ export const TROUBLESHOOTING_CASES = Object.freeze([
   Object.freeze({ id: 'T02', title: 'Every run fails with `apply deny-read ACLs` after a crash' }),
   Object.freeze({ id: 'T03', title: 'A Windows administrator prompt appears during a check or run' }),
   Object.freeze({ id: 'T04', title: 'An advise pass hits its deadline after going silent early' }),
+  Object.freeze({ id: 'T05', title: 'Git refuses the repository as dubious ownership' }),
+  Object.freeze({ id: 'T06', title: 'The host refuses the launch before the runner starts' }),
 ]);

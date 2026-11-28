@@ -5,6 +5,7 @@
  * Plan_63 D1/D8: transport arguments carry no order fields; file and stdin share this boundary.
  */
 import { die, readTaskDocument } from './args.mjs';
+import { EXIT } from './exit-codes.mjs';
 import { questionKindRefusal } from './question-kind.mjs';
 import { orderFromHeader, orderInputName, renderOrderProblems } from '../order-schema.mjs';
 import { orderOptions } from './order-options.mjs';
@@ -44,11 +45,17 @@ export function settleTaskInput(opts) {
       'repository-mismatch': 'mismatch',
       'repository-label-required': 'label-required',
       'repository-discovery-failed': 'discovery-failed',
+      'repository-dubious-ownership': 'dubious-ownership',
     };
-    die(orderRuleMessage('repository-source', {
+    const message = orderRuleMessage('repository-source', {
       ...repository.values, violation: violations[repository.violation],
       context: 'task-input', label: orderInputName('repository'),
-    }), { action: 'usage' });
+    });
+    if (repository.violation === 'repository-dubious-ownership') {
+      die(message, { action: 'git-dubious-ownership', exit: EXIT.FAIL });
+    } else {
+      die(message, { action: 'usage' });
+    }
   }
   if (normalized.options.decisions !== null) {
     const reason = decisionsLedgerRefusal(repository.repo, normalized.options.decisions);
