@@ -1,7 +1,7 @@
 /** Judges a project's run rows for every reader because a second judge in the package could call a live run dead (OW-098 D4). */
 import fs from 'node:fs';
 import path from 'node:path';
-import { liveRuns } from '../../hooks/live-runs.mjs';
+import { liveRuns, liveRunsAmong } from '../../hooks/live-runs.mjs';
 import { readJsonFileSync } from '../json-file.mjs';
 import { runLiveness, workerMayBeAlive } from './run-liveness.mjs';
 
@@ -10,6 +10,7 @@ export const RUN_ROW_KEYS = Object.freeze([
   'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
 ]);
 export const RUN_ROWS_PROTOCOL = 1;
+export const RUN_ROWS_ORDER_FILTER = 1;
 
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const number = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -23,11 +24,15 @@ function readRecord(file) {
   }
 }
 
+function listRunDirectories(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .sort((left, right) => left.name.localeCompare(right.name));
+}
+
 function directoryEntries(dir) {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .sort((left, right) => left.name.localeCompare(right.name));
+    return listRunDirectories(dir);
   } catch {
     return [];
   }
@@ -46,11 +51,11 @@ function runTimestamp(name, meta, status) {
     || null;
 }
 
-function liveRunPaths(projectDir, options) {
+function liveRunPaths(scan) {
   try {
-    return new Set(liveRuns(projectDir, options).map(({ dir }) => pathKey(dir)));
+    return new Set(scan().map(({ dir }) => pathKey(dir)));
   } catch {
-    // OW-098 D4 protects every row when the project-wide live judge fails.
+    // OW-098 D4 protects every row when the live judge fails.
     return null;
   }
 }
@@ -71,29 +76,47 @@ function judgeRun(runDir, status, meta, live, liveScanFailed, options) {
   }
 }
 
+function projectRunRow(run, dir, livePaths, options, status) {
+  // Damaged artifacts still get a row so operators can see the affected run.
+  const meta = readRecord(path.join(dir, 'meta.json'));
+  if (status === undefined) status = readRecord(path.join(dir, 'status.json'));
+  const live = livePaths?.has(pathKey(dir)) ?? false;
+  const { verdict, keep } = judgeRun(dir, status, meta, live, livePaths === null, options);
+  return {
+    run,
+    dir,
+    agent: text((meta || status)?.agent),
+    verdict,
+    tokens: meta ? number(meta.tokens) : null,
+    timestamp: runTimestamp(run, meta, status),
+    live,
+    order_id: text(status?.order_id),
+    phase: text(meta?.phase) ?? text(status?.phase),
+    keep,
+  };
+}
+
 export function projectRunRows(projectDir, options = {}) {
   const root = path.resolve(projectDir);
   const entries = directoryEntries(root);
-  const livePaths = liveRunPaths(root, options);
+  const livePaths = liveRunPaths(() => liveRuns(root, options));
+  return entries.map(({ name }) => projectRunRow(name, path.join(root, name), livePaths, options));
+}
 
-  return entries.map(({ name: run }) => {
-    const dir = path.join(root, run);
-    // Damaged artifacts still get a row so operators can see the affected run.
-    const meta = readRecord(path.join(dir, 'meta.json'));
+export function projectOrderRunRows(projectDir, orderId, options = {}) {
+  const id = text(orderId);
+  if (id === null) throw new TypeError('projectOrderRunRows requires a non-blank orderId string');
+
+  const root = path.resolve(projectDir);
+  const statusByDir = new Map();
+  for (const { name } of listRunDirectories(root)) {
+    const dir = path.join(root, name);
     const status = readRecord(path.join(dir, 'status.json'));
-    const live = livePaths?.has(pathKey(dir)) ?? false;
-    const { verdict, keep } = judgeRun(dir, status, meta, live, livePaths === null, options);
-    return {
-      run,
-      dir,
-      agent: text((meta || status)?.agent),
-      verdict,
-      tokens: meta ? number(meta.tokens) : null,
-      timestamp: runTimestamp(run, meta, status),
-      live,
-      order_id: text(status?.order_id),
-      phase: text(meta?.phase) ?? text(status?.phase),
-      keep,
-    };
-  });
+    const recordedId = text(status?.order_id);
+    // OW-098 D13 exposes unknown membership as an ordinary row so stdout readers can stop.
+    if (recordedId === id || recordedId === null) statusByDir.set(dir, status);
+  }
+  const livePaths = liveRunPaths(() => liveRunsAmong(statusByDir.keys(), { ...options, statusByDir }));
+  return Array.from(statusByDir, ([dir, status]) =>
+    projectRunRow(path.basename(dir), dir, livePaths, options, status));
 }
