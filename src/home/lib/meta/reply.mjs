@@ -17,7 +17,7 @@ import { splitRunChanges } from './environment.mjs';
 import { scoutCoverage } from './verdict.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
-import { statusDispatch } from '../runner/recorded-statuses.mjs';
+import { RECORDED_STATUS_NAMES, statusDispatch } from '../runner/recorded-statuses.mjs';
 import { unavailableRows } from './unavailable-rows.mjs';
 import { stopRows } from './stop-rows.mjs';
 import { alreadyDecidedRow } from './already-decided-row.mjs';
@@ -32,9 +32,11 @@ const runChanges = (runDir) => {
   return splitRunChanges(runDir, changedPaths(before, after), { before, after });
 };
 
+const verdictPrefix = new RegExp(`^(?:${RECORDED_STATUS_NAMES.join('|')})(?: — | - |: )`);
+
+// Run 2026-10-01_114244_plan72-r3q-live-probe-20261001 repeated OK because the model prefixed its summary.
 function stripVerdict(value) {
-  // Run 2026-10-01_114244_plan72-r3q-live-probe-20261001 repeated OK because the model prefixed its summary.
-  return String(value ?? '').replace(/^(?:OK|FAIL|LIMIT|UNAVAILABLE|CAPACITY)(?: — | - |: )/, '');
+  return String(value ?? '').replace(verdictPrefix, '');
 }
 
 export const AGENTS = {
