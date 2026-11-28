@@ -15,6 +15,7 @@ import { attach } from './attach.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { continuationRefusal, retryRefusal, resumeRefusal, readyGrantLines } from './continuation.mjs';
+import { handoffRefusal } from './handoff-refusal.mjs';
 import { advisorTaskOrRefuse } from './advise-carry.mjs';
 import { arbiterInputOrRefuse } from './arbiter-launch.mjs';
 import { scopeRunRefusal } from './preflight.mjs';
@@ -36,9 +37,14 @@ export async function passGate({ opts, taskText, header, projectRunsRoot, repoRo
   const grant = header.grant;
   // Plan_80 E13: retry and resume repeat failed scope without spending advise's continuation.
   if (opts.agent === 'codex-advisor' && opts.phase === 'scope' && opts.continue && grant?.kind !== 'retry' && grant?.kind !== 'resume') {
-    die([orderRuleMessage('advisor-scope-continuation', {
-      phaseLabel: orderInputName('phase'), continueLabel: orderInputName('continue'),
-    }), orderDiagnosticMessage('run-not-created')].join(' '), { action: 'grant-decision' });
+    // OW-098 D14: a cross-order continue carries provenance into a fresh advisor scope.
+    const sourceOrder = grant?.kind === 'continue'
+      ? String(readJson(path.join(projectRunsRoot, grant.run, 'status.json'))?.order_id ?? '').trim() : '';
+    if (!sourceOrder || sourceOrder === String(opts.orderId ?? '').trim()) {
+      die([orderRuleMessage('advisor-scope-continuation', {
+        phaseLabel: orderInputName('phase'), continueLabel: orderInputName('continue'),
+      }), orderDiagnosticMessage('run-not-created')].join(' '), { action: 'grant-decision' });
+    }
   }
   let continuationGrant = grant?.kind === 'continue' ? grant : null;
   const retryOf = grant?.kind === 'retry' ? grant.run : null;
@@ -64,6 +70,11 @@ export async function passGate({ opts, taskText, header, projectRunsRoot, repoRo
   });
   let attachedExitCode = opts.continue ? await attachExistingRun() : null;
   if (attachedExitCode !== null) return { exitCode: attachedExitCode };
+
+  if (grant) {
+    const handoff = handoffRefusal(projectRunsRoot, startedChain, opts.orderId, grant);
+    if (handoff) die(handoff.message, { action: handoff.action });
+  }
 
   // The 2026-08-10_220535_plan25-2-install-table-two-roots incident exposed this ordering: an
   // invalid grant must refuse before attach can print an older run's verdict (Plan_63 D8: the
@@ -114,6 +125,7 @@ export async function passGate({ opts, taskText, header, projectRunsRoot, repoRo
       opts.continue,
       opts.orderId,
       continuationGrant,
+      { taskHash },
     );
     if (continuationError) die(continuationError, { action: 'grant-decision' });
   }

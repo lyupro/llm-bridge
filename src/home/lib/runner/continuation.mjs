@@ -18,6 +18,7 @@ import { readEvents } from '../meta/events.mjs';
 import { AGENTS } from '../agents.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
 import { automaticSuccessorOf, lastRunHints, sameRun } from './continuation-outcome.mjs';
+import { GRANT_POLICY, grantPolicyOf, isRecordedStatus } from './recorded-statuses.mjs';
 export { readyGrantLines } from './continuation-outcome.mjs';
 export { sameRun } from './continuation-outcome.mjs';
 
@@ -49,7 +50,9 @@ function normalizeGrant(grant) {
  * for having spent its continuation and refused without one for already having runs — permanently
  * unrunnable, which is a worse failure than the retry storm this limit exists to stop.
  */
-export function continuationRefusal(runsRootPath, chain, isContinue, orderId, grant) {
+export function continuationRefusal(runsRootPath, chain, isContinue, orderId, grant, {
+  taskHash, liveness = workerMayBeAlive,
+} = {}) {
   const continuation = normalizeGrant(grant);
   // Plan_63 D9: only header grant objects authorize a pass; a string is no grant.
   if (!isContinue || !continuation) return null;
@@ -73,9 +76,27 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
   }
 
   const wanted = String(orderId ?? '').trim();
+  const namedStatus = readJson(path.join(namedDirectory, 'status.json'));
+  const sourceOrder = String(namedStatus?.order_id ?? '').trim();
+  if (sourceOrder && sourceOrder !== wanted) {
+    const verdict = readJson(path.join(namedDirectory, 'meta.json'))?.status;
+    if (!verdict || liveness({ runDir: namedDirectory, status: namedStatus })) {
+      return refuse('unfinished', { previous: namedDirectory });
+    }
+    if (!isRecordedStatus(verdict)) return refuse('unrecognized', { status: verdict });
+    if (grantPolicyOf(verdict) === GRANT_POLICY.HANDOFF) {
+      const wantedHash = String(taskHash ?? '').trim().toLowerCase();
+      const matchingTask = wantedHash && chain.some((run) => {
+        const status = sameRun(runsRootPath, run, last) ? namedStatus : readJson(path.join(runsRootPath, run, 'status.json'));
+        return String(status?.order_id ?? '').trim() === sourceOrder &&
+          String(status?.task_hash ?? '').trim().toLowerCase() === wantedHash;
+      });
+      if (!matchingTask) return refuse('changed-task', { status: verdict, sourceOrder });
+    }
+  }
   // Plan_75 D1 / Plan_80 E13 O5: retries and resumes spend no new pass, even after an OK verdict.
   const ofThisOrder = chain.filter((run) => {
-    const status = readJson(path.join(runsRootPath, run, 'status.json'));
+    const status = run === last ? namedStatus : readJson(path.join(runsRootPath, run, 'status.json'));
     return String(status?.order_id ?? '').trim() === wanted && !String(status?.retry_of ?? '').trim() &&
       !String(status?.resumed_from ?? '').trim();
   });
@@ -85,7 +106,7 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
     return refuse('spent', { orderId: wanted, spent });
   }
   const previous = path.join(runsRootPath, ofThisOrder[0]);
-  const status = readJson(path.join(previous, 'status.json'));
+  const status = ofThisOrder[0] === last ? namedStatus : readJson(path.join(previous, 'status.json'));
   const meta = readJson(path.join(previous, 'meta.json'));
   if (!meta?.status || status?.state === 'running') {
     return refuse('unfinished', { previous });

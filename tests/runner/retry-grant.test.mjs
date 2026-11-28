@@ -16,6 +16,7 @@ import { passGate } from '../../src/home/lib/runner/pass-gate.mjs';
 import {
   continuationRefusal, retryRefusal, readyGrantLines,
 } from '../../src/home/lib/runner/continuation.mjs';
+import { handoffRefusal } from '../../src/home/lib/runner/handoff-refusal.mjs';
 import { lastRunHints } from '../../src/home/lib/runner/continuation-outcome.mjs';
 import { GRANT_POLICY, RECORDED_STATUS_NAMES, grantPolicyOf } from '../../src/home/lib/runner/recorded-statuses.mjs';
 
@@ -235,11 +236,15 @@ test('retry gate f: a finished OK run needs a continuation, not a retry', (t) =>
   noQuota(message);
 });
 
-test('retry gate g: finished FAIL, LIMIT and UNAVAILABLE runs can repeat the same pass', (t) => {
+test('retry gate g: FAIL can repeat the same pass, while LIMIT and UNAVAILABLE require handoff', (t) => {
   const root = fixture(t);
-  for (const verdict of ['FAIL', 'LIMIT', 'UNAVAILABLE']) {
+  run(root, 'FAIL', finished, { status: 'FAIL' });
+  assert.equal(retryRefusal(root, ['FAIL'], true, 'o', grant('retry', 'FAIL'), dead), null);
+  for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     run(root, verdict, finished, { status: verdict });
-    assert.equal(retryRefusal(root, [verdict], true, 'o', grant('retry', verdict), dead), null);
+    const refusal = handoffRefusal(root, [verdict], 'o', grant('retry', verdict));
+    assert.match(refusal.message, /was handed off to the next executor/);
+    noQuota(refusal.message);
   }
 });
 

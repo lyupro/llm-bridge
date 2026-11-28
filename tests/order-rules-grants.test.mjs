@@ -9,6 +9,7 @@ import { ORDER_RULES, orderRuleMessage } from '../src/home/lib/order-rules.mjs';
 import { RULES as GRANT_RULES } from '../src/home/lib/order-rules/header-grants.mjs';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
 import { continuationRefusal, retryRefusal, readyGrantLines } from '../src/home/lib/runner/continuation.mjs';
+import { handoffRefusal } from '../src/home/lib/runner/handoff-refusal.mjs';
 import { advisorTaskArtifact, advisorTaskOrRefuse, adviseSection } from '../src/home/lib/runner/advise-carry.mjs';
 import { ADMISSION_FILES } from './order-guard/admission-files.mjs';
 import { checkRefusalSites } from './order-guard/refusal-checker.mjs';
@@ -251,9 +252,13 @@ test('retry callers preserve every complete refusal, gate priority and null succ
   writeRun(root, 'B', status, { status: 'OK' });
   assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => true), retryMessages[4][2] + suffix);
   assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), retryMessages[5][2] + suffix);
-  for (const verdict of ['FAIL', 'LIMIT', 'UNAVAILABLE']) {
+  writeRun(root, 'B', status, { status: 'FAIL' });
+  assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), null);
+  for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     writeRun(root, 'B', status, { status: verdict });
-    assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), null);
+    const refusal = handoffRefusal(root, ['B'], 'o', { ...grant('B'), kind: 'retry' });
+    assert.ok(refusal.message.startsWith(`Retry is refused: run B ended ${verdict} and order o was handed off to the next executor; a retry would repeat it on the same bridge. `));
+    assert.ok(refusal.message.endsWith(suffix));
   }
   assert.deepEqual(fs.readdirSync(root).sort(), ['A', 'B']);
 });
