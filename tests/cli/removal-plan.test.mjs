@@ -370,3 +370,14 @@ test('the run records folder of the home is kept and named, never removed (Plan_
   const file = plan({ unknown: [{ relative: 'runs', kind: 'file' }] });
   assert.equal(rowAt(file, 'runs').reason, 'unknown');
 });
+
+test('the recipient Codex logins folder is kept during uninstall and purge (Plan_85 D7–D9)', () => {
+  for (const command of ['uninstall', 'purge']) {
+    const result = plan({ unknown: [{ relative: 'recipient', kind: 'directory' }] }, { command });
+    assert.deepEqual(rowAt(result, 'recipient'), {
+      relative: 'recipient', id: null, role: null, removal: null, action: 'keep', reason: 'recipient Codex logins',
+    });
+  }
+  const result = plan({ unknown: [{ relative: 'recipient', kind: 'file' }] });
+  assert.equal(rowAt(result, 'recipient').reason, 'unknown');
+});

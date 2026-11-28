@@ -98,6 +98,13 @@ const entries = [
     sides: ['atomic-temporary'],
   },
   {
+    id: 'recipient-record',
+    removal: 'purge-only',
+    consequence: 'The bridge forgets which ChatGPT workspace receives orders from a Codex window, and Codex-window launches stay refused until the operator enrolls again.',
+    primary: ['state/recipient.json'],
+    sides: ['lock'],
+  },
+  {
     id: 'host-observations',
     removal: 'purge-only',
     consequence: 'Doctor forgets which host versions sessions ran on until the next shell command in a session.',
@@ -144,6 +151,9 @@ export const HOME_ARTIFACTS = Object.freeze(entries.map((entry) => Object.freeze
  * here keeps the resolver and the removal plan on one spelling.
  */
 export const RUN_RECORDS_DIR = 'runs';
+
+// Plan_85 D7–D9: the bridge's dedicated Codex logins are operator data the package never walks or removes.
+export const RECIPIENT_HOMES_DIR = 'recipient';
 
 export const HOME_DIRECTORIES = Object.freeze([
   'state',

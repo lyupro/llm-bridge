@@ -8,6 +8,7 @@
 import {
   HOME_ARTIFACTS,
   HOME_DIRECTORIES,
+  RECIPIENT_HOMES_DIR,
   RUN_RECORDS_DIR,
   classifyHomePath,
   homeArtifact,
@@ -100,8 +101,9 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
   }
   for (const entry of inspection.unknown) {
     add(entry.relative, { id: null, role: null, removal: null }, {
-      // The inspection never walks an undeclared folder; the run records folder is one, by design.
+      // Plan_77 D1 and Plan_85 D7–D9 keep operator data in folders the inspection never walks.
       action: 'keep', reason: entry.relative === RUN_RECORDS_DIR && entry.kind === 'directory' ? 'run records'
+        : entry.relative === RECIPIENT_HOMES_DIR && entry.kind === 'directory' ? 'recipient Codex logins'
         : entry.kind === 'directory' ? 'unknown directory' : 'unknown',
     });
   }
