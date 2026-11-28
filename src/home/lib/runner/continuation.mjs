@@ -18,7 +18,7 @@ import { readEvents } from '../meta/events.mjs';
 import { AGENTS } from '../agents.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
 import { automaticSuccessorOf, lastRunHints, sameRun } from './continuation-outcome.mjs';
-import { GRANT_POLICY, grantPolicyOf, isRecordedStatus } from './recorded-statuses.mjs';
+import { GRANT_POLICY, RECORDED_STATUS, grantPolicyOf, isRecordedStatus, statusDispatch } from './recorded-statuses.mjs';
 export { readyGrantLines } from './continuation-outcome.mjs';
 export { sameRun } from './continuation-outcome.mjs';
 
@@ -114,6 +114,21 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
   return null;
 }
 
+const retryAdmission = statusDispatch('retry admission', {
+  OK: (refuse) => refuse('ended-ok', {}),
+  FAIL: () => null,
+  // The public pass gate refuses handed-off orders earlier through handoffRefusal.
+  LIMIT: () => null,
+  UNAVAILABLE: () => null,
+  CAPACITY: (refuse, runsRootPath, status) => {
+    const previousDirectory = namedRunDirectory(runsRootPath, status?.retry_of);
+    if (previousDirectory && readJson(path.join(previousDirectory, 'meta.json'))?.status === RECORDED_STATUS.CAPACITY) {
+      return refuse('capacity-repeated', {});
+    }
+    return null;
+  },
+});
+
 export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, liveness = workerMayBeAlive) {
   const refuse = (violation, values) => [orderRuleMessage('retry-grant-usable', {
     violation, run: grant?.run || 'none', ...values,
@@ -138,16 +153,9 @@ export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, li
   if (!meta?.status || liveness({ runDir, status })) {
     return refuse('unfinished', { labelName: orderInputName('retry') });
   }
-  if (meta.status === 'OK') {
-    return refuse('ended-ok', {});
-  }
-  if (meta.status === 'CAPACITY') {
-    const previousDirectory = namedRunDirectory(runsRootPath, status?.retry_of);
-    if (previousDirectory && readJson(path.join(previousDirectory, 'meta.json'))?.status === 'CAPACITY') {
-      return refuse('capacity-repeated', {});
-    }
-  }
-  return null;
+  // Characterized legacy path: a truthy unrecognized verdict has no retry refusal.
+  if (!isRecordedStatus(meta.status)) return null;
+  return retryAdmission.get(meta.status)(refuse, runsRootPath, status);
 }
 
 export function resumeRefusal(runsRootPath, chain, orderId, grant, {
@@ -178,7 +186,7 @@ export function resumeRefusal(runsRootPath, chain, orderId, grant, {
   if (!meta?.status || liveness({ runDir, status })) {
     return refuse('unfinished', { labelName: orderInputName('resume') });
   }
-  if (meta.status === 'OK') return refuse('ended-ok', {});
+  if (meta.status === RECORDED_STATUS.OK) return refuse('ended-ok', {});
   // Plan_80 E13 O5: a cached eligibility claim cannot authorize resuming a writer or a legacy run.
   const blockers = grantBlockers({
     status: meta.status, resultOk: meta.result_ok === true, agentWrites: AGENTS[agent].writes,

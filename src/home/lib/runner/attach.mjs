@@ -17,6 +17,7 @@ import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
+import { RECORDED_STATUS } from './recorded-statuses.mjs';
 import {
   attachLine, savedReplyNotice, liveAttachNotice, pendingNotice, noRunNotice, continuedLine, continuationNotice,
 } from '../run-receipts.mjs';
@@ -233,7 +234,7 @@ export async function attach({
       }
     }
     // Plan_80 E18: a never-started child must not hide its parent's cached-failure repair.
-    if (cached && meta?.status !== 'OK' && entry.run === started.at(-1)) {
+    if (cached && meta?.status !== RECORDED_STATUS.OK && entry.run === started.at(-1)) {
       console.log(readyGrantLines(runsRoot, started));
     }
     return code;
