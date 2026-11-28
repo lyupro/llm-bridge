@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_RECORDS_DIR = fileURLToPath(new URL('./host-tool-records/', import.meta.url));
+export const DEFAULT_RECORDS_DIR = fileURLToPath(new URL('./host-tool-records/', import.meta.url));
 
 // Plan_84 D2 gives each observation its own codes so a verdict describes the probe it records.
 export const REASON_CODES = Object.freeze({
