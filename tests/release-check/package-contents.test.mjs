@@ -1,4 +1,4 @@
-/** Guards the package boundary because Plan_64 D14 excludes release-check scripts and OW-098 D5 keeps the contract snapshot and generator in the repository. */
+/** Guards the published package boundary (Plan_64 D14, OW-098 D5, Plan_86 D2). */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -31,6 +31,9 @@ test('npm dry-run excludes release-check scripts while retaining the shipped tes
     assert.equal(files.some((file) => file.startsWith('scripts/release-check/')), false);
     assert.equal(files.some((file) => file.includes('host-tool-records')), false, 'OW-103 D3 keeps attempt records out of the package');
     assert.equal(files.filter((file) => file === 'src/home/host-tool-versions.json').length, 1, 'Plan_84 D4 ships the allowlist in the home image');
+    assert.equal(files.filter((file) => file === 'src/home/codex-home-root-refusal-releases.json').length, 1, 'Plan_86 D2 ships the release list in the home image');
+    assert.ok(!files.includes('scripts/release-check/codex-home-root-refusal-releases.mjs'), 'Plan_86 D2 keeps the generator in the repository');
+    assert.ok(!files.some((file) => file.split('/').includes('codex-home-root-refusal-records')), 'Plan_86 D2 keeps check records in the repository');
     assert.ok(files.includes('src/home/lib/runner/run-contract.mjs'));
     for (const repositoryFile of ['tests/runner/run-contract-snapshot.mjs', 'docs/run-contract.md']) {
       assert.ok(existsSync(path.join(repositoryRoot, repositoryFile)), `${repositoryFile} must exist on disk`);

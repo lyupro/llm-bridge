@@ -145,6 +145,12 @@ folder never feeds two hosts:
   realpath strings only when an inode is missing, never case-folds, and answers `unknown` on any doubt (relative home,
   failed realpath or stat) — doubt means a normal launch. Nothing calls it yet: the launcher guard is Plan_86 S3,
   gated also on `workspace-write` + elevated sandbox and on a checked Codex release (S2).
+  The checked releases ship as data in the home image (Plan_86 D2): `src/home/codex-home-root-refusal-releases.json`,
+  named for the one verified behaviour so it never mixes with the host-version list. `lib/runner/codex-home-root-refusal-releases.mjs`
+  reads the copy in its own home (never a package copy or a cache), validates the whole file first — any bad row makes
+  it `unreadable`, which never refuses — and matches the exact `codex-cli <SemVer>` line, no trimming or precedence.
+  `scripts/release-check/codex-home-root-refusal-releases.mjs` renders the list; until S4 defines check records it
+  renders only the empty list and stops on any record, so a check submitted early cannot be silently dropped.
 - **The judged host is the one sessions ran on, named by its transcript** (Plan_66). `lib/host-version.mjs`
   reads the `version` the host writes into its own transcript; `lib/host-observations.mjs` records it once
   per session from the gate, before its dispatcher filter (`state/host-observations.json`).

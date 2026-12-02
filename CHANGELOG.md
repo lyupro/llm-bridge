@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The runner can tell, by directory identity, whether a repository root is the child's Codex home, answering
   `unknown` on any doubt; nothing calls it yet (Plan_86 S1, OW-106 D1).
 
+- The package ships an empty list of Codex CLI releases on which the home-root write refusal was checked, with a
+  strict reader and a generator that stops on any check record until record decoding exists; nothing reads the
+  list at runtime yet (Plan_86 S2, D2).
+
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
 
