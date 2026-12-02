@@ -1,3 +1,4 @@
+/** Tests offline Codex settings checks against isolated filesystem fixtures. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ function fixture(t) {
   return {
     root, system,
     options: {
-      codexHome, cwd, repositoryRoot, homeConfigTemplate: null, systemProxy: 'direct',
+      codexHome, cwd, repositoryRoot, systemProxy: 'direct',
       platform: 'win32', env: { ProgramData: programData },
     },
   };
@@ -40,7 +41,7 @@ function write(file, content = 'private fixture content') {
   fs.writeFileSync(file, content, 'utf8');
 }
 
-test('accepts absent settings and a byte-equal home template, returning a frozen snapshot', (t) => {
+test('accepts absent settings and returns a frozen snapshot', (t) => {
   const { options, root } = fixture(t);
   const absent = checkCodexTargetSettings(options);
   assert.deepEqual(absent, { schema: 1, home_config: 'absent', system_proxy: 'direct' });
@@ -48,11 +49,6 @@ test('accepts absent settings and a byte-equal home template, returning a frozen
   assert.deepEqual(checkCodexTargetSettings({
     ...options, cwd: options.repositoryRoot, env: { ProgramData: path.join(root, 'missing-program-data') },
   }), absent);
-  const template = Buffer.from('model_provider = "openai"\r\n', 'utf8');
-  write(path.join(options.codexHome, 'config.toml'), template);
-  assert.deepEqual(checkCodexTargetSettings({ ...options, homeConfigTemplate: template }), {
-    schema: 1, home_config: 'template', system_proxy: 'direct',
-  });
 });
 
 test('refuses either Windows system file and absent or relative ProgramData', (t) => {
@@ -87,13 +83,14 @@ test('checks /etc/codex on non-Windows platforms when /etc is a linked directory
   assert.throws(() => checkCodexTargetSettings(nonWindows), refusal('SYSTEM', 'system-config'));
 });
 
-test('refuses a home config without a template or with a one-byte difference without disclosing content', (t) => {
+test('refuses empty, comment-only and normal home configs without disclosing content', (t) => {
   const { options } = fixture(t);
   const file = path.join(options.codexHome, 'config.toml');
-  write(file, 'secret_a');
   const expected = { ...refusal('HOME', 'home-config'), message: 'A Codex home settings check failed.' };
-  assert.throws(() => checkCodexTargetSettings(options), expected);
-  assert.throws(() => checkCodexTargetSettings({ ...options, homeConfigTemplate: Buffer.from('secret_b', 'utf8') }), expected);
+  for (const content of ['', '# private comment\n', 'model_provider = "private_value"\n']) {
+    write(file, content);
+    assert.throws(() => checkCodexTargetSettings(options), expected);
+  }
 });
 
 for (const [name, which] of [['.env', 'home-dotenv'], ['managed_config.toml', 'home-managed-config'], ['config.toml', 'home-config']]) {
@@ -102,11 +99,10 @@ for (const [name, which] of [['.env', 'home-dotenv'], ['managed_config.toml', 'h
     const target = path.join(root, 'link-target');
     const file = path.join(options.codexHome, name);
     fs.symlinkSync(target, file, 'junction');
-    const templateOptions = { ...options, homeConfigTemplate: Buffer.alloc(0) };
-    assert.throws(() => checkCodexTargetSettings(templateOptions), refusal('HOME', which));
+    assert.throws(() => checkCodexTargetSettings(options), refusal('HOME', which));
     const otherHome = path.join(root, 'other-home');
     fs.mkdirSync(path.join(otherHome, name), { recursive: true });
-    assert.throws(() => checkCodexTargetSettings({ ...templateOptions, codexHome: otherHome }), refusal('HOME', which));
+    assert.throws(() => checkCodexTargetSettings({ ...options, codexHome: otherHome }), refusal('HOME', which));
   });
 }
 
@@ -145,15 +141,12 @@ for (const location of ['working directory', 'repository root two levels above c
 test('refuses when a system, home or project settings entry cannot be checked', (t) => {
   const { options, system } = fixture(t);
   fs.mkdirSync(path.join(options.cwd, '.codex'));
-  const template = Buffer.from('approved', 'utf8');
-  const homeConfig = path.join(options.codexHome, 'config.toml');
-  write(homeConfig, template);
-  options.homeConfigTemplate = template;
   const lstatSync = fs.lstatSync;
   const accessError = Object.assign(new Error('Private filesystem diagnostic.'), { code: 'EACCES' });
   for (const [file, reason, which] of [
     [path.join(system, 'requirements.toml'), 'SYSTEM', 'system-requirements'],
     [path.join(options.codexHome, '.env'), 'HOME', 'home-dotenv'],
+    [path.join(options.codexHome, 'config.toml'), 'HOME', 'home-config'],
     [path.join(options.cwd, '.codex', 'config.toml'), 'PROJECT', 'project-config'],
   ]) {
     const mock = t.mock.method(fs, 'lstatSync', (candidate, ...args) => {
@@ -163,14 +156,6 @@ test('refuses when a system, home or project settings entry cannot be checked', 
     assert.throws(() => checkCodexTargetSettings(options), refusal(reason, which));
     mock.mock.restore();
   }
-  const readFileSync = fs.readFileSync;
-  t.mock.method(fs, 'readFileSync', (candidate, ...args) => {
-    if (candidate === homeConfig) throw accessError;
-    return readFileSync(candidate, ...args);
-  });
-  assert.throws(() => checkCodexTargetSettings(options), {
-    ...refusal('HOME', 'home-config'), message: 'A Codex home settings check failed.',
-  });
 });
 
 test('refuses relative, linked and out-of-repository input paths', (t) => {

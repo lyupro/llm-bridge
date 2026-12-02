@@ -61,28 +61,18 @@ function inputPath(directory, which) {
   return path.resolve(directory);
 }
 
-function checkHome(codexHome, template) {
+function checkHome(codexHome) {
   for (const [name, which] of [['.env', 'home-dotenv'], ['managed_config.toml', 'home-managed-config']]) {
     if (optionalStat(path.join(codexHome, name), 'HOME', which)) refuse('HOME', which);
   }
+  // Plan_85 D14 has no qualified home config keys in this release, so even an empty file is refused.
   const which = 'home-config';
-  if (template !== null && !Buffer.isBuffer(template)) refuse('HOME', which);
-  const file = path.join(codexHome, 'config.toml');
-  const stat = optionalStat(file, 'HOME', which);
-  if (!stat) return 'absent';
-  if (!stat.isFile() || template === null) refuse('HOME', which);
-  let bytes;
-  try {
-    bytes = fs.readFileSync(file);
-  } catch {
-    refuse('HOME', which);
-  }
-  if (!bytes.equals(template)) refuse('HOME', which);
-  return 'template';
+  if (optionalStat(path.join(codexHome, 'config.toml'), 'HOME', which)) refuse('HOME', which);
+  return 'absent';
 }
 
 export function checkCodexTargetSettings({
-  codexHome, cwd, repositoryRoot, homeConfigTemplate, systemProxy, platform = process.platform, env = process.env,
+  codexHome, cwd, repositoryRoot, systemProxy, platform = process.platform, env = process.env,
 }) {
   codexHome = inputPath(codexHome, 'codex-home');
   cwd = inputPath(cwd, 'cwd');
@@ -102,7 +92,7 @@ export function checkCodexTargetSettings({
     }
   }
 
-  const homeConfig = checkHome(codexHome, homeConfigTemplate);
+  const homeConfig = checkHome(codexHome);
   for (let ancestor = cwd; ; ancestor = path.dirname(ancestor)) {
     const codexDir = path.join(ancestor, '.codex');
     const which = 'project-config';
