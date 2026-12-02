@@ -138,6 +138,13 @@ folder never feeds two hosts:
   listed only when one attempt has V, R and A all `verified`. The suite's byte check fails when the list and the
   records disagree, and the check never regenerates the list. Nothing reads the list yet: install, update, doctor and
   the adapter belong to the adapter plan (D5: an unlisted version falls back to the proven path, it is not refused).
+- **A repository that is the Codex home is judged by directory identity** (Plan_86 D1, OW-106). The Windows Codex
+  sandbox never grants write access to a root equal to `CODEX_HOME`, so such a build fails after spending quota.
+  `lib/runner/codex-home-root.mjs` is the pure predicate behind the future pre-start refusal: it takes the child's
+  home from `resolveCodexHome` (`lib/codex-home.mjs`), compares `dev`+`ino` of both realpaths, falls back to exact
+  realpath strings only when an inode is missing, never case-folds, and answers `unknown` on any doubt (relative home,
+  failed realpath or stat) — doubt means a normal launch. Nothing calls it yet: the launcher guard is Plan_86 S3,
+  gated also on `workspace-write` + elevated sandbox and on a checked Codex release (S2).
 - **The judged host is the one sessions ran on, named by its transcript** (Plan_66). `lib/host-version.mjs`
   reads the `version` the host writes into its own transcript; `lib/host-observations.mjs` records it once
   per session from the gate, before its dispatcher filter (`state/host-observations.json`).
