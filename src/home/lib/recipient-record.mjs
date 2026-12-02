@@ -7,11 +7,12 @@ const RECORD_NAME = 'state/recipient.json';
 
 export const RECIPIENT_RECORD_SCHEMA = 1;
 export const RECIPIENT_RECORD_BYTES = 4096;
-export const RECIPIENT_STATES = Object.freeze(['enrolling', 'enrolled']);
+export const RECIPIENT_STATES = Object.freeze(['preparing', 'enrolling', 'enrolled']);
 
 const ENVELOPE_KEYS = ['schema', 'body', 'sha256'];
 const COMMON_KEYS = ['state', 'revision', 'home', 'generation', 'updated_at'];
-const ENROLLED_KEYS = [...COMMON_KEYS, 'workspace_uuid', 'route', 'login_method', 'enrolled_at'];
+const ENROLLING_KEYS = [...COMMON_KEYS, 'rules_sha256'];
+const ENROLLED_KEYS = [...ENROLLING_KEYS, 'workspace_uuid', 'route', 'login_method', 'enrolled_at'];
 // ChatGPT shows workspace ids only as 8-4-4-4-12 lowercase hex; no version or variant is promised.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UTC_TIMESTAMP = /^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z$/;
@@ -41,8 +42,9 @@ export function recipientHomePath(generation) {
 
 function bodyProblem(body) {
   if (!isObject(body) || !RECIPIENT_STATES.includes(body.state)) return 'invalid body fields';
+  const preparing = body.state === 'preparing';
   const enrolled = body.state === 'enrolled';
-  const required = enrolled ? ENROLLED_KEYS : COMMON_KEYS;
+  const required = enrolled ? ENROLLED_KEYS : preparing ? COMMON_KEYS : ENROLLING_KEYS;
   const optional = enrolled ? [] : ['workspace_uuid'];
   if (!hasKeys(body, required, optional)) return 'invalid body keys';
 
@@ -50,6 +52,7 @@ function bodyProblem(body) {
     || !isPositiveInteger(body.generation)
     || body.home !== recipientHomePath(body.generation)
     || !isUtcTimestamp(body.updated_at)
+    || (!preparing && !matches(body.rules_sha256, /^[0-9a-f]{64}$/))
     || (Object.hasOwn(body, 'workspace_uuid') && !matches(body.workspace_uuid, UUID))) {
     return 'invalid body fields';
   }
