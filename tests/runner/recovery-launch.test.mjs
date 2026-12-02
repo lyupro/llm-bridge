@@ -5,84 +5,16 @@ import path from 'node:path';
 import test, { mock } from 'node:test';
 import { withTempTree } from '../temp-tree.mjs';
 import { CONFIG_PATH, disableFlags } from '../../src/home/lib/run-config.mjs';
-import { git } from '../../src/home/lib/runner/git-state.mjs';
 import { writeResumeArtifacts } from '../../src/home/lib/runner/resume-launch.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
 import { reserveRecoveryChild } from '../../src/home/lib/runner/recovery-launch.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
+import {
+  THREAD, STOPPED_AT, RESERVED_AT, IDENTITY, json, put, patch, directories,
+  parentRun, unchanged, runGit, initRepository,
+} from './recovery-fixtures.mjs';
 
-const THREAD = '12345678-1234-1234-1234-123456789abc';
-const STOPPED_AT = '2026-10-16T10:00:00.000Z';
-const RESERVED_AT = '2026-10-17T12:00:00.000Z';
-const PROFILE = { model: 'frozen-test-model', effort: 'high', speed: 'fast' };
-const IDENTITY = 'repository-identity.json';
-const json = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-const put = (dir, name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value), 'utf8');
-const patch = (dir, name, value) => put(dir, name, { ...json(dir, name), ...value });
-const directories = (root) => fs.readdirSync(root, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-
-function parentRun(root, name = 'parent', repo = root) {
-  const parentDir = path.join(root, name);
-  fs.mkdirSync(parentDir);
-  const meta = {
-    continuation_eligibility: { automatic: { allowed: true } }, session_id: THREAD,
-    stop: { session: { last_record_at: STOPPED_AT } },
-    situation: { kind: 'silent-stall-candidate', silence_ms: 123456 },
-  };
-  put(parentDir, 'status.json', {
-    state: 'finished', pid: 1, runner_pid: 2, launcher_pid: 3, process_started_at: 4,
-    agent: 'codex-advisor', slug: name, order_id: 'recovery-order', phase: 'advise',
-    task_hash: 'frozen-task-hash', task_hash_scheme: 'frozen-scheme', repo,
-    advice: { frozen: true }, continues: 'chain-root', continued_from: 'previous',
-    sandbox_probe: { granted: true }, started_at: '2026-10-16T09:00:00.000Z',
-    retry_of: 'old-retry', retention: { days: 7 }, finished_at: STOPPED_AT, status: 'FAIL',
-  });
-  put(parentDir, 'worker.json', {
-    agent: 'codex-advisor', slug: name, order_id: 'recovery-order', repo,
-    is_git_repo: true, launcher_pid: 100, phase: 'advise', budget_minutes: 25,
-    silence_policy: { enabled: true, frozen: 'silence' },
-    recovery_policy: { budget_ms: 1102000, frozen: 'recovery' },
-    scope_new: ['frozen/path'], profile: PROFILE, args: ['old'],
-  });
-  put(parentDir, 'meta.json', meta);
-  fs.writeFileSync(path.join(parentDir, 'events.jsonl'),
-    JSON.stringify({ type: 'thread.started', thread_id: THREAD }) + '\n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'task.md'), '# Frozen task - caf\u00e9 \u65e5\u672c\u8a9e.  \n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'schema.json'), '{\r\n "type": "object"\r\n}\r\n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'advisor-task.json'), '{ "question": "frozen" }\n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'env.json'), '\ufeff{\r\n "hooks": true, "plugins": false\r\n}\r\n', 'utf8');
-  return { parentDir, meta, platform: 'linux', now: () => new Date(RESERVED_AT),
-    readSession: ({ threadId, startedAt, referenceAt }) => {
-      assert.equal(threadId, THREAD);
-      assert.equal(startedAt, json(parentDir, 'status.json').started_at);
-      assert.equal(referenceAt, null);
-      return { state: 'observed', last_record_at: STOPPED_AT };
-    } };
-}
-
-function unchanged(root, options, beforeDirs, beforeStatus) {
-  assert.deepEqual(directories(root), beforeDirs);
-  assert.deepEqual(fs.readFileSync(path.join(options.parentDir, 'status.json')), beforeStatus);
-}
-
-function runGit(repo, ...args) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^git_/i.test(key)));
-  env.GIT_CONFIG_GLOBAL = path.join(path.dirname(repo), 'absent-git-config');
-  env.GIT_CONFIG_NOSYSTEM = '1';
-  const result = git(repo, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
-    '-c', 'commit.gpgsign=false', ...args], env);
-  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  return result.stdout.trim();
-}
-
-function initRepository(tree, name) {
-  const repo = path.join(tree, name);
-  fs.mkdirSync(repo);
-  runGit(repo, 'init', '--quiet', '--initial-branch=main');
-  return repo;
-}
-
-test('writes child status and fresh repository identity before inputs and order, parent link last', async () => {
+test('writes child status, run ID and fresh repository identity before inputs and order, parent link last', async () => {
   await withTempTree('recovery-launch-', (tree) => {
     const root = path.join(tree, 'runs');
     fs.mkdirSync(root);
@@ -103,7 +35,10 @@ test('writes child status and fresh repository identity before inputs and order,
     const rename = fs.renameSync;
     const writes = [];
     const recording = mock.method(fs, 'writeFileSync', (file, ...args) => {
-      if (path.basename(file) === 'worker.json') assert.ok(fs.existsSync(path.join(path.dirname(file), IDENTITY)));
+      if (path.basename(file) === 'worker.json') {
+        assert.ok(fs.existsSync(path.join(path.dirname(file), RUN_ID_FILE)));
+        assert.ok(fs.existsSync(path.join(path.dirname(file), IDENTITY)));
+      }
       writes.push(String(file));
       return write(file, ...args);
     });
@@ -111,6 +46,7 @@ test('writes child status and fresh repository identity before inputs and order,
     const publishing = mock.method(fs, 'renameSync', (from, to) => {
       if (to === path.join(options.parentDir, 'status.json')) {
         const { recovery } = json(path.dirname(from), path.basename(from));
+        assert.ok(fs.existsSync(path.join(root, recovery.child, RUN_ID_FILE)));
         assert.ok(fs.existsSync(path.join(root, recovery.child, IDENTITY)));
       }
       writes.push(String(to));
@@ -128,7 +64,7 @@ test('writes child status and fresh repository identity before inputs and order,
     }
     assert.equal(result.reserved, true);
     const { childDir, order } = result;
-    assert.deepEqual(writes, ['status.json', IDENTITY, 'env.json', 'task-original.md', 'schema.json',
+    assert.deepEqual(writes, ['status.json', RUN_ID_FILE, IDENTITY, 'env.json', 'task-original.md', 'schema.json',
       'advisor-task.json', 'task.md', 'resume-note.md', 'worker.json'].map((name) => path.join(childDir, name))
       .concat(path.join(options.parentDir, 'status.json')));
     const child = json(childDir, 'status.json');
@@ -199,7 +135,7 @@ test('identity publication failure propagates after startup status and before an
     } finally {
       publishing.mock.restore();
     }
-    assert.deepEqual(fs.readdirSync(childDir), ['status.json']);
+    assert.deepEqual(fs.readdirSync(childDir).sort(), [RUN_ID_FILE, 'status.json']);
     const status = json(childDir, 'status.json');
     assert.equal(status.state, 'running');
     assert.equal(status.repository_identity_expected, true);

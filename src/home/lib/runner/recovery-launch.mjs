@@ -1,7 +1,7 @@
 /**
  * Reserves the single automatic continuation child of a closed parent run in a fixed
- * write order (Plan_80 E15/E17, arbiters A12/A15, OW-098 D17): child status, repository
- * identity, environment and resume artifacts, worker order, then parent link.
+ * write order (Plan_80 E15/E17, arbiters A12/A15, OW-098 D17/D18): child status, run ID,
+ * repository identity, environment and resume artifacts, worker order, then parent link.
  * Worker startup belongs to the caller.
  */
 import fs from 'node:fs';
@@ -11,9 +11,10 @@ import { writeStatus } from '../meta/run-state.mjs';
 import { disableFlags } from '../run-config.mjs';
 import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
-import { captureRepositoryIdentity, publishRepositoryIdentity } from './repository-identity.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
 import { resumeWorkerFields, writeResumeArtifacts } from './resume-launch.mjs';
+import { markRunDirPath } from './run-id.mjs';
+import { registerRunAttempt } from './run-registration.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
 import { workerOrder, writeWorkerOrder } from './worker-order.mjs';
 
@@ -61,7 +62,7 @@ export function reserveRecoveryChild({
   }
   const isolationFlags = disableFlags(env);
   const parent = path.basename(parentDir);
-  const planned = runDirPath(path.dirname(parentDir), status.slug);
+  const planned = markRunDirPath(runDirPath(path.dirname(parentDir), status.slug));
   const fieldsFor = (runDir) => resumeWorkerFields({ inputs, runDir, resumedFrom: parent, isolationFlags });
   let fields;
   try {
@@ -82,15 +83,17 @@ export function reserveRecoveryChild({
     if (Object.hasOwn(status, key)) copied[key] = status[key];
   }
   // A12/A15: a crash must leave an admissible child before publishing its order or parent link.
-  writeStatus(childDir, {
-    ...copied,
-    repository_identity_expected: true,
-    state: 'running', pid: process.pid, runner_pid: process.pid,
-    process_started_at: performance.timeOrigin,
-    started_at: reservedAt, resumed_from: parent,
-    recovery: { automatic: true, attempt: 2, parent, reserved_at: reservedAt },
+  registerRunAttempt({
+    runDir: childDir,
+    repoRoot: parentOrder.repo,
+    status: {
+      ...copied,
+      state: 'running', pid: process.pid, runner_pid: process.pid,
+      process_started_at: performance.timeOrigin,
+      started_at: reservedAt, resumed_from: parent,
+      recovery: { automatic: true, attempt: 2, parent, reserved_at: reservedAt },
+    },
   });
-  publishRepositoryIdentity(childDir, captureRepositoryIdentity(parentOrder.repo));
   fs.writeFileSync(path.join(childDir, 'env.json'), envBytes);
   const kind = meta.situation?.kind;
   const situationKind = typeof kind === 'string' && /^[a-z][a-z-]*$/.test(kind)
