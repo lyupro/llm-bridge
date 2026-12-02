@@ -35,7 +35,7 @@ never deleted or written in place, and failure cleanup removes only the writer's
 | `task_hash_scheme` | `2` for the header-free task-body fingerprint. An absent field identifies a run that used an earlier hash scheme. |
 | `order_id` | Job label from the orchestrator; the chain uses it to find a repeated run whose name and text were both changed. |
 | `repo` | Repository root. |
-| `repository_identity_expected` | `true` on every new run registered by the launcher or automatic recovery, absent on older runs. With a readable status, this distinguishes a lost `repository-identity.json` (`missing`) from a run that never expected one (`legacy`). |
+| `repository_identity_expected` | The shared registration adds this as `true` for every new run started by the launcher or automatic recovery. It is absent on older runs. With a readable status, this distinguishes a lost `repository-identity.json` (`missing`) from a run that never expected one (`legacy`). |
 | `started_at` | Run creation time in ISO 8601. |
 | `continues` | Optional name of the first directory in the chain if the run was started with continuation. |
 | `sandbox_probe` | The launcher's check of the host Codex sandbox, written whole: `outcome` (`alive`, `inconclusive` or `skipped`), `reason`, and `attempts` — one entry per probe form with `form` (`flagged`, `control`, `version`), `status`, `marker`, `ms` and `stderrTail` (at most 300 characters, evidence only, never judged). Since 0.8.2, only `alive` adds `witness`: the UTF-8 policy observed by Python inside the sandbox, with `status` (`observed`, `mismatch`, `no-python`, `timeout`, `malformed`, `skipped`), `pythonutf8` (the environment string), `utf8_mode` (integer), `interpreter` (executable path), `ms` (elapsed milliseconds) and `stderrTail` (at most 300 characters). Unavailable values are null; `skipped` and a throwing injected witness carry only `status`. Windows is observed; other platforms return `skipped`. `observed` requires `pythonutf8` equal to `1` and `utf8_mode` equal to 1; parsed disagreement is `mismatch`, missing Python is `no-python`, and incomplete or unparseable output is `malformed`. The witness is evidence only, never judged, and changes neither liveness nor the run verdict. Runs before 0.8.2 lack `witness`. `dead` never appears here: a dead sandbox refuses before the folder exists. Every launch that reaches the run folder carries it, a busy-tree refusal included; an absent field means a run from before 0.6.3. `inconclusive` adds the row `Sandbox probe: inconclusive — <reason> The run started without a sandbox check.` to the run's reply, whatever the verdict, including a runner failure closed by `writeFailure()`. |
@@ -448,6 +448,50 @@ empty list.
 
 An abandoned run (dead runner, no `meta.json`) is closed by one `meta.json` publication with the full reason,
 then one `status.json` update, with no intermediate `failed` state. The final bytes are unchanged.
+
+## `run-id.json`
+
+OW-098 D18 gives each run attempt a stable ID for consumers such as the run receipt. A retry,
+resume or recovery starts a new attempt with its own ID.
+
+The launcher and automatic recovery use the same registration to publish `run-id.json` once,
+atomically, immediately after startup `status.json` and before `repository-identity.json`.
+The file is never rewritten. Attaching to an existing run writes no registration records.
+If either publication fails, the launcher stops before printing `RUN=` or writing the worker
+order. Automatic recovery stops before writing the child's `env.json`, resume inputs or worker
+order, or linking the child from the parent.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1`, the record format version. |
+| `runId` | A lowercase random UUIDv4. |
+
+New run folders use `<date_time>.rid1_<slug>`, with `.rid1_` immediately after the timestamp.
+Name collisions still append `-2`, `-3` and so on. Older folders use `<date_time>_<slug>`.
+The folder name tells the reader which format to expect. After a partial release, rollback or
+incomplete install, a home may write repository identity without supporting run IDs. Using the
+folder marker prevents those runs from being mistaken for new runs that lost their IDs.
+
+The `readRunAttemptId` reader returns `runId`, `source` and `reason`. A marked folder with a
+valid v1 record returns the stored ID with source `recorded` and a `null` reason. For other
+marked folders, `runId` and `source` are `null` and the reason describes the record:
+
+- `missing` means there is no `run-id.json` entry.
+- `unreadable` means the entry exists but cannot be read.
+- `invalid` means malformed JSON, a non-object or an invalid v1 record.
+- `unsupported_version` means the record is an object whose `version` is anything other than
+  `1`, including an absent version.
+
+An unmarked folder without a `run-id.json` entry returns source `legacy` and a `null` reason.
+Its ID is `legacy-v1-<sha256>`, where `<sha256>` is the lowercase hexadecimal SHA-256 digest of
+the UTF-8 bytes of the compact JSON array `[project folder name, run folder name]`. The hash uses
+the on-disk names in their original case, including any collision suffix. The ID survives a move
+of the run store and changes if the project or run folder is renamed. Any `run-id.json` entry in
+an unmarked folder yields `inconsistent_registration`, with `runId` and `source` both `null`.
+A missing run folder raises a lookup error.
+
+No public command exposes the run attempt ID yet. The `RUN=` and `ATTACH=` line formats remain
+unchanged until a later step.
 
 ## `repository-identity.json`
 
@@ -1048,6 +1092,7 @@ and other identities are never returned.
 
 - `status.json` answers “is the process running, and how did it end?”
 - `meta.json` answers “why was this verdict reached, and what supports it?”
+- `run-id.json` answers “which run attempt is this?”
 - `repository-identity.json` answers “which repository did this run come from?”
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy

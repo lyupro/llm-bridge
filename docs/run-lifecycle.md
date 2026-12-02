@@ -195,14 +195,16 @@ complete job before detaching from the launcher.
    its folder first, and inside `~/.claude`, where run folders live in the worktree, the live writer's
    witness spent every tool call demanding the orchestrator revert a directory the tool itself had
    created. The module is given no run directory at all, so a check added there cannot leave one.
-10. A unique `<date_time>_<slug>` directory is created; on a name collision, `-2`, `-3`, and so on is
-    appended.
-11. The first artifact written is `status.json` with `state=running` and the launcher pid. The launcher
-    then captures and publishes `repository-identity.json` so a run that dies early still records
-    which repository it came from. Refusals before the folder exists do no Git work for this capture.
-    A failed publication stops the launch before the `RUN=` line or worker order. After publication,
-    stdout receives the line `RUN=<directory> order-id=<id>`. The id travels with the folder because a
-    reply naming a run cannot otherwise be checked against the order that was placed.
+10. The launcher creates a unique `<date_time>.rid1_<slug>` directory. On a name collision it appends
+    `-2`, `-3` and so on. The `runDirPath` helper still builds the unmarked `<date_time>_<slug>` name
+    for older callers.
+11. The shared registration first writes `status.json` with `state=running` and the launcher pid.
+    It then publishes `run-id.json`, captures the repository identity and publishes
+    `repository-identity.json` so a run that dies early still records which repository it came from.
+    Refusals before the folder exists do no Git work for this capture. A failure to publish either
+    record stops the launch before the `RUN=` line or worker order. After registration, stdout
+    receives the line `RUN=<directory> order-id=<id>`. The order id travels with the folder so a
+    reply naming a run can be checked against the order that was placed.
 12. An argument `cmd.exe` cannot carry, or a worker that fails to spawn, is closed through `meta.json`
     and `status.json` with status `FAIL` and state `aborted_pre_start`; no paid call has occurred. These
     two are the only launcher refusals left after registration: by then the tree snapshot and the worker order
@@ -560,9 +562,10 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
    `status.json#recovery: { child, reserved_at, automatic: true }` pointer. Only after that
    pointer is on disk, re-render the recorded parent reply, publish it and commit its run record.
    The child's `status.json#recovery` records `{ automatic: true, attempt: 2, parent, reserved_at }`.
-   The child captures its own repository identity from the parent's `worker.json#repo` and publishes
-   `repository-identity.json` immediately after its startup `status.json`, before its environment,
-   resume inputs and worker order.
+   The child folder carries the `.rid1_` marker. The same registration writes the child's startup
+   `status.json`, publishes its own `run-id.json`, then captures and publishes
+   `repository-identity.json` from the parent's `worker.json#repo`. Registration comes before the
+   child's environment, resume inputs and worker order.
 4. Call `adoptRun(childDir, agent)` once to move the reply target, current run and crash identity together.
 5. Admit the child under its saved `order_id`. Any refusal writes a pre-start failure with
    `automatic continuation was not admitted: <reason>` and `Codex was not started; quota was not spent`,

@@ -394,11 +394,9 @@ removal only after every file has an identical copy. Finished runs autocommit th
 project marker only when the repository top is the store or package home, never a foreign
 repository; commit failure leaves the verdict unchanged.
 
-A single run directory has this form:
-
-```text
-<artifact root>/<project directory>/<date_time>_<slug>/
-```
+A new run directory uses `<artifact root>/<project directory>/<date_time>.rid1_<slug>/`.
+Older runs use `<artifact root>/<project directory>/<date_time>_<slug>/`.
+See [Artifact formats](artifact-formats.md#run-idjson) for why the folder carries the marker.
 
 The project directory is named after the repository directory and marked by a `.project.json`
 file containing that repository's full path. The marker exists because a directory name does not
