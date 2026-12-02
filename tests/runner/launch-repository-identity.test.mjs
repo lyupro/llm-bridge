@@ -1,15 +1,17 @@
-/** Guards OW-098 D17 identity publication during launcher registration and preservation on attach. */
+/** Guards OW-098 D17/D18 registration and preservation on attach. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { git } from '../../src/home/lib/runner/git-state.mjs';
+import { isMarkedRunDirName, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 import { mockedLauncher } from './pre-start-fixtures.mjs';
 
 const IDENTITY = 'repository-identity.json';
+const RUN_ID_MODULE = new URL('../../src/home/lib/runner/run-id.mjs', import.meta.url).href;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const readIdentity = (dir) => fs.readFileSync(path.join(dir, IDENTITY));
 
@@ -62,23 +64,35 @@ function order(tree, { repository = tree.repo, grant } = {}) {
   }).argv;
 }
 
-function launch(tree, args, { worker = 'spawn', failPublication = false, forbidGit = false } = {}) {
+function launch(tree, args, { worker = 'spawn', failPublication = null, forbidGit = false } = {}) {
   return mockedLauncher(`
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isRunId, RUN_ID_FILE } from ${JSON.stringify(RUN_ID_MODULE)};
 ${launcherProcessMocks({ worker, probe: 'marker', workerPid: 'parent' })}
 const identity = ${JSON.stringify(IDENTITY)};
+const failedFile = ${JSON.stringify(failPublication)};
+const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-// D17 requires startup status before atomic publication, even when publication fails.
+function assertRunId(dir) {
+  const record = readJson(path.join(dir, RUN_ID_FILE));
+  assert.equal(record.version, 1);
+  assert.ok(isRunId(record.runId), 'run ID must be a valid UUIDv4');
+}
+
+// D18 publishes startup status, then run ID, then repository identity.
 const rename = fs.renameSync;
 fs.renameSync = (from, to) => {
-  if (path.basename(to) === identity) {
-    const status = JSON.parse(fs.readFileSync(path.join(path.dirname(to), 'status.json'), 'utf8'));
+  const file = path.basename(to);
+  const dir = path.dirname(to);
+  if (file === RUN_ID_FILE) {
+    const status = readJson(path.join(dir, 'status.json'));
     assert.equal(status.state, 'running');
     assert.equal(status.repository_identity_expected, true);
-    if (${failPublication}) throw new Error('injected identity publication failure');
   }
+  if (file === identity) assertRunId(dir);
+  if (file === failedFile) throw new Error('injected publication failure for ' + file);
   return rename(from, to);
 };
 
@@ -86,6 +100,7 @@ const log = console.log;
 console.log = (line, ...rest) => {
   if (typeof line === 'string' && line.startsWith('RUN=')) {
     const dir = line.slice(4).split(' order-id=')[0];
+    assertRunId(dir);
     assert.ok(fs.existsSync(path.join(dir, identity)), 'identity must exist at RUN announcement');
   }
   log(line, ...rest);
@@ -94,7 +109,9 @@ console.log = (line, ...rest) => {
 const writeFile = fs.writeFileSync;
 fs.writeFileSync = (file, ...rest) => {
   if (typeof file === 'string' && path.basename(file) === 'worker.json') {
-    const published = JSON.parse(fs.readFileSync(path.join(path.dirname(file), identity), 'utf8'));
+    const dir = path.dirname(file);
+    assertRunId(dir);
+    const published = readJson(path.join(dir, identity));
     assert.equal(published.version, 1);
   }
   return writeFile(file, ...rest);
@@ -115,6 +132,7 @@ function registeredRun(output) {
   const match = /^RUN=(.+) order-id=repository-identity\r?$/m.exec(output.stdout);
   assert.ok(match, output.stdout);
   const dir = match[1];
+  assert.ok(isMarkedRunDirName(path.basename(dir)), dir);
   assert.equal(readJson(path.join(dir, 'status.json')).repository_identity_expected, true);
   assert.ok(fs.existsSync(path.join(dir, 'worker.json')));
   return dir;
@@ -148,7 +166,7 @@ function finishFailedRun(tree, dir) {
   })}\n`, 'utf8');
 }
 
-test('a fresh launch publishes the selected repository identity before the worker order', () => {
+test('a fresh launch publishes its run ID and repository identity before announcing and handing off', () => {
   const tree = fixture();
   const root = initRepository(tree);
   const dir = registeredRun(launch(tree, order(tree)));
@@ -172,27 +190,31 @@ test('a malformed repository header refuses before Git work or run registration'
   assert.equal(fs.existsSync(tree.runs), false);
 });
 
-test('an identity publication failure leaves startup status and stops worker handoff', () => {
-  const tree = fixture();
-  const output = launch(tree, order(tree), { worker: 'forbidden', failPublication: true });
-  assert.equal(output.status, 1, output.stderr);
-  assert.match(output.stderr, /injected identity publication failure/);
-  assert.doesNotMatch(output.stdout, /^RUN=/m);
-  const files = fs.readdirSync(tree.runs, { recursive: true });
-  const statuses = files.filter((file) => path.basename(file) === 'status.json');
-  assert.equal(statuses.length, 1);
-  const status = readJson(path.join(tree.runs, statuses[0]));
-  assert.equal(status.repository_identity_expected, true);
-  assert.equal(status.state, 'running');
-  assert.equal(files.some((file) => [IDENTITY, 'worker.json'].includes(path.basename(file))), false);
-});
+for (const [file, expectedFiles] of [[IDENTITY, [RUN_ID_FILE, 'status.json']], [RUN_ID_FILE, ['status.json']]]) {
+  test(`a ${file} publication failure stops before the announcement and worker handoff`, () => {
+    const tree = fixture();
+    const output = launch(tree, order(tree), { worker: 'forbidden', failPublication: file });
+    assert.equal(output.status, 1, output.stderr);
+    assert.ok(output.stderr.includes(`injected publication failure for ${file}`), output.stderr);
+    assert.doesNotMatch(output.stdout, /^RUN=/m);
+    const files = fs.readdirSync(tree.runs, { recursive: true });
+    const statuses = files.filter((entry) => path.basename(entry) === 'status.json');
+    assert.equal(statuses.length, 1);
+    const statusPath = path.join(tree.runs, statuses[0]);
+    const status = readJson(statusPath);
+    assert.equal(status.repository_identity_expected, true);
+    assert.equal(status.state, 'running');
+    assert.deepEqual(fs.readdirSync(path.dirname(statusPath)).sort(), expectedFiles);
+  });
+}
 
-test('attaching to a live order preserves the original identity after an unrelated root appears', () => {
+test('attaching to a live order preserves the original run ID and identity after an unrelated root appears', () => {
   const tree = fixture();
   const root = initRepository(tree);
   const args = order(tree);
   const dir = registeredRun(launch(tree, args));
   const original = readIdentity(dir);
+  const originalRunId = fs.readFileSync(path.join(dir, RUN_ID_FILE));
   assert.deepEqual(readJson(path.join(dir, IDENTITY)), expectedIdentity(tree, [root]));
   const unrelated = addOrphanRoot(tree);
   assert.notEqual(unrelated, root);
@@ -202,13 +224,15 @@ test('attaching to a live order preserves the original identity after an unrelat
   assert.ok(output.stdout.startsWith(`ATTACH=${dir} order-id=repository-identity started=`), output.stdout);
   assert.doesNotMatch(output.stdout, /^RUN=/m);
   assert.deepEqual(readIdentity(dir), original);
+  assert.deepEqual(fs.readFileSync(path.join(dir, RUN_ID_FILE)), originalRunId);
 });
 
 for (const [kind, field] of [['retry', 'retry_of'], ['resume', 'resumed_from']]) {
-  test(`a manual ${kind} publishes a new identity from the current repository roots`, () => {
+  test(`a manual ${kind} registers a new run ID and publishes the current repository identity`, () => {
     const tree = fixture();
     const first = initRepository(tree);
     const parent = registeredRun(launch(tree, order(tree)));
+    const parentRunId = readJson(path.join(parent, RUN_ID_FILE)).runId;
     const original = readIdentity(parent);
     assert.deepEqual(readJson(path.join(parent, IDENTITY)), expectedIdentity(tree, [first]));
     finishFailedRun(tree, parent);
@@ -217,6 +241,7 @@ for (const [kind, field] of [['retry', 'retry_of'], ['resume', 'resumed_from']])
     const run = path.basename(parent);
     const dir = registeredRun(launch(tree, order(tree, { grant: { kind, run, reason: 'finish the failed attempt' } })));
     assert.notEqual(dir, parent);
+    assert.notEqual(readJson(path.join(dir, RUN_ID_FILE)).runId, parentRunId);
     assert.equal(readJson(path.join(dir, 'status.json'))[field], run);
     assert.deepEqual(readJson(path.join(dir, IDENTITY)), expectedIdentity(tree, [first, second]));
     assert.deepEqual(readIdentity(parent), original);

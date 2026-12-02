@@ -77,12 +77,12 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
     'Creates the temporary HEAD-content folder inside a run folder (Plan_60 D3a).'),
   outside('src/home/lib/runner/flag-scan.mjs', 'writeFileSync', 1,
     'Writes temporary HEAD bytes inside a run folder for the added-line flag comparison.'),
-  outside('src/home/lib/runner/launcher.mjs', 'mkdirSync', 2, 'Creates project and run folders under the runs root.'),
   outside('src/home/lib/runner/launcher.mjs', 'writeFileSync', 7, 'Writes run prompt, environment, scope and schema into a run folder.'),
   outside('src/home/lib/runner/project-dir.mjs', 'mkdirSync', 2, 'Creates the runs root and a project folder under the runs root.'),
   outside('src/home/lib/runner/project-dir.mjs', 'writeFileSync', 1, 'Writes the project ownership marker under the runs root.'),
   outside('src/home/lib/runner/run-context.mjs', 'writeFileSync', 1, 'Writes a worker reply inside a run folder.'),
   outside('src/home/lib/runner/run-autocommit.mjs', 'appendFileSync', 1, 'Appends an autocommit failure line to stderr.log inside the run folder (Plan_77 B6).'),
+  outside('src/home/lib/runner/run-dir.mjs', 'mkdirSync', 2, 'Creates project and run folders under the runs root.'),
   outside('src/home/lib/runner/worker-order.mjs', 'writeFileSync', 1, 'Writes worker.json inside a run folder.'),
   outside('src/home/lib/runner/worker.mjs', 'writeFileSync', 1, 'Writes report.md inside a run folder.'),
 ].map((entry) => Object.freeze(entry)));

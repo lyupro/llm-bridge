@@ -33,7 +33,9 @@ import { arbiterInputSection, arbiterStatusFields } from './arbiter-launch.mjs';
 import { schemaFor } from './schemas.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
 import { git, branchName, worktreeSnapshot, reviewScope } from './git-state.mjs';
-import { captureRepositoryIdentity, publishRepositoryIdentity } from './repository-identity.mjs';
+import { makeRunDir, runDirPath } from './run-dir.mjs';
+import { markRunDirPath } from './run-id.mjs';
+import { registerRunAttempt } from './run-registration.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
 import { agentRole } from '../agents.mjs';
 import { resolveSilencePolicy } from '../silence-policy.mjs';
@@ -59,43 +61,6 @@ import {
  * below is the CLI entry one level up — not this module, which has no command line of its own.
  */
 const RUNNER_ENTRY = fileURLToPath(new URL('../run-codex.mjs', import.meta.url));
-
-const stamp = () => {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return [
-    [d.getFullYear(), p(d.getMonth() + 1), p(d.getDate())].join('-'),
-    [p(d.getHours()), p(d.getMinutes()), p(d.getSeconds())].join(''),
-  ].join('_');
-};
-
-/**
- * Never reuse a run folder. Two runs with the same slug inside the same second would
- * otherwise overwrite each other's task.md, log and result — and a status could then be
- * computed from another run's artifacts.
- */
-export function makeRunDir(base) {
-  fs.mkdirSync(path.dirname(base), { recursive: true });
-  for (let n = 2, dir = base; ; n += 1) {
-    try {
-      fs.mkdirSync(dir);
-      return dir;
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      dir = [base, n].join('-');
-    }
-  }
-}
-
-export const runDirPath = (root, slug, runStamp = stamp()) => {
-  // `2026-08-13_235525_2026-08-13_plan4-6g-ceiling-scope` duplicated the order date. Only the
-  // directory copy is stripped: the slug stored in status.json stays verbatim, because a run
-  // with neither order_id nor task_hash is found by its stored slug alone (meta/chain.mjs).
-  const stripped = String(slug).replace(/^\d{4}-\d{2}-\d{2}[_-]/, '');
-  // An order id that is nothing but a date would otherwise name a folder ending in `_`.
-  const directorySlug = stripped || String(slug);
-  return path.join(root, `${runStamp}_${directorySlug}`);
-};
 
 /**
  * Everything a run needs before a single token of someone else's quota is spent, and every
@@ -193,7 +158,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       });
       if (text) die(text, { action: 'run-in-progress', exit: EXIT.FAIL });
     }
-    const runDir = makeRunDir(runDirPath(projectRunsRoot, opts.slug));
+    const runDir = makeRunDir(markRunDirPath(runDirPath(projectRunsRoot, opts.slug)));
     setRun(runDir, opts.agent);
 
     // Written before the worker can start. From here on a killed runner leaves a folder that
@@ -204,36 +169,36 @@ export async function launcher(argv = process.argv.slice(2)) {
     // `pid` is the launcher's only until the worker exists, and the worker's from then on:
     // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
     // death means this run is abandoned", and after the spawn that process is the worker.
-    writeStatus(runDir, {
-      state: 'running',
-      repository_identity_expected: true,
-      pid: process.pid,
-      launcher_pid: process.pid,
-      process_started_at: performance.timeOrigin,
-      agent: opts.agent,
-      slug: opts.slug,
-      order_id: opts.orderId,
-      phase: opts.phase,
-      ...(taskGate.advice === undefined ? {} : { advice: taskGate.advice }),
-      // Fingerprint of the order, so a later run of the same task finds this one whatever it
-      // calls itself. Written here, before Codex starts, like everything the chain reads.
-      task_hash: taskHash,
-      task_hash_scheme: TASK_HASH_SCHEME,
-      repo: repoRoot,
-      ...arbiterStatusFields({ arbiterInput, resumeInputs }),
-      started_at: new Date().toISOString(),
-      // Which run of this task started the chain — the base every later pass is measured
-      // against. Absent means this is the first pass.
-      ...(startedChain.length ? { continues: startedChain[0] } : {}),
-      // `continued_from` is the exact run the orchestrator named; `continues` above remains the chain base.
-      ...(continuationGrant ? { continued_from: continuationGrant.run } : {}),
-      // Plan_75: the repeated failed run; pass accounting skips runs carrying it.
-      ...(retryOf ? { retry_of: retryOf } : {}),
-      ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
-      ...(retention ? { retention } : {}),
-      sandbox_probe: sandboxProbe,
+    registerRunAttempt({
+      runDir, repoRoot, status: {
+        state: 'running',
+        pid: process.pid,
+        launcher_pid: process.pid,
+        process_started_at: performance.timeOrigin,
+        agent: opts.agent,
+        slug: opts.slug,
+        order_id: opts.orderId,
+        phase: opts.phase,
+        ...(taskGate.advice === undefined ? {} : { advice: taskGate.advice }),
+        // Fingerprint of the order, so a later run of the same task finds this one whatever it
+        // calls itself. Written here, before Codex starts, like everything the chain reads.
+        task_hash: taskHash,
+        task_hash_scheme: TASK_HASH_SCHEME,
+        repo: repoRoot,
+        ...arbiterStatusFields({ arbiterInput, resumeInputs }),
+        started_at: new Date().toISOString(),
+        // Which run of this task started the chain — the base every later pass is measured
+        // against. Absent means this is the first pass.
+        ...(startedChain.length ? { continues: startedChain[0] } : {}),
+        // `continued_from` is the exact run the orchestrator named; `continues` above remains the chain base.
+        ...(continuationGrant ? { continued_from: continuationGrant.run } : {}),
+        // Plan_75: the repeated failed run; pass accounting skips runs carrying it.
+        ...(retryOf ? { retry_of: retryOf } : {}),
+        ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
+        ...(retention ? { retention } : {}),
+        sandbox_probe: sandboxProbe,
+      },
     });
-    publishRepositoryIdentity(runDir, captureRepositoryIdentity(repoRoot));
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.

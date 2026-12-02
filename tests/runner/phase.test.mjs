@@ -8,6 +8,7 @@ import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 import { resolveRunPhase } from '../../src/home/lib/runner/preflight.mjs';
+import { isMarkedRunDirName } from '../../src/home/lib/runner/run-id.mjs';
 import { validScope } from '../meta/advisor-fixtures.mjs';
 
 const AGENTS = new URL('../../src/home/lib/agents.mjs', import.meta.url).href;
@@ -139,7 +140,8 @@ test('advisor scope continuation resolves its phase but refuses before probes an
   assert.doesNotMatch(output.stdout, /RUN=|STARTED/);
   // Plan_75 P3a: the moved OW-040 gate permits project scaffolding but must register no run.
   const entries = fs.existsSync(runs) ? fs.readdirSync(runs, { recursive: true }) : [];
-  assert.equal(entries.some((entry) => /^\d{4}-\d{2}-\d{2}_\d{6}_/.test(path.basename(entry))), false);
+  assert.equal(entries.map((entry) => path.basename(entry))
+    .some((name) => /^\d{4}-\d{2}-\d{2}_\d{6}_/.test(name) || isMarkedRunDirName(name)), false);
   assert.equal(entries.some((entry) => ['status.json', 'worker.json'].includes(path.basename(entry))), false);
   assert.deepEqual(fs.readdirSync(repo).filter((entry) => entry !== 'runs'), ['source.mjs']);
 });

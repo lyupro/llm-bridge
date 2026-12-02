@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
 import { disableFlags } from '../run-config.mjs';
-import { makeRunDir, runDirPath } from './launcher.mjs';
+import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
 import { captureRepositoryIdentity, publishRepositoryIdentity } from './repository-identity.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';

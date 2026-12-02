@@ -11,7 +11,7 @@ import { DIAGNOSTICS as HOST_DIAGNOSTICS } from '../src/home/lib/order-diagnosti
 import { DIAGNOSTICS as RUN_DIAGNOSTICS } from '../src/home/lib/order-diagnostics/run-state.mjs';
 import { orderInputName } from '../src/home/lib/order-schema.mjs';
 import { validateScope } from '../src/home/lib/runner/scope-check.mjs';
-import { makeRunDir, runDirPath } from '../src/home/lib/runner/launcher.mjs';
+import { makeRunDir, runDirPath } from '../src/home/lib/runner/run-dir.mjs';
 import { staleOverrideRefusal } from '../src/home/lib/runner/runs-root.mjs';
 import { checkOutgoingRefusal } from '../src/home/lib/order-text-record.mjs';
 import { ADMISSION_FILES } from './order-guard/admission-files.mjs';
