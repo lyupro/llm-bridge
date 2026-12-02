@@ -33,6 +33,7 @@ import { arbiterInputSection, arbiterStatusFields } from './arbiter-launch.mjs';
 import { schemaFor } from './schemas.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
 import { git, branchName, worktreeSnapshot, reviewScope } from './git-state.mjs';
+import { captureRepositoryIdentity, publishRepositoryIdentity } from './repository-identity.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
 import { agentRole } from '../agents.mjs';
 import { resolveSilencePolicy } from '../silence-policy.mjs';
@@ -205,6 +206,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     // death means this run is abandoned", and after the spawn that process is the worker.
     writeStatus(runDir, {
       state: 'running',
+      repository_identity_expected: true,
       pid: process.pid,
       launcher_pid: process.pid,
       process_started_at: performance.timeOrigin,
@@ -231,6 +233,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       ...(retention ? { retention } : {}),
       sandbox_probe: sandboxProbe,
     });
+    publishRepositoryIdentity(runDir, captureRepositoryIdentity(repoRoot));
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
