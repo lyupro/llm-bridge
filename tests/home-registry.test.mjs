@@ -147,19 +147,31 @@ test('only the managed rules and their atomic temporaries belong to recipient ge
   assert.equal(classifyHomePath(`${backslashPath}.${randomUUID()}.tmp`), null);
 });
 
-test('home inspection does not walk recipient generations', () => {
+test('home inspection walks only the rules chain of recipient generations', () => {
+  // Plan_85 D14 (pass 3e1b): purge must reach the managed rules file but never walk Codex data.
   const root = process.cwd();
+  const generation = path.join(root, RECIPIENT_HOMES_DIR, 'codex-home-1');
+  const children = new Map([
+    [root, [RECIPIENT_HOMES_DIR]],
+    [path.join(root, RECIPIENT_HOMES_DIR), ['codex-home-1', 'codex-home-01']],
+    [generation, ['rules', 'sessions']],
+  ]);
   const walked = [];
   const inspection = inspectHome(root, {
     readdir(absolutePath) {
       walked.push(absolutePath);
-      return absolutePath === root ? [RECIPIENT_HOMES_DIR] : [];
+      return children.get(absolutePath) ?? [];
     },
     lstat: () => ({ isSymbolicLink: () => false, isFile: () => false, isDirectory: () => true }),
   });
 
-  assert.deepEqual(walked, [root]);
-  assert.deepEqual(inspection.unknown, [{ relative: RECIPIENT_HOMES_DIR, kind: 'directory' }]);
+  assert.deepEqual(walked, [
+    root, path.join(root, RECIPIENT_HOMES_DIR), generation, path.join(generation, 'rules'),
+  ]);
+  assert.deepEqual(inspection.unknown, [
+    { relative: `${RECIPIENT_HOMES_DIR}/codex-home-01`, kind: 'directory' },
+    { relative: `${RECIPIENT_HOMES_DIR}/codex-home-1/sessions`, kind: 'directory' },
+  ]);
 });
 
 test('registry metadata is complete and no declared paths overlap', () => {
