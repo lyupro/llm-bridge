@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-function ignoreFailure(action) {
+export function ignoreFailure(action) {
   try {
     action();
   } catch {
@@ -18,7 +18,7 @@ function ignoreFailure(action) {
   }
 }
 
-function flushDirectory(directory, operations) {
+export function flushDirectory(directory, operations) {
   let descriptor;
   try {
     descriptor = operations.openDirectory(directory, 'r');
@@ -81,7 +81,7 @@ function publishAtomic(file, contents, operations) {
   return { directoryFlushed: operations.platform !== 'win32' && flushDirectory(directory, operations) };
 }
 
-function writeContents(descriptor, contents) {
+export function writeContents(descriptor, contents) {
   const bytes = Buffer.isBuffer(contents) ? contents : Buffer.from(contents, 'utf8');
   let offset = 0;
   while (offset < bytes.length) {
@@ -91,7 +91,7 @@ function writeContents(descriptor, contents) {
   }
 }
 
-const descriptorOperations = {
+export const descriptorOperations = {
   write: writeContents,
   fsync(descriptor) { return fs.fsyncSync(descriptor); },
   close(descriptor) { return fs.closeSync(descriptor); },
