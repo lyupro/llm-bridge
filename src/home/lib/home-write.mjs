@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { classifyHomePath, HOME_ARTIFACTS, HOME_DIRECTORIES } from './home-registry.mjs';
+import { classifyHomePath, HOME_ARTIFACTS, HOME_DIRECTORIES, isRecipientRulesDirectory } from './home-registry.mjs';
 
 function registryError(id, absolutePath, reason) {
   const error = new Error(`Home artifact "${id}" refused path "${absolutePath}": ${reason}`);
@@ -40,7 +40,7 @@ function directoryContainsArtifact(entry, relativeDirectory, imageMembers) {
     if (entry.primary.some((candidate) => candidate.startsWith(`${relativeDirectory}/`))) return true;
   } else if (
     entry.primary.dir === relativeDirectory
-    || entry.primary.dir.startsWith(`${relativeDirectory}/`)
+    || entry.primary.dir?.startsWith(`${relativeDirectory}/`)
   ) {
     return true;
   }
@@ -52,6 +52,12 @@ function directoryContainsArtifact(entry, relativeDirectory, imageMembers) {
 }
 
 function directoryIsAllowed(id, relativeDirectory, imageMembers) {
+  // Plan_85 D14 reserves this directory chain for the rules writer even if image members name it.
+  const recipientRulesDirectory = isRecipientRulesDirectory(relativeDirectory);
+  if (id === 'recipient-rules' || recipientRulesDirectory) {
+    return id === 'recipient-rules' && recipientRulesDirectory;
+  }
+
   const entry = HOME_ARTIFACTS.find((candidate) => candidate.id === id);
   if (!entry) return false;
   if (relativeDirectory === '') return true;

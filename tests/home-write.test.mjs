@@ -195,3 +195,75 @@ test('rmdir accepts every ancestor of an image member, not only its direct paren
   await writer.rmdir('install-image', folder);
   assert.equal(fs.existsSync(folder), false);
 });
+
+test('only the recipient rules artifact can create and remove its directory chain', async (t) => {
+  const tree = makeTempTree('home-write-recipient-rules-');
+  t.after(() => removeTempTree(tree));
+  const root = path.join(tree, 'home');
+  const writer = createHomeWriter({ root, imageMembers: ['recipient/codex-home-1/rules/default.rules'] });
+  const id = 'recipient-rules';
+  const recipient = path.join(root, 'recipient');
+  const allowed = [recipient];
+  for (const generation of [1, 12]) {
+    const generationDir = path.join(recipient, `codex-home-${generation}`);
+    allowed.push(generationDir, path.join(generationDir, 'rules'));
+  }
+
+  for (const folder of allowed) {
+    for (const wrongId of ['recipient-record', 'install-image']) {
+      assert.throws(() => writer.mkdirSync(wrongId, folder), (error) => isRegistryError(error, wrongId, folder));
+      assert.throws(() => writer.mkdir(wrongId, folder), (error) => isRegistryError(error, wrongId, folder));
+    }
+    assert.equal(fs.existsSync(folder), false);
+    await writer.mkdir(id, folder);
+    assert.equal(fs.existsSync(folder), true);
+    writer.mkdirSync(id, folder);
+  }
+
+  for (const folder of allowed.reverse()) {
+    for (const wrongId of ['recipient-record', 'install-image']) {
+      assert.throws(() => writer.rmdirSync(wrongId, folder), (error) => isRegistryError(error, wrongId, folder));
+      await assert.rejects(() => writer.rmdir(wrongId, folder), (error) => isRegistryError(error, wrongId, folder));
+    }
+    assert.equal(fs.existsSync(folder), true);
+    await writer.rmdir(id, folder);
+    assert.equal(fs.existsSync(folder), false);
+    writer.mkdirSync(id, folder);
+    writer.rmdirSync(id, folder);
+    assert.equal(fs.existsSync(folder), false);
+  }
+
+  for (const folder of [
+    root,
+    path.join(recipient, 'codex-home-0'),
+    path.join(recipient, 'codex-home-0', 'rules'),
+    path.join(recipient, 'codex-home-01'),
+    path.join(recipient, 'codex-home-01', 'rules'),
+    path.join(recipient, 'codex-home-1', 'sessions'),
+    path.join(recipient, 'codex-home-12', 'rules', 'nested'),
+  ]) {
+    assert.throws(() => writer.mkdirSync(id, folder), (error) => isRegistryError(error, id, folder));
+    await assert.rejects(() => writer.rmdir(id, folder), (error) => isRegistryError(error, id, folder));
+  }
+  assert.equal(fs.existsSync(recipient), false);
+});
+
+test('the recipient rules writer can publish through the declared atomic temporary', (t) => {
+  const tree = makeTempTree('home-write-recipient-atomic-');
+  t.after(() => removeTempTree(tree));
+  const root = path.join(tree, 'home');
+  const writer = createHomeWriter({ root });
+  const id = 'recipient-rules';
+  const folder = path.join(root, 'recipient', 'codex-home-12', 'rules');
+  const target = path.join(folder, 'llm-bridge.rules');
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const defaultRules = path.join(folder, 'default.rules');
+
+  writer.mkdirSync(id, folder);
+  assert.throws(() => writer.assertArtifact(id, defaultRules), (error) => isRegistryError(error, id, defaultRules));
+  assert.throws(() => writer.assertArtifact('recipient-record', target), { code: 'EHOMEREGISTRY' });
+  writer.writeFileSync(id, temporary, 'managed rules', 'utf8');
+  writer.renameSync(id, temporary, target);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'managed rules');
+  assert.deepEqual(fs.readdirSync(folder), ['llm-bridge.rules']);
+});

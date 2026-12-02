@@ -3,18 +3,23 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import test from 'node:test';
+import { inspectHome } from '../cli/home-inspection.mjs';
 import {
   classifyHomePath,
   directoryArtifact,
   HOME_ARTIFACTS,
   HOME_DIRECTORIES,
   homeArtifact,
+  RECIPIENT_HOMES_DIR,
 } from '../src/home/lib/home-registry.mjs';
 
 const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', 'copy-temporary', 'pid-temporary'];
 
 function samples(entry) {
   if (entry.id === 'install-image') return ['image/hooks/guard.mjs'];
+  if (entry.id === 'recipient-rules') {
+    return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
+  }
   if (Array.isArray(entry.primary)) return entry.primary;
   return [`${entry.primary.dir}/${'a'.repeat(32)}.json`];
 }
@@ -116,6 +121,45 @@ test('the recipient record and its lock are declared for purge only', () => {
   assert.equal(homeArtifact('recipient-record').removal, 'purge-only');
   assert.deepEqual(homeArtifact('recipient-record').sides, ['lock']);
   assert.equal(directoryArtifact('recipient'), null);
+});
+
+test('only the managed rules and their atomic temporaries belong to recipient generations', () => {
+  const artifact = homeArtifact('recipient-rules');
+  assert.equal(artifact.removal, 'purge-only');
+  assert.deepEqual(artifact.sides, ['atomic-temporary']);
+
+  assert.equal(classifyHomePath(RECIPIENT_HOMES_DIR), null);
+  for (const relativePath of [
+    'recipient/codex-home-0/rules/llm-bridge.rules',
+    'recipient/codex-home-01/rules/llm-bridge.rules',
+    'recipient/codex-home-1/llm-bridge.rules',
+    'recipient/codex-home-1/rules/default.rules',
+    'recipient/codex-home-1/rules/nested/llm-bridge.rules',
+    'recipient/codex-home-12/config.toml',
+    'recipient/codex-home-12/auth.json',
+    'recipient/codex-home-12/sessions/session.jsonl',
+  ]) {
+    assert.equal(classifyHomePath(relativePath), null, relativePath);
+    assert.equal(classifyHomePath(sidePath(relativePath, 'atomic-temporary')), null, relativePath);
+  }
+  const backslashPath = 'recipient\\codex-home-1\\rules\\llm-bridge.rules';
+  assert.equal(classifyHomePath(backslashPath), null);
+  assert.equal(classifyHomePath(`${backslashPath}.${randomUUID()}.tmp`), null);
+});
+
+test('home inspection does not walk recipient generations', () => {
+  const root = process.cwd();
+  const walked = [];
+  const inspection = inspectHome(root, {
+    readdir(absolutePath) {
+      walked.push(absolutePath);
+      return absolutePath === root ? [RECIPIENT_HOMES_DIR] : [];
+    },
+    lstat: () => ({ isSymbolicLink: () => false, isFile: () => false, isDirectory: () => true }),
+  });
+
+  assert.deepEqual(walked, [root]);
+  assert.deepEqual(inspection.unknown, [{ relative: RECIPIENT_HOMES_DIR, kind: 'directory' }]);
 });
 
 test('registry metadata is complete and no declared paths overlap', () => {

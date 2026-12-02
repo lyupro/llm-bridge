@@ -27,7 +27,7 @@ function knownDirectories(imageMembers) {
   for (const artifact of HOME_ARTIFACTS) {
     if (Array.isArray(artifact.primary)) {
       for (const relative of artifact.primary) addAncestors(relative);
-    } else {
+    } else if (typeof artifact.primary.dir === 'string') {
       directories.add(artifact.primary.dir);
       addAncestors(artifact.primary.dir);
     }

@@ -10,6 +10,11 @@
  */
 import path from 'node:path';
 
+// Plan_85 D14: each canonical generation has one managed rules file alongside Codex data.
+export const RECIPIENT_HOMES_DIR = 'recipient';
+const RECIPIENT_GENERATION_PATH = `${RECIPIENT_HOMES_DIR}/codex-home-[1-9][0-9]*`;
+const RECIPIENT_RULES_DIRECTORIES = new RegExp(`^${RECIPIENT_GENERATION_PATH}(?:/rules)?$`);
+
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 
 // Plan_62 D22 requires side files to be as explicit as their owning artifacts.
@@ -105,6 +110,15 @@ const entries = [
     sides: ['lock'],
   },
   {
+    id: 'recipient-rules',
+    removal: 'purge-only',
+    consequence: 'Carded Codex-window launches stay refused until the recipient home is prepared again.',
+    primary: {
+      pattern: new RegExp(`^${RECIPIENT_GENERATION_PATH}/rules/llm-bridge\\.rules$`),
+    },
+    sides: ['atomic-temporary'],
+  },
+  {
     id: 'host-observations',
     removal: 'purge-only',
     consequence: 'Doctor forgets which host versions sessions ran on until the next shell command in a session.',
@@ -139,7 +153,7 @@ export const HOME_ARTIFACTS = Object.freeze(entries.map((entry) => Object.freeze
   primary: Array.isArray(entry.primary)
     ? Object.freeze([...entry.primary])
     : Object.freeze({
-      dir: entry.primary.dir,
+      ...entry.primary,
       pattern: Object.freeze(new RegExp(entry.primary.pattern.source, entry.primary.pattern.flags)),
     }),
   sides: Object.freeze([...entry.sides]),
@@ -152,8 +166,9 @@ export const HOME_ARTIFACTS = Object.freeze(entries.map((entry) => Object.freeze
  */
 export const RUN_RECORDS_DIR = 'runs';
 
-// Plan_85 D7–D9: the bridge's dedicated Codex logins are operator data the package never walks or removes.
-export const RECIPIENT_HOMES_DIR = 'recipient';
+export function isRecipientRulesDirectory(relativeDirectory) {
+  return relativeDirectory === RECIPIENT_HOMES_DIR || RECIPIENT_RULES_DIRECTORIES.test(relativeDirectory);
+}
 
 export const HOME_DIRECTORIES = Object.freeze([
   'state',
@@ -183,6 +198,8 @@ function imagePathSet(imageMembers) {
 
 function primaryMatches(entry, relativePath) {
   if (Array.isArray(entry.primary)) return entry.primary.includes(relativePath);
+  // A pattern without a fixed directory matches the whole relative path (Plan_85 D14).
+  if (entry.primary.dir === undefined) return entry.primary.pattern.test(relativePath);
   const slash = relativePath.lastIndexOf('/');
   const dir = slash < 0 ? '' : relativePath.slice(0, slash);
   const name = slash < 0 ? relativePath : relativePath.slice(slash + 1);
@@ -240,7 +257,7 @@ export function directoryArtifact(relativeDirectory, { imageMembers } = {}) {
   for (const entry of HOME_ARTIFACTS) {
     const containsArtifact = Array.isArray(entry.primary)
       ? entry.primary.some((primary) => primary.startsWith(prefix))
-      : entry.primary.dir === relativeDirectory || entry.primary.dir.startsWith(prefix);
+      : entry.primary.dir === relativeDirectory || entry.primary.dir?.startsWith(prefix);
     if (containsArtifact) {
       return entry.id;
     }
