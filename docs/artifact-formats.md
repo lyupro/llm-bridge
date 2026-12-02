@@ -35,6 +35,7 @@ never deleted or written in place, and failure cleanup removes only the writer's
 | `task_hash_scheme` | `2` for the header-free task-body fingerprint. An absent field identifies a run that used an earlier hash scheme. |
 | `order_id` | Job label from the orchestrator; the chain uses it to find a repeated run whose name and text were both changed. |
 | `repo` | Repository root. |
+| `repository_identity_expected` | `true` on every new run registered by the launcher or automatic recovery, absent on older runs. With a readable status, this distinguishes a lost `repository-identity.json` (`missing`) from a run that never expected one (`legacy`). |
 | `started_at` | Run creation time in ISO 8601. |
 | `continues` | Optional name of the first directory in the chain if the run was started with continuation. |
 | `sandbox_probe` | The launcher's check of the host Codex sandbox, written whole: `outcome` (`alive`, `inconclusive` or `skipped`), `reason`, and `attempts` — one entry per probe form with `form` (`flagged`, `control`, `version`), `status`, `marker`, `ms` and `stderrTail` (at most 300 characters, evidence only, never judged). Since 0.8.2, only `alive` adds `witness`: the UTF-8 policy observed by Python inside the sandbox, with `status` (`observed`, `mismatch`, `no-python`, `timeout`, `malformed`, `skipped`), `pythonutf8` (the environment string), `utf8_mode` (integer), `interpreter` (executable path), `ms` (elapsed milliseconds) and `stderrTail` (at most 300 characters). Unavailable values are null; `skipped` and a throwing injected witness carry only `status`. Windows is observed; other platforms return `skipped`. `observed` requires `pythonutf8` equal to `1` and `utf8_mode` equal to 1; parsed disagreement is `mismatch`, missing Python is `no-python`, and incomplete or unparseable output is `malformed`. The witness is evidence only, never judged, and changes neither liveness nor the run verdict. Runs before 0.8.2 lack `witness`. `dead` never appears here: a dead sandbox refuses before the folder exists. Every launch that reaches the run folder carries it, a busy-tree refusal included; an absent field means a run from before 0.6.3. `inconclusive` adds the row `Sandbox probe: inconclusive — <reason> The run started without a sandbox check.` to the run's reply, whatever the verdict, including a runner failure closed by `writeFailure()`. |
@@ -447,6 +448,50 @@ empty list.
 
 An abandoned run (dead runner, no `meta.json`) is closed by one `meta.json` publication with the full reason,
 then one `status.json` update, with no intermediate `failed` state. The final bytes are unchanged.
+
+## `repository-identity.json`
+
+The launcher captures the selected repository's identity and publishes it atomically through
+`writeRunJsonAtomic` immediately after startup `status.json`, before the `RUN=` line and `worker.json`.
+An automatic recovery child captures and publishes its own identity from the parent order's repository
+immediately after the child's startup status. The file is published once per new run and never
+rewritten. Attaching to an existing run leaves its record alone.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1`, the record format version. |
+| `gitCommonDir` | The resolved absolute path of Git's common directory at capture time, shared by linked worktrees, or `null` if it could not be resolved. |
+| `rootCommits` | Sorted, unique full Git object IDs (40 or 64 lowercase hex digits) of reachable commits with no parents. `[]` is reserved for a confirmed empty repository history, with unborn `HEAD` and no commit-valued seed refs. `null` means the probe could not establish the roots. |
+| `reason` | `null` on success, otherwise one of the capture reasons below. |
+
+The root walk starts from commits reached by `refs/heads`, `refs/tags` (peeled to commits where
+applicable), `refs/remotes`, and detached `HEAD`. Remote-tracking refs keep fetched orphan branches
+in the root set even in clones without a corresponding local branch. The walk skips service refs such
+as notes, stash and replacement refs because they can introduce unrelated history. During OW-098
+step 7.2a acceptance, one `git notes add` turned one root into two. Replacement objects are disabled
+so they cannot change the parent graph of a commit already in the walk. The probe walks pinned commit
+IDs and checks `HEAD`, the ref listing and the shallow state again before accepting the result.
+
+- `git_unavailable` means spawning Git returned `ENOENT`.
+- `not_a_repository` means Git discovery reported that the selected path is outside a repository.
+- `shallow_history` means Git confirmed a shallow repository, whose history cannot establish the roots.
+- `probe_failed` covers other probe failures, including a timeout, inconsistent Git output, a different
+  discovered root, or changes detected during capture.
+
+Each Git call has a 20-second deadline. Capture requires Git 2.31 or later for `--path-format`.
+Older Git yields `probe_failed`.
+
+The reader returns the same four fields. With an absent file and a readable status, it returns
+`missing` if `repository_identity_expected` is `true` (including the window before publication) and
+`legacy` otherwise. With an absent file and no readable status object it returns `undetermined`.
+It returns `unreadable` for other read errors, `invalid` for malformed JSON, a non-object or an
+invalid v1 record, and `unsupported_version` for an object whose `version` is anything other than `1`,
+including an absent version. For all six reader reasons, `version`, `gitCommonDir` and `rootCommits`
+are `null`. The reader never resolves the stored Git path again, so a moved run store returns the
+same historical record.
+
+No public command, including `projects --json`, exposes this record yet, and a later step will add it
+to the run row.
 
 ## `resume-note.md`
 
@@ -1003,6 +1048,7 @@ and other identities are never returned.
 
 - `status.json` answers “is the process running, and how did it end?”
 - `meta.json` answers “why was this verdict reached, and what supports it?”
+- `repository-identity.json` answers “which repository did this run come from?”
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
   refusals from a live run. If temporary flag evidence cannot be removed, the runner appends
