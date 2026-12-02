@@ -17,6 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   strict reader and a generator that stops on any check record until record decoding exists; nothing reads the
   list at runtime yet (Plan_86 S2, D2).
 
+- A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
+  capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
+  `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
+  (OW-074 D2, slice C1).
+
 - A free pre-start refusal for a Windows `codex-build` whose repository is the child's Codex home, when the
   `codex` the worker would launch reports a release on the shipped checked list; the list is still empty, so no
   build is refused yet. Troubleshooting case T07 explains the refusal (Plan_86 S3, D3).

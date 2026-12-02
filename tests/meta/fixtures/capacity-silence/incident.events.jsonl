@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"capacity-silence-fixture"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Combined user instructions use 62287 bytes, above the 32768-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files."}}
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)"}

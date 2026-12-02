@@ -34,6 +34,18 @@ const CAPACITY_SAMPLES = [
   },
 ];
 
+// OW-074 D2 / Plan_60 D2: the measured wrapper is separate from terminal turn failures.
+const CAPACITY_RECONNECT_SAMPLE = {
+  cli: 'codex-cli (version not recorded)',
+  measured: '2026-12-02',
+  pattern: /^Reconnecting\.\.\. \d+\/\d+ \(Selected model is at capacity\. Please try a different model\.\)$/,
+};
+
+export function isCapacityReconnect(event) {
+  return record(event) && event.type === 'error' && typeof event.message === 'string' &&
+    CAPACITY_RECONNECT_SAMPLE.pattern.test(event.message);
+}
+
 // Plan_60 D2: add a new measured sample only together with its verbatim fixture.
 const OUTPUT_LIMIT_SAMPLES = [
   {
@@ -233,5 +245,9 @@ export function readEvents(runDir) {
 /** OW-066: share one file read while preserving readEvents()'s existing facts and shape. */
 export function readEventsWithPassOutput(runDir) {
   const lines = readLines(runDir);
-  return { events: eventsFromLines(lines), passOutput: passOutputOf(lines.lines) };
+  return {
+    events: eventsFromLines(lines),
+    passOutput: passOutputOf(lines.lines),
+    lastEventLine: lines.lines?.at(-1) ?? null,
+  };
 }

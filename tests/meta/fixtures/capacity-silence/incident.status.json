@@ -1,0 +1,15 @@
+{
+  "stopped_on_deadline": true,
+  "elapsed_ms": 900018,
+  "stdio_drained": true,
+  "stop": {
+    "trigger": "deadline",
+    "receipts": {
+      "lines": 4,
+      "last_received_at": "2026-12-02T15:30:24.175Z",
+      "incomplete": false,
+      "truncated": false,
+      "write_error": null
+    }
+  }
+}

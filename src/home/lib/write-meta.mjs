@@ -99,7 +99,7 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
   const result = readJson(resultPath);
   const resultOk = Boolean(result) && cfg.filled(result);
   const exit = exitCode === undefined || exitCode === null ? null : Number(exitCode);
-  const { events, passOutput } = readEventsWithPassOutput(runDir);
+  const { events, passOutput, lastEventLine } = readEventsWithPassOutput(runDir);
   const executionFact = readExecutionFact(runDir, events);
   const { web, ...commandsExecuted } = executionFact;
   const worker = readJson(path.join(runDir, 'worker.json'));
@@ -118,8 +118,10 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
     runDir,
     events,
     execution: executionFact,
+    lastEventLine,
+    launched,
   });
-  const { carried } = verdict;
+  const { carried, stopFact } = verdict;
   let { writeRefusal } = verdict;
   let { status, reason, rule } = verdict;
   let reportSha256;
@@ -172,6 +174,7 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
     status,
     reason,
     reason_rule: rule,
+    ...(stopFact === undefined ? {} : { stop_fact: stopFact }),
     ...(reportSha256 === undefined ? {} : { report_sha256: reportSha256 }),
     ...(agent === 'codex-build' ? { write_refusal: writeRefusal ?? null } : {}),
     // Plan_80 A4: preserve the runner's observation; an older run was never observed.
