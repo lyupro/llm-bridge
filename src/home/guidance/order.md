@@ -41,6 +41,15 @@ an unchanged retry fails the same way.
 
 ## File boundary
 
+For an assigned build, the orchestrator selects the smallest complete set of paths within the current
+authorization. Put existing files in `scope` and new files in `scope new`. When continuing the parent
+conversation or preparing another order, reread this topic and derive the boundary from the current assignment.
+Routine file selection needs no operator vote. Ask the operator only about an unresolved product or behaviour
+decision and its consequences. Explicit operator prohibitions on paths, the terms of a data-transfer consent
+and host sandbox decisions still apply. An earlier read-only advisor or scout grant does not authorize a build.
+A completed read-only pass does not require a vote on files for a separately authorized build. Continuing the
+parent conversation does not grant the runner's `resume:`.
+
 `scope`: Comma-separated globs relative to the repository root, listing every file the run may touch — including each caller of what changes, not only the file being edited. Anything outside the list fails the run.
 
 `scope new`: Comma-separated globs for new files this build may create, relative to the repository root.
@@ -49,13 +58,13 @@ Paths listed in `scope new` are already inside the run's boundary, so they are n
 Never name service folders in scope: `.git/`, `.claude/`, `.codex/`, `.omx/`, `.omc/`, `node_modules/`.
 <!-- service-folders:end -->
 
-Example build header:
+Example build header. Replace the `advice:` placeholder with the absolute folder of an OK advisor `advise` run.
 
 ```text
-order id: guidance-order-text
-scope: tests/guidance-topics.test.mjs
-scope new: src/home/guidance/order.md
-advice: docs-only
+order id: order-schema-boundary
+scope: src/home/lib/order-schema.mjs
+scope new: tests/order-schema-boundary.test.mjs
+advice: /example/project/replace-with-ok-advisor-advise-folder
 
 ```
 

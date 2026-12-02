@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Order guidance now says who chooses a build's file boundary: for assigned work the orchestrator picks `scope`
+  and `scope new` itself, also after continuing a conversation, and asks the operator only about a real product
+  decision; explicit path prohibitions, data-transfer consents and sandbox decisions still bind. The example
+  header shows an implementation file in `scope` and a new test in `scope new`, and the Claude rules core points
+  to that section (OW-111 D1).
+
 - Git dubious-ownership refusals show the checkout, owner and Git user when available and direct the operator
   to troubleshooting case T05 (OW-109, Plan_85 S1b).
 
