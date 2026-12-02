@@ -9,16 +9,17 @@ export function arbiterCaptureFacts({ runDir, status } = {}) {
 
   // OW-097 D4 requires the verdict's records and all stream checks to use the same read.
   const { exists, events, lines, text } = readLines(runDir);
-  const receipts = status.stop?.receipts;
-  const expectedLines = receipts?.lines;
+  // OW-098 D7 renamed receipts to arrivals. Older run folders still use receipts.
+  const { arrivals = status.stop?.receipts } = status.stop ?? {};
+  const expectedLines = arrivals?.lines;
   const hasCount = Number.isInteger(expectedLines) && expectedLines >= 0;
   const reasons = [];
 
   if (!exists) reasons.push('events-unreadable');
   if (status.stdio_drained !== true) reasons.push('drain-unconfirmed');
   if (!hasCount) reasons.push('receipts-missing');
-  if (receipts?.truncated === true) reasons.push('stream-cut');
-  if (receipts?.incomplete === true || (exists && !text.endsWith('\n'))) reasons.push('stream-fragment');
+  if (arrivals?.truncated === true) reasons.push('stream-cut');
+  if (arrivals?.incomplete === true || (exists && !text.endsWith('\n'))) reasons.push('stream-fragment');
   // OW-097 D4 compares the receipt count with physical lines because the parser drops blanks.
   if (exists && hasCount && (text.match(/\n/g)?.length ?? 0) !== expectedLines) {
     reasons.push('line-count-mismatch');

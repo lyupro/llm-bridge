@@ -16,6 +16,7 @@ import { renderOrderHeaderHelp } from '../order-schema.mjs';
 import { orderRuleMessage, orderRefusalAt } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { checkOutgoingRefusal } from '../order-text-record.mjs';
+import { AGENT_FLAG, TASK_FILE_FLAG, NO_WAIT_FLAG, RUN_FLAGS } from './run-flags.mjs';
 
 export class RunnerUsageError extends Error {
   // 2 says the order itself is wrong and has to be rewritten. A refusal about the state of the
@@ -56,13 +57,13 @@ function resumeBodyRefusal(parsed) {
 }
 
 export function readTaskDocument(opts) {
-  const refuse = (message) => die([message, renderOrderHeaderHelp(opts.agent)].filter(Boolean).join('\n'), { action: 'usage' });
+  const refuse = (message) => die([message, renderOrderHeaderHelp(opts[AGENT_FLAG.name])].filter(Boolean).join('\n'), { action: 'usage' });
   const stdinText = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
-  if (opts['task-file'] !== undefined) {
+  if (opts[TASK_FILE_FLAG.name] !== undefined) {
     if (stdinText.trim()) {
       refuse(orderDiagnosticMessage('task-channel-conflict'));
     }
-    const taskFile = opts['task-file'];
+    const taskFile = opts[TASK_FILE_FLAG.name];
     // The 2026-08-15 incident resolved a relative order against the repository cwd and ran an
     // unrelated task.md. Refuse the supplied value instead of silently selecting another file.
     if (!isAbsoluteTaskFilePath(taskFile)) {
@@ -74,12 +75,12 @@ export function readTaskDocument(opts) {
     } catch (err) {
       refuse(orderDiagnosticMessage('task-file-readable', { message: err.message }));
     }
-    if (!fileText.trim()) refuse(orderRuleMessage('task-body-required', { channel: 'task-file', taskFile }));
+    if (!fileText.trim()) refuse(orderRuleMessage('task-body-required', { channel: TASK_FILE_FLAG.name, taskFile }));
     // Plan_75 D5, 2026-10-03 20:42: validate raw metadata before sections can hide a grant.
     const parsed = parseTaskHeader(fileText);
     const refusal = taskHeaderRefusal(parsed);
     if (refusal) refuse(orderRefusalAt(taskFile, refusal));
-    if (!parsed.body.trim()) refuse(orderRuleMessage('task-body-required', { channel: 'task-file', taskFile }));
+    if (!parsed.body.trim()) refuse(orderRuleMessage('task-body-required', { channel: TASK_FILE_FLAG.name, taskFile }));
     const bodyRefusal = resumeBodyRefusal(parsed);
     if (bodyRefusal) refuse(orderRefusalAt(taskFile, bodyRefusal));
     let document;
@@ -110,13 +111,6 @@ export function readTaskDocument(opts) {
 // continue>"`) into a silent opt-in, and a real run started on someone else's quota. A flag
 // whose whole point is that a human decided it must never be switched on by a leftover
 // template.
-const BOOLEAN_FLAGS = new Set(['no-wait']);
-// Plan_42 keeps free text in the task file because these command-line values otherwise disable
-// the host's standing permission before the runner can spend quota.
-const SHELL_CHECKED_FLAGS = Object.freeze([
-  'agent',
-  'task-file',
-]);
 const BOOLEAN_YES = /^(1|true|yes)$/i;
 const BOOLEAN_NO = /^(0|false|no)$/i;
 
@@ -126,13 +120,14 @@ export function parseArgs(argv) {
     const key = argv[i];
     if (!key.startsWith('--')) die(orderDiagnosticMessage('unexpected-argument', { value: key }), { action: 'usage' });
     const name = key.slice(2);
-    if (!['agent', 'task-file', 'no-wait'].includes(name)) {
-      const agent = opts.agent ?? argv[argv.indexOf('--agent') + 1];
+    const flag = RUN_FLAGS.find((flag) => flag.name === name);
+    if (!flag) {
+      const agent = opts[AGENT_FLAG.name] ?? argv[argv.indexOf(`--${AGENT_FLAG.name}`) + 1];
       const help = Object.hasOwn(AGENTS, agent) ? renderOrderHeaderHelp(agent) : '';
       die(orderDiagnosticMessage('unknown-flag', { name, help }), { action: 'usage' });
     }
     const value = argv[i + 1];
-    if (BOOLEAN_FLAGS.has(name)) {
+    if (flag.boolean) {
       if (value !== undefined && !value.startsWith('--')) {
         if (!BOOLEAN_YES.test(value) && !BOOLEAN_NO.test(value)) {
           die(orderDiagnosticMessage('boolean-flag-value', { name, value }), { action: 'usage' });
@@ -149,15 +144,18 @@ export function parseArgs(argv) {
     opts[name] = value;
     i += 1;
   }
-  for (const name of SHELL_CHECKED_FLAGS) {
-    if (opts[name] === undefined) continue;
+  // Plan_42 keeps free text in the task file because these command-line values otherwise disable
+  // the host's standing permission before the runner can spend quota.
+  for (const { name, shellChecked } of RUN_FLAGS) {
+    if (!shellChecked || opts[name] === undefined) continue;
     const sequence = firstShellUnsafeSequence(opts[name]);
     if (sequence !== null) {
       die(orderDiagnosticMessage('flag-shell-safety', { name, sequence }), { action: 'usage' });
     }
   }
-  if (!opts.agent) die(orderDiagnosticMessage('agent-required'), { action: 'usage' });
-  if (!AGENTS[opts.agent]) die(orderDiagnosticMessage('agent-known', { agent: opts.agent }), { action: 'usage' });
-  opts.noWait = Boolean(opts['no-wait']);
+  const agent = opts[AGENT_FLAG.name];
+  if (!agent) die(orderDiagnosticMessage('agent-required'), { action: 'usage' });
+  if (!AGENTS[agent]) die(orderDiagnosticMessage('agent-known', { agent }), { action: 'usage' });
+  opts.noWait = Boolean(opts[NO_WAIT_FLAG.name]);
   return opts;
 }

@@ -5,9 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { prune } from '../../cli/prune.mjs';
 import { chainRuns } from '../../src/home/lib/meta/chain.mjs';
+import * as judge from '../../src/home/lib/meta/run-rows.mjs';
+import * as retention from '../../src/home/lib/retention.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const NOW = Date.parse('2026-08-06T12:00:00.000Z');
+const home = { judge, retention };
 const TRANSPORT = ['events.jsonl', 'stderr.log', 'raw.log'];
 const KEEP = ['meta.json', 'report.md', 'result.json', 'state-before.txt', 'state-after.txt', 'git-before.txt', 'git-after.txt', 'diff.stat', 'status.json', 'worker.json', 'schema.json', 'task.md', 'reply.txt'];
 
@@ -27,7 +30,7 @@ function makeRun(root, project, run, extra = {}) {
 }
 
 function options(root, prompt = () => true) {
-  return { runsRootPath: root, now: NOW, isTTY: true, prompt };
+  return { runsRootPath: root, now: NOW, isTTY: true, prompt, home };
 }
 
 function assertGentleResult(dir, result) {
@@ -101,6 +104,123 @@ test('whole-project purge removes the project folder', async (t) => {
 
   assert.equal(result.exitCode, 0);
   assert.equal(fs.existsSync(path.join(root, 'alpha')), false);
+});
+
+for (const [name, runFlags, targetPaths] of [
+  ['gentle run prune', ['manual-run'], (dir) => TRANSPORT.map((file) => path.join(dir, file))],
+  ['run purge', ['manual-run', '--purge'], (dir) => [dir]],
+  ['project purge', ['--purge'], (dir) => [path.dirname(dir)]],
+]) {
+  for (const [format, throws] of [['plain', false], ['json', false], ['json', true]]) {
+    const reason = throws ? 'a judge read error' : 'a newly kept run';
+    test(`${name} reports ${reason} in ${format} output`, async (t) => {
+      const root = fixture(t);
+      const dir = makeRun(root, 'alpha', 'manual-run');
+      const targets = targetPaths(dir);
+      const error = name === 'project purge'
+        ? 'project has a run that may still be alive or could not be re-checked; nothing deleted'
+        : 'run may still be alive or could not be re-checked; nothing deleted';
+      const order = [];
+      let calls = 0;
+      const commandOptions = options(root, () => { order.push('confirm'); return true; });
+      commandOptions.home = {
+        retention,
+        judge: {
+          ...judge,
+          projectRunRows(project) {
+            order.push('judge');
+            calls += 1;
+            if (throws && calls === 2) throw new Error('judge read failed');
+            return judge.projectRunRows(project).map((row) => ({ ...row, keep: calls === 2 }));
+          },
+        },
+      };
+
+      const flags = format === 'json' ? ['--json'] : [];
+      const result = await prune(['alpha', ...runFlags, '-f', ...flags], commandOptions);
+
+      assert.deepEqual(order, ['judge', 'confirm', 'judge']);
+      assert.equal(result.exitCode, 1);
+      assert.equal(fs.existsSync(dir), true);
+      for (const file of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, file)), true, file);
+      if (format === 'json') {
+        const payload = JSON.parse(result.output);
+        assert.equal(payload.status, 'failed');
+        assert.deepEqual(payload.failed, targets.map((target) => ({ target, error })));
+        assert.deepEqual(payload.removed, []);
+        assert.equal(payload.bytesFreed, 0);
+      } else {
+        for (const target of targets) assert.ok(result.output.includes(`${target}: ${error}`));
+      }
+    });
+  }
+}
+
+test('a run missing from the fresh inventory fails the action', async (t) => {
+  const root = fixture(t);
+  const run = 'manual-run';
+  const dir = makeRun(root, 'alpha', run);
+  const moved = path.join(root, run);
+
+  const result = await prune(['alpha', run, '--purge', '-f'], options(root, () => {
+    fs.renameSync(dir, moved);
+    return true;
+  }));
+
+  assert.equal(result.exitCode, 1);
+  assert.ok(result.output.includes(`${dir}: run may still be alive or could not be re-checked; nothing deleted`));
+  for (const name of TRANSPORT) assert.equal(fs.existsSync(path.join(moved, name)), true, name);
+});
+
+test('project purge refuses a new run folder even when the judge does not keep it', async (t) => {
+  const root = fixture(t);
+  const planned = makeRun(root, 'alpha', 'planned');
+  let unplanned;
+
+  const result = await prune(['alpha', '--purge', '-f'], options(root, () => {
+    unplanned = makeRun(root, 'alpha', 'unplanned');
+    return true;
+  }));
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /project has a run that may still be alive or could not be re-checked; nothing deleted/);
+  for (const dir of [planned, unplanned]) {
+    for (const name of TRANSPORT) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
+  }
+});
+
+test('each action re-checks the project after the preceding action deletes its targets', async (t) => {
+  const root = fixture(t);
+  const first = makeRun(root, 'alpha', '2026-07-01_090000_first');
+  const secondRun = '2026-07-02_090000_second';
+  const second = makeRun(root, 'alpha', secondRun);
+  const firstEventLog = path.join(first, 'events.jsonl');
+  const observations = [];
+
+  const result = await prune(['alpha', '-f'], {
+    ...options(root),
+    home: {
+      retention,
+      judge: {
+        ...judge,
+        projectRunRows(project) {
+          const firstLogExists = fs.existsSync(firstEventLog);
+          observations.push(firstLogExists);
+          return judge.projectRunRows(project).map((row) => ({
+            ...row,
+            keep: row.run === secondRun && !firstLogExists,
+          }));
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(observations, [true, true, false]);
+  assert.equal(result.exitCode, 1);
+  for (const name of TRANSPORT) {
+    assert.equal(fs.existsSync(path.join(first, name)), false, name);
+    assert.equal(fs.existsSync(path.join(second, name)), true, name);
+  }
 });
 
 test('all-projects gently removes old transport without accepting purge', async (t) => {
@@ -230,4 +350,41 @@ test('plain usage refusal ends with prune help', async (t) => {
 
   assert.equal(result.exitCode, 2);
   assert.equal(result.output.endsWith('Run llm-bridge prune -h for usage.'), true);
+});
+
+test('a missing installed judge fails before planning or deleting even with force', async (t) => {
+  const root = fixture(t);
+  const homeRoot = fixture(t);
+  const run = '2026-07-01_090000_missing-judge';
+  const dir = makeRun(root, 'alpha', run);
+  const commandOptions = { runsRootPath: root, homeRoot, now: NOW, isTTY: true, prompt: () => true };
+
+  for (const flags of [[], ['-f']]) {
+    const plain = await prune(['alpha', run, ...flags], commandOptions);
+    assert.equal(plain.exitCode, 1);
+    assert.match(plain.output, /^[^\r\n]+Run llm-bridge update\.$/);
+
+    const json = await prune(['alpha', run, ...flags, '--json'], commandOptions);
+    assert.equal(json.exitCode, 1);
+    assert.deepEqual(JSON.parse(json.output), { status: 'error', error: plain.output });
+    for (const name of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
+  }
+});
+
+test('inventory mismatches fail prune planning before deletion', async (t) => {
+  const root = fixture(t);
+  const run = '2026-07-01_090000_unjudged';
+  const dir = makeRun(root, 'alpha', run);
+  const commandOptions = {
+    ...options(root),
+    home: { judge: { ...judge, projectRunRows: () => [] }, retention },
+  };
+
+  const result = await prune(['alpha', run, '-f', '--json'], commandOptions);
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(JSON.parse(result.output), {
+    status: 'error',
+    error: 'Project "alpha" has 1 run folders and 0 judge rows with mismatched names. Run llm-bridge update.',
+  });
+  for (const name of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
 });

@@ -49,6 +49,7 @@ export async function main(argv, io = console) {
   }
   const asked = helpRequest(rest, Object.keys(entry.actions ?? {}));
   if (asked) {
+    if (entry.help) return await entry.help(io);
     io.log(renderCommandHelp(entry, asked.action));
     return 0;
   }

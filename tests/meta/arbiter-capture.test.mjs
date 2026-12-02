@@ -7,9 +7,9 @@ import { readEvents } from '../../src/home/lib/meta/events.mjs';
 import { makeRun } from './test-fixtures.mjs';
 
 const record = '{"type":"turn.started"}';
-const confirmed = (receipts = {}) => ({
+const confirmed = (arrivals = {}) => ({
   stdio_drained: true,
-  stop: { receipts: { lines: 1, incomplete: false, truncated: false, write_error: null, ...receipts } },
+  stop: { arrivals: { lines: 1, incomplete: false, truncated: false, write_error: null, ...arrivals } },
 });
 
 test('OW-097 D4 uses one read for the events and the physical line count', (t) => {
@@ -31,11 +31,31 @@ test('OW-097 D4 uses one read for the events and the physical line count', (t) =
   assert.equal(reads, 1);
 });
 
+test('accepts a legacy stop record with only receipts', () => {
+  const runDir = makeRun({ events: `${record}\n` });
+  const status = { ...confirmed(), stop: { receipts: confirmed().stop.arrivals } };
+
+  assert.equal(arbiterCaptureFacts({ runDir, status }).captureComplete, true);
+});
+
+test('prefers arrivals when both stop record keys are present', () => {
+  const runDir = makeRun({ events: `${record}\n` });
+  const status = confirmed();
+  status.stop.receipts = { lines: 2 };
+
+  assert.equal(arbiterCaptureFacts({ runDir, status }).captureComplete, true);
+
+  status.stop.receipts = status.stop.arrivals;
+  status.stop.arrivals = null;
+  assert.deepEqual(arbiterCaptureFacts({ runDir, status }).reasons, ['receipts-missing']);
+});
+
 const cases = [
   ['events-unreadable', 'missing stream', undefined, confirmed()],
   ['drain-unconfirmed', 'missing drain confirmation', `${record}\n`, { stop: confirmed().stop }],
   ['drain-unconfirmed', 'false drain confirmation', `${record}\n`, { ...confirmed(), stdio_drained: false }],
   ['receipts-missing', 'missing receipts', `${record}\n`, { stdio_drained: true }],
+  ['receipts-missing', 'stop record with neither arrivals nor receipts', `${record}\n`, { stdio_drained: true, stop: {} }],
   ...[undefined, null, -1, 1.5, '1'].map((lines) => [
     'receipts-missing', `invalid receipt count ${JSON.stringify(lines)}`, `${record}\n`, confirmed({ lines }),
   ]),

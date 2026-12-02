@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFlagBaseline, removeFlagBaselineCopies, FLAG_BASELINE_DIR } from './flag-baseline.mjs';
+import { readFlagBaseline, removeFlagBaselineCopies, removeFlagHeadCopy, FLAG_BASELINE_DIR } from './flag-baseline.mjs';
 import { runSnapshotChanges } from '../meta/run-snapshots.mjs';
 import { scanFileEncoding, mergeEncodingFindings } from './encoding-scan.mjs';
 
@@ -70,7 +70,7 @@ function headReadable(repoRoot, head) {
   return !result.error && result.status === 0;
 }
 
-function scanPath({ name, entry, baseline, headKnown, runDir, repoRoot, gaps, classify }) {
+function scanPath({ name, entry, baseline, headKnown, runDir, repoRoot, gaps, classify, cleanup }) {
   const currentFile = path.join(repoRoot, name);
   let current;
   try {
@@ -137,7 +137,7 @@ function scanPath({ name, entry, baseline, headKnown, runDir, repoRoot, gaps, cl
   try {
     hunks = compareFile(baseFile, currentFile);
   } finally {
-    if (temporary) fs.unlinkSync(baseFile);
+    if (temporary) removeFlagHeadCopy(runDir, baseFile, cleanup);
   }
   if (hunks === null) {
     gaps.push(`${name}: diff failed`);
@@ -147,7 +147,7 @@ function scanPath({ name, entry, baseline, headKnown, runDir, repoRoot, gaps, cl
   return hunks.flatMap((hunk) => hunk.added);
 }
 
-export function scanRunFlags({ runDir, repoRoot, encoding }) {
+export function scanRunFlags({ runDir, repoRoot, encoding }, cleanup) {
   const gaps = [];
   const encodingGaps = [];
   const hits = [];
@@ -181,14 +181,16 @@ export function scanRunFlags({ runDir, repoRoot, encoding }) {
         }
       } : undefined;
       for (const name of names) {
-        const added = scanPath({ name, entry: entries.get(name), baseline, headKnown, runDir, repoRoot, gaps, classify });
+        const added = scanPath({
+          name, entry: entries.get(name), baseline, headKnown, runDir, repoRoot, gaps, classify, cleanup,
+        });
         for (const line of added) {
           if (hits.length < 20 && isFlagLine(line.text)) hits.push(`${name}:${line.number}: ${line.text.trim()}\n`);
         }
       }
     }
   } finally {
-    removeFlagBaselineCopies(runDir);
+    removeFlagBaselineCopies(runDir, cleanup);
   }
   if (encoding) {
     encoding.coverage.gaps = [...gaps, ...encodingGaps];

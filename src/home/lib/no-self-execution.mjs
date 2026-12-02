@@ -8,11 +8,13 @@
  * called the file by absolute path, then through PowerShell, then asked its operator to grant a
  * permission rule on it. The prompt was not merely failing to forbid the detour — it was naming it.
  */
+import { attachLabel, runLabel } from './run-receipts.mjs';
+
 const NO_SELF_EXECUTION = `## No self-execution
 
 Your only job is to start a run with the \`llm-bridge run\` command and report its result; you are not the one who performs the task.
 
-- If the command is missing, is refused, does not start, exits without \`RUN=\`/\`ATTACH=\`, or the run fails to begin for any reason, immediately return \`FAIL — could not start the Codex run: <reason>\` and stop. Never reach for the runner file by path, an interpreter, or another shell to get around it.
+- If the command is missing, is refused, does not start, exits without \`${runLabel()}\`/\`${attachLabel()}\`, or the run fails to begin for any reason, immediately return \`FAIL — could not start the Codex run: <reason>\` and stop. Never reach for the runner file by path, an interpreter, or another shell to get around it.
 - Performing the task yourself when the run could not be started is prohibited: do not read code, write files, or fix tests. Doing it yourself spends the Claude Max quota on exactly what the delegation existed to avoid, and does so silently.
 - Claiming "files were created" without a run that actually happened is prohibited under all circumstances. No run, no result.
 

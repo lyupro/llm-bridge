@@ -88,7 +88,7 @@ test('order renders the shell list in the source array order', async (t) => {
   assert.equal(/Forbidden shell sequences are (.*?)\./.exec(text)?.[1], codeList(SHELL_UNSAFE_SEQUENCES));
 });
 
-test('order guidance matches the installed header schema and explains the advisor ledger', async (t) => {
+test('order guidance renders the installed header schema, advisor ledger and build boundary', async (t) => {
   const { home, renderGuidance } = await installedHome(t);
   const { ORDER_AGENTS, orderLabelsFor } = await import(pathToFileURL(path.join(home, 'lib', 'order-schema.mjs')).href);
   const source = fs.readFileSync(path.join(home, 'guidance', 'order.md'), 'utf8');
@@ -129,6 +129,30 @@ test('order guidance matches the installed header schema and explains the adviso
   assert.ok(text.includes('`decisions` names one repository-relative decision-ledger file of the owning plan '
     + 'so the advise answer reports whether the question is already decided there; declare it in each phase '
     + 'that should check the ledger, as phases do not inherit it. Omit it when there is no ledger.'));
+
+  // OW-111 D1: the installed topic owns file selection even when the parent conversation continues.
+  const boundary = /^## File boundary\n\n([\s\S]*?)(?=\n## )/m.exec(text)?.[1];
+  assert.ok(boundary, 'File boundary section is missing');
+  const ownership = boundary.split('\n\n', 1)[0].replace(/\s+/g, ' ');
+  for (const phrase of [
+    'For an assigned build, the orchestrator selects the smallest complete set of paths',
+    'within the current authorization', 'existing files in `scope` and new files in `scope new`',
+    'continuing the parent conversation or preparing another order',
+    'reread this topic', 'derive the boundary from the current assignment',
+    'Routine file selection needs no operator vote',
+    'only about an unresolved product or behaviour decision and its consequences',
+    'Explicit operator prohibitions on paths', 'terms of a data-transfer consent', 'host sandbox decisions still apply',
+    'read-only advisor or scout grant does not authorize a build',
+    'completed read-only pass does not require a vote on files for a separately authorized build',
+    "Continuing the parent conversation does not grant the runner's `resume:`",
+  ]) assert.ok(ownership.includes(phrase), phrase);
+
+  const example = /^```text\n([\s\S]*?)\n```$/m.exec(boundary)?.[1];
+  assert.ok(example, 'build header example is missing');
+  const paths = [...example.matchAll(/^(scope(?: new)?): ([^,\s]+)$/gm)];
+  assert.deepEqual(paths.map(([, label]) => label), ['scope', 'scope new']);
+  assert.notEqual(paths[0][2], paths[1][2]);
+  assert.match(example, /^advice: \/example\/[^\s]+$/m);
 });
 
 test('advisor guidance explains ledger states and the operator decision boundary', () => {

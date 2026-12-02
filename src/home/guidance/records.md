@@ -36,7 +36,7 @@ Every non-OK reply and every refusal carries one `Action:` row with the next ste
 
 `LIMIT` means the ChatGPT quota window is exhausted, not a task defect. For a writing run, also check the runner's indication of whether the tree was touched.
 
-`UNAVAILABLE` means Codex is signed out on this host; the task could not run. A pre-start availability refusal may leave no run folder. Neither verdict is a reason to retry the same bridge. Preserve the verdict and any existing artifacts.
+`UNAVAILABLE` means Codex is signed out on this host; the task could not run. A pre-start availability refusal may leave no run folder. Neither verdict is a reason to retry the same bridge: the reply shows a handoff line instead of a grant, and the runner refuses continue:, retry: and resume: under that order id before start. To return the work after quota or access returns, commission a new order id with one continue: naming the last run and the identical task; an advisor starts that order at scope. Preserve the verdict and any existing artifacts.
 
 `CAPACITY` (exit 6) means the role's model is overloaded right now, not a task error: wait or change the role's model (`/llm-bridge:model`), then repeat the order once with `retry:`; never `resume:` it. A second `CAPACITY` of the same order goes to the next executor. The reply has no ready grant line on purpose; the runner refuses `resume:` of a CAPACITY run and refuses a second consecutive capacity retry as `capacity-repeated`. Preserve the verdict and artifacts.
 

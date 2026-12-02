@@ -265,12 +265,12 @@ test('stop record adds activity from thread.started and status started_at, prese
     const previous = process.env.CODEX_HOME;
     process.env.CODEX_HOME = home;
     try {
-      const run = { stop: { trigger: 'deadline', exit_code: null }, receipts: { lines: 2 } };
+      const run = { stop: { trigger: 'deadline', exit_code: null }, arrivals: { lines: 2 } };
       const result = buildStopRecord(run, runDir, 'codex-build');
       assert.equal(result.version, 2);
       assert.equal(result.trigger, 'deadline');
       assert.equal(result.exit_code, null);
-      assert.deepEqual(result.receipts, run.receipts);
+      assert.deepEqual(result.arrivals, run.arrivals);
       assert.deepEqual(result.result_file, { state: 'missing' });
       assert.equal(result.session.state, 'observed');
       assert.equal(result.session.last_record_at, LAST);
@@ -285,7 +285,7 @@ test('stop record adds activity from thread.started and status started_at, prese
 
 test('stop record preserves result availability when no thread was observed', async () => {
   await withTempTree('session-log-', (runDir) => {
-    const result = buildStopRecord({ stop: { trigger: 'spawn-error' }, receipts: null }, runDir, 'codex-build');
+    const result = buildStopRecord({ stop: { trigger: 'spawn-error' }, arrivals: null }, runDir, 'codex-build');
     assert.equal(result.trigger, 'spawn-error');
     assert.deepEqual(result.result_file, { state: 'missing' });
     assert.equal(result.session.state, 'not-observed');

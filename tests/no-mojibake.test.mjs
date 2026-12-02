@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exceptions = [
   {
     path: 'tests/runner/flag-scan.test.mjs',
-    line: 285,
+    line: 370,
     kind: 'replacement-char',
     why: 'Intentional fixture checks the replacement character produced for invalid diff bytes.',
   },

@@ -1,21 +1,7 @@
 /** Reads run-store directories into inventory data. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { liveRuns } from '../src/home/hooks/live-runs.mjs';
-import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
-import { runLiveness } from '../src/home/lib/meta/run-liveness.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
-
-const record = (value) => value && typeof value === 'object' && !Array.isArray(value);
-
-function readRecord(file) {
-  try {
-    const value = readJsonFileSync(file);
-    return record(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
 
 function directoryEntries(dir) {
   try {
@@ -60,16 +46,13 @@ export function recursiveSize(target) {
 
 const normalizeRoot = (value) => typeof value === 'string' && value.trim() ? value : runsRoot();
 
-const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
-
-const number = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
-
-function runTimestamp(name, meta, status) {
-  return text(meta?.finished_at)
-    || text(status?.finished_at)
-    || text(status?.started_at)
-    || /^\d{4}-\d{2}-\d{2}_\d{6}/.exec(name)?.[0]
-    || null;
+function requireJudge(judge) {
+  if (typeof judge !== 'object' || typeof judge?.projectRunRows !== 'function') {
+    throw new TypeError('judge.projectRunRows must be a function');
+  }
+  if (!Array.isArray(judge.RUN_ROW_KEYS)) {
+    throw new TypeError('judge.RUN_ROW_KEYS must be an array');
+  }
 }
 
 function timestampOrder(value) {
@@ -94,66 +77,36 @@ function newer(left, right) {
   return rightOrder > leftOrder ? right : left;
 }
 
-function pathKey(value) {
-  const resolved = path.resolve(value);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function readRun(runDir, livePaths) {
-  // A damaged folder still gets its row. An inventory that hides what it cannot parse is at its
-  // least useful exactly when something is wrong, which is when the operator opens it.
-  const meta = readRecord(path.join(runDir, 'meta.json'));
-  const status = readRecord(path.join(runDir, 'status.json'));
-  const facts = meta || status;
-  const live = livePaths.has(pathKey(runDir));
-  return {
-    run: path.basename(runDir),
-    path: path.resolve(runDir),
-    agent: text(facts?.agent),
-    verdict: live ? 'running' : text(meta ? meta.status : runLiveness({ runDir, status }).state),
-    tokens: meta ? number(meta.tokens) : null,
-    size: recursiveSize(runDir),
-    timestamp: runTimestamp(path.basename(runDir), meta, status),
-    live,
-  };
-}
-
-function publicRun(run) {
-  return {
-    run: run.run,
+function projectRunDetails(projectDir, judge) {
+  const entries = directoryEntries(projectDir);
+  const rows = judge.projectRunRows(projectDir);
+  const byName = new Map(rows.map((row) => [row.run, row]));
+  // OW-098 D4 requires a row for every package-listed folder before it can appear in a prune plan.
+  if (rows.length !== entries.length || byName.size !== rows.length
+      || entries.some(({ name }) => !byName.has(name))) {
+    throw new Error(`Project "${path.basename(projectDir)}" has ${entries.length} run folders and `
+      + `${rows.length} judge rows with mismatched names. Run llm-bridge update.`);
+  }
+  return entries.map(({ name }) => {
+    const runPath = path.resolve(projectDir, name);
     // D10: the core names no run root, so each JSON row must carry its address.
-    path: run.path,
-    agent: run.agent,
-    verdict: run.verdict,
-    tokens: run.tokens,
-    size: run.size,
-    // Liveness travels with the row because a caller must not re-derive it: an abandoned run also
-    // says `running` in its status.json, and only the pid probe tells the two apart.
-    live: run.live,
-  };
+    return { ...byName.get(name), path: runPath, size: recursiveSize(runPath) };
+  });
 }
 
-function buildProject(projectDir) {
-  const runDirs = directoryEntries(projectDir).map((entry) => path.join(projectDir, entry.name));
-  // live-runs owns the `live` column (a fresh heartbeat) after the 2026-08-05 live probe incident.
-  // A row without a verdict shows what closing it would write — the judge's `abandoned` rather than
-  // the raw `running` a dead run keeps in status.json forever (Plan_57 D27).
-  const livePaths = new Set(liveRuns(projectDir).map(({ dir }) => pathKey(dir)));
-  const details = runDirs.map((runDir) => readRun(runDir, livePaths));
+function projectSummary(projectDir, judge) {
+  const details = projectRunDetails(projectDir, judge);
   // Sum what is known instead of blanking the column. One archived run without accounting used to
   // erase the total of every run beside it, which reads as "spent nothing" — the opposite of true.
   const counted = details.filter((run) => run.tokens !== null);
   const latest = details.reduce((current, run) => newer(current, run.timestamp), null);
   return {
-    summary: {
-      project: path.basename(projectDir),
-      runs: details.length,
-      size: recursiveSize(projectDir),
-      totalTokens: counted.length ? counted.reduce((sum, run) => sum + run.tokens, 0) : null,
-      liveNow: details.filter((run) => run.live).length,
-      lastRun: latest,
-    },
-    details,
+    project: path.basename(projectDir),
+    runs: details.length,
+    size: recursiveSize(projectDir),
+    totalTokens: counted.length ? counted.reduce((sum, run) => sum + run.tokens, 0) : null,
+    liveNow: details.filter((run) => run.live === true).length,
+    lastRun: latest,
   };
 }
 
@@ -170,15 +123,27 @@ function projectEntries(root) {
 }
 
 /** Lists one summary row per project directory. */
-export function listProjects(runsRootPath = runsRoot()) {
+export function listProjects(runsRootPath, judge) {
+  requireJudge(judge);
   const root = normalizeRoot(runsRootPath);
-  return projectEntries(root).map((entry) => buildProject(path.join(root, entry.name)).summary);
+  return projectEntries(root).map((entry) => projectSummary(path.join(root, entry.name), judge));
 }
 
-/** Lists one detail row per run directory in a named project, or null when there is no such project. */
-export function listProjectRuns(runsRootPath = runsRoot(), projectName) {
+/** Lists the full judge rows with package paths and sizes, or null for an unknown project. */
+export function listProjectRunDetails(runsRootPath, projectName, judge) {
+  requireJudge(judge);
   const root = normalizeRoot(runsRootPath);
   const projectDir = projectDirectory(root, projectName);
-  if (!projectDir) return null;
-  return buildProject(projectDir).details.map(publicRun);
+  return projectDir ? projectRunDetails(projectDir, judge) : null;
+}
+
+/**
+ * Lists public run rows in the judge's published key order, or null for an unknown project.
+ * Liveness travels with the row because a caller must not re-derive it: an abandoned run also says
+ * `running` in its status.json, and only the pid probe tells the two apart.
+ */
+export function listProjectRuns(runsRootPath, projectName, judge) {
+  const details = listProjectRunDetails(runsRootPath, projectName, judge);
+  if (details === null) return null;
+  return details.map((row) => Object.fromEntries(judge.RUN_ROW_KEYS.map((key) => [key, row[key]])));
 }

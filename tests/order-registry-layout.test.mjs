@@ -126,6 +126,12 @@ test('the real rule entry point refuses a synthetic duplicate across place modul
 
 test('the real diagnostic entry point refuses a synthetic duplicate across category modules', async (t) => {
   const { installedLib, entryPoint } = copyRegistry(t, 'order-diagnostics');
+  const dependencies = ['troubleshooting-cases.mjs', 'cli-names.mjs', 'package-identity.mjs', 'runner/run-flags.mjs'];
+  for (const file of dependencies) {
+    const target = path.join(installedLib, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(lib, file), target);
+  }
   fs.writeFileSync(path.join(installedLib, 'order-diagnostics', 'filesystem.mjs'),
     "export const DIAGNOSTICS = Object.freeze({\n" +
     "  'no-wait-grant-conflict': Object.freeze({ category: 'filesystem', message: () => 'duplicate' }),\n" +
@@ -150,6 +156,12 @@ test('llm-bridge guidance order prints every registered key from a copied real r
   // The header-label table of order guidance is rendered from the installed order schema and its imports.
   for (const file of ['order-schema.mjs', 'order-values.mjs', 'order-diagnostics.mjs', 'troubleshooting-cases.mjs']) {
     fs.copyFileSync(path.join(lib, file), path.join(installedLib, file));
+  }
+  // OW-098 slice 1d: order diagnostics now import these run contract modules.
+  for (const file of ['cli-names.mjs', 'package-identity.mjs', 'runner/run-flags.mjs']) {
+    const target = path.join(installedLib, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(lib, file), target);
   }
   fs.cpSync(path.join(lib, 'order-diagnostics'), path.join(installedLib, 'order-diagnostics'), { recursive: true });
   fs.mkdirSync(path.join(home, 'guidance'));

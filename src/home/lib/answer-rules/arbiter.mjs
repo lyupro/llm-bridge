@@ -1,5 +1,5 @@
 /** Defines the OW-097 arbiter answer rules once so its prompt and judge use the same policy. */
-import { PROBE_LIMITS } from '../meta/arbiter-probe-receipts.mjs';
+import { PROBE_LIMITS } from '../meta/arbiter-probe-binding.mjs';
 
 const DEFAULT = Object.freeze(['default']);
 

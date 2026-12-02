@@ -175,15 +175,21 @@ test('extracted ready grants and last-run hints retain literal bytes and public 
   assert.equal(readyGrantLines(root, []), 'Ready grant line: none (there is no run to continue).');
   assert.equal(lastRunHints(root, []),
     'Last run: none. Outcome: none. Ready grant line: none (there is no run to continue).');
+  const handoffs = {
+    LIMIT: 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
+      'after quota returns, the orchestrator may commission a new order id continuing from B.',
+    UNAVAILABLE: 'Ready grant line: none after UNAVAILABLE: hand this order to the next executor; ' +
+      'after Codex access returns, the orchestrator may commission a new order id continuing from B.',
+  };
   for (const verdict of ['FAIL', 'LIMIT', 'UNAVAILABLE', 'OK', undefined]) {
     for (const orderId of [' o ', undefined]) {
       writeRun(root, 'B', { state: 'finished', order_id: orderId, reason: 'status reason' },
         { status: verdict, reason: ' capacity ' });
       for (const reason of [undefined, ' finish advice ', ' ']) {
         const continueReason = reason?.trim() || 'capacity';
-        const ready = `Ready grant line: continue: B — ${continueReason}.` +
+        const ready = handoffs[verdict] ?? (`Ready grant line: continue: B — ${continueReason}.` +
           (verdict && verdict !== 'OK' && orderId
-            ? ' Ready retry line: retry: B — capacity (repeats that pass under order o).' : '');
+            ? ' Ready retry line: retry: B — capacity (repeats that pass under order o).' : ''));
         assert.equal(readyGrantLines(root, ['B'], reason), ready);
         assert.equal(lastRunHints(root, ['B'], reason),
           `Last run: B. Outcome: ${verdict || 'finished'} — capacity. ` + ready);

@@ -47,7 +47,10 @@ one line, `task file: <absolute path>`. The dispatcher prompts render the one co
 assembler the order gate uses (Plan_63 D11), without adding order arguments. Shipped agent definitions
 must call `llm-bridge run`; exposing the internal runner path breaks host permission matching and
 causes an approval prompt for every delegation. The runner accepts only `--agent`, `--task-file` and
-`--no-wait`; every other flag is a free refusal, and stdin is not an input channel. Task-file paths
+`--no-wait`; every other flag is a free refusal, and stdin is not an input channel.
+`llm-bridge run --help` prints the installed version's contract for receipts, exit codes, recorded
+statuses and repeat behaviour, with a repository snapshot in [docs/run-contract.md](run-contract.md).
+Task-file paths
 use forward slashes: `$`, doubled backslashes (`\\`) and a final backslash (`\`) are refused because
 the shell would rewrite them inside the command's double quotes.
 

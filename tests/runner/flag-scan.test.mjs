@@ -11,6 +11,7 @@ import {
   captureFlagBaseline, readFlagBaseline, FLAG_BASELINE_DIR, FLAG_BASELINE_MANIFEST,
 } from '../../src/home/lib/runner/flag-baseline.mjs';
 import { isFlagLine, scanRunFlags } from '../../src/home/lib/runner/flag-scan.mjs';
+import { createEncodingReport } from '../../src/home/lib/runner/encoding-scan.mjs';
 
 function fixture(t) {
   const repoRoot = makeTempTree('bridge-flag-scan-repo-');
@@ -59,9 +60,9 @@ function fixture(t) {
     fs.writeFileSync(path.join(runDir, 'state-before.txt'), worktreeSnapshot(repoRoot));
     return captureFlagBaseline({ runDir, repoRoot, isGitRepo: true, ...(limits ? { limits } : {}) });
   };
-  const scan = () => {
+  const scan = (encoding, cleanup) => {
     fs.writeFileSync(path.join(runDir, 'state-after.txt'), worktreeSnapshot(repoRoot));
-    return scanRunFlags({ runDir, repoRoot });
+    return scanRunFlags({ runDir, repoRoot, encoding }, cleanup);
   };
   return { repoRoot, runDir, write, capture, scan };
 }
@@ -136,6 +137,90 @@ test('clean-at-start HEAD excludes inherited TODO and its temporary copy is dele
   assert.equal(removed.length, 1);
   assert.equal(path.dirname(removed[0]), path.join(runDir, FLAG_BASELINE_DIR));
   assert.equal(fs.existsSync(path.join(runDir, FLAG_BASELINE_DIR)), false);
+});
+
+function lockedCleanup(operations) {
+  const targets = new Map();
+  let time = 0;
+  const lock = (operation, file) => {
+    targets.set(operation, file);
+    throw Object.assign(new Error('temporary evidence is locked'), { code: 'EPERM' });
+  };
+  return {
+    targets,
+    fileSystem: {
+      unlinkSync: operations.includes('unlink') ? (file) => lock('unlink', file) : fs.unlinkSync,
+      rmSync: operations.includes('recursive removal') ? (file) => lock('recursive removal', file) : fs.rmSync,
+      appendFileSync: fs.appendFileSync,
+    },
+    now: () => time,
+    sleep(ms) { time += ms; },
+  };
+}
+
+// OW-108: a clean-at-start file exercises the HEAD copy as well as run-level cleanup.
+for (const operations of [['unlink'], ['recursive removal'], ['unlink', 'recursive removal']]) {
+  test(`cleanup failures in ${operations.join(' and ')} preserve flags, encoding and coverage`, (t) => {
+    const { runDir, write, capture, scan } = fixture(t);
+    const log = path.join(runDir, 'stderr.log');
+    fs.writeFileSync(log, 'existing stderr without a newline', 'utf8');
+    assert.equal(capture().complete, true);
+    const line = '// TODO: \u00e2\u20ac\u201d';
+    write('clean.txt', `// TODO: inherited\nkeep\n${line}\n`);
+    const encoding = createEncodingReport();
+    const cleanup = lockedCleanup(operations);
+
+    const result = scan(encoding, cleanup);
+    assert.equal(result.text, `clean.txt:3: ${line}\n`);
+    const complete = { complete: true, gaps: [] };
+    assert.deepEqual(result.coverage, complete);
+    assert.deepEqual(encoding.coverage, complete);
+    assert.equal(encoding.counts.suspected, 1);
+    assert.equal(encoding.suspected[0].path, 'clean.txt');
+    assert.equal(encoding.suspected[0].line, 3);
+    assert.equal(encoding.suspected[0].kind, 'candidate');
+    assert.deepEqual([...cleanup.targets.keys()], operations);
+    const copies = path.join(runDir, FLAG_BASELINE_DIR);
+    if (cleanup.targets.has('unlink')) {
+      const headCopy = cleanup.targets.get('unlink');
+      assert.equal(path.dirname(headCopy), copies);
+      assert.match(path.basename(headCopy), /^head-.*\.bin$/);
+    }
+    if (cleanup.targets.has('recursive removal')) assert.equal(cleanup.targets.get('recursive removal'), copies);
+    const warnings = operations.map((operation) =>
+      `\nWarning: flag cleanup ${operation} ${JSON.stringify(cleanup.targets.get(operation))} (EPERM)\n`);
+    assert.equal(fs.readFileSync(log, 'utf8'), `existing stderr without a newline${warnings.join('')}`);
+  });
+}
+
+test('cleanup failures preserve the original thrown comparison error', (t) => {
+  const { write, capture, scan } = fixture(t);
+  capture();
+  write('clean.txt', 'updated\n');
+  const error = new Error('distinct comparison exception');
+  mockSpawn(t, (command, args, options, original) => {
+    if (args.includes('--no-index')) throw error;
+    return original(command, args, options);
+  });
+  const operations = ['unlink', 'recursive removal'];
+  const cleanup = lockedCleanup(operations);
+
+  assert.throws(() => scan(undefined, cleanup), (actual) => actual === error);
+  assert.deepEqual([...cleanup.targets.keys()], operations);
+});
+
+test('a null diff remains a coverage gap after cleanup fails', (t) => {
+  const { write, capture, scan } = fixture(t);
+  capture();
+  write('clean.txt', 'updated\n');
+  mockSpawn(t, (command, args, options, original) =>
+    args.includes('--no-index') ? { status: 2 } : original(command, args, options));
+  const encoding = createEncodingReport();
+  const result = scan(encoding, lockedCleanup(['unlink', 'recursive removal']));
+
+  assert.equal(result.text, '');
+  assert.deepEqual(result.coverage, { complete: false, gaps: ['clean.txt: diff failed'] });
+  assert.deepEqual(encoding.coverage, result.coverage);
 });
 
 test('an unreadable start commit is a gap for clean-at-start files, never a whole-file accusation', (t) => {

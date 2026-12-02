@@ -1,9 +1,12 @@
 /**
  * Classify why a finished run has no usable result from frozen stop facts, without
  * deciding recovery. Plan_80 A2/A5: recollection must give the same answer, so only
- * frozen facts are inputs; stdout receipts are not the calibrated silence signal.
+ * frozen facts are inputs; stdout arrivals are not the calibrated silence signal.
+ * OW-098 D9: the blocker comes from the status owner because three hand-written chains
+ * let a new status silently get no blocker.
  */
 import { silenceAgeMs } from '../codex-session-log.mjs';
+import { isRecordedStatus, recordedStatus, RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
 
 // OW-066 B2: stored grants now include consecutive empty resume exhaustion.
 export const GRANT_POLICY_VERSION = 3;
@@ -14,14 +17,18 @@ const EMPTY_RESUME_LIMIT = 2;
 // One reading of O1's evidence for both paths: two copies of this rule could drift apart.
 const codexProvenGone = (stop) => ['stopped', 'exited'].includes(stop?.tree_stop?.state);
 
+const stopBlockerFor = (status) => isRecordedStatus(status) ? recordedStatus(status).stopBlocker : null;
+
 // Plan_80 E13/O2: grants depend on safety, identity and failure evidence, not the diagnosed stall kind.
-export function grantBlockers({ status, resultOk, turnFailed, agentWrites, threadId, stop, emptyResumes = 0 }) {
+export function grantBlockers(args) {
+  return collectGrantBlockers(args, stopBlockerFor(args.status));
+}
+
+function collectGrantBlockers({ resultOk, turnFailed, agentWrites, threadId, stop, emptyResumes = 0 }, stopBlocker) {
   const blockers = [];
   if (resultOk) blockers.push('result-present');
-  if (status === 'LIMIT') blockers.push('limit');
-  else if (status === 'UNAVAILABLE') blockers.push('unavailable');
   // OW-074: a resume would continue the overloaded model's thread.
-  else if (status === 'CAPACITY') blockers.push('capacity');
+  if (stopBlocker !== null) blockers.push(stopBlocker);
   if (stop?.trigger === 'spawn-error' || stop?.trigger === 'stream-error') blockers.push('runner-error');
   // OW-078: resume succeeded 1/4 after Codex-failed turns versus 4/4 after our deadline stops.
   // Codex failing the turn is evidence against resuming, regardless of the diagnosed reason.
@@ -38,6 +45,7 @@ export function grantBlockers({ status, resultOk, turnFailed, agentWrites, threa
 }
 
 export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWrites, threadId, stop, silencePolicy, recoveryPolicy, resumedFrom, emptyResumes = 0 }) {
+  const stopBlocker = stopBlockerFor(status);
   const cause = stop?.trigger ?? null;
   const sessionState = stop?.session?.state ?? null;
   const commandFacts = stop?.session?.at_reference?.commands;
@@ -50,12 +58,10 @@ export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWri
   const threshold = typeof silencePolicy?.threshold_ms === 'number' ? silencePolicy.threshold_ms : null;
   let kind;
   if (resultOk) kind = 'result-present';
-  else if (status === 'LIMIT') kind = 'limit';
-  else if (status === 'UNAVAILABLE') kind = 'unavailable';
-  else if (status === 'CAPACITY') kind = 'capacity';
+  else if (stopBlocker !== null) kind = stopBlocker;
   else if (!stop) kind = 'evidence-unknown';
   else if (cause === 'spawn-error' || cause === 'stream-error') kind = 'runner-error';
-  else if (status === 'FAIL' && outputLimit) kind = 'output-limit';
+  else if (status === RECORDED_STATUS.FAIL && outputLimit) kind = 'output-limit';
   else if (cause === 'exit') kind = 'process-exit-no-result';
   else if (commands.state === 'in-flight') kind = 'command-in-flight';
   // Plan_80 E28: silence never armed a real stop; only deadlines establish this cause.
@@ -87,12 +93,10 @@ export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWri
     }
   }
   if (typeof resumedFrom === 'string' && resumedFrom.length > 0) automatic.push('recovery-attempt-spent');
-  const grant = grantBlockers({ status, resultOk, turnFailed, agentWrites, threadId, stop, emptyResumes });
+  const grant = collectGrantBlockers({ resultOk, turnFailed, agentWrites, threadId, stop, emptyResumes }, stopBlocker);
   const factual = [];
   if (resultOk) factual.push('result-present');
-  if (status === 'LIMIT') factual.push('limit');
-  else if (status === 'UNAVAILABLE') factual.push('unavailable');
-  else if (status === 'CAPACITY') factual.push('capacity');
+  if (stopBlocker !== null) factual.push(stopBlocker);
   if (turnFailed && !resultOk) factual.push('codex-turn-failed');
   if (agentWrites) factual.push('writer-role-not-approved');
   if (!threadId) factual.push('thread-unavailable');

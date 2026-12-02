@@ -8,13 +8,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The package ships an empty list of accepted host versions for the future host-tool channel, generated from probe records and not yet read at runtime (Plan_84 S2, OW-103 D4).
+
+- The runner can tell, by directory identity, whether a repository root is the child's Codex home, answering
+  `unknown` on any doubt; nothing calls it yet (Plan_86 S1, OW-106 D1).
+
+- The package ships an empty list of Codex CLI releases on which the home-root write refusal was checked, with a
+  strict reader and a generator that stops on any check record until record decoding exists; nothing reads the
+  list at runtime yet (Plan_86 S2, D2).
+
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
 
 ### Changed
 
+- Order guidance now says who chooses a build's file boundary: for assigned work the orchestrator picks `scope`
+  and `scope new` itself, also after continuing a conversation, and asks the operator only about a real product
+  decision; explicit path prohibitions, data-transfer consents and sandbox decisions still bind. The example
+  header shows an implementation file in `scope` and a new test in `scope new`, and the Claude rules core points
+  to that section (OW-111 D1).
+
 - Git dubious-ownership refusals show the checkout, owner and Git user when available and direct the operator
   to troubleshooting case T05 (OW-109, Plan_85 S1b).
+
+- After `LIMIT` or `UNAVAILABLE`, the saved reply and every refusal hint show one handoff
+  line in place of `continue:` or `retry:` lines. A `continue:`, `retry:` or `resume:` under
+  the handed-off order id is refused before start with that status's `Action:` row and
+  creates no run folder. Once quota or access returns, return the work to Codex by
+  commissioning a new order id with one `continue:` naming the last run and the identical
+  task. An advisor restarts at `scope`. A cross-order `continue:` is refused if the named
+  run has no verdict, its worker may still be writing, its verdict is unrecognized, or
+  the task text differs after a handoff (run contract 92bb0a3a8c47; OW-098).
+
+- `llm-bridge run --help` now describes the contract for callers: exit 0 on the first call
+  confirms launch only, and an identical repeat attaches and returns the recorded outcome. It
+  lists the `RUN`, `STARTED` and `ATTACH` receipt forms and the recorded statuses (`OK`, `FAIL`,
+  `LIMIT`, `UNAVAILABLE`, `CAPACITY`). `LIMIT` follows only a reported quota failure and is
+  distinct from `CAPACITY`. The help gives the `projects --json` run-row key order (`run`, `path`,
+  `agent`, `verdict`, `tokens`, `size`, `live`, `order_id`, `phase`) and explains that read-only
+  runs can overlap each other and one writing run per worktree. The repository snapshot is in
+  `docs/run-contract.md` (run contract 27d3474c20b4; OW-098).
+
+- The stdout arrival record is renamed from `stdout-receipts.jsonl` to `stdout-arrivals.jsonl`
+  and its stop-record key from `receipts` to `arrivals`. The stop record stays at version 2,
+  and “receipt” now names only the `llm-bridge run` call lines (`RUN=`, `STARTED`, `ATTACH=`).
+  Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
 
 ## [0.8.3] - 2026-11-20
 

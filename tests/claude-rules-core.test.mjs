@@ -22,6 +22,8 @@ const core = fs.readFileSync(corePath, 'utf8');
 
 test('the rules core requires guidance order before every task file', () => {
   assert.match(core, /Before every task file, run `llm-bridge guidance order`/);
+  assert.match(core, /File boundary for who chooses `scope`/);
+  assert.doesNotMatch(core, /operator vote|smallest complete set of paths/i);
 });
 
 // OW-075 A6a: readiness refusals now carry their next step in the runner's Action row.

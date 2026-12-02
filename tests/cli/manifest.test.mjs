@@ -160,6 +160,34 @@ test('dispatcher protocol placeholder stays intact outside dispatcher definition
     '{{CODEX_DISPATCHER_PROTOCOL}}');
 });
 
+test('attach example placeholder renders the receipt and live notice for every dispatcher', () => {
+  const expected = {
+    'codex-build': String.raw`ATTACH=<artifact root>\myproject\2026-07-30_1412_retry order-id=retry-fetch started=2026-07-30T14:12:03.000Z
+Attached to the run already in progress since 2026-07-30T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
+    'codex-scout': String.raw`ATTACH=<artifact root>\myproject\2026-07-30_1412_hooks order-id=hooks-double-load started=2026-07-30T14:12:03.000Z
+Attached to the run already in progress since 2026-07-30T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
+    'codex-review': String.raw`ATTACH=<artifact root>\myproject\2026-07-30_1412_review-auth order-id=review-auth started=2026-07-30T14:12:03.000Z
+Attached to the run already in progress since 2026-07-30T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
+    'codex-advisor': String.raw`ATTACH=<artifact root>\myproject\2026-09-22_1412_advisor order-id=service-boundary started=2026-09-22T14:12:03.000Z
+Attached to the run already in progress since 2026-09-22T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
+    'codex-arbiter': String.raw`ATTACH=<artifact root>\myproject\2026-09-22_1412_arbiter order-id=storage-fork started=2026-09-22T14:12:03.000Z
+Attached to the run already in progress since 2026-09-22T14:12:03.000Z; no new work was started, and this invocation is waiting for its verdict.`,
+  };
+  for (const agent of ORDER_AGENTS) {
+    const definition = `---\nname: ${agent}\n---\n\n{{CODEX_ATTACH_EXAMPLE}}`;
+    assert.equal(replacePlaceholders(definition, PACKAGE_ROOT),
+      `---\nname: ${agent}\n---\n\n${expected[agent]}`);
+  }
+});
+
+test('attach example placeholder stays intact outside dispatcher definitions', () => {
+  for (const name of ['codex-other', 'toString', 'constructor', '__proto__']) {
+    const definition = `---\nname: ${name}\n---\n\n{{CODEX_ATTACH_EXAMPLE}}`;
+    assert.equal(replacePlaceholders(definition, PACKAGE_ROOT), definition);
+  }
+  assert.equal(replacePlaceholders('{{CODEX_ATTACH_EXAMPLE}}', PACKAGE_ROOT), '{{CODEX_ATTACH_EXAMPLE}}');
+});
+
 test('installation record writes and reads after validation', async (t) => {
   const { host } = await fixture(t);
   await fs.mkdir(host.brandRoot, { recursive: true });

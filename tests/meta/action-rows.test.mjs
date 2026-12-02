@@ -34,6 +34,17 @@ for (const [status, result_ok, variant, situation, reason_rule] of [
   });
 }
 
+test('post-run Action variant is null when no status was recorded', () => {
+  assert.equal(postRunActionVariant({}), null);
+  assert.equal(postRunActionVariant({ status: null }), null);
+});
+
+for (const status of ['PENDING', 'ok', '__proto__']) {
+  test(`post-run Action rejects unknown status ${status}`, () => {
+    assert.throws(() => postRunActionVariant({ status }), /unknown run status/);
+  });
+}
+
 for (const agent of ['codex-build', 'codex-scout', 'codex-review', 'codex-advisor']) {
   for (const [variant, render, result_ok, situation] of [
     ['limit', limitReply, false],

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { noRecountLine } from '../../src/home/lib/write-meta.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { readJsonFile } from '../../src/home/lib/runner/attach.mjs';
 import { readyGrantLines } from '../../src/home/lib/runner/continuation.mjs';
@@ -164,12 +165,18 @@ test('a dead child without a verdict gets its own failure, leaving the parent un
   const { code, lines } = await checkedAttach(f, { noWait: true });
   assert.equal(code, EXIT.FAIL);
   assertTransition(f, lines);
-  assert.match(lines[5], /run worker process died without recording a verdict/);
   const rows = lines[5].split('\n');
   const action = orderDiagnosticMessage('next-action', { variant: 'fail-no-result' });
-  assert.equal(rows[1], action);
-  assert.deepEqual(rows.filter((row) => row.startsWith('Action:')), [action]);
-  assert.ok(lines[5].includes(f.childDir));
+  assert.deepEqual(rows, [
+    'FAIL — run worker process died without recording a verdict',
+    action,
+    `Attempt: resume of ${PARENT} — continues that pass's Codex thread`,
+    'Sandbox witness: not observed — the session log was not read to the end; read-only is not confirmed',
+    `Log: llm-bridge read ${f.childDir}`,
+    'Any Codex changes remain in the tree — check them with git status',
+    noRecountLine(f.childDir),
+    `Run: ${f.childDir}`,
+  ]);
   assert.equal(readJsonFile(path.join(f.childDir, 'meta.json')).status, 'FAIL');
   assert.equal(fs.existsSync(path.join(f.childDir, 'reply.txt')), false);
 });

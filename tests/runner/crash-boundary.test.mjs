@@ -1,9 +1,11 @@
+/** Verifies the runner's crash replies and artifact publication boundaries. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { collect, exitCodeFor, renderReply } from '../../src/home/lib/write-meta.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
+import { collect, exitCodeFor, noRecountLine, renderReply } from '../../src/home/lib/write-meta.mjs';
 import {
   adoptRun, emitReply, getRun, setRun, setWorkerDir,
 } from '../../src/home/lib/runner/run-context.mjs';
@@ -16,7 +18,6 @@ function assertRunnerFault(text) {
   const rows = text.trimEnd().split(/\r?\n/);
   const action = orderDiagnosticMessage('next-action', { variant: 'runner-fault' });
   assert.deepEqual(rows.filter((row) => row.startsWith('Action:')), [action]);
-  assert.equal(rows.at(-1), action);
 }
 
 const runnerUrl = new URL('../../src/home/lib/run-codex.mjs', import.meta.url).href;
@@ -28,7 +29,7 @@ const crashLine = `Runner crashed after the verdict was recorded: ${
 }`;
 const publicationMessage = `record publication\n denied\t ${'x'.repeat(180)}`;
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8');
-const readJson = (dir, file) => JSON.parse(read(dir, file));
+const readJson = (dir, file) => readJsonFileSync(path.join(dir, file));
 
 function crash({ dir, currentAgent = agent, parent, launcher = false, failPublication }) {
   const code = `
@@ -120,15 +121,35 @@ for (const [label, contents] of [
     assert.equal(meta.status, 'FAIL');
     assert.match(meta.reason, /^Codex runner crashed:/);
     assert.equal(readJson(dir, 'status.json').state, 'failed');
-    assert.match(read(dir, 'reply.txt'), /^FAIL — Codex runner crashed:/);
     const rows = read(dir, 'reply.txt').trimEnd().split('\n');
     const action = orderDiagnosticMessage('next-action', { variant: 'fail-no-result' });
-    assert.equal(rows[1], action);
-    assert.deepEqual(rows.filter((row) => row.startsWith('Action:')), [action]);
+    assert.deepEqual(rows, [
+      `FAIL — ${meta.reason}`, action, `Log: llm-bridge read ${dir}`, noRecountLine(dir), `Run: ${dir}`,
+    ]);
 
     assert.match(read(dir, 'stderr.log'), /run-codex crash: Error:/);
   });
 }
+
+// OW-108 D1: the manual-inspection line must preserve launch evidence in the recorded reply.
+test('a crash before the verdict preserves the sandbox probe row', () => {
+  const dir = makeTempTree('crash-with-sandbox-probe-');
+  fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({
+    state: 'running', agent, sandbox_probe: { outcome: 'inconclusive', reason: 'fixture' },
+  }));
+
+  const child = crash({ dir });
+
+  assert.equal(child.status, exitCodeFor('FAIL'), child.stderr);
+  assert.deepEqual(read(dir, 'reply.txt').trimEnd().split('\n'), [
+    `FAIL — ${readJson(dir, 'meta.json').reason}`,
+    orderDiagnosticMessage('next-action', { variant: 'fail-no-result' }),
+    'Sandbox probe: inconclusive — fixture The run started without a sandbox check.',
+    `Log: llm-bridge read ${dir}`,
+    noRecountLine(dir),
+    `Run: ${dir}`,
+  ]);
+});
 
 for (const reason of ['recorded reason', null]) {
   test(`render failure preserves the verdict with ${reason === null ? 'a fallback' : 'its'} reason`, async () => {
@@ -170,6 +191,7 @@ test('a worker crash before metadata publication leaves no reply and logs the fa
   assert.ok(read(dir, 'stderr.log').includes(`run folder ${dir}; failure could not be recorded:`));
   assert.ok(read(dir, 'stderr.log').includes(publicationMessage.replace(/\s+/g, ' ').slice(0, 150)));
   assertRunnerFault(read(dir, 'stderr.log'));
+  assert.ok(read(dir, 'stderr.log').endsWith(`\n${noRecountLine(dir)}\n`));
 });
 
 // OW-067, Plan_81: failed status publication does not invalidate a published verdict.
@@ -198,7 +220,7 @@ test('a launcher crash without a record names the existing run folder on stdout'
   assert.equal(child.status, exitCodeFor('FAIL'), child.stderr);
   assert.equal(child.stdout, `FAIL — Codex runner crashed in run folder ${dir}; `
     + `failure could not be recorded: ${publicationMessage.replace(/\s+/g, ' ').slice(0, 150)}\n`
-    + orderDiagnosticMessage('next-action', { variant: 'runner-fault' }) + '\n');
+    + orderDiagnosticMessage('next-action', { variant: 'runner-fault' }) + `\n${noRecountLine(dir)}\n`);
   assertRunnerFault(child.stdout);
   assert.doesNotMatch(child.stdout, /before creating the run folder/);
   assert.equal(fs.existsSync(path.join(dir, 'reply.txt')), false);

@@ -20,12 +20,16 @@ export const RULES = Object.freeze({
     message: () => 'grant must name a bare run folder (not . or ..) and a non-placeholder reason',
   }),
   'continuation-grant-usable': Object.freeze({
-    data: Object.freeze(['violation', 'labelName', 'run', 'runsRoot', 'lastRun', 'orderId', 'spent', 'previous', 'example', 'successor']),
+    data: Object.freeze(['violation', 'labelName', 'run', 'runsRoot', 'lastRun', 'orderId', 'spent', 'previous', 'example',
+      'successor', 'status', 'sourceOrder']),
     topic: 'order',
     rule: 'Grant continue to an existing last run of the task chain only when this order has not spent its ' +
       'one continuation and its previous pass has a finished verdict with no running worker; ' +
-      'ask the orchestrator for the run and reason, and use a new order id for any further pass.',
-    message: ({ violation, labelName, run, runsRoot, lastRun, orderId, spent, previous, example, hints, successor }) => {
+      'ask the orchestrator for the run and reason, and use a new order id for any further pass. ' +
+      'After LIMIT or UNAVAILABLE no grant under that order continues it; once quota or access returns, ' +
+      'a new order id may continue the last run with the identical task.',
+    message: ({ violation, labelName, run, runsRoot, lastRun, orderId, spent, previous, example, hints, successor,
+      status, sourceOrder }) => {
       if (violation === 'missing-folder' || violation === 'not-last') {
         const repair = `Example: \`continue: ${example}\`. ` +
           'Fix: ask the orchestrator for an explicit grant naming the run and reason; ' +
@@ -53,16 +57,27 @@ export const RULES = Object.freeze({
         return `${labelName} is refused: previous run ${previous} has no finished verdict and may still ` +
           `be editing the worktree. Repeat without ${labelName} to attach to it. ${hints}`;
       }
+      if (violation === 'handoff') {
+        return `${labelName} is refused: run ${run} ended ${status} and order “${orderId}” was handed off to the ` +
+          `next executor; no grant under this order may continue it. ${hints}`;
+      }
+      if (violation === 'unrecognized') {
+        return `${labelName} is refused: run ${run} has no recognized verdict (${status}). ${hints}`;
+      }
+      if (violation === 'changed-task') {
+        return `${labelName} is refused: run ${run} ended ${status}; a new order may continue it only with the ` +
+          `identical task of order “${sourceOrder}”. A changed task is a new order without ${labelName}. ${hints}`;
+      }
       throw new Error(`unknown continuation-grant-usable violation: ${violation}`);
     },
   }),
   'retry-grant-usable': Object.freeze({
-    data: Object.freeze(['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor']),
+    data: Object.freeze(['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor', 'status']),
     topic: 'order',
     rule: 'Grant retry to a bare existing last run of the task chain under its own recorded order id, ' +
-      'only after a non-OK finished verdict and after its worker has stopped and not after a second consecutive CAPACITY; retry repeats that pass, ' +
-      'while continue grants the next pass.',
-    message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, successor }) => {
+      'only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker ' +
+      'has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass.',
+    message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, successor, status, hints }) => {
       if (violation === 'missing-folder') {
         return `Retry is refused: ${run} is not a bare existing run folder in ${runsRoot}.`;
       }
@@ -88,6 +103,10 @@ export const RULES = Object.freeze({
         return `Retry is refused: run ${run} is the second CAPACITY of this order in a row; ` +
           'hand the order to the next executor, and to repeat it later use a new order id.';
       }
+      if (violation === 'handoff') {
+        return `Retry is refused: run ${run} ended ${status} and order ${orderId} was handed off to the next ` +
+          `executor; a retry would repeat it on the same bridge. ${hints}`;
+      }
       throw new Error(`unknown retry-grant-usable violation: ${violation}`);
     },
   }),
@@ -95,13 +114,23 @@ export const RULES = Object.freeze({
     data: Object.freeze(['variant', 'run', 'reason', 'orderId']),
     topic: 'order',
     rule: 'Write a ready continue grant with the latest run and the orchestrator\'s reason, or a retry grant ' +
-      'with that failed pass\'s recorded reason and order id; without a run there is no ready grant.',
+      'with that failed pass\'s recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the ' +
+      'handoff instead of a grant; without a run there is no ready grant.',
     message: ({ variant, run, reason, orderId }) => {
       if (variant === 'none') return 'Ready grant line: none (there is no run to continue).';
       if (variant === 'capacity') {
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
           `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
       }
+      if (variant === 'handoff-limit') {
+        return 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
+          `after quota returns, the orchestrator may commission a new order id continuing from ${run}.`;
+      }
+      if (variant === 'handoff-unavailable') {
+        return 'Ready grant line: none after UNAVAILABLE: hand this order to the next executor; ' +
+          `after Codex access returns, the orchestrator may commission a new order id continuing from ${run}.`;
+      }
+      if (variant === 'unrecognized') return `Ready grant line: none (run ${run} has no recognized verdict).`;
       if (variant === 'continue') return `Ready grant line: continue: ${run} — ${reason}.`;
       if (variant === 'retry') {
         return `Ready retry line: retry: ${run} — ${reason} (repeats that pass under order ${orderId}).`;
@@ -125,7 +154,8 @@ export const RULES = Object.freeze({
   'advisor-scope-continuation': Object.freeze({
     data: Object.freeze(['phaseLabel', 'continueLabel']),
     topic: 'order',
-    rule: 'Never continue an advisor scope pass; repeat failed scope with retry, or use a new order id without continue.',
+    rule: 'Never continue an advisor scope pass under its own order; repeat failed scope with retry, or start a ' +
+      'new order id, which may continue the last run of a handed-off or spent order with the identical scope task.',
     message: ({ phaseLabel, continueLabel }) =>
       `codex-advisor ${phaseLabel} scope refuses ${continueLabel}: a scope pass is never continued, and continuing one ` +
       "spends the order's single continuation that its advise phase needs. Fix: repeat the scope under a new order id " +
@@ -140,14 +170,16 @@ export const RULES = Object.freeze({
   }),
   'resume-grant-usable': Object.freeze({
     data: Object.freeze(['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName',
-      'blockers', 'state', 'reason', 'recordedAt', 'currentAt', 'reasons', 'successor', 'frozenDecisions', 'decisions']),
+      'blockers', 'state', 'reason', 'recordedAt', 'currentAt', 'reasons', 'successor', 'frozenDecisions', 'decisions',
+      'status']),
     topic: 'order',
     rule: 'Grant resume only to the last run of the task chain under its own order id, after a finished non-OK ' +
-      'verdict with its worker stopped, when the run is eligible by its recorded stop facts and its Codex thread ' +
+      'verdict other than LIMIT or UNAVAILABLE with its worker stopped, when the run is eligible by its recorded ' +
+      'stop facts and its Codex thread ' +
       'has not advanced since it stopped; resume continues that pass\'s thread, retry repeats it on a fresh ' +
       'thread, continue grants the next pass.',
     message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, blockers, state, reason,
-      recordedAt, currentAt, reasons, successor, frozenDecisions, decisions }) => {
+      recordedAt, currentAt, reasons, successor, frozenDecisions, decisions, status, hints }) => {
       if (violation === 'missing-folder') {
         return `Resume is refused: ${run} is not a bare existing run folder in ${runsRoot}.`;
       }
@@ -192,6 +224,10 @@ export const RULES = Object.freeze({
       if (violation === 'thread-advanced-after-stop') {
         return `Resume is refused: run ${run} Codex thread advanced after stop: ` +
           `recorded last_record_at ${recordedAt}; current last_record_at ${currentAt}.`;
+      }
+      if (violation === 'handoff') {
+        return `Resume is refused: run ${run} ended ${status} and order ${orderId} was handed off to the next ` +
+          `executor; a resume would continue it on the same bridge. ${hints}`;
       }
       throw new Error(`unknown resume-grant-usable violation: ${violation}`);
     },

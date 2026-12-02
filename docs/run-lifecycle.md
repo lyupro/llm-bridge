@@ -599,6 +599,10 @@ re-renders the recorded reply, appending `Runner crashed after the verdict was r
 assessment and ready resume grant (Plan_80 E17, A14/A15). The worker writes the response to a file;
 the launcher writes it to stdout.
 
+A run closed as FAIL before a verdict carries a `No recount` line pointing to the run folder and
+`git status` for manual inspection. The scan evidence is incomplete, and a later check would
+attribute later edits to that run (OW-108 D1).
+
 If the process dies before the handler runs, the next launcher checks the previous `status.json`. A dead
 pid without `meta.json` becomes `abandoned` with `tree_after=false`; a dead pid with an existing
 `meta.json` is recovered as `finished`.

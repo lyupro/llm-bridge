@@ -7,7 +7,7 @@
  * (`…cli/install.mjs:` + U+0000) and 2026-09-28 (`…(docs/plans/Plan_` + `恋`).
  */
 import { DEFAULTS } from '../run-config.mjs';
-import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../meta/arbiter-probe-receipts.mjs';
+import { PROBE_LIMITS, PROBE_TAG_PREFIX } from '../meta/arbiter-probe-binding.mjs';
 import { SERVICE_FOLDERS } from '../meta/paths.mjs';
 import { RUN_ENV } from './run-env.mjs';
 import { advisorSchema, schemaFor } from './schemas.mjs';

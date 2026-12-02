@@ -5,6 +5,7 @@ import path from 'node:path';
 import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { isArbiterRunName } from '../meta/arbiter-task.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
+import { RECORDED_STATUS } from './recorded-statuses.mjs';
 
 function refuse(run, violation) {
   return { ok: false, refusal: orderRuleMessage('arbiter-prior-run', { run, violation }) };
@@ -34,7 +35,7 @@ function readRun(projectRunsRoot, run) {
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return refuse(run, 'meta-invalid');
   if (meta.agent !== 'codex-advisor') return refuse(run, 'wrong-agent');
   if (meta.phase !== 'advise') return refuse(run, 'wrong-phase');
-  if (meta.status !== 'OK') return refuse(run, 'wrong-verdict');
+  if (meta.status !== RECORDED_STATUS.OK) return refuse(run, 'wrong-verdict');
   if (typeof meta.finished_at !== 'string' || !meta.finished_at.trim()) return refuse(run, 'unfinished');
 
   const file = path.join(dir, 'result.json');

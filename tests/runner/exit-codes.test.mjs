@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
+import { RECORDED_STATUS_NAMES, recordedStatus } from '../../src/home/lib/runner/recorded-statuses.mjs';
 
 const read = (file) => fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 const fix = 'Change the number only in exit-codes.mjs, then update';
@@ -70,7 +71,7 @@ test('the verdict status table lists every EXIT entry in order', () => {
 });
 
 test('dispatcher prompts agree with the EXIT status codes and UNAVAILABLE and CAPACITY meanings', () => {
-  const expected = [EXIT.OK, EXIT.FAIL, EXIT.LIMIT, EXIT.UNAVAILABLE, EXIT.CAPACITY];
+  const expected = RECORDED_STATUS_NAMES.map((name) => recordedStatus(name).exitCode);
   for (const agent of ['scout', 'build', 'review', 'advisor']) {
     const file = `src/claude/agents/codex-${agent}.md`;
     const source = read(file);

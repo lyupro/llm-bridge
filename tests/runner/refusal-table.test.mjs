@@ -70,6 +70,13 @@ const REFUSALS = [
     why: "OW-073: a grant naming another repository's run must refuse before attach can return that run's verdict",
   },
   {
+    name: 'a new grant under a handed-off order',
+    side: 'before',
+    file: 'pass-gate.mjs',
+    marker: 'die(handoff.message, { action: handoff.action })',
+    why: 'OW-098 D14: a new grant under an order handed off after LIMIT or UNAVAILABLE refuses before any run folder exists',
+  },
+  {
     name: 'a refused continuation',
     side: 'before',
     file: 'pass-gate.mjs',

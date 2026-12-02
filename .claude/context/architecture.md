@@ -133,6 +133,26 @@ folder never feeds two hosts:
   `doctor --probe-contract`; `cli/host-contract.mjs` judges the refusal contract,
   `cli/dispatcher-contract.mjs` the four dispatcher contracts, `cli/dispatcher-contract-record.mjs` keeps
   their verdicts in `state/dispatcher-contract.json` (D19). Both records are keyed by host version.
+- **Accepted host versions for the host-tool channel ship as data in the home image** (Plan_84 D4).
+  `src/home/host-tool-versions.json` is generated from the git-tracked probe records in
+  `scripts/release-check/host-tool-records/` by `scripts/release-check/host-tool-versions.mjs` and copied into the
+  home like any other image file, so a future adapter reads it beside its own code (the home has no `cli/`). A pair is
+  listed only when one attempt has V, R and A all `verified`. The suite's byte check fails when the list and the
+  records disagree, and the check never regenerates the list. Nothing reads the list yet: install, update, doctor and
+  the adapter belong to the adapter plan (D5: an unlisted version falls back to the proven path, it is not refused).
+- **A repository that is the Codex home is judged by directory identity** (Plan_86 D1, OW-106). The Windows Codex
+  sandbox never grants write access to a root equal to `CODEX_HOME`, so such a build fails after spending quota.
+  `lib/runner/codex-home-root.mjs` is the pure predicate behind the future pre-start refusal: it takes the child's
+  home from `resolveCodexHome` (`lib/codex-home.mjs`), compares `dev`+`ino` of both realpaths, falls back to exact
+  realpath strings only when an inode is missing, never case-folds, and answers `unknown` on any doubt (relative home,
+  failed realpath or stat) — doubt means a normal launch. Nothing calls it yet: the launcher guard is Plan_86 S3,
+  gated also on `workspace-write` + elevated sandbox and on a checked Codex release (S2).
+  The checked releases ship as data in the home image (Plan_86 D2): `src/home/codex-home-root-refusal-releases.json`,
+  named for the one verified behaviour so it never mixes with the host-version list. `lib/runner/codex-home-root-refusal-releases.mjs`
+  reads the copy in its own home (never a package copy or a cache), validates the whole file first — any bad row makes
+  it `unreadable`, which never refuses — and matches the exact `codex-cli <SemVer>` line, no trimming or precedence.
+  `scripts/release-check/codex-home-root-refusal-releases.mjs` renders the list; until S4 defines check records it
+  renders only the empty list and stops on any record, so a check submitted early cannot be silently dropped.
 - **The judged host is the one sessions ran on, named by its transcript** (Plan_66). `lib/host-version.mjs`
   reads the `version` the host writes into its own transcript; `lib/host-observations.mjs` records it once
   per session from the gate, before its dispatcher filter (`state/host-observations.json`).

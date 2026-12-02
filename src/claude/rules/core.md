@@ -8,8 +8,8 @@ and `codex-arbiter` (third opinion on one disputed or irreversible design fork, 
 
 - Call with one line, `task file: <absolute path>`. Put labels in the header and free text in the body.
   Pre-start refusals spend no quota.
-- Before every task file, run `llm-bridge guidance order` and follow it as the sole source of order rules; never copy
-  them into your own rules files, where they drift from runner checks.
+- Before every task file, run `llm-bridge guidance order` and follow it as the sole source of order rules.
+  See File boundary for who chooses `scope`. Never copy order rules into your own rules files.
   Other topics via `llm-bridge guidance <topic>`: `advisor` (two phases, `continue:` grant), `arbiter` (one design
   fork), `troubleshooting` (failures by case id),
   `budget` (run deadline, slicing), `records` (finding and reading runs), `concurrency` (parallel and writing

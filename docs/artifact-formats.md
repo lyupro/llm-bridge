@@ -49,7 +49,7 @@ never deleted or written in place, and failure cleanup removes only the writer's
 | `stopped_on_deadline` | Whether the runner killed the run at its time limit. Written by the worker immediately after Codex returns, before the verdict; `false` means “the runner monitored the run and did not kill it.” An absent field means a run from the previous contract. This fact used to live in a log line, where Codex itself also writes. |
 | `elapsed_ms` | How long the run lived before Codex returned. This is actual elapsed time, not the allocated budget: the budget is in `worker.json#budget_minutes`. |
 | `stdio_drained` | Whether the worker managed to wait for stdout/stderr to close normally. `true` means a normal `close`; `false` means closure after a limited grace period because a stream held the process open. The field is written before the verdict and does not replace `stopped_on_deadline`. |
-| `stop` | Runner-owned versioned observation of the first stop trigger, stdout receipts and result-file availability; see “Stop record” below. Written after `runCodex`, before the verdict. Absent on older runs. |
+| `stop` | Runner-owned versioned observation of the first stop trigger, stdout arrivals and result-file availability; see “Stop record” below. Written after `runCodex`, before the verdict. Absent on older runs. |
 | `status` | Final `OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`; appears when closing with a verdict. |
 | `finished_at` | Time of the final verdict in ISO 8601. |
 | `tree_after` | For `abandoned`, written as `false`: the post-run tree snapshot is unknown. |
@@ -207,7 +207,7 @@ It receives the resolved status, result usability, event facts, registry `writes
 id, and frozen `meta.stop`, `meta.silence_policy`, `meta.recovery_policy` and
 `meta.resumed_from`; it reads no files. Recollection
 must use the same frozen session reference and policy rather than today's activity or
-configuration. Stdout receipts are not the calibrated signal and cannot affect assessments.
+configuration. Stdout arrivals are not the calibrated signal and cannot affect assessments.
 
 The event reader's `turn_failed` fact means the stream's last turn-terminal event is
 `turn.failed`, whatever its reason; a later `turn.completed` clears that fact, while a plain
@@ -804,10 +804,10 @@ on a corrupt witness or without an identified host, a general `claudeRulesLoad` 
 These rows never fail: absence of a hook record cannot prove a load failure. The separate
 `claudeRules` row checks installed bytes, not witnessed loading.
 
-## `events.jsonl` and `stdout-receipts.jsonl`
+## `events.jsonl` and `stdout-arrivals.jsonl`
 
 `events.jsonl` preserves Codex stdout bytes. Alongside it, the runner appends one JSON object
-per saved stdout line to `stdout-receipts.jsonl` (Plan_80 S1, E10/A4 dual-evidence):
+per saved stdout line to `stdout-arrivals.jsonl` (Plan_80 S1, E10/A4 dual-evidence):
 
 | Field | Meaning |
 | --- | --- |
@@ -820,18 +820,22 @@ Lines completed by the same chunk share its timestamp. A final fragment without 
 has `incomplete: true`; its timestamp belongs to the chunk that delivered its last byte,
 never the later flush. At the events size cap, one terminal record
 `{ "truncated": true, "received_at": "<ISO>", "written_bytes": W }` records the cutting
-chunk's time and the bytes saved to `events.jsonl`; no further receipts are written.
+chunk's time and the bytes saved to `events.jsonl`; no further arrival records are written.
 
-If receipts cannot be written, the runner stops writing them and appends one line
-`run-codex: cannot write stdout-receipts.jsonl: <message>` to `stderr.log`. Codex continues:
-the verdict does not read receipts. The resolved `runCodex` result adds a `receipts` summary
+If arrival records cannot be written, the runner stops writing them and appends one line
+`run-codex: cannot write stdout-arrivals.jsonl: <message>` to `stderr.log`. Codex continues.
+The verdict does not read arrival records. The resolved `runCodex` result adds an `arrivals` summary
 with `lines` (saved events lines, including a final fragment), `last_received_at` (last line,
-fragment or truncation receipt, initially `null`), `incomplete`, `truncated`, and `write_error`
-(message or `null`). Observation counts continue even if the receipts file fails.
+fragment or truncation record, initially `null`), `incomplete`, `truncated`, and `write_error`
+(message or `null`). Observation counts continue even if the arrival file fails.
 
-Receipts are transport files removed by retention and gentle pruning, like `events.jsonl`.
-They are diagnostics only, never the silence signal: stdout carries no timestamps and goes
+Like `events.jsonl`, the stdout arrival file is a transport file removed by retention and gentle pruning.
+Arrival records are diagnostics only, never the silence signal: stdout carries no timestamps and goes
 silent earlier than the Codex session log.
+
+Runs written before OW-098 D7 (0.8.3 and earlier) carry `stdout-receipts.jsonl` and the stop key
+`receipts`. Retention and gentle prune remove both file names. Older records are not migrated,
+and the stop record stays at `version: 2`.
 
 ## Stop record
 
@@ -850,7 +854,7 @@ independent facts. The runner writes `status.json#stop`, because Codex can write
 | `stdio_drained` | The resolved `runCodex` drain observation, also recorded separately in status. |
 | `elapsed_ms` | The resolved `runCodex` elapsed time, also recorded separately in status. |
 | `tree_stop` | Codex process stop evidence: `{ requested, method, status, error, child_exit_observed, state }`; rules below. |
-| `receipts` | The stdout receipt summary: `lines`, `last_received_at`, `incomplete`, `truncated`, `write_error`. |
+| `arrivals` | The stdout arrival summary: `lines`, `last_received_at`, `incomplete`, `truncated`, `write_error`. |
 | `result_file` | One observation of the selected agent's result file, with `state` as below. |
 | `session` | Read-only observation of this thread's Codex session-log activity, with fields and states below. |
 | `watchdog` | Final silence-watchdog `record()` snapshot (below), or `null` when the run had no watchdog record. |
@@ -858,7 +862,7 @@ independent facts. The runner writes `status.json#stop`, because Codex can write
 `exit` means the child's `exit` event came first. `deadline` means the budget timer fired
 while the child was alive. `stream-error` means a log stream failed and the runner stopped
 Codex; `spawn-error` means the child emitted `error`. A later exit supplies its code/signal
-without replacing the first trigger or its timestamp. Receipt write failures remain receipt
+without replacing the first trigger or its timestamp. Arrival write failures remain arrival
 diagnostics and do not stop Codex.
 
 Plan_80 E13/O1 records the **last** kill attempt in `tree_stop`, independently of the first
@@ -974,7 +978,7 @@ output, messages and other payload text never do.
 The pure exported `silenceAgeMs(atReference, referenceAt)` is the only place silence age is
 computed. It returns `{ ms, reason }` from session-log records only: reference time minus
 the snapshot's `last_record_at`, including exactly zero at the boundary. It reads no files
-and accepts no stdout receipts, `events.jsonl` activity, heartbeat or file times. Invalid
+and accepts no stdout arrivals, `events.jsonl` activity, heartbeat or file times. Invalid
 reference time returns null with `reference time invalid`; unavailable reader evidence
 returns null with `session evidence <state>`; absent/invalid last-record time or a negative
 difference returns null with `no session record before reference`. Command lifecycle
@@ -1001,8 +1005,10 @@ and other identities are never returned.
 - `meta.json` answers “why was this verdict reached, and what supports it?”
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
-  refusals from a live run. A person reads a run with `llm-bridge read <run>`, which renders events
-  on demand.
+  refusals from a live run. If temporary flag evidence cannot be removed, the runner appends
+  `Warning: flag cleanup <operation> "<path>" (<error code>)` to `stderr.log` when possible.
+  The warning leaves the scan results and coverage intact (OW-108). A person reads a run with
+  `llm-bridge read <run>`, which renders events on demand.
 - The indication that a run was required to leave events is the `--json` flag in its own
   `worker.json#args`. A run with the flag but without `events.jsonl` is corrupt, not archival, and is
   judged as `FAIL`; the same applies to a `stopped_on_deadline` field without `stderr.log`. See `verdict.md`.

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHeartbeat, HEARTBEAT_INTERVAL_MS } from '../heartbeat.mjs';
 import { MAX_LOG } from './git-state.mjs';
-import { createStdoutReceipts } from './stdout-receipts.mjs';
+import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { codexEnv } from './codex-env.mjs';
 
@@ -176,7 +176,7 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
   };
   const stderrLog = fs.createWriteStream(path.join(path.dirname(eventsPath), 'stderr.log'), { flags: 'a' });
   const eventsLog = fs.createWriteStream(eventsPath, { flags: 'a' });
-  const receipts = createStdoutReceipts(path.dirname(eventsPath), (note) => {
+  const arrivals = createStdoutArrivals(path.dirname(eventsPath), (note) => {
     if (stderrLog.writable && !stderrLog.destroyed && !stderrLog.errored) stderrLog.write(note);
   });
   const appendTo = (stream, label) => {
@@ -217,25 +217,25 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
         pending = pending.subarray(newline + 1);
         if (written + line.length > MAX_LOG) {
           cut = true;
-          receipts.recordTruncation(receivedAt, written);
+          arrivals.recordTruncation(receivedAt, written);
           pending = Buffer.alloc(0);
           return;
         }
         eventsLog.write(line);
-        receipts.recordLine(written, line.length, receivedAt);
+        arrivals.recordLine(written, line.length, receivedAt);
         written += line.length;
         newline = pending.indexOf(0x0a);
       }
       if (pending.length > MAX_LOG - written) {
         cut = true;
-        receipts.recordTruncation(receivedAt, written);
+        arrivals.recordTruncation(receivedAt, written);
         pending = Buffer.alloc(0);
       }
     };
     const finish = () => {
       if (!cut && pending.length && written + pending.length <= MAX_LOG) {
         eventsLog.write(pending);
-        receipts.recordFragment(written, pending.length, pendingReceivedAt);
+        arrivals.recordFragment(written, pending.length, pendingReceivedAt);
       }
       pending = Buffer.alloc(0);
     };
@@ -354,11 +354,11 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
         try { child.stdout.destroy(); } catch {}
         try { child.stderr.destroy(); } catch {}
       }
-      await receipts.close();
+      await arrivals.close();
       await close(stderrLog);
       await close(eventsLog);
       resolve({ exit, stoppedOnDeadline, watchdog: watchdog ? watchdog.record() : null,
-        elapsedMs, stdioDrained, receipts: receipts.summary,
+        elapsedMs, stdioDrained, arrivals: arrivals.summary,
         stop: stop.snapshot(stdioDrained, elapsedMs) });
     };
 
