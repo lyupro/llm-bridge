@@ -1,6 +1,8 @@
 /**
  * Reserves the single automatic continuation child of a closed parent run in a fixed
- * write order (Plan_80 E15/E17, arbiters A12/A15). Worker startup belongs to the caller.
+ * write order (Plan_80 E15/E17, arbiters A12/A15, OW-098 D17): child status, repository
+ * identity, environment and resume artifacts, worker order, then parent link.
+ * Worker startup belongs to the caller.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +11,7 @@ import { writeStatus } from '../meta/run-state.mjs';
 import { disableFlags } from '../run-config.mjs';
 import { makeRunDir, runDirPath } from './launcher.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
+import { captureRepositoryIdentity, publishRepositoryIdentity } from './repository-identity.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
 import { resumeWorkerFields, writeResumeArtifacts } from './resume-launch.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
@@ -81,11 +84,13 @@ export function reserveRecoveryChild({
   // A12/A15: a crash must leave an admissible child before publishing its order or parent link.
   writeStatus(childDir, {
     ...copied,
+    repository_identity_expected: true,
     state: 'running', pid: process.pid, runner_pid: process.pid,
     process_started_at: performance.timeOrigin,
     started_at: reservedAt, resumed_from: parent,
     recovery: { automatic: true, attempt: 2, parent, reserved_at: reservedAt },
   });
+  publishRepositoryIdentity(childDir, captureRepositoryIdentity(parentOrder.repo));
   fs.writeFileSync(path.join(childDir, 'env.json'), envBytes);
   const kind = meta.situation?.kind;
   const situationKind = typeof kind === 'string' && /^[a-z][a-z-]*$/.test(kind)
