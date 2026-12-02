@@ -12,11 +12,14 @@ import {
   RUN_RECORDS_DIR,
   classifyHomePath,
   homeArtifact,
+  isRecipientRulesDirectory,
 } from '../src/home/lib/home-registry.mjs';
 
 const byRelative = (left, right) => (
   left.relative < right.relative ? -1 : left.relative > right.relative ? 1 : 0
 );
+const isRecipientDescendant = (relative) => typeof relative === 'string'
+  && relative.startsWith(`${RECIPIENT_HOMES_DIR}/`);
 
 // The record changes only after the host is detached (cli/uninstall.mjs, hostSide.detached), so
 // every operation that changes it carries that dependency and nothing else does.
@@ -101,9 +104,10 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
   }
   for (const entry of inspection.unknown) {
     add(entry.relative, { id: null, role: null, removal: null }, {
-      // Plan_77 D1 and Plan_85 D7–D9 keep operator data in folders the inspection never walks.
+      // Plan_77 D1 and Plan_85 D14 preserve operator run records and recipient Codex data.
       action: 'keep', reason: entry.relative === RUN_RECORDS_DIR && entry.kind === 'directory' ? 'run records'
         : entry.relative === RECIPIENT_HOMES_DIR && entry.kind === 'directory' ? 'recipient Codex logins'
+        : isRecipientDescendant(entry.relative) ? 'recipient Codex data'
         : entry.kind === 'directory' ? 'unknown directory' : 'unknown',
     });
   }
@@ -125,7 +129,8 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
     ...inspection.unknown, ...inspection.directories,
   ].map((entry) => entry.relative));
   for (const relative of expected) {
-    if (!inspected.has(relative)) {
+    // D14 discovers the recipient rules on disk without expecting image members in Codex data.
+    if (relative !== RECIPIENT_HOMES_DIR && !isRecipientDescendant(relative) && !inspected.has(relative)) {
       add(relative, metadata(relative, imageMembers), ancestorDecision(relative, inspection));
     }
   }
@@ -160,6 +165,8 @@ export function planRecordOperation({ command, recordState, format2, ownerKey, i
 export function planHomeDirectories({ command, inspection, imageMembers, imagePolicy }) {
   if (inspection.root !== 'present') return [];
   const decide = (relative) => {
+    // D14 manages the rules file within these Codex directories and preserves the directories.
+    if (isRecipientRulesDirectory(relative)) return { relative, action: 'keep', reason: 'recipient Codex data' };
     if (command === 'purge') return { relative, action: 'remove-if-empty', reason: 'purge' };
     if (!imagePolicy.remove) return { relative, action: 'keep', reason: imagePolicy.reason };
     const imageDirectory = relative === '' || (
