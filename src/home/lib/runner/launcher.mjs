@@ -39,6 +39,7 @@ import { runProfile } from './codex-args.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
 import { resumeSituationKind, writeResumeArtifacts } from './resume-launch.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
+import { codexHomeRootRefusal } from './codex-home-root-guard.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
 import { cleanupRetention } from '../retention.mjs';
@@ -159,6 +160,8 @@ export async function launcher(argv = process.argv.slice(2)) {
     const availability = await codexAvailabilityRefusal();
     if (availability?.unavailable) { process.stdout.write(`${withActionRow(availability.text, 'unavailable')}\n`); return EXIT.UNAVAILABLE; }
     if (availability) die(availability.text, { action: availability.action, exit: EXIT.FAIL });
+    const homeRootRefusal = await codexHomeRootRefusal({ agent: opts.agent, repoRoot });
+    if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL });
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot });

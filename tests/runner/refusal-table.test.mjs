@@ -159,6 +159,12 @@ const REFUSALS = [
     why: 'Plan_60 D2: an inconclusive probe is an ordinary refusal and spends no quota',
   },
   {
+    name: 'a verified Codex home-root write exclusion',
+    side: 'before',
+    marker: "if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL })",
+    why: 'Plan_86 D3: this release excludes the repository from the sandbox write roots',
+  },
+  {
     name: 'an argument cmd.exe cannot carry',
     side: 'after',
     marker: "'cmd-argument-transport'",

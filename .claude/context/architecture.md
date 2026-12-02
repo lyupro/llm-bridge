@@ -145,8 +145,14 @@ folder never feeds two hosts:
   `lib/runner/codex-home-root.mjs` is the pure predicate behind the future pre-start refusal: it takes the child's
   home from `resolveCodexHome` (`lib/codex-home.mjs`), compares `dev`+`ino` of both realpaths, falls back to exact
   realpath strings only when an inode is missing, never case-folds, and answers `unknown` on any doubt (relative home,
-  failed realpath or stat) — doubt means a normal launch. Nothing calls it yet: the launcher guard is Plan_86 S3,
-  gated also on `workspace-write` + elevated sandbox and on a checked Codex release (S2).
+  failed realpath or stat) — doubt means a normal launch.
+  `lib/runner/codex-home-root-guard.mjs` is its only caller (Plan_86 D3): the launcher calls it once, after the
+  readiness refusal and before the sandbox probe, so fresh, retry and continue passes share it and an attach never
+  reaches it. Cheap facts first (`codex-build`, win32, `workspace-write` from `sandboxModeFor`, `elevated` from
+  `platformSandboxArgs` — the worker's own policy), then S1 with `codexEnv(process.env)` and `repoRoot` as cwd, and
+  only on `match` one bounded `codex --version` through `codexSpawnSpec` with that same cwd and environment, because
+  readiness (`codex-availability.mjs`) runs `codex` without the repository cwd and could answer for another
+  executable. No version cache. Only `listed` refuses (exit 1, troubleshooting T07); any doubt launches normally.
   The checked releases ship as data in the home image (Plan_86 D2): `src/home/codex-home-root-refusal-releases.json`,
   named for the one verified behaviour so it never mixes with the host-version list. `lib/runner/codex-home-root-refusal-releases.mjs`
   reads the copy in its own home (never a package copy or a cache), validates the whole file first — any bad row makes

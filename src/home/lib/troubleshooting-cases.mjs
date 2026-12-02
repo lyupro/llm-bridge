@@ -6,4 +6,5 @@ export const TROUBLESHOOTING_CASES = Object.freeze([
   Object.freeze({ id: 'T04', title: 'An advise pass hits its deadline after going silent early' }),
   Object.freeze({ id: 'T05', title: 'Git refuses the repository as dubious ownership' }),
   Object.freeze({ id: 'T06', title: 'The host refuses the launch before the runner starts' }),
+  Object.freeze({ id: 'T07', title: 'The repository root is the Codex home on Windows' }),
 ]);
