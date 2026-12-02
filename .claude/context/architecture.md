@@ -68,7 +68,9 @@ folder never feeds two hosts:
   asked for, `git-state` snapshots the tree, `codex-args` decides what Codex is asked to run — model,
   reasoning depth and the flag set per agent, with `sandbox-flags` naming what the platform needs
   before a sandboxed process can start at all — while `codex-cmd` starts and stops that process and
-  knows nothing about the arguments' meaning; `worker-order` writes the launcher's order into
+  knows nothing about the arguments' meaning; `launch-payload` computes what one launch hands Codex
+  (prompt text, schema, argument vector) without writing anything, so a consent card and the launch
+  itself build the same bytes (Plan_85 D7, the launcher only writes them); `worker-order` writes the launcher's order into
   worker.json, `project-dir`/`runs-root` place the artifacts, `conventions` pastes the rules a run is judged by into `task.md` — the
   seeded host-wide `conventions.md` and the worked repository's optional `.codex-conventions.md`,
   verbatim under one heading, because "read file X" is hope and a run is free not to.

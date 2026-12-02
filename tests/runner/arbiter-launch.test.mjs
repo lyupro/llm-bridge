@@ -196,7 +196,7 @@ test('arbiter status records the fresh or inherited revision, including null', (
   assert.deepEqual(arbiterStatusFields({ resumeInputs: { agent: 'codex-advisor' } }), {});
 });
 
-test('the OW-097 D4 launch saves the source and input before assembling the prompt', () => {
+test('the OW-097 D4 launch saves the source and input before the prompt reaches disk', () => {
   // Guard the wiring while arbiter is still unavailable through public admission.
   const read = (name) => fs.readFileSync(new URL(`../../src/home/lib/runner/${name}.mjs`, import.meta.url), 'utf8');
   const gate = read('pass-gate');
@@ -205,12 +205,16 @@ test('the OW-097 D4 launch saves the source and input before assembling the prom
   const launcher = read('launcher');
   assert.match(launcher.slice(launcher.indexOf('writeStatus(runDir,'), launcher.indexOf('console.log(`RUN=')),
     /\.\.\.arbiterStatusFields\(\{ arbiterInput, resumeInputs \}\)/);
+  // Plan_85 S2 order 2 moved prompt assembly into the pure builder, computed in memory from the same
+  // input object; the frozen input must still be on disk before task.md is.
+  assert.match(read('launch-payload'), /arbiterInputSection\(arbiterInput\.input\)/);
   const steps = [
     'await passGate(',
     'await probeSandbox(',
     'writeStatus(runDir,',
+    'buildLaunchPayload(',
     "writeRunJsonAtomic(path.join(runDir, 'arbiter-input.json'), arbiterInput.input)",
-    'arbiterInputSection(arbiterInput.input)',
+    "path.join(runDir, 'task.md')",
     "path.join(runDir, 'schema.json')",
     'writeWorkerOrder(runDir,',
     'spawn(process.execPath,',

@@ -110,6 +110,14 @@ test('dispatcher family and unsafe relative paths reject near misses', () => {
   }
 });
 
+test('the recipient record and its lock are declared for purge only', () => {
+  assert.deepEqual(classifyHomePath('state/recipient.json'), { id: 'recipient-record', role: 'primary' });
+  assert.deepEqual(classifyHomePath('state/recipient.json.lock'), { id: 'recipient-record', role: 'lock' });
+  assert.equal(homeArtifact('recipient-record').removal, 'purge-only');
+  assert.deepEqual(homeArtifact('recipient-record').sides, ['lock']);
+  assert.equal(directoryArtifact('recipient'), null);
+});
+
 test('registry metadata is complete and no declared paths overlap', () => {
   assert.deepEqual(HOME_DIRECTORIES, ['state', 'state/dispatchers', 'state/diagnostics']);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
