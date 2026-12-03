@@ -1,7 +1,8 @@
-/** Decides from one read of events.jsonl whether an arbiter run's event capture is complete. */
+/** Decides from one read of events.jsonl whether a run's event capture is complete. */
 import { readLines } from './events.mjs';
 
-export function arbiterCaptureFacts({ runDir, status } = {}) {
+// OW-074 D2 uses the same completeness evidence for the capacity-then-silence diagnosis.
+export function streamCaptureFacts({ runDir, status } = {}) {
   if (runDir == null || runDir === '') throw new TypeError('runDir is required');
   if (status === null || typeof status !== 'object' || Array.isArray(status)) {
     throw new TypeError('status must be an object');

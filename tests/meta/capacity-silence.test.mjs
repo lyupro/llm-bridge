@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
-import { arbiterCaptureFacts } from '../../src/home/lib/meta/arbiter-capture.mjs';
 import { capacitySilenceOf } from '../../src/home/lib/meta/capacity-silence.mjs';
 import { eventLines } from '../../src/home/lib/meta/events.mjs';
+import { streamCaptureFacts } from '../../src/home/lib/meta/stream-capture.mjs';
 import { resolveStatus } from '../../src/home/lib/meta/verdict.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { RECORDED_STATUS } from '../../src/home/lib/runner/recorded-statuses.mjs';
@@ -210,7 +210,7 @@ test('the pure diagnosis returns frozen facts or an absence reason from frozen i
     resultOk: false,
     status: Object.freeze(incidentStatus),
     lastEventLine: Object.freeze(eventLines(incident).at(-1)),
-    capture: Object.freeze(arbiterCaptureFacts({ runDir, status: incidentStatus })),
+    capture: Object.freeze(streamCaptureFacts({ runDir, status: incidentStatus })),
   });
   const present = capacitySilenceOf(evidence);
   const absent = capacitySilenceOf({ ...evidence, deadlineWon: false });

@@ -21,9 +21,8 @@ import {
 } from './paths.mjs';
 import { chainBaseline } from './chain.mjs';
 import { splitRunChanges } from './environment.mjs';
-import { readEvents, readLines } from './events.mjs';
-import { arbiterCaptureFacts } from './arbiter-capture.mjs';
-import { capacitySilenceOf } from './capacity-silence.mjs';
+import { readEvents } from './events.mjs';
+import { capacitySilenceDeadlineVerdict } from './capacity-silence.mjs';
 import { outcomeGap } from './outcome.mjs';
 import { deadlineReason } from './deadline.mjs';
 import { startupGap } from './startup.mjs';
@@ -246,22 +245,7 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
   }
   const deadlineStopReason = deadlineReason(runDir);
   if (deadlineStopReason) {
-    const verdict = { status: RECORDED_STATUS.FAIL, reason: deadlineStopReason };
-    if (resultOk !== false) return verdict;
-    const status = launched ?? readJson(path.join(runDir, 'status.json')) ?? {};
-    const diagnosis = capacitySilenceOf({
-      deadlineWon: true,
-      resultOk,
-      status,
-      lastEventLine: lastEventLine === undefined ? readLines(runDir).lines?.at(-1) : lastEventLine,
-      capture: arbiterCaptureFacts({ runDir, status }),
-    });
-    if (!diagnosis.present) return verdict;
-    return {
-      ...verdict,
-      reason: `${deadlineStopReason}. Last transport report: model at capacity, then silence.`,
-      stopFact: diagnosis.fact,
-    };
+    return capacitySilenceDeadlineVerdict({ runDir, resultOk, launched, lastEventLine, deadlineStopReason });
   }
   // Damaged transport evidence is not archived transport evidence. Checked before LIMIT, since
   // the fallback it guards is what LIMIT would otherwise use.

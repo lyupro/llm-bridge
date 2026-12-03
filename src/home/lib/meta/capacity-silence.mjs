@@ -1,5 +1,9 @@
 /** Determines the capacity-then-silence stop fact from frozen run evidence. */
-import { isCapacityReconnect } from './events.mjs';
+import path from 'node:path';
+import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
+import { isCapacityReconnect, readLines } from './events.mjs';
+import { readJson } from './paths.mjs';
+import { streamCaptureFacts } from './stream-capture.mjs';
 
 const PRESENT = Object.freeze({
   present: true,
@@ -24,4 +28,23 @@ export function capacitySilenceOf({ deadlineWon, resultOk, status, lastEventLine
     return absent('tail-is-not-capacity-reconnect');
   }
   return PRESENT;
+}
+
+export function capacitySilenceDeadlineVerdict({ runDir, resultOk, launched, lastEventLine, deadlineStopReason }) {
+  const verdict = { status: RECORDED_STATUS.FAIL, reason: deadlineStopReason };
+  if (resultOk !== false) return verdict;
+  const status = launched ?? readJson(path.join(runDir, 'status.json')) ?? {};
+  const diagnosis = capacitySilenceOf({
+    deadlineWon: true,
+    resultOk,
+    status,
+    lastEventLine: lastEventLine === undefined ? readLines(runDir).lines?.at(-1) : lastEventLine,
+    capture: streamCaptureFacts({ runDir, status }),
+  });
+  if (!diagnosis.present) return verdict;
+  return {
+    ...verdict,
+    reason: `${deadlineStopReason}. Last transport report: model at capacity, then silence.`,
+    stopFact: diagnosis.fact,
+  };
 }
