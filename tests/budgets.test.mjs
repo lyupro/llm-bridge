@@ -14,7 +14,7 @@ const registry = {
 
 test('budget consumers never branch on the legacy numeric representation', () => {
   for (const file of ['agents.mjs', 'config-validate.mjs', 'run-config.mjs', 'meta/deadline.mjs',
-    'runner/codex-args.mjs', 'runner/codex-cmd.mjs', 'runner/launcher.mjs',
+    'runner/codex-args.mjs', 'runner/codex-cmd.mjs', 'runner/launch-snapshot.mjs', 'runner/launcher.mjs',
     'runner/preflight.mjs', 'runner/worker-order.mjs', 'runner/worker.mjs']) {
     const source = fs.readFileSync(new URL(`../src/home/lib/${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /typeof\s+\w*budget\w*\s*[!=]==?\s*['"]number['"]/i, file);
