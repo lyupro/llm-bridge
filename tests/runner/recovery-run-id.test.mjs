@@ -35,7 +35,12 @@ test('reserves a marked child with its own ID and points argv at that folder', a
     assert.ok(isMarkedRunDirName(name));
     assert.ok(name.endsWith(RUN_FOLDER_MARKER + slug));
     assert.equal(result.order.args[result.order.args.indexOf('-o') + 1], path.join(result.childDir, 'result.json'));
-    assert.notEqual(assertRunIdRecord(result.childDir), parentId);
+    const childRunId = assertRunIdRecord(result.childDir);
+    assert.notEqual(childRunId, parentId);
+    const { recovery } = json(options.parentDir, 'status.json');
+    assert.deepEqual(Object.keys(recovery), ['child', 'child_run_id', 'reserved_at', 'automatic']);
+    assert.equal(recovery.child_run_id, childRunId);
+    assert.equal(result.childRunId, childRunId);
     assert.deepEqual(fs.readFileSync(parentIdPath), before);
   });
 });

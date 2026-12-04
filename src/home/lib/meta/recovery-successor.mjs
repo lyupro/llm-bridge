@@ -4,8 +4,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isRunId } from '../runner/run-id.mjs';
 import { readJson } from './paths.mjs';
 import { abortedPreStart, automaticChildMarker } from './pre-start.mjs';
+import { readRunAttemptId, RUN_ID_SOURCE } from './run-attempt-id.mjs';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const invalid = (reason) => ({ state: 'invalid', reason });
@@ -23,6 +25,9 @@ export function recoverySuccessor(runsRoot, run) {
     || ![Object.prototype, null].includes(Object.getPrototypeOf(pointer))
     || pointer.automatic !== true
     || typeof pointer.child !== 'string' || pointer.child.length === 0) return invalid('pointer-shape');
+  const hasChildRunId = Object.hasOwn(pointer, 'child_run_id');
+  const childRunId = hasChildRunId ? pointer.child_run_id : null;
+  if (hasChildRunId && !isRunId(childRunId)) return invalid('pointer-shape');
   const child = pointer.child;
   if (/[\\/]/.test(child) || child === '.' || child === '..' || child === run) return invalid('child-name');
   const childDir = path.join(runsRoot, child);
@@ -39,5 +44,14 @@ export function recoverySuccessor(runsRoot, run) {
   }
   if (IDENTITY_KEYS.some((key) => Object.hasOwn(parentStatus, key) !== Object.hasOwn(childStatus, key)
     || parentStatus[key] !== childStatus[key])) return invalid('identity');
-  return { state: 'valid', child, childDir, started: !abortedPreStart(childDir) };
+  // OW-098 D20 binds the published child link to its recorded run attempt.
+  if (hasChildRunId) {
+    try {
+      const { source, runId } = readRunAttemptId({ runDir: childDir });
+      if (source !== RUN_ID_SOURCE.RECORDED || runId !== childRunId) return invalid('child-run-id');
+    } catch {
+      return invalid('child-run-id');
+    }
+  }
+  return { state: 'valid', child, childDir, childRunId, started: !abortedPreStart(childDir) };
 }

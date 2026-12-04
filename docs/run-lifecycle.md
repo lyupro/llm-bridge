@@ -565,8 +565,10 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
    `status.json#recovery_refused: { reason, at }` (ISO timestamp), preserving `meta.json`,
    then follows the ordinary parent reply, commit and exit path.
 3. A reservation writes the child folder and frozen order before the parent's
-   `status.json#recovery: { child, reserved_at, automatic: true }` pointer. Only after that
-   pointer is on disk, re-render the recorded parent reply, publish it and commit its run record.
+   `status.json#recovery` pointer with `{ child, child_run_id, reserved_at, automatic: true }`.
+   Older pointers without `child_run_id` remain valid under the existing checks. A pointer
+   with `child_run_id` is valid only when it equals the child's recorded run ID.
+   Once the pointer is on disk, re-render the recorded parent reply, publish it and commit its run record.
    The child's `status.json#recovery` records `{ automatic: true, attempt: 2, parent, reserved_at }`.
    The child folder carries the `.rid1_` marker. The same registration writes the child's startup
    `status.json`, publishes its own `run-id.json`, then captures and publishes

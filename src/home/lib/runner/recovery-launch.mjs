@@ -83,7 +83,7 @@ export function reserveRecoveryChild({
     if (Object.hasOwn(status, key)) copied[key] = status[key];
   }
   // A12/A15: a crash must leave an admissible child before publishing its order or parent link.
-  registerRunAttempt({
+  const { runId: childRunId } = registerRunAttempt({
     runDir: childDir,
     repoRoot: parentOrder.repo,
     status: {
@@ -112,7 +112,7 @@ export function reserveRecoveryChild({
   writeWorkerOrder(childDir, orderFields);
   // Last on purpose: the pointer always names a child whose status, inputs and order are on disk.
   writeStatus(parentDir, {
-    recovery: { child: path.basename(childDir), reserved_at: reservedAt, automatic: true },
+    recovery: { child: path.basename(childDir), child_run_id: childRunId, reserved_at: reservedAt, automatic: true },
   });
-  return { reserved: true, childDir, order: workerOrder(orderFields) };
+  return { reserved: true, childDir, childRunId, order: workerOrder(orderFields) };
 }

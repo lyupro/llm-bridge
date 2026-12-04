@@ -107,7 +107,8 @@ test('writes child status, run ID and fresh repository identity before inputs an
     assert.deepEqual(order.args.slice(0, 2), ['exec', 'resume']);
     assert.equal(order.args[order.args.indexOf('-o') + 1], path.join(childDir, 'result.json'));
     assert.deepEqual(json(options.parentDir, 'status.json'), { ...parentStatus, recovery: {
-      child: path.basename(childDir), reserved_at: RESERVED_AT, automatic: true,
+      child: path.basename(childDir), child_run_id: json(childDir, 'run-id.json').runId,
+      reserved_at: RESERVED_AT, automatic: true,
     } });
     const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
     assert.equal(reserveRecoveryChild(options).reason, 'already-reserved');

@@ -81,6 +81,8 @@ Plan_80 E18 adds a third pre-start branch: an `abandoned` automatic attempt-2 ch
 transport files but never `meta.json` or `heartbeat`.
 `recovery-successor.mjs` is the only reader of the parent-to-child `recovery` relationship,
 validating the pointer, child marker and copied identity without writing artifacts.
+Older pointers without `child_run_id` remain valid under those checks. A pointer with
+`child_run_id` is valid only when it equals the child's recorded run ID in `run-id.json`.
 
 ## The `heartbeat` file
 
