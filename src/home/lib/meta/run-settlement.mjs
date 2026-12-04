@@ -4,6 +4,7 @@ import { parseJsonText } from '../json-file.mjs';
 import { isRecordedStatus } from '../runner/recorded-statuses.mjs';
 import { isRunId } from '../runner/run-id.mjs';
 import { LIFECYCLE, OUTCOME_REASON } from './run-classification.mjs';
+import { IDENTITY_KEYS, isRepositoryIdentityV1 } from './run-repository-identity.mjs';
 
 export const SETTLEMENT_FILE = 'settlement.json';
 export const SETTLEMENT_SEAL_FILE = 'settlement-seal.json';
@@ -39,7 +40,6 @@ const SETTLEMENT_KEYS = [
   'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'endCauseReason', 'recoveryDecision', 'artifacts',
   'delivery', 'model',
 ];
-const IDENTITY_KEYS = ['version', 'gitCommonDir', 'rootCommits', 'reason'];
 const RECOVERY_DECISION_KEYS = ['disposition', 'childRunId', 'reason'];
 const ARTIFACT_KEYS = ['path', 'sha256', 'reason'];
 const DELIVERY_KEYS = [
@@ -50,11 +50,11 @@ const MODEL_KEYS = ['served', 'servedSource', 'servedReason', 'requested', 'requ
 const ISO_TIMESTAMP = /^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 
-function requireField(condition, field, expectation) {
+export function requireField(condition, field, expectation) {
   if (!condition) throw new TypeError(`${field} ${expectation}`);
 }
 
-function requireKeys(value, keys, prefix = '') {
+export function requireKeys(value, keys, prefix = '') {
   requireField(value !== null && typeof value === 'object' && !Array.isArray(value),
     prefix || 'settlement', 'must be an object');
   const fieldName = (key) => prefix ? `${prefix}.${String(key)}` : String(key);
@@ -66,11 +66,11 @@ function requireKeys(value, keys, prefix = '') {
   }
 }
 
-function isNullableString(value) {
+export function isNullableString(value) {
   return value === null || typeof value === 'string';
 }
 
-function isIsoTimestamp(value) {
+export function isIsoTimestamp(value) {
   if (typeof value !== 'string') return false;
   const match = ISO_TIMESTAMP.exec(value);
   if (!match || !Number.isFinite(Date.parse(value))) return false;
@@ -132,6 +132,7 @@ export function validateSettlementV1(value) {
   requireField(isNullableString(value.phase), 'phase', 'must be a string or null');
   requireField(typeof value.agent === 'string' && value.agent.length > 0, 'agent', 'must be a non-empty string');
   requireKeys(value.repositoryIdentity, IDENTITY_KEYS, 'repositoryIdentity');
+  requireField(isRepositoryIdentityV1(value.repositoryIdentity), 'repositoryIdentity', 'must be a D17 v1 identity');
   requireField(isIsoTimestamp(value.registeredAt), 'registeredAt', 'must be an ISO timestamp');
   requireField(value.finishedAt === null || isIsoTimestamp(value.finishedAt),
     'finishedAt', 'must be an ISO timestamp or null');
@@ -153,7 +154,7 @@ export function validateSettlementV1(value) {
   return true;
 }
 
-function copyFields(value, keys) {
+export function copyFields(value, keys) {
   return Object.fromEntries(keys.map((key) => [key, value[key]]));
 }
 
@@ -180,14 +181,16 @@ export function settlementBytes(record) {
   return Buffer.from(`${JSON.stringify(record, null, 2)}\n`, 'utf8');
 }
 
-export function parseSettlementBytes(buffer) {
+export function parseRecordJsonBytes(buffer, file, recordName) {
   requireField(Buffer.isBuffer(buffer), 'buffer', 'must be a Buffer');
-  if (!isUtf8(buffer)) throw new SyntaxError('Settlement bytes must be UTF-8');
-  let value;
+  if (!isUtf8(buffer)) throw new SyntaxError(`${recordName} bytes must be UTF-8`);
   try {
-    value = parseJsonText(SETTLEMENT_FILE, buffer.toString('utf8'));
+    return parseJsonText(file, buffer.toString('utf8'));
   } catch (error) {
     throw new SyntaxError(error.message, { cause: error });
   }
-  return buildSettlementV1(value);
+}
+
+export function parseSettlementBytes(buffer) {
+  return buildSettlementV1(parseRecordJsonBytes(buffer, SETTLEMENT_FILE, 'Settlement'));
 }

@@ -149,7 +149,7 @@ test('accepts explicit evidence gaps and preserves the repository identity as su
   Object.assign(facts, {
     orderId: null,
     phase: null,
-    repositoryIdentity: { version: null, gitCommonDir: null, rootCommits: null, reason: 'future_identity_reason' },
+    repositoryIdentity: { version: 1, gitCommonDir: null, rootCommits: null, reason: 'not_a_repository' },
     registeredAt: '2026-12-02T10:00:00+01:00',
     finishedAt: null,
     outcome: null,
@@ -221,6 +221,7 @@ const invalidCases = [
   ['non-object identity', 'repositoryIdentity', (f) => { f.repositoryIdentity = []; }],
   ['extra identity key', 'repositoryIdentity.extra', (f) => { f.repositoryIdentity.extra = null; }],
   ['missing identity key', 'repositoryIdentity.rootCommits', (f) => { delete f.repositoryIdentity.rootCommits; }],
+  ['identity with neither roots nor a reason', 'repositoryIdentity', (f) => { f.repositoryIdentity.rootCommits = null; }],
   ['null registration time', 'registeredAt', (f) => { f.registeredAt = null; }],
   ['non-ISO registration time', 'registeredAt', (f) => { f.registeredAt = 'December 2, 2026'; }],
   ['impossible finish date', 'finishedAt', (f) => { f.finishedAt = '2026-02-29T09:01:00Z'; }],

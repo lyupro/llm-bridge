@@ -6,6 +6,7 @@ import {
   classifyLegacyRun, classifyRunAttempt, SETTLEMENT_MARKER_GENERATION,
 } from '../../src/home/lib/meta/run-classification.mjs';
 import { buildSettlementV1 } from '../../src/home/lib/meta/run-settlement.mjs';
+import { IDENTITY_REASON, REPOSITORY_IDENTITY_VERSION } from '../../src/home/lib/runner/repository-identity.mjs';
 
 const RUN_ID = '12345678-abcd-4efa-9bcd-12345678abcd';
 const OTHER_RUN_ID = '23456789-abcd-4efa-9bcd-23456789abcd';
@@ -28,7 +29,12 @@ function settled(overrides = {}) {
     orderId: 'OW-098',
     phase: '7.4',
     agent: 'reviewer',
-    repositoryIdentity: { version: null, gitCommonDir: null, rootCommits: null, reason: 'not_captured' },
+    repositoryIdentity: {
+      version: REPOSITORY_IDENTITY_VERSION,
+      gitCommonDir: null,
+      rootCommits: null,
+      reason: IDENTITY_REASON.PROBE_FAILED,
+    },
     registeredAt: '2026-12-02T09:00:00Z',
     finishedAt: finishedMeta.value.finished_at,
     lifecycle: 'terminal',

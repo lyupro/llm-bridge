@@ -14,7 +14,7 @@ export const READER_REASON = Object.freeze({
   UNSUPPORTED_VERSION: 'unsupported_version',
 });
 
-const IDENTITY_KEYS = ['version', 'gitCommonDir', 'rootCommits', 'reason'];
+export const IDENTITY_KEYS = Object.freeze(['version', 'gitCommonDir', 'rootCommits', 'reason']);
 const WRITER_REASONS = new Set(Object.values(IDENTITY_REASON));
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -35,6 +35,11 @@ function isValidV1(record) {
     (gitCommonDir === null || reason === IDENTITY_REASON.SHALLOW_HISTORY || reason === IDENTITY_REASON.PROBE_FAILED);
 }
 
+export function isRepositoryIdentityV1(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    value.version === REPOSITORY_IDENTITY_VERSION && isValidV1(value);
+}
+
 function failure(reason) {
   return Object.freeze({ version: null, gitCommonDir: null, rootCommits: null, reason });
 }
@@ -50,7 +55,7 @@ export function readRunRepositoryIdentity({ runDir, statusFact }) {
 
   const { value } = fact;
   if (value.version !== REPOSITORY_IDENTITY_VERSION) return failure(READER_REASON.UNSUPPORTED_VERSION);
-  if (!isValidV1(value)) return failure(READER_REASON.INVALID);
+  if (!isRepositoryIdentityV1(value)) return failure(READER_REASON.INVALID);
   const { version, gitCommonDir, rootCommits, reason } = value;
   return Object.freeze({
     version, gitCommonDir, rootCommits: rootCommits === null ? null : Object.freeze([...rootCommits]), reason,
