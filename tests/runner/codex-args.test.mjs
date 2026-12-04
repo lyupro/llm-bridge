@@ -139,6 +139,17 @@ const expectedArgv = {
   ],
 };
 
+test('fresh argv uses explicit isolation flags in place of CLEAN_ENV', () => {
+  const isolationFlags = ['-c', 'approval_policy=never'];
+  for (const [role, isGitRepo] of [['scout', true], ['build', false], ['review', true]]) {
+    const opts = { ...freshOptions, agent: `codex-${role}` };
+    const legacy = expectedArgv[role];
+    assert.deepEqual(codexArgs(opts, '/run', isGitRepo, runProfile(opts), isolationFlags), [
+      ...legacy.slice(0, 2), ...isolationFlags, ...legacy.slice(2 + CLEAN_ENV.length),
+    ]);
+  }
+});
+
 for (const [shape, argv] of Object.entries(argvShapes)) {
   test(`${shape} keeps its legacy argv and inserts only one pin block after the no-subagents flags`, () => {
     const expected = expectedArgv[shape];

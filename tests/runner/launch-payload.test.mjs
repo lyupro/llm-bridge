@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
+import { renderConventions } from '../../src/home/lib/runner/conventions.mjs';
 import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
 import { INSTRUCTIONS, resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { resumeWorkerFields } from '../../src/home/lib/runner/resume-launch.mjs';
+import { readReviewScope } from '../../src/home/lib/runner/review-scope.mjs';
 import { CLEAN_ENV, loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { schemaFor } from '../../src/home/lib/runner/schemas.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
@@ -59,6 +61,8 @@ function launchFixture(opts, isGitRepo = false) {
       resumedFrom: null,
       resumeInputs: null,
       isolationFlags: CLEAN_ENV,
+      reviewScope: null,
+      conventions: renderConventions(repoRoot),
     },
   };
 }
@@ -141,7 +145,8 @@ for (const {
     const index = path.join(input.repoRoot, '.git', 'index');
     const indexBefore = input.isGitRepo ? fs.readFileSync(index) : null;
     const optionalLocks = process.env.GIT_OPTIONAL_LOCKS;
-    const payload = checkRepeatedBuild(tree, { ...input, advisorTask, arbiterInput });
+    const suppliedScope = input.isGitRepo ? readReviewScope(input.repoRoot, opts.changeset) : null;
+    const payload = checkRepeatedBuild(tree, { ...input, advisorTask, arbiterInput, reviewScope: suppliedScope });
     if (indexBefore) assert.deepEqual(fs.readFileSync(index), indexBefore);
     assert.equal(process.env.GIT_OPTIONAL_LOCKS, optionalLocks);
     assert.equal(payload.resumedWorker, undefined);
@@ -165,6 +170,13 @@ for (const {
     assert.ok(offset <= payload.taskMarkdown.length - instructionSection.length);
   });
 }
+
+test('fresh payload requires the isolation flags, review scope, and rendered conventions', () => {
+  const { input } = launchFixture({ agent: 'codex-scout', phase: 'default', questions: [] });
+  assert.throws(() => buildLaunchPayload({ ...input, isolationFlags: undefined }), /requires isolation flags/);
+  assert.throws(() => buildLaunchPayload({ ...input, reviewScope: undefined }), /requires a review scope/);
+  assert.throws(() => buildLaunchPayload({ ...input, conventions: undefined }), /requires rendered conventions/);
+});
 
 for (const [source, scout, familyResolution, model] of [
   ['config', { model: 'configured-model', effort: 'high', speed: 'fast' }, undefined, 'configured-model'],

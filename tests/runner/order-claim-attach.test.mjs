@@ -123,6 +123,8 @@ test('launcher holds the claim from before abandonment until worker registration
     'const runDir = makeRunDir(',
     'writeStatus(runDir, {',
     'console.log(runLine(',
+    "!resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null",
+    "resumedFrom ? '' : renderConventions(repoRoot)",
     'const snapshot = buildLaunchSnapshot(',
     'of snapshot.files)',
     'writeBuildBefore({',

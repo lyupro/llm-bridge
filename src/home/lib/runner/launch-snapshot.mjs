@@ -28,7 +28,7 @@ function freezeDeep(value) {
 
 export function buildLaunchSnapshot({
   opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-  isolationFlags, runEnv, recoveryBrake, platform,
+  isolationFlags, runEnv, recoveryBrake, platform, reviewScope: inputReviewScope, conventions,
 }) {
   if (typeof platform !== 'string' || platform.length === 0) throw new TypeError('Launch snapshot requires a platform.');
   const {
@@ -36,6 +36,7 @@ export function buildLaunchSnapshot({
   } = buildLaunchPayload({
     opts: { ...opts, models: opts.models || runEnv.models },
     taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,
+    reviewScope: inputReviewScope, conventions,
   });
 
   const files = [];

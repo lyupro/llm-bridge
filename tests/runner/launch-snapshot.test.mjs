@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
@@ -25,7 +26,7 @@ before(async () => {
   const previous = process.env[ENV_KEYS.home];
   process.env[ENV_KEYS.home] = path.join(fixtureRoot, 'home');
   try {
-    // Fresh payloads still use the launcher's initialized isolation flags via codexArgs.
+    // Capture the launcher's values to pass into snapshot assembly in either process.
     const env = await import('../../src/home/lib/runner/run-env.mjs');
     env.loadRunEnv();
     isolationFlags = [...env.CLEAN_ENV];
@@ -57,6 +58,10 @@ function assertDeepFrozen(value) {
 function writeLegacyArtifacts(dir, input, payload) {
   const write = (name, text) => fs.writeFileSync(path.join(dir, name), text, 'utf8');
   if (!input.resumedFrom) {
+    if (payload.reviewScope) {
+      const { label, diffCommand, files } = payload.reviewScope;
+      write('scope.txt', [label, diffCommand, ...files, ''].join('\n'));
+    }
     if (input.opts.agent === 'codex-scout') write('questions.json', jsonText(payload.questions));
     if (input.advisorTask) write('advisor-task.json', jsonText(input.advisorTask));
     if (input.arbiterInput) writeRunJsonAtomic(path.join(dir, 'arbiter-input.json'), input.arbiterInput.input);
@@ -120,6 +125,8 @@ function fixture(name, agent, fields = {}) {
     isGitRepo: false,
     runDir: path.join(fixtureRoot, 'runs', name),
     isolationFlags,
+    reviewScope: null,
+    conventions: '## Conventions\n\nRead the résumé before replying.',
     runEnv,
     recoveryBrake,
     platform: process.platform,
@@ -140,6 +147,8 @@ const baseFiles = ['env.json', 'task.md', 'schema.json'];
 for (const [name, agent, fields, names] of [
   ['scout', 'codex-scout', { opts: { questions: ['Where is it stored?'] } }, ['questions.json', ...baseFiles]],
   ['build', 'codex-build', { opts: { scopePatterns: ['src/a.mjs', 'src/b.mjs'], scopeNewPatterns: ['src/b.mjs'] } },
+    ['scope.txt', ...baseFiles]],
+  ['review', 'codex-review', { reviewScope: { label: 'uncommitted changes', diffCommand: 'git diff HEAD', files: ['src/a.mjs'] } },
     ['scope.txt', ...baseFiles]],
   ['advisor', 'codex-advisor', { opts: { phase: 'advise' }, advisorTask: { decisions: 'Keep the résumé.' } },
     ['advisor-task.json', ...baseFiles]],
@@ -192,6 +201,31 @@ for (const [name, agent, fields, names] of [
     assert.deepEqual(fs.readFileSync(path.join(legacy, 'worker.json')), legacyOrder);
   });
 }
+
+test('a fresh scout snapshot has the same task bytes without launcher initialization', () => {
+  const input = fixture('child-scout', 'codex-scout', {
+    opts: { questions: ['Where is it stored?'] },
+    isolationFlags: ['--ignore-rules'],
+  });
+  const expected = buildLaunchSnapshot(input).files.find(({ name }) => name === 'task.md').bytes;
+  assert.ok(expected.includes(Buffer.from(input.conventions, 'utf8')));
+  const inputFile = path.join(makeTempTree('launch-snapshot-child-'), 'input.json');
+  fs.writeFileSync(inputFile, jsonText(input), 'utf8');
+
+  // Plan_85 A2c0b: the hook process has no call to loadRunEnv before assembling the same bytes.
+  const snapshotModule = new URL('../../src/home/lib/runner/launch-snapshot.mjs', import.meta.url);
+  const script = `
+    import { readFileSync } from 'node:fs';
+    const { buildLaunchSnapshot } = await import(process.argv[1]);
+    const input = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+    const task = buildLaunchSnapshot(input).files.find(({ name }) => name === 'task.md');
+    process.stdout.write(task.bytes);
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script, snapshotModule.href, inputFile]);
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr.toString('utf8'));
+  assert.deepEqual(child.stdout, expected);
+});
 
 test('cmd.exe transport validation follows the supplied platform', () => {
   const input = fixture('bad-%path', 'codex-scout', { opts: { questions: ['Where is it stored?'] } });

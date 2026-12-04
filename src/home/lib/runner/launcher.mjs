@@ -29,6 +29,8 @@ import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
 import { arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
+import { readReviewScope } from './review-scope.mjs';
+import { renderConventions } from './conventions.mjs';
 import { buildLaunchSnapshot } from './launch-snapshot.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
@@ -230,9 +232,12 @@ export async function launcher(argv = process.argv.slice(2)) {
     console.log(runLine(runDir, opts.orderId));
 
     const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
+    const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;
+    const conventions = resumedFrom ? '' : renderConventions(repoRoot);
     const snapshot = buildLaunchSnapshot({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
       isolationFlags: CLEAN_ENV, runEnv: RUN_ENV, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
+      reviewScope, conventions,
     });
     for (const { name, bytes, atomicBytes } of snapshot.files) {
       const file = path.join(runDir, name);
