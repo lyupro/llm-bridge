@@ -1,5 +1,8 @@
-/** OW-098 D16 requires proven closure before legacy records can establish an outcome. */
+/** Classifies run attempts by their required closure evidence under OW-098 D16 or D19. */
 import { isRecordedStatus } from '../runner/recorded-statuses.mjs';
+import { RUN_ID_SOURCE } from './run-attempt-id.mjs';
+
+export const SETTLEMENT_MARKER_GENERATION = 1;
 
 export const LIFECYCLE = Object.freeze({
   IN_FLIGHT: 'in_flight',
@@ -49,4 +52,41 @@ export function classifyLegacyRun({ statusFact, metaFact, liveness }) {
     return legacyClassification(LIFECYCLE.TERMINAL, null, OUTCOME_REASON.CONFLICT);
   }
   return legacyClassification(LIFECYCLE.TERMINAL, outcome, null);
+}
+
+function unsettledClassification(lifecycle, outcomeReason) {
+  return Object.freeze({ evidence: 'settlement', lifecycle, outcome: null, outcomeReason, endCause: null });
+}
+
+export function classifyRunAttempt({ markerFact, runIdFact, settlementFact, statusFact, metaFact, liveness }) {
+  const markerKind = markerFact.kind;
+  if (markerKind === 'absent') {
+    return classifyLegacyRun({ statusFact, metaFact, liveness });
+  }
+  if (markerKind === 'unreadable' || markerKind === 'invalid' || markerKind === 'conflict') {
+    return unsettledClassification(LIFECYCLE.INDETERMINATE, markerKind);
+  }
+  if (markerFact.value !== SETTLEMENT_MARKER_GENERATION) {
+    return unsettledClassification(LIFECYCLE.INDETERMINATE, OUTCOME_REASON.UNRECOGNIZED);
+  }
+  if (runIdFact.source !== RUN_ID_SOURCE.RECORDED) {
+    return unsettledClassification(LIFECYCLE.INDETERMINATE, OUTCOME_REASON.CONFLICT);
+  }
+
+  // D19 requires a settlement bound to the registered run ID to establish closure.
+  const settlementKind = settlementFact.kind;
+  if (settlementKind === 'present') {
+    const { runId, outcome, outcomeReason, endCause } = settlementFact.value;
+    if (runId !== runIdFact.runId) {
+      return unsettledClassification(LIFECYCLE.INDETERMINATE, OUTCOME_REASON.CONFLICT);
+    }
+    return Object.freeze({ evidence: 'settlement', lifecycle: LIFECYCLE.TERMINAL, outcome, outcomeReason, endCause });
+  }
+  if (settlementKind === 'unreadable' || settlementKind === 'invalid') {
+    return unsettledClassification(LIFECYCLE.INDETERMINATE, settlementKind);
+  }
+  if (liveness?.state === 'running') {
+    return unsettledClassification(LIFECYCLE.IN_FLIGHT, OUTCOME_REASON.NOT_TERMINAL);
+  }
+  return unsettledClassification(LIFECYCLE.INDETERMINATE, OUTCOME_REASON.CLOSURE_UNPROVEN);
 }
