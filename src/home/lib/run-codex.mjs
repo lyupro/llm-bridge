@@ -53,10 +53,12 @@ import { writeFailure, noRecountLine, renderReply, exitCodeFor, readJson } from 
 import { setWorkerDir, getRun, emitReply, emitDiagnostic, replyProvenFor, REPLY_OUTCOME } from './runner/run-context.mjs';
 import { readRunAttemptId, RUN_ID_SOURCE } from './meta/run-attempt-id.mjs';
 import { readSettlementClose } from './meta/run-settlement-close.mjs';
+import { END_CAUSE, RECOVERY_DISPOSITION } from './meta/run-settlement.mjs';
 import { RUNNER_CRASH_NOTE_FILE, RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes } from './meta/runner-crash-note.mjs';
 import { publishRunBytesOnce } from './publish-once.mjs';
 import { launcher } from './runner/launcher.mjs';
 import { worker } from './runner/worker.mjs';
+import { recordOwnedCrashClose } from './runner/run-attempt-close.mjs';
 import { RunnerUsageError, withActionRow } from './runner/args.mjs';
 import { EXIT } from './runner/exit-codes.mjs';
 
@@ -106,7 +108,7 @@ function readCrashReplyFromClose(runDir) {
 // One handler, here, for both halves: it has to catch a crash whichever branch below is
 // running, and a second registration inside launcher.mjs or worker.mjs would be a second
 // answer to the same question.
-export function installRunnerCrashBoundary() {
+export function installRunnerCrashBoundary(repliesToFile) {
   process.on('uncaughtException', (err) => {
     const { dir: currentRun, agent: currentAgent } = getRun();
     const appendCrashLog = (text) => fs.appendFileSync(path.join(currentRun, 'stderr.log'), `\n${text}\n`);
@@ -166,8 +168,15 @@ export function installRunnerCrashBoundary() {
         if (typeof meta?.status === 'string') {
           replyWithVerdict(meta);
         }
-        const { reply } = writeFailure(currentRun, currentAgent, `Codex runner crashed: ${err.message}`, {
+        const { meta: failureMeta, reply } = writeFailure(currentRun, currentAgent, `Codex runner crashed: ${err.message}`, {
           action: 'fail-no-result', extraLines: [`Log: llm-bridge read ${currentRun}`, noRecountLine(currentRun)],
+        });
+        recordOwnedCrashClose(currentRun, {
+          reply, repliesToFile,
+          observations: {
+            finishedAt: failureMeta.finished_at, endCause: END_CAUSE.infrastructure_failure,
+            recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
+          },
         });
         emitReply(reply);
         process.exit(EXIT.FAIL);
@@ -200,13 +209,15 @@ export function installRunnerCrashBoundary() {
   });
 }
 
+const workerDirFrom = (argv) => argv[0] === '--worker' ? argv[1] : null;
+
 /**
  * The package command and the historical file entry both cross this boundary. Keeping argv
  * explicit prevents the public command from reconstructing or normalizing runner flags, while
  * the worker sentinel remains private to the direct file invocation spawned by launcher.mjs.
  */
 export async function runCodex(argv) {
-  const workerDir = argv[0] === '--worker' ? argv[1] : null;
+  const workerDir = workerDirFrom(argv);
   setWorkerDir(workerDir);
   try {
     if (workerDir) return worker(workerDir);
@@ -223,7 +234,7 @@ export async function runCodex(argv) {
  * runner crash indistinguishable from a refusal with exit 2.
  */
 export async function runCodexCommand(argv) {
-  installRunnerCrashBoundary();
+  installRunnerCrashBoundary(Boolean(workerDirFrom(argv)));
   try {
     return await runCodex(argv);
   } catch (err) {

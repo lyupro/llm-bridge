@@ -40,6 +40,27 @@ function decideMarker(runDir) {
   return { marker, diagnostic, registrationResult };
 }
 
+// OW-098 7.4f3: freeze the fresh FAIL's observations for repair to seal later.
+export function recordOwnedCrashClose(runDir, options) {
+  if (!ownsAttempt(runDir)) return Object.freeze({ recorded: false, marker: 'unowned' });
+  let stage = 'marker';
+  try {
+    const { marker, diagnostic } = decideMarker(runDir);
+    if (diagnostic !== null) diagnose(diagnostic);
+    if (marker !== 'marked') return Object.freeze({ recorded: false, marker });
+
+    stage = 'record';
+    const { reply, observations, repliesToFile } = options;
+    if (typeof repliesToFile !== 'boolean') throw new TypeError('Crash reply route is required');
+    const { outcome } = recordSettlementClose(runDir, { ...observations, reply: repliesToFile ? reply : null });
+    if (outcome !== 'recorded' && outcome !== 'already_recorded') throw new Error(`close record ${outcome}`);
+    return Object.freeze({ recorded: true });
+  } catch (error) {
+    diagnose(`${stage}: ${error?.message ?? error}`);
+    return Object.freeze({ recorded: false });
+  }
+}
+
 export function closeWorkerAttempt(runDir, { reply, observations }) {
   let { marker, diagnostic, registrationResult } = decideMarker(runDir);
   let stage = 'record';

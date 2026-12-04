@@ -615,7 +615,9 @@ and does not change verdict or reply logic.
 The crash handler lives in `run-codex.mjs` and applies to both halves. If the directory is already known,
 it appends the error to `stderr.log` — the file specifically for events outside the CLI protocol —
 and, when no verdict is recorded, creates `meta.json`, closes `status.json` as `failed`, and forms the
-response. A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical,
+response. Before answering with that fresh FAIL, a process that owns a marked attempt records its
+close with the reply text for `reply.txt` or `null` for a console reply. Later repair seals the attempt.
+A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical,
 and the recorded verdict determines the exit code, preserving the stop assessment and ready resume
 grant (Plan_80 E17, A14/A15). What happens to the reply depends on whether this worker already
 proved its own reply published (OW-098 D21):
