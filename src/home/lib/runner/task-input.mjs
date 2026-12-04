@@ -15,20 +15,28 @@ import { orderRuleMessage, orderLabelReason } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 
 export function settleTaskInput(opts) {
-  const { task, header, questions: fileQuestions, verify: fileVerify } = readTaskDocument(opts);
+  const { refusal, task, header, settled } = settleTaskDocument({ opts, document: readTaskDocument(opts) });
+  if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
+  Object.assign(opts, settled);
+  return { task, header };
+}
+
+export function settleTaskDocument({ opts, document }) {
+  const { task, header, questions: fileQuestions, verify: fileVerify } = document;
+  const usage = (text) => ({ refusal: { text, action: 'usage', exit: EXIT.USAGE } });
   const { order, problems } = orderFromHeader(opts.agent, header);
   if (problems.length) {
-    die(renderOrderProblems(opts.agent, problems), { action: 'usage' });
+    return usage(renderOrderProblems(opts.agent, problems));
   }
   const normalized = orderOptions(opts.agent, order);
   if (normalized.problems.length) {
-    die(normalized.problems.map(({ label, reason }) => orderLabelReason(orderInputName(label), reason)).join('\n'), { action: 'usage' });
+    return usage(normalized.problems.map(({ label, reason }) => orderLabelReason(orderInputName(label), reason)).join('\n'));
   }
   const repositoryReason = order.has('repository') ? repositoryRefusal(order.get('repository')) : null;
   if (repositoryReason) {
-    die(orderRuleMessage('repository-path', {
+    return usage(orderRuleMessage('repository-path', {
       context: 'task-input', label: orderInputName('repository'), reason: repositoryReason,
-    }), { action: 'usage' });
+    }));
   }
   const repository = resolveOrderRepository({
     taskFile: opts['task-file'] ?? null,
@@ -36,10 +44,10 @@ export function settleTaskInput(opts) {
   });
   if (!repository.ok) {
     if (repository.violation === 'repository-label-invalid') {
-      die(orderRuleMessage('repository-path', {
+      return usage(orderRuleMessage('repository-path', {
         context: 'task-input', label: orderInputName('repository'),
         reason: repositoryRefusal(repository.values.label),
-      }), { action: 'usage' });
+      }));
     }
     const violations = {
       'repository-mismatch': 'mismatch',
@@ -52,37 +60,39 @@ export function settleTaskInput(opts) {
       context: 'task-input', label: orderInputName('repository'),
     });
     if (repository.violation === 'repository-dubious-ownership') {
-      die(message, { action: 'git-dubious-ownership', exit: EXIT.FAIL });
-    } else {
-      die(message, { action: 'usage' });
+      return { refusal: { text: message, action: 'git-dubious-ownership', exit: EXIT.FAIL } };
     }
+    return usage(message);
   }
   if (normalized.options.decisions !== null) {
     const reason = decisionsLedgerRefusal(repository.repo, normalized.options.decisions);
     if (reason) {
-      die(orderRuleMessage('decisions-path', {
+      return usage(orderRuleMessage('decisions-path', {
         context: 'task-input', label: orderInputName('decisions'), reason,
-      }), { action: 'usage' });
+      }));
     }
   }
-  Object.assign(opts, normalized.options);
-  opts.repo = repository.repo;
-  opts.continue = Boolean(header.grant);
-  opts.questions = fileQuestions.length ? fileQuestions : undefined;
-  opts.verify = fileVerify;
+  const settled = {
+    ...normalized.options,
+    repo: repository.repo,
+    continue: Boolean(header.grant),
+    questions: fileQuestions.length ? fileQuestions : undefined,
+    verify: fileVerify,
+  };
+  const effective = { ...opts, ...settled };
   // Still before the run folder exists and before a token of someone else's quota is touched,
   // which is where every refusal of this kind belongs.
-  if (opts.agent === 'codex-scout' && header.grant?.kind !== 'resume' && !opts.questions?.length) {
-    die(orderRuleMessage('scout-questions', { violation: 'missing' }), { action: 'usage' });
+  if (effective.agent === 'codex-scout' && header.grant?.kind !== 'resume' && !effective.questions?.length) {
+    return usage(orderRuleMessage('scout-questions', { violation: 'missing' }));
   }
-  if (opts.agent === 'codex-scout' && header.grant?.kind !== 'resume') {
-    const refusal = questionKindRefusal(opts.questions);
+  if (effective.agent === 'codex-scout' && header.grant?.kind !== 'resume') {
+    const refusal = questionKindRefusal(effective.questions);
     if (refusal) {
-      die(orderRuleMessage('question-kind-marker', { context: 'task-input', refusal }), { action: 'usage' });
+      return usage(orderRuleMessage('question-kind-marker', { context: 'task-input', refusal }));
     }
   }
-  if (opts.noWait && opts.continue) {
-    die(orderDiagnosticMessage('no-wait-grant-conflict', { grant: orderInputName(header.grant.kind) }), { action: 'usage' });
+  if (effective.noWait && effective.continue) {
+    return usage(orderDiagnosticMessage('no-wait-grant-conflict', { grant: orderInputName(header.grant.kind) }));
   }
-  return { task, header };
+  return { task, header, settled };
 }

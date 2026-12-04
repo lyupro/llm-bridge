@@ -11,6 +11,7 @@ import { activeRunDetails, readJson } from '../write-meta.mjs';
 import { probeCodexAvailability } from './codex-availability.mjs';
 import { agentRole } from '../agents.mjs';
 import { die } from './args.mjs';
+import { EXIT } from './exit-codes.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { retiredPathRefusal, runsRootResolution } from './runs-root.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
@@ -74,19 +75,28 @@ export function scopeRunRefusal({ agent, phase, runsRoot, grantRun }) {
 
 /** D2: phase mistakes must refuse before even the sandbox probe can spend quota. */
 export function resolveRunPhase({ agent, phase, continue: isContinue }, budgets) {
+  const decision = runPhaseDecision({ agent, phase, continue: isContinue }, budgets);
+  const { refusal } = decision;
+  if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
+  return decision.phase;
+}
+
+export function runPhaseDecision({ agent, phase, continue: isContinue }, budgets) {
   // Plan_59 D7: phase 2 must retain the scope run's predictions before quota is spent.
   if (agent === 'codex-advisor' && phase === 'advise' && !isContinue) {
-    die([orderRuleMessage('advisor-advise-continuation', {
+    const text = [orderRuleMessage('advisor-advise-continuation', {
       phaseLabel: orderInputName('phase'), continueLabel: orderInputName('continue'),
-    }), orderDiagnosticMessage('run-not-created')].join(' '), { action: 'grant-decision' });
+    }), orderDiagnosticMessage('run-not-created')].join(' ');
+    return { refusal: { text, action: 'grant-decision', exit: EXIT.USAGE } };
   }
   const phases = budgets[agentRole(agent)];
   const names = Object.keys(phases);
-  if (phase === undefined && names.length === 1 && names[0] === 'default') return names[0];
-  if (phase !== undefined && Object.hasOwn(phases, phase)) return phase;
-  die([orderRuleMessage('run-phase-required', {
+  if (phase === undefined && names.length === 1 && names[0] === 'default') return { phase: names[0] };
+  if (phase !== undefined && Object.hasOwn(phases, phase)) return { phase };
+  const text = [orderRuleMessage('run-phase-required', {
     violation: phase === undefined ? 'missing' : 'undeclared', phaseLabel: orderInputName('phase'), phase, agent, names,
-  }), orderDiagnosticMessage('run-not-created')].join(' '), { action: 'usage' });
+  }), orderDiagnosticMessage('run-not-created')].join(' ');
+  return { refusal: { text, action: 'usage', exit: EXIT.USAGE } };
 }
 
 export function preflightRefusal({ agent, projectRunsRoot, repoRoot }) {
