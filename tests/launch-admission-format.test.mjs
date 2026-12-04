@@ -25,6 +25,11 @@ const binding = {
   schemaBytes: Buffer.from('schema', 'utf8'),
   carriedInputs: [{ name: 'scope.txt', bytes: Buffer.from([0, 0xff]) }],
   runDir: 'C:\\runs\\literal\\..\\run-1',
+  workerArgv: ['exec', '--model', 'gpt-5.5', '--cd', 'C:\\worker dir'],
+  profile: {
+    model: 'gpt-5.5', model_source: 'family', family: 'gpt-5',
+    effort: 'medium', effort_source: 'request', speed: '', speed_source: 'codex default',
+  },
 };
 const envelope = { issuer: LAUNCH_ADMISSION_ISSUER, homeIdentity: 'home-a', issuedAt: 123, expiresAt: 456, binding };
 
@@ -36,13 +41,15 @@ function resign(record) {
     .digest().copy(record, macOffset);
 }
 
-test('round trip preserves ordered elements, opaque bytes and the literal run directory', () => {
+test('round trip preserves ordered elements, opaque bytes, the literal run directory and the worker snapshot', () => {
   const file = encodeLaunchAdmissionRecord(envelope, key);
   assert.equal(file.includes(key), false);
   const decoded = decodeLaunchAdmissionRecord(file, key);
   assert.deepEqual(decoded, { version: 1, ...envelope, receipt: 'pending' });
   assert.equal(Object.isFrozen(decoded.binding), true);
   assert.equal(Object.isFrozen(decoded.binding.argv), true);
+  assert.equal(Object.isFrozen(decoded.binding.workerArgv), true);
+  assert.equal(Object.isFrozen(decoded.binding.profile), true);
   assert.equal(Object.isFrozen(decoded.binding.carriedInputs), true);
   assert.equal(Object.isFrozen(decoded.binding.carriedInputs[0]), true);
   file.fill(0);
@@ -51,6 +58,42 @@ test('round trip preserves ordered elements, opaque bytes and the literal run di
   decoded.binding.schemaBytes.fill(0);
   decoded.binding.carriedInputs[0].bytes.fill(0);
   assert.deepEqual(decoded.binding, binding);
+});
+
+test('encoding requires a plain string-valued profile and a worker argv array of strings', () => {
+  for (const profile of [null, [], new Map(), { ...binding.profile, effort: 3 }]) {
+    assert.throws(() => encodeLaunchAdmissionRecord({ ...envelope, binding: { ...binding, profile } }, key), TypeError);
+  }
+  for (const workerArgv of ['exec', ['exec', 3]]) {
+    assert.throws(() => encodeLaunchAdmissionRecord({ ...envelope, binding: { ...binding, workerArgv } }, key), TypeError);
+  }
+});
+
+test('decoding rejects signed profile text with a non-canonical spelling or invalid shape', () => {
+  const file = encodeLaunchAdmissionRecord(envelope, key);
+  const canonical = '{"effort":"medium","effort_source":"request","family":"gpt-5","model":"gpt-5.5",'
+    + '"model_source":"family","speed":"","speed_source":"codex default"}';
+  const profileOffset = file.length - 32 - Buffer.byteLength(canonical, 'utf8');
+  assert.equal(file.toString('utf8', profileOffset, file.length - 32), canonical);
+  for (const text of [JSON.stringify(binding.profile), ` ${canonical}`, '{"effort":3}', '[]', 'null']) {
+    const replacement = Buffer.from(text, 'utf8');
+    const invalid = Buffer.concat([file.subarray(0, profileOffset), replacement, Buffer.alloc(32)]);
+    invalid.writeUInt32BE(replacement.length, profileOffset - 4);
+    invalid.writeUInt32BE(invalid.length, 4);
+    resign(invalid);
+    assert.throws(() => decodeLaunchAdmissionRecord(invalid, key), corrupt);
+  }
+});
+
+test('a one-byte change in the worker argv invalidates authentication', () => {
+  const file = encodeLaunchAdmissionRecord(envelope, key);
+  const offset = file.indexOf(binding.workerArgv.at(-1), 0, 'utf8');
+  assert.ok(offset >= 0);
+  file[offset] ^= 1;
+  assert.throws(() => decodeLaunchAdmissionRecord(file, key), corrupt);
+  resign(file);
+  const decoded = decodeLaunchAdmissionRecord(file, key);
+  assert.notDeepEqual(decoded.binding.workerArgv, binding.workerArgv);
 });
 
 test('changing any authenticated byte, including each binding field, invalidates the record', () => {

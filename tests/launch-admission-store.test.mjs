@@ -27,6 +27,11 @@ const binding = {
   schemaBytes: Buffer.from('schema', 'utf8'),
   carriedInputs: [{ name: 'scope.txt', bytes: Buffer.from('scope', 'utf8') }],
   runDir: 'C:\\runs\\literal\\..\\run-1',
+  workerArgv: ['exec', '--model', 'gpt-5.5', '--cd', 'C:\\work'],
+  profile: {
+    model: 'gpt-5.5', model_source: 'config', effort: 'medium', effort_source: 'request',
+    speed: '', speed_source: 'codex default',
+  },
 };
 
 const code = (suffix) => ({ code: `EADMISSION${suffix}` });
@@ -60,6 +65,8 @@ test('issue creates a pending record and consumption changes just the receipt on
 
   const snapshot = await consume();
   assert.deepEqual(snapshot, binding);
+  assert.deepEqual(snapshot.workerArgv, binding.workerArgv);
+  assert.deepEqual(snapshot.profile, binding.profile);
   assert.equal(Object.isFrozen(snapshot), true);
   assert.equal(Object.isFrozen(snapshot.argv), true);
   assert.equal(Object.isFrozen(snapshot.carriedInputs[0]), true);
