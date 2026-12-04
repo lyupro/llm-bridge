@@ -30,9 +30,11 @@ Forbidden shell sequences are {{shell-unsafe-sequences}}.
 
 In `## Questions`, a question may start with exactly one orderer marker followed by a space and question text.
 `[context-only]` asks about the startup context; no command is needed.
-`[web-research]` asks about web sources; the run must complete at least one web search, and each marked answer
-must cite at least one absolute HTTP(S) URL whose host the searches returned across the resume chain.
-If completed searches expose no URLs, any absolute HTTP(S) URL suffices (`binding: unavailable`).
+`[web-research]` asks about web sources. The run must complete at least one web search, and each marked answer
+must include an evidence item consisting of a bare absolute HTTP(S) URL or one complete inline Markdown link
+with a bare absolute HTTP(S) target. The target hostname must match a hostname returned by a completed search
+across the resume chain (case-insensitive, ignoring leading `www.`). If completed searches expose no URLs,
+either form with any valid absolute HTTP(S) target suffices (`binding: unavailable`).
 Unmarked questions require repository commands; a question about both code and the web stays unmarked.
 Only the orderer marks questions; the scout cannot. Misspelled or misplaced markers (`[Web-Research]`,
 `[web research]`, not at the start, no space or no text after it) are refused before start without quota.

@@ -1,3 +1,4 @@
+/** Guards conditional web-research instructions and generated scout rules. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -9,9 +10,9 @@ const AGENT = 'codex-scout';
 const question = (kind, id = 'Q1') => ({ id, text: 'Explain the source.', kind });
 const paragraphLines = [
   `- A sub-question marked ${questionMarker(QUESTION_KIND.WEB_RESEARCH)} asks about sources outside the repository.`,
-  '  Answer it from web searches made in this run. In its evidence, cite the absolute HTTP(S) URL',
-  '  of each page a fact comes from, taken from what those searches returned.',
-  '  A URL from memory whose site no search returned fails the run.',
+  "  Answer it from web searches made in this run. Put each cited page's bare absolute HTTP(S) URL",
+  '  in its own evidence item, taken from what those searches returned.',
+  '  When searches return URLs, a citation to a host they did not return fails the run.',
   '  Never cite a repository `path:line` for it unless a command read that file.',
 ];
 const webGrounding = 'grounded in the code, or for web-research sub-questions in the cited pages';

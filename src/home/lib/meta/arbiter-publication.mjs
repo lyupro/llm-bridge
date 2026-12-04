@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeRunBytesAtomic } from '../atomic-json.mjs';
 import { renderArbiterReport } from '../runner/arbiter-report.mjs';
-import { arbiterCaptureFacts } from './arbiter-capture.mjs';
 import { bindArbiterProbes } from './arbiter-probe-binding.mjs';
 import { readJson, safeSlice } from './paths.mjs';
+import { streamCaptureFacts } from './stream-capture.mjs';
 
 function publicationFailure(stage, error) {
   const detail = String(error?.message ?? error).replace(/[\r\n\u2028\u2029]+/g, ' ');
@@ -23,7 +23,7 @@ export function publishArbiterReport({ runDir, result }) {
     const input = readJson(path.join(runDir, 'arbiter-input.json'));
     if (!input) throw new TypeError('arbiter-input.json is missing or unreadable');
     // OW-097 D4 binds the report to frozen inputs and the same capture rules as the verdict.
-    const { events, captureComplete } = arbiterCaptureFacts({ runDir, status });
+    const { events, captureComplete } = streamCaptureFacts({ runDir, status });
     const { receipts, problems } = bindArbiterProbes({ probes: result?.probes, events, captureComplete });
     if (problems.length) throw new Error(`could not bind probe receipts (${problems[0].key})`);
     bytes = Buffer.from(renderArbiterReport({

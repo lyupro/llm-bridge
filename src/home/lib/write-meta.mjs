@@ -36,6 +36,7 @@ import { resolveStatus } from './meta/verdict.mjs';
 import { publishArbiterReport } from './meta/arbiter-publication.mjs';
 import { measureWriteRefusal } from './meta/write-refusal-measurement.mjs';
 import { assessStop } from './meta/stop-assessment.mjs';
+import { finishedCapacitySilence } from './meta/capacity-silence.mjs';
 import { consecutiveEmptyResumes } from './meta/empty-resumes.mjs';
 import { AGENTS, capacityReply, failReply, limitReply, unavailableReply, withProfileRow } from './meta/reply.mjs';
 import { withLaunchRows } from './meta/launch-rows.mjs';
@@ -99,7 +100,7 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
   const result = readJson(resultPath);
   const resultOk = Boolean(result) && cfg.filled(result);
   const exit = exitCode === undefined || exitCode === null ? null : Number(exitCode);
-  const { events, passOutput } = readEventsWithPassOutput(runDir);
+  const { events, passOutput, lastEventLine } = readEventsWithPassOutput(runDir);
   const executionFact = readExecutionFact(runDir, events);
   const { web, ...commandsExecuted } = executionFact;
   const worker = readJson(path.join(runDir, 'worker.json'));
@@ -118,8 +119,10 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
     runDir,
     events,
     execution: executionFact,
+    lastEventLine,
+    launched,
   });
-  const { carried } = verdict;
+  const { carried, stopFact } = verdict;
   let { writeRefusal } = verdict;
   let { status, reason, rule } = verdict;
   let reportSha256;
@@ -172,6 +175,7 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
     status,
     reason,
     reason_rule: rule,
+    ...(stopFact === undefined ? {} : { stop_fact: stopFact }),
     ...(reportSha256 === undefined ? {} : { report_sha256: reportSha256 }),
     ...(agent === 'codex-build' ? { write_refusal: writeRefusal ?? null } : {}),
     // Plan_80 A4: preserve the runner's observation; an older run was never observed.
@@ -218,7 +222,7 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
   Object.assign(meta, assessStop({
     status, resultOk, agentWrites: cfg.writes, threadId: events.session_id,
     turnFailed: events.turn_failed === true, outputLimit: events.transport_error?.output_limit === true,
-    stop: meta.stop, silencePolicy: meta.silence_policy,
+    stop: meta.stop, stopFact, silencePolicy: meta.silence_policy,
     recoveryPolicy: meta.recovery_policy, resumedFrom: meta.resumed_from,
     emptyResumes: consecutiveEmptyResumes({ runsRoot: path.dirname(runDir), run: path.basename(runDir) }),
   }));
@@ -239,6 +243,23 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
  * Used by the worker when publishing later than collect(); must stay free of writes.
  */
 export function renderReply(runDir, agent, meta) {
+  return renderCapacitySilenceReply(runDir, agent, meta) ?? renderRecordedReply(runDir, agent, meta);
+}
+
+export function renderCapacitySilenceReply(runDir, agent, meta) {
+  const diagnosis = finishedCapacitySilence(runDir, meta);
+  if (!diagnosis) return null;
+  const { fact, reason } = diagnosis;
+  // C1 metadata and older runs can carry an assessment from before this fact blocked recovery.
+  const assessment = meta.situation?.kind === fact.kind ? null : assessStop({
+    status: meta.status, resultOk: false, agentWrites: AGENTS[agent]?.writes, threadId: meta.session_id,
+    stop: meta.stop, stopFact: fact, silencePolicy: meta.silence_policy,
+    recoveryPolicy: meta.recovery_policy, resumedFrom: meta.resumed_from,
+  });
+  return renderRecordedReply(runDir, agent, { ...meta, ...assessment, reason, result_ok: false });
+}
+
+function renderRecordedReply(runDir, agent, meta) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
   const resultPath = path.join(runDir, cfg.result);

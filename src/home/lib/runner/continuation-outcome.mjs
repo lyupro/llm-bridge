@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { format } from 'node:util';
 import { readJson } from '../write-meta.mjs';
+import { finishedCapacitySilence } from '../meta/capacity-silence.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { GRANT_POLICY, RECORDED_STATUS_NAMES, grantPolicyOf, isRecordedStatus, recordedStatus } from './recorded-statuses.mjs';
@@ -21,11 +22,14 @@ export const sameRun = (runsRootPath, left, right) => {
 export function lastRunOutcome(runsRootPath, chain) {
   const run = chain[chain.length - 1];
   if (!run) return null;
-  const status = readJson(path.join(runsRootPath, run, 'status.json')) || {};
-  const meta = readJson(path.join(runsRootPath, run, 'meta.json')) || {};
+  const runDir = path.join(runsRootPath, run);
+  const status = readJson(path.join(runDir, 'status.json')) || {};
+  const meta = readJson(path.join(runDir, 'meta.json')) || {};
+  const capacitySilence = finishedCapacitySilence(runDir, meta);
   const outcomeStatus = String(meta.status ?? status.status ?? status.state ?? 'unknown').trim() || 'unknown';
-  const outcomeReason = String(meta.reason ?? status.reason ?? 'reason not recorded').trim() || 'reason not recorded';
-  return { run, status: outcomeStatus, reason: outcomeReason, verdict: meta.status, orderId: status.order_id };
+  const outcomeReason = String(capacitySilence?.reason ?? meta.reason ?? status.reason ?? 'reason not recorded').trim()
+    || 'reason not recorded';
+  return { run, status: outcomeStatus, reason: outcomeReason, verdict: meta.status, orderId: status.order_id, capacitySilence };
 }
 
 function continueLine(last, grantReason) {
@@ -83,6 +87,7 @@ for (const verdict of RECORDED_STATUS_NAMES) {
 
 function readyGrantLinesFor(last, grantReason) {
   if (!last) return orderRuleMessage('ready-grant-line', { variant: 'none' });
+  if (last.capacitySilence) return orderRuleMessage('ready-grant-line', { variant: 'capacity-then-silence' });
   if (last.verdict == null) return continueLine(last, grantReason);
   if (!isRecordedStatus(last.verdict)) {
     return orderRuleMessage('ready-grant-line', { variant: 'unrecognized', run: last.run });
@@ -97,7 +102,10 @@ export function readyGrantLines(runsRootPath, chain, grantReason) {
 export function lastRunHints(runsRootPath, chain, grantReason) {
   const last = lastRunOutcome(runsRootPath, chain);
   const hint = last
-    ? orderRuleMessage('grant-last-run-hint', { variant: 'last', run: last.run, status: last.status, reason: last.reason })
+    ? orderRuleMessage('grant-last-run-hint', {
+      variant: 'last', run: last.run, status: last.status,
+      reason: last.capacitySilence ? last.reason.replace(/\.$/u, '') : last.reason,
+    })
     : orderRuleMessage('grant-last-run-hint', { variant: 'none' });
   return [hint, readyGrantLinesFor(last, grantReason)].join(' ');
 }

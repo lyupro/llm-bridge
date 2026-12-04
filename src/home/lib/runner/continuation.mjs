@@ -13,6 +13,7 @@ import { readJson } from '../write-meta.mjs';
 import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { readSessionActivity } from '../codex-session-log.mjs';
 import { grantBlockers } from '../meta/stop-assessment.mjs';
+import { finishedCapacitySilence } from '../meta/capacity-silence.mjs';
 import { consecutiveEmptyResumes } from '../meta/empty-resumes.mjs';
 import { readEvents } from '../meta/events.mjs';
 import { AGENTS } from '../agents.mjs';
@@ -116,7 +117,9 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
 
 const retryAdmission = statusDispatch('retry admission', {
   OK: (refuse) => refuse('ended-ok', {}),
-  FAIL: () => null,
+  // OW-074 D2: the next pass has no proven model identity at grant presentation in C3a.
+  FAIL: (refuse, _runsRootPath, _status, runDir, meta) =>
+    finishedCapacitySilence(runDir, meta) ? refuse('capacity-then-silence', {}) : null,
   // The public pass gate refuses handed-off orders earlier through handoffRefusal.
   LIMIT: () => null,
   UNAVAILABLE: () => null,
@@ -155,7 +158,7 @@ export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, li
   }
   // Characterized legacy path: a truthy unrecognized verdict has no retry refusal.
   if (!isRecordedStatus(meta.status)) return null;
-  return retryAdmission.get(meta.status)(refuse, runsRootPath, status);
+  return retryAdmission.get(meta.status)(refuse, runsRootPath, status, runDir, meta);
 }
 
 export function resumeRefusal(runsRootPath, chain, orderId, grant, {
@@ -190,7 +193,7 @@ export function resumeRefusal(runsRootPath, chain, orderId, grant, {
   // Plan_80 E13 O5: a cached eligibility claim cannot authorize resuming a writer or a legacy run.
   const blockers = grantBlockers({
     status: meta.status, resultOk: meta.result_ok === true, agentWrites: AGENTS[agent].writes,
-    threadId: meta.session_id, stop: meta.stop,
+    threadId: meta.session_id, stop: meta.stop, stopFact: finishedCapacitySilence(runDir, meta)?.fact,
     emptyResumes: consecutiveEmptyResumes({ runsRoot: runsRootPath, run: grant.run }),
     // OW-078: frozen events cover older records whose meta.json has no turn failure fact.
     turnFailed: readEvents(runDir).turn_failed === true,

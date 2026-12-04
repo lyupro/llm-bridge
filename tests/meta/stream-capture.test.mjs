@@ -1,8 +1,9 @@
+/** Verifies shared event stream completeness under OW-097 D4 for OW-074 D2. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { arbiterCaptureFacts } from '../../src/home/lib/meta/arbiter-capture.mjs';
+import { streamCaptureFacts } from '../../src/home/lib/meta/stream-capture.mjs';
 import { readEvents } from '../../src/home/lib/meta/events.mjs';
 import { makeRun } from './test-fixtures.mjs';
 
@@ -23,7 +24,7 @@ test('OW-097 D4 uses one read for the events and the physical line count', (t) =
     return readFileSync(file, ...args);
   });
 
-  assert.deepEqual(arbiterCaptureFacts({ runDir, status: confirmed({ lines: 3 }) }), {
+  assert.deepEqual(streamCaptureFacts({ runDir, status: confirmed({ lines: 3 }) }), {
     events,
     captureComplete: true,
     reasons: [],
@@ -35,7 +36,7 @@ test('accepts a legacy stop record with only receipts', () => {
   const runDir = makeRun({ events: `${record}\n` });
   const status = { ...confirmed(), stop: { receipts: confirmed().stop.arrivals } };
 
-  assert.equal(arbiterCaptureFacts({ runDir, status }).captureComplete, true);
+  assert.equal(streamCaptureFacts({ runDir, status }).captureComplete, true);
 });
 
 test('prefers arrivals when both stop record keys are present', () => {
@@ -43,11 +44,11 @@ test('prefers arrivals when both stop record keys are present', () => {
   const status = confirmed();
   status.stop.receipts = { lines: 2 };
 
-  assert.equal(arbiterCaptureFacts({ runDir, status }).captureComplete, true);
+  assert.equal(streamCaptureFacts({ runDir, status }).captureComplete, true);
 
   status.stop.receipts = status.stop.arrivals;
   status.stop.arrivals = null;
-  assert.deepEqual(arbiterCaptureFacts({ runDir, status }).reasons, ['receipts-missing']);
+  assert.deepEqual(streamCaptureFacts({ runDir, status }).reasons, ['receipts-missing']);
 });
 
 const cases = [
@@ -71,7 +72,7 @@ for (const [reason, description, eventsText, status] of cases) {
   test(`${description} produces only ${reason}`, () => {
     const runDir = makeRun({ events: eventsText });
 
-    assert.deepEqual(arbiterCaptureFacts({ runDir, status }), {
+    assert.deepEqual(streamCaptureFacts({ runDir, status }), {
       events: readEvents(runDir).events,
       captureComplete: false,
       reasons: [reason],
@@ -83,7 +84,7 @@ test('reports simultaneous failures in stable order', () => {
   const runDir = makeRun({ events: `${record}\n{` });
   const status = { ...confirmed({ lines: 2, incomplete: true, truncated: true }), stdio_drained: false };
 
-  assert.deepEqual(arbiterCaptureFacts({ runDir, status }).reasons, [
+  assert.deepEqual(streamCaptureFacts({ runDir, status }).reasons, [
     'drain-unconfirmed', 'stream-cut', 'stream-fragment', 'line-count-mismatch', 'malformed-line',
   ]);
 });
@@ -91,9 +92,9 @@ test('reports simultaneous failures in stable order', () => {
 test('requires a run directory and an object status', () => {
   const runDir = makeRun({ events: `${record}\n` });
 
-  assert.throws(() => arbiterCaptureFacts(), TypeError);
-  assert.throws(() => arbiterCaptureFacts({ status: confirmed() }), TypeError);
+  assert.throws(() => streamCaptureFacts(), TypeError);
+  assert.throws(() => streamCaptureFacts({ status: confirmed() }), TypeError);
   for (const status of [undefined, null, false, 'status', 42, []]) {
-    assert.throws(() => arbiterCaptureFacts({ runDir, status }), TypeError);
+    assert.throws(() => streamCaptureFacts({ runDir, status }), TypeError);
   }
 });

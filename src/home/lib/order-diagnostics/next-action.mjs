@@ -4,9 +4,11 @@ import { TROUBLESHOOTING_CASES } from '../troubleshooting-cases.mjs';
 
 const writeRefusalCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T01');
 const dubiousOwnershipCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T05');
+const codexHomeRootCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T07');
 
 const NEXT_ACTION_TEXT = Object.freeze({
   'capacity': "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor",
+  'capacity-then-silence': 'Action: Choose another model for this role and retry once on a fresh thread, or wait and submit a new order later.',
   'limit': 'Action: the ChatGPT quota window is spent; do not retry or resume through this bridge, hand the order to the next executor; for a build, check the Worktree row first',
   'unavailable': 'Action: Codex is signed out on this host; do not retry this bridge, hand the order to the next executor and ask the operator to run codex login',
   'fail-result': 'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant',
@@ -45,6 +47,8 @@ const NEXT_ACTION_TEXT = Object.freeze({
     + `show the checkout, owner and Git user to the operator and follow llm-bridge guidance troubleshooting, case ${dubiousOwnershipCase.id}; `
     + 'never change Git trust yourself and never retry around a host refusal; repeat the same order only after the operator has resolved it',
   'sandbox-dead': 'Action: nothing was started and no quota was spent; the Codex sandbox cannot start on this host: show this output to the operator, do not change the order, and hand it to the next executor if it cannot wait',
+  'codex-home-root': 'Action: nothing was started and no quota was spent. The repository is the Codex home, where the Codex Windows sandbox refuses writes on this release. '
+    + `Use a separate working copy outside the Codex home or make the edit by hand. Follow llm-bridge guidance troubleshooting, case ${codexHomeRootCase.id}.`,
   'advisor-scope-result': 'Action: nothing was started and no quota was spent; the scope run named in continue: has no usable result: repeat that scope with retry: or under a new order id, then call advise again',
   'runner-fault': 'Action: the runner failed before the work started; show this output to the operator and hand the order to the next executor; do not repeat it unchanged',
   'readiness-unconfirmed': 'Action: check codex --version for up to about 2 minutes; when it answers, repeat the same order exactly once; otherwise, or on the same refusal again, hand the order to the next executor and name that in the summary',
@@ -54,6 +58,14 @@ const NEXT_ACTION_TEXT = Object.freeze({
 export const NEXT_ACTION_VARIANTS = Object.freeze(Object.keys(NEXT_ACTION_TEXT));
 
 export const DIAGNOSTICS = Object.freeze({
+  // Plan_86 D3 keeps the T07 refusal body and its action in the diagnostic registry.
+  'codex-home-root-refusal': Object.freeze({
+    data: Object.freeze(['repoRoot', 'codexHome', 'versionLine']),
+    category: 'next-action',
+    message: ({ repoRoot, codexHome, versionLine }) =>
+      `Resolved repository root: ${repoRoot}\nResolved Codex home: ${codexHome}\n`
+      + `Observed Codex release: ${versionLine}\nThe build never started and quota was not spent.`,
+  }),
   'next-action': Object.freeze({
     data: Object.freeze(['variant']),
     category: 'next-action',

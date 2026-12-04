@@ -49,7 +49,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
     'project-runs-folder-required',
     'runs-move-record-readable',
     'codex-readiness-unconfirmed', 'codex-unavailable',
-    'codex-availability-detail',
+    'codex-availability-detail', 'codex-home-root-refusal',
     'codex-unavailable-handoff', 'stale-runs-root-override', 'runs-move-record-invalid',
     'sandbox-probe-reason',
     'sandbox-refusal-repair',

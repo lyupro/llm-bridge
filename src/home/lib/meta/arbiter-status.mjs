@@ -1,9 +1,9 @@
 /** Converts a finished arbiter run's frozen inputs and capture facts into a collection verdict reason. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { arbiterCaptureFacts } from './arbiter-capture.mjs';
 import { judgeArbitration } from './arbiter-verdict.mjs';
 import { readJson, safeSlice } from './paths.mjs';
+import { streamCaptureFacts } from './stream-capture.mjs';
 
 function contractReason(reasons) {
   const message = `arbiter contract broken (${reasons.length}): ${reasons.slice(0, 2).join('; ')}`;
@@ -28,7 +28,7 @@ export function arbitrationGap(runDir, result) {
   if (reasons.length) return contractReason(reasons);
 
   // OW-097 D4 gives the judge both facts from one read so only claimed probes depend on completeness.
-  const { events, captureComplete } = arbiterCaptureFacts({ runDir, status });
+  const { events, captureComplete } = streamCaptureFacts({ runDir, status });
   try {
     const verdict = judgeArbitration({
       result, task, evidence: input.evidence, repoRoot: status.repo, events, captureComplete,

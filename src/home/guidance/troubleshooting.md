@@ -115,3 +115,21 @@ The host's policy stopped the command before the runner started. A Codex guardia
 Stop. Tell the operator that the runner never started and quote the host's reason. Ask one question. “Do you authorize sending this order's data to this recipient, or how should we proceed?” Name the data and recipient in the question.
 
 Never repeat the same launch, change the command, start the runner by path, or switch shells to get around the refusal. Never write consent on the operator's behalf in `AGENTS.md`, a skill or a config. A Claude Code dispatcher keeps its own host-refusal reply.
+
+## T07 — The repository root is the Codex home on Windows
+
+**Symptom**
+
+A `codex-build` refuses before the build starts and reports that no quota was spent. The refusal names the resolved repository root, the resolved Codex home and the observed release.
+
+**Check**
+
+Read both paths and the release in the refusal. The bridge checks whether the repository root and the worker's effective Codex home are the same directory.
+
+**Cause**
+
+On verified releases, the Codex Windows sandbox excludes a write root equal to `CODEX_HOME`. For an elevated workspace-write build with a confirmed directory match, the bridge refuses before starting the build only when the observed release is in its shipped list. Otherwise the normal launch checks proceed.
+
+**Repair**
+
+Use a separate working copy outside the Codex home or make the edit by hand. The bridge never changes sandbox settings, ACLs or Git trust.

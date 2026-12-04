@@ -34,6 +34,8 @@ const repairMessages = [
       'after Codex access returns, the orchestrator may commission a new order id continuing from B.'],
   ['ready-grant-line', { variant: 'unrecognized', run: 'B' },
     'Ready grant line: none (run B has no recognized verdict).'],
+  ['ready-grant-line', { variant: 'capacity-then-silence' },
+    'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.'],
 ];
 const hints = [4, 1, 2].map((index) => {
   const [key, values] = repairMessages[index];
@@ -89,6 +91,11 @@ const retryMessages = [
       'Repeat without `retry:` to attach to it.'],
   ['ended-ok', { run: 'B' },
     'Retry is refused: run B ended OK. A retry repeats a failed pass; use continue: for the next pass.'],
+  ['capacity-then-silence', { run: 'B' },
+    'Retry is refused: run B ended with capacity-then-silence. Its model was at capacity, and the bridge ' +
+      'cannot yet prove that the next pass will use a different model. ' +
+      'Choose another model for this role (/llm-bridge:model) and submit a new order with a new id, ' +
+      'or wait and submit a new order later.'],
 ];
 const resumeMessages = [
   ['missing-folder', { run: 'missing', runsRoot: 'C:/runs' },
@@ -110,6 +117,10 @@ const resumeMessages = [
   ['not-eligible', { run: 'B', blockers: ['stop-record-missing', 'session-evidence-not-observed'] },
     'Resume is refused: run B cannot be resumed: stop-record-missing, session-evidence-not-observed. ' +
       'A retry: grant repeats it on a fresh thread.'],
+  ['not-eligible', { run: 'B', blockers: ['capacity-then-silence', 'thread-unavailable'] },
+    'Resume is refused: run B cannot be resumed: capacity-then-silence, thread-unavailable. ' +
+      'Choose another model for this role (/llm-bridge:model) and submit a new order with a new id, ' +
+      'or wait and submit a new order later.'],
   ['inputs-unusable', { run: 'B', reasons: ['artifact-missing:schema.json', 'profile-missing'] },
     'Resume is refused: run B cannot be replayed: artifact-missing:schema.json, profile-missing. ' +
       'A retry: grant repeats it on a fresh thread.'],

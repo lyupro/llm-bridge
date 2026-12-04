@@ -1,4 +1,7 @@
 /** Plan_79 D4: owns rules for the grant labels of the task header: continue, retry and advice. */
+const capacitySilenceNewOrder = 'Choose another model for this role (/llm-bridge:model) and submit a new order ' +
+  'with a new id, or wait and submit a new order later.';
+
 export const RULES = Object.freeze({
   'grant-label-exclusive': Object.freeze({
     data: Object.freeze([]),
@@ -76,7 +79,8 @@ export const RULES = Object.freeze({
     topic: 'order',
     rule: 'Grant retry to a bare existing last run of the task chain under its own recorded order id, ' +
       'only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker ' +
-      'has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass.',
+      'has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass. ' +
+      'After capacity-then-silence, retry requires proof that the next pass will use a different model.',
     message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, successor, status, hints }) => {
       if (violation === 'missing-folder') {
         return `Retry is refused: ${run} is not a bare existing run folder in ${runsRoot}.`;
@@ -98,6 +102,10 @@ export const RULES = Object.freeze({
       }
       if (violation === 'ended-ok') {
         return `Retry is refused: run ${run} ended OK. A retry repeats a failed pass; use continue: for the next pass.`;
+      }
+      if (violation === 'capacity-then-silence') {
+        return `Retry is refused: run ${run} ended with capacity-then-silence. Its model was at capacity, and the bridge ` +
+          `cannot yet prove that the next pass will use a different model. ${capacitySilenceNewOrder}`;
       }
       if (violation === 'capacity-repeated') {
         return `Retry is refused: run ${run} is the second CAPACITY of this order in a row; ` +
@@ -121,6 +129,9 @@ export const RULES = Object.freeze({
       if (variant === 'capacity') {
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
           `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
+      }
+      if (variant === 'capacity-then-silence') {
+        return 'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.';
       }
       if (variant === 'handoff-limit') {
         return 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
@@ -203,8 +214,10 @@ export const RULES = Object.freeze({
           'use continue: for the next pass.';
       }
       if (violation === 'not-eligible') {
+        const nextStep = blockers.includes('capacity-then-silence')
+          ? capacitySilenceNewOrder : 'A retry: grant repeats it on a fresh thread.';
         return `Resume is refused: run ${run} cannot be resumed: ${blockers.join(', ')}. ` +
-          'A retry: grant repeats it on a fresh thread.';
+          nextStep;
       }
       if (violation === 'inputs-unusable') {
         return `Resume is refused: run ${run} cannot be replayed: ${reasons.join(', ')}. ` +

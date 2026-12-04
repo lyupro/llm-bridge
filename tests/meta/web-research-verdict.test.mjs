@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { collect } from '../../src/home/lib/write-meta.mjs';
 import { answerRuleMessage } from '../../src/home/lib/answer-rules.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { scoutExecutionGap } from '../../src/home/lib/meta/execution-fact.mjs';
 import { allStartupContext } from '../../src/home/lib/meta/context-only.mjs';
 import { webResearchBinding, webResearchGap } from '../../src/home/lib/meta/web-research.mjs';
+import { RECORDED_STATUS } from '../../src/home/lib/runner/recorded-statuses.mjs';
 import { COMPLETED_COMMAND, makeRun, makeChainRoot } from './test-fixtures.mjs';
 
 const questions = [
@@ -36,7 +38,7 @@ async function verdict(extra = {}) {
     args: ['exec', '--json'], questions, result: resultOf(), events: [thread, webItem()], ...extra,
   });
   const { meta } = await collect(dir, 'codex-scout', 0);
-  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+  const saved = readJsonFileSync(path.join(dir, 'meta.json'));
   assert.deepEqual(saved.web_searches, meta.web_searches);
   return meta;
 }
@@ -85,6 +87,17 @@ test('one matching URL suffices even if other evidence items do not match', asyn
   assert.equal((await verdict({ result: resultOf(['not a URL', 'https://elsewhere.example', 'https://example.com']) })).status, 'OK');
 });
 
+test('prose and multiple Markdown links do not count as a matching web citation', async () => {
+  const url = 'https://example.com/docs#section';
+  for (const item of [`${url} trailing prose`, `[First](${url}) [Second](${url})`,
+    `[${url}](ftp://example.com/docs)`, `[${url}](/docs)`]) {
+    const meta = await verdict({ result: resultOf([item]) });
+    assert.equal(meta.status, RECORDED_STATUS.FAIL, item);
+    assert.equal(meta.reason_rule, 'scout-web-reference', item);
+    assert.equal(meta.reason, referenceReason(), item);
+  }
+});
+
 test('zero completed searches fail before the URL reference check', async () => {
   const meta = await verdict({ events: [thread], result: resultOf(['https://elsewhere.example']) });
   assert.equal(meta.status, 'FAIL');
@@ -98,11 +111,14 @@ test('started web searches do not satisfy the completed search requirement', asy
 });
 
 test('R1 CLI shape softening accepts any absolute HTTP(S) URL and persists unavailable binding', async () => {
-  const meta = await verdict({ events: [thread, webItem([])], result: resultOf(['https://unreturned.example/docs']) });
-  assert.equal(meta.status, 'OK', meta.reason);
-  assert.equal(meta.web_searches.binding, 'unavailable');
-  assert.equal(meta.web_searches.chain.completed, 1);
-  assert.equal(meta.web_searches.chain.with_urls, 0);
+  const target = 'https://unreturned.example/docs';
+  for (const item of [target, `[Source](${target})`]) {
+    const meta = await verdict({ events: [thread, webItem([])], result: resultOf([item]) });
+    assert.equal(meta.status, RECORDED_STATUS.OK, meta.reason);
+    assert.equal(meta.web_searches.binding, 'unavailable');
+    assert.equal(meta.web_searches.chain.completed, 1);
+    assert.equal(meta.web_searches.chain.with_urls, 0);
+  }
 });
 
 test('R1 unavailable binding still requires a valid absolute HTTP(S) URL per web answer', async () => {
@@ -182,6 +198,22 @@ test('URL ports in both evidence and finding locations are not unread repository
   const meta = await verdict({ result });
   assert.equal(meta.status, 'FAIL');
   assert.equal(meta.reason, reason('scout-unread-coordinate', { coordinate: 'src/example.mjs:12' }));
+});
+
+test('web citations do not exempt separate repository coordinates or finding locations', async () => {
+  const link = '[src/example.mjs:12 — source](https://example.com/docs)';
+  const coordinate = 'src/unread.mjs:20';
+  const evidence = await verdict({ result: resultOf([link, coordinate]) });
+  assert.equal(evidence.status, RECORDED_STATUS.FAIL);
+  assert.equal(evidence.reason_rule, 'scout-unread-coordinate');
+  assert.equal(evidence.reason, reason('scout-unread-coordinate', { coordinate }));
+
+  const result = resultOf([link]);
+  result.findings = [{ where: link, fact: 'Unread repository claim.' }];
+  const finding = await verdict({ result });
+  assert.equal(finding.status, RECORDED_STATUS.FAIL);
+  assert.equal(finding.reason_rule, 'scout-unread-coordinate');
+  assert.equal(finding.reason, reason('scout-unread-coordinate', { coordinate: '[src/example.mjs:12' }));
 });
 
 test('unknown, missing and empty question lists fail closed on commands', async () => {

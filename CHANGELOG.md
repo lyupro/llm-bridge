@@ -17,6 +17,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   strict reader and a generator that stops on any check record until record decoding exists; nothing reads the
   list at runtime yet (Plan_86 S2, D2).
 
+- The release-list generator now decodes check records offline. A Codex release is admitted only when one record
+  proves both outcomes: an ordinary repository was written, and the repository that is the Codex home got an OS
+  "access denied" with its bytes untouched. The record must also carry policy evidence for that exact release.
+  Malformed, duplicate or conflicting records stop generation, and the list stays empty until the first live check
+  (Plan_86 D4, slice S4a).
+
+- A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
+  capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
+  `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
+  (OW-074 D2, slice C1).
+
+- Such a capacity-then-silence FAIL now answers accordingly on every delivery path (first reply, cached and waiting
+  attach, metadata-only attach, appended grant hints): the situation is named, automatic continuation and the grant
+  are blocked, the reply ends with one `Action:` row (another model and one retry on a fresh thread, or wait and
+  send a new order), and no ready `resume:` or `retry:` line is printed. Older FAIL runs without `stop_fact` are
+  recognised in memory from their frozen artifacts and re-rendered without touching the run folder
+  (OW-074 D2, slice C2b).
+
+- A `resume:` or `retry:` grant naming such a capacity-then-silence run is now refused before start, also for grants
+  written earlier or by hand; no run folder is created and the refusal points to a new order after changing the
+  role's model or waiting. Retry stays refused until the bridge can prove the next pass runs on a different model
+  (OW-074 D2, slice C3a).
+
+- A free pre-start refusal for a Windows `codex-build` whose repository is the child's Codex home, when the
+  `codex` the worker would launch reports a release on the shipped checked list; the list is still empty, so no
+  build is refused yet. Troubleshooting case T07 explains the refusal (Plan_86 S3, D3).
+
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
 
@@ -53,6 +80,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and its stop-record key from `receipts` to `arrivals`. The stop record stays at version 2,
   and “receipt” now names only the `llm-bridge run` call lines (`RUN=`, `STARTED`, `ATTACH=`).
   Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
+
+### Fixed
+
+- A web-research answer that cites a searched page as one inline Markdown link (`[label](https://…)`) is no longer
+  failed with "no valid HTTP(S) reference": an evidence item counts when it is wholly a bare absolute HTTP(S) URL or
+  exactly one complete Markdown link, and only its target is judged against the searched hosts. Prose around a URL
+  or several links in one item do not count. A link label that looks like `file.rs:10–20` no longer trips the
+  unread-coordinate check on a marked web answer. The scout prompt now asks for bare URLs (OW-112 D1).
 
 ## [0.8.3] - 2026-11-20
 

@@ -1,6 +1,7 @@
 /** OW-084 R1: bind web-research answers to the searches in their proven resume chain. */
 import { QUESTION_KIND } from '../runner/question-kind.mjs';
 import { scoutAnswerRuleGap as scoutReason } from './answer-rule-gap.mjs';
+import { parseWebCitation } from './web-citation.mjs';
 
 const webQuestions = (questions) => (Array.isArray(questions) ? questions : [])
   .filter((question) => question?.kind === QUESTION_KIND.WEB_RESEARCH);
@@ -33,13 +34,9 @@ export function webResearchGap({ questions, result, web }) {
   const unsourced = ordered.filter((question) => {
     const evidence = answers.get(questionId(question.id))?.evidence;
     return !Array.isArray(evidence) || !evidence.some((item) => {
-      if (typeof item !== 'string') return false;
-      try {
-        const url = new URL(item);
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-        return binding === 'unavailable'
-          || web.chain.hosts.includes(url.hostname.toLowerCase().replace(/^www\./, ''));
-      } catch { return false; }
+      const url = parseWebCitation(item);
+      return url !== null && (binding === 'unavailable'
+        || web.chain.hosts.includes(url.hostname.toLowerCase().replace(/^www\./, '')));
     });
   }).map((question) => question.id);
   if (unsourced.length) {

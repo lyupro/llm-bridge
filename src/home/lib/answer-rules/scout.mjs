@@ -56,7 +56,7 @@ export const RULES = Object.freeze({
   'scout-web-reference': Object.freeze({
     phases: DEFAULT,
     when: 'web-research',
-    rule: 'For every web-research question, include an absolute HTTP(S) URL in its evidence whose hostname was returned by the resume chain searches (case-insensitive, ignoring leading www.); if completed searches expose no URLs, any valid absolute HTTP(S) URL is required.',
+    rule: 'For every web-research question, include at least one evidence item consisting of a bare absolute HTTP(S) URL or one complete inline Markdown link with a bare absolute HTTP(S) target. The target hostname must match a hostname returned by the resume chain searches (case-insensitive, ignoring leading www.). If completed searches expose no URLs, either citation form with any valid absolute HTTP(S) target suffices.',
     message: ({ questions }) => `responses to web-research questions without a valid HTTP(S) reference matching the search evidence: ${questions}`,
     data: Object.freeze(['questions']),
   }),

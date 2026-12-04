@@ -22,6 +22,7 @@ import {
 import { chainBaseline } from './chain.mjs';
 import { splitRunChanges } from './environment.mjs';
 import { readEvents } from './events.mjs';
+import { capacitySilenceDeadlineVerdict } from './capacity-silence.mjs';
 import { outcomeGap } from './outcome.mjs';
 import { deadlineReason } from './deadline.mjs';
 import { startupGap } from './startup.mjs';
@@ -224,7 +225,7 @@ export function resolveStatus(input) {
   return { rule: null, ...resolveVerdict({ ...input, writeRefusal }), ...(writeRefusal && { writeRefusal }) };
 }
 
-function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal }) {
+function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal, lastEventLine, launched }) {
   const eventData = events ?? readEvents(runDir);
   execution ??= readExecutionFact(runDir, eventData);
   // First, as the empty raw.log check was before it: a run that never started cannot be graded
@@ -243,7 +244,9 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     if (branched) return { status: RECORDED_STATUS.FAIL, reason: branched };
   }
   const deadlineStopReason = deadlineReason(runDir);
-  if (deadlineStopReason) return { status: RECORDED_STATUS.FAIL, reason: deadlineStopReason };
+  if (deadlineStopReason) {
+    return capacitySilenceDeadlineVerdict({ runDir, resultOk, launched, lastEventLine, deadlineStopReason });
+  }
   // Damaged transport evidence is not archived transport evidence. Checked before LIMIT, since
   // the fallback it guards is what LIMIT would otherwise use.
   const transport = transportGap(runDir, eventData);

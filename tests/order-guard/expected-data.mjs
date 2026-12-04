@@ -54,6 +54,7 @@ export const expectedData = {
   'order-claim-input-valid': ['violation'],
   'project-runs-folder-required': ['projectRunsRoot'],
   'codex-availability-detail': ['variant', 'command', 'status', 'message'],
+  'codex-home-root-refusal': ['repoRoot', 'codexHome', 'versionLine'],
   'advisor-task-options': ['violation', 'lineNo', 'line', 'preference', 'optionId'],
   'advisor-task-paths': ['violation', 'lineNo', 'line'],
   'advisor-task-arbiter-input': ['heading', 'lineNo', 'line'],

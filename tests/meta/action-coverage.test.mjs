@@ -14,8 +14,8 @@ import { buildResult, makeRun } from './test-fixtures.mjs';
 const actionsByExit = {
   FAIL: ['fail-result', 'fail-scout-web-unmarked', 'fail-build-encoding', 'fail-build-write-refusal',
     'fail-build-write-refusal-confirmed', 'fail-build-write-refusal-not-confirmed', 'fail-build-write-refusal-unmeasured',
-    'fail-no-result', 'fail-output-limit', 'runner-fault', 'run-in-progress',
-    'runs-root-retired', 'availability-unconfirmed', 'readiness-unconfirmed',
+    'fail-no-result', 'fail-output-limit', 'capacity-then-silence', 'runner-fault', 'run-in-progress',
+    'runs-root-retired', 'availability-unconfirmed', 'readiness-unconfirmed', 'codex-home-root',
     'advisor-scope-result', 'grant-decision', 'usage', 'git-dubious-ownership'],
   USAGE: ['usage', 'restart-window', 'grant-decision', 'repository-detached', 'sandbox-dead'],
   LIMIT: ['limit'],

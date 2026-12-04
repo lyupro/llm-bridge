@@ -5,6 +5,9 @@
  */
 import { QUESTION_KIND } from '../runner/question-kind.mjs';
 import { scoutAnswerRuleGap as scoutReason } from './answer-rule-gap.mjs';
+import { parseWebCitation } from './web-citation.mjs';
+
+const questionId = (value) => String(value || '').trim().toUpperCase();
 
 export function allStartupContext(questions) {
   return Array.isArray(questions) && questions.length > 0
@@ -15,13 +18,14 @@ export function contextOnlyGap({ questions, result, commandsExecuted }) {
   const answers = Array.isArray(result?.answers) ? result.answers : [];
   const byId = new Map();
   for (const answer of answers) {
-    const id = String(answer?.question_id || '').trim().toUpperCase();
+    const id = questionId(answer?.question_id);
     if (id && !byId.has(id)) byId.set(id, answer);
   }
-  const unsourced = (Array.isArray(questions) ? questions : [])
+  const ordered = Array.isArray(questions) ? questions : [];
+  const unsourced = ordered
     .filter((question) => question?.kind === QUESTION_KIND.STARTUP_CONTEXT)
     .filter((question) => {
-      const answer = byId.get(String(question.id || '').trim().toUpperCase());
+      const answer = byId.get(questionId(question.id));
       return !Array.isArray(answer?.evidence)
         || !answer.evidence.some((item) => /^startup:\s*\S/.test(String(item ?? '')));
     })
@@ -30,7 +34,14 @@ export function contextOnlyGap({ questions, result, commandsExecuted }) {
     return scoutReason('scout-startup-reference', { questions: unsourced.join(', ') });
   }
   if (commandsExecuted !== 0) return null;
-  const references = answers.flatMap((answer) => Array.isArray(answer?.evidence) ? answer.evidence : []);
+  const webIds = new Set(ordered.filter((question) => question?.kind === QUESTION_KIND.WEB_RESEARCH)
+    .map((question) => questionId(question.id)).filter(Boolean));
+  const references = answers.flatMap((answer) => {
+    if (!Array.isArray(answer?.evidence)) return [];
+    // OW-112 D1: a Markdown citation label can look like an unread repository coordinate.
+    return webIds.has(questionId(answer.question_id))
+      ? answer.evidence.filter((item) => !parseWebCitation(item)) : answer.evidence;
+  });
   references.push(...(Array.isArray(result?.findings) ? result.findings : []).map((finding) => finding?.where));
   for (const reference of references) {
     const text = String(reference ?? '');

@@ -8,6 +8,7 @@ const variants = [
   ['pending', 'the run is still working and nothing new was started; repeat the same call without --no-wait to wait for its verdict; never start the order again under another id'],
   ['pending-no-run', 'no run exists for this order and --no-wait never starts one; call again without --no-wait to start it'],
   ['capacity', "wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor"],
+  ['capacity-then-silence', 'Choose another model for this role and retry once on a fresh thread, or wait and submit a new order later.'],
   ['limit', 'the ChatGPT quota window is spent; do not retry or resume through this bridge, hand the order to the next executor; for a build, check the Worktree row first'],
   ['unavailable', 'Codex is signed out on this host; do not retry this bridge, hand the order to the next executor and ask the operator to run codex login'],
   ['fail-result', 'the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant'],
@@ -41,6 +42,8 @@ const variants = [
   ['runs-root-retired', 'nothing was started and no quota was spent; the runs root setting points at a retired location: show this to the operator to fix LLM_BRIDGE_RUNS_ROOT, then repeat the same order'],
   ['repository-detached', 'nothing was started and no quota was spent; the repository is not on the branch an abandoned run expects: show this to the operator and repair the branch only with their approval, then repeat the same order'],
   ['sandbox-dead', 'nothing was started and no quota was spent; the Codex sandbox cannot start on this host: show this output to the operator, do not change the order, and hand it to the next executor if it cannot wait'],
+  ['codex-home-root', 'nothing was started and no quota was spent. The repository is the Codex home, where the Codex Windows sandbox refuses writes on this release. '
+    + 'Use a separate working copy outside the Codex home or make the edit by hand. Follow llm-bridge guidance troubleshooting, case T07.'],
   ['advisor-scope-result', 'nothing was started and no quota was spent; the scope run named in continue: has no usable result: repeat that scope with retry: or under a new order id, then call advise again'],
   ['runner-fault', 'the runner failed before the work started; show this output to the operator and hand the order to the next executor; do not repeat it unchanged'],
   ['readiness-unconfirmed', 'check codex --version for up to about 2 minutes; when it answers, repeat the same order exactly once; otherwise, or on the same refusal again, hand the order to the next executor and name that in the summary'],

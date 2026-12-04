@@ -15,11 +15,13 @@ export function stopRows(meta, runDir) {
     assessment.allowed ? 'allowed' : `blocked (${assessment.blocking_reasons.join(', ')})`;
   const retryEmptyResumes = grant.allowed === false && grant.blocking_reasons.length === 1 &&
     grant.blocking_reasons[0] === 'empty-resumes-exhausted';
-  const orderId = grant.allowed === true || retryEmptyResumes
+  const capacitySilence = kind === 'capacity-then-silence';
+  const orderId = !capacitySilence && (grant.allowed === true || retryEmptyResumes)
     ? readJson(path.join(runDir, 'status.json'))?.order_id : null;
   return [
     `Situation: ${kind} · silence=${silence === null ? 'unknown' : `${silence} ms`} · threshold=${threshold === null ? 'unconfigured' : `${threshold} ms`} · command=${commands.state === null ? 'unknown' : commands.state}`,
     `Continuation: automatic ${eligibility(automatic)} · grant ${eligibility(grant)}`,
+    ...(capacitySilence ? [orderRuleMessage('ready-grant-line', { variant: 'capacity-then-silence' })] : []),
     ...(typeof orderId === 'string' && orderId.trim() ? retryEmptyResumes ? [
       'The last two resume passes of this thread produced no model output, so resume: is no longer offered; ' +
         'repeat the pass on a fresh thread by sending the original order file again with the ready retry line ' +
