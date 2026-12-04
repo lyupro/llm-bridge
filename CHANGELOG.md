@@ -55,6 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Hooks that look for live runs now rule out closed and malformed run records before they touch the heartbeat file,
+  so every hook call skips one file-system probe per closed run. Which runs count as live is unchanged (OW-116 S1).
+
 - Order guidance now says who chooses a build's file boundary: for assigned work the orchestrator picks `scope`
   and `scope new` itself, also after continuing a conversation, and asks the operator only about a real product
   decision; explicit path prohibitions, data-transfer consents and sandbox decisions still bind. The example
