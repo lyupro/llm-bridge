@@ -51,3 +51,17 @@ export function readRunnerCrashNote(runDir) {
     return Object.freeze({ kind: 'invalid' });
   }
 }
+
+export function runnerCrashNoteLines(runDir) {
+  const note = readRunnerCrashNote(runDir);
+  if (note.kind === 'absent') return [];
+  if (note.kind !== 'present') {
+    return [`Runner crash note is ${note.kind}: ${path.join(runDir, RUNNER_CRASH_NOTE_FILE)}`];
+  }
+
+  const { phase, error, log } = note.value;
+  const message = phase === RUNNER_CRASH_PHASE.AFTER_REPLY
+    ? 'Runner crashed after answering'
+    : 'Runner crashed and could not publish its reply';
+  return [`${message}: ${error} · stack in ${path.join(runDir, log)}`];
+}

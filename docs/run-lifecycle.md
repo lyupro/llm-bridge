@@ -292,6 +292,9 @@ When attach returns a saved non-OK reply, it appends ready grant lines, includin
 when the failed last run has an order id. A CAPACITY last run gets only capacity guidance,
 with no ready `continue:` or `retry:` line.
 
+Attach prints any available crash note as a separate diagnostic immediately after the live or saved
+reply, and a call that already returned learns of a later crash only by reading the same run again.
+
 ## Continuation authorization
 
 The gate always parses the task-file header for authorization: a `continue:` grant authorizes the
@@ -624,6 +627,10 @@ proved its own reply published (OW-098 D21):
 settlement, and failing to write it changes neither the reply nor the exit code. A file that merely
 exists never counts as proof of publication. The worker writes the response to a file; the launcher
 writes it to stdout.
+
+The note appears as a separate diagnostic after the reply in attach and after the output of
+`llm-bridge read` even if the event stream is missing or empty, and a call that already returned
+learns of a later crash only by reading the same run again.
 
 A run closed as FAIL before a verdict carries a `No recount` line pointing to the run folder and
 `git status` for manual inspection. The scan evidence is incomplete, and a later check would

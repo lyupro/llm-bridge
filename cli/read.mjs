@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
 import { readEvents } from '../src/home/lib/meta/events.mjs';
 import { safeSlice } from '../src/home/lib/meta/paths.mjs';
+import { runnerCrashNoteLines } from '../src/home/lib/meta/runner-crash-note.mjs';
 import { resolveRunFolder } from './run-lookup.mjs';
 
 const result = (exitCode, output) => ({ exitCode, output });
@@ -88,6 +89,10 @@ export function read({ run, cwd = process.cwd(), runsRootPath } = {}) {
   const lookup = resolveRunFolder({ command: 'read', run, cwd, runsRootPath });
   if (lookup.error) return result(1, lookup.error);
 
+  const runResult = (exitCode, output) => {
+    const lines = runnerCrashNoteLines(lookup.runDir);
+    return result(exitCode, lines.length ? `${output}\n\n${lines.join('\n')}` : output);
+  };
   const eventData = readEvents(lookup.runDir);
   // Two different failures, told apart because they send the operator to different places: a
   // run from before the event stream existed has no file, while a run killed before the CLI
@@ -100,24 +105,24 @@ export function read({ run, cwd = process.cwd(), runsRootPath } = {}) {
       // The 2026-09-06 refusal needs its state; unreadable status keeps the legacy explanation.
     }
     if (state === 'aborted_pre_start') {
-      return result(
+      return runResult(
         1,
         `Run ${lookup.runDir} was refused before Codex started (state aborted_pre_start), so it has no events.jsonl.`,
       );
     }
     if (state === 'running') {
-      return result(
+      return runResult(
         1,
         `Run ${lookup.runDir} has no events.jsonl yet: Codex has not started; repeat the command shortly.`,
       );
     }
-    return result(1, `Run ${lookup.runDir} has no events.jsonl; it predates the event stream.`);
+    return runResult(1, `Run ${lookup.runDir} has no events.jsonl; it predates the event stream.`);
   }
   if (!eventData.hasEvents) {
-    return result(
+    return runResult(
       1,
       `Run ${lookup.runDir} has an empty events.jsonl: Codex wrote no event before the run ended.`,
     );
   }
-  return result(0, eventData.events.map((event) => renderEvent(event, eventData.transport_error)).join('\n\n'));
+  return runResult(0, eventData.events.map((event) => renderEvent(event, eventData.transport_error)).join('\n\n'));
 }

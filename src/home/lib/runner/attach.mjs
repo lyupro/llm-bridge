@@ -7,6 +7,7 @@ import { arbiterReportMismatch } from '../meta/arbiter-report-hash.mjs';
 import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { automaticChildMarker, startedRuns } from '../meta/pre-start.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
+import { runnerCrashNoteLines } from '../meta/runner-crash-note.mjs';
 import { processAlive } from '../process-identity.mjs';
 import { exitCodeFor, writeFailure, noRecountLine, chainRuns } from '../write-meta.mjs';
 import { readyGrantLines, sameRun } from './continuation.mjs';
@@ -217,6 +218,7 @@ export async function attach({
     const meta = readJsonFile(path.join(runDir, 'meta.json'));
     if (cached && reportRejected(runDir, meta)) return EXIT.FAIL;
     console.log(cached ? savedAdviseReply(reply, runDir, entry.status) : reply);
+    for (const line of runnerCrashNoteLines(runDir)) console.log(line);
     const code = exitCodeFor(meta?.status);
     if (followSuccessor) {
       // Plan_80 E18: the worker publishes the pointer before reply.txt, possibly during our wait.
