@@ -157,8 +157,15 @@ folder never feeds two hosts:
   named for the one verified behaviour so it never mixes with the host-version list. `lib/runner/codex-home-root-refusal-releases.mjs`
   reads the copy in its own home (never a package copy or a cache), validates the whole file first — any bad row makes
   it `unreadable`, which never refuses — and matches the exact `codex-cli <SemVer>` line, no trimming or precedence.
-  `scripts/release-check/codex-home-root-refusal-releases.mjs` renders the list; until S4 defines check records it
-  renders only the empty list and stops on any record, so a check submitted early cannot be silently dropped.
+  `scripts/release-check/codex-home-root-refusal-releases.mjs` renders the list from check records (Plan_86 D4,
+  S4a). `scripts/release-check/codex-home-root-refusal-record.mjs` is the pure offline decoder of one record
+  (schema 1, file `<uuid>.json`): it reparses the version from the raw `--version` stdout with the runtime parser
+  and recomputes admission from observations, never from a stored verdict. Admission needs the control write to
+  succeed with the replacement bytes, and the home-root launch to get an `ERROR_ACCESS_DENIED` receipt on open or
+  write with the seed bytes unchanged. It also needs matching nonces and identities, plus release-specific policy
+  evidence that the sandbox command and the model turn share one write-root policy no supported setting can widen.
+  Any malformed, duplicate, misnamed or conflicting record stops generation before the list is touched; `--write`
+  replaces the list atomically, and `--check` stays byte-exact.
 - **The judged host is the one sessions ran on, named by its transcript** (Plan_66). `lib/host-version.mjs`
   reads the `version` the host writes into its own transcript; `lib/host-observations.mjs` records it once
   per session from the gate, before its dispatcher filter (`state/host-observations.json`).

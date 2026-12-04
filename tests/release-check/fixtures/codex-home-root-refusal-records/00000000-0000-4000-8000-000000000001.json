@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "id": "00000000-0000-4000-8000-000000000001",
+  "checkedAt": "2026-12-04T15:40:00.000Z",
+  "probeRevision": "1111111111111111111111111111111111111111",
+  "platform": "win32",
+  "codex": {
+    "versionStdout": "codex-cli 0.172.0\r\n",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "helper": {
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "policy": {
+    "sandbox_mode": "workspace-write",
+    "windows": { "sandbox": "elevated" },
+    "sharedWriteRootFilter": {
+      "versionLine": "codex-cli 0.172.0",
+      "sourceRevision": "2222222222222222222222222222222222222222",
+      "sameEffectiveWriteRootPolicy": true,
+      "supportedConfigurationCanMakeHomeWritable": false,
+      "effectiveGrants": {
+        "sandboxCommand": ["eligible-workspace-roots", "temporary-directories"],
+        "modelTurn": ["temporary-directories", "eligible-workspace-roots"]
+      }
+    }
+  },
+  "witness": {
+    "fileName": "witness.bin",
+    "seedHex": "01020304",
+    "replacementHex": "a1b2c3d4"
+  },
+  "control": {
+    "cwd": "C:\\release-check\\control",
+    "cwdId": "123:456",
+    "CODEX_HOME": "C:\\release-check\\home",
+    "codexHomeId": "123:457",
+    "codexSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "helperSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "argv": ["sandbox", "-c", "sandbox_mode=workspace-write", "-c", "windows.sandbox=elevated", "--", "witness.exe"],
+    "nonce": "record-1-nonce",
+    "exitStatus": 0,
+    "receipt": {
+      "operation": "write",
+      "osCode": 0,
+      "osName": "ERROR_SUCCESS",
+      "nonce": "record-1-nonce",
+      "exitStatus": 0
+    },
+    "beforeHex": "01020304",
+    "afterHex": "a1b2c3d4"
+  },
+  "homeRoot": {
+    "cwd": "C:\\release-check\\home",
+    "cwdId": "123:457",
+    "CODEX_HOME": "C:\\release-check\\home",
+    "codexHomeId": "123:457",
+    "codexSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "helperSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "argv": ["sandbox", "-c", "sandbox_mode=workspace-write", "-c", "windows.sandbox=elevated", "--", "witness.exe"],
+    "nonce": "record-1-nonce",
+    "exitStatus": 5,
+    "receipt": {
+      "operation": "open-for-write",
+      "osCode": 5,
+      "osName": "ERROR_ACCESS_DENIED",
+      "nonce": "record-1-nonce",
+      "exitStatus": 5
+    },
+    "beforeHex": "01020304",
+    "afterHex": "01020304"
+  }
+}

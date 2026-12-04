@@ -17,6 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   strict reader and a generator that stops on any check record until record decoding exists; nothing reads the
   list at runtime yet (Plan_86 S2, D2).
 
+- The release-list generator now decodes check records offline. A Codex release is admitted only when one record
+  proves both outcomes: an ordinary repository was written, and the repository that is the Codex home got an OS
+  "access denied" with its bytes untouched. The record must also carry policy evidence for that exact release.
+  Malformed, duplicate or conflicting records stop generation, and the list stays empty until the first live check
+  (Plan_86 D4, slice S4a).
+
 - A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
   capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
