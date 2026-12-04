@@ -26,18 +26,31 @@ export let RUN_ENV;
 export let CLEAN_ENV;
 export let RECOVERY_BRAKE;
 
+export function readRunEnvDecision() {
+  try {
+    const runEnv = readRunConfig();
+    const cleanEnv = disableFlags(runEnv);
+    const recoveryBrake = resolveRecoveryBrake();
+    return { runEnv, cleanEnv, recoveryBrake };
+  } catch (err) {
+    const text = `FAIL — ${err.message}\nRun was not started; quota was not spent`;
+    return { refusal: { text, action: 'runner-fault', exit: EXIT.FAIL } };
+  }
+}
+
 /**
  * Launcher-only: the worker gets the finished argument list in worker.json and never reads
  * the config again, so a config edited mid-run cannot change the environment of a run that
  * is already going.
  */
 export function loadRunEnv() {
-  try {
-    RUN_ENV = readRunConfig();
-    CLEAN_ENV = disableFlags(RUN_ENV);
-    RECOVERY_BRAKE = resolveRecoveryBrake();
-  } catch (err) {
-    console.log(withActionRow(`FAIL — ${err.message}\nRun was not started; quota was not spent`, 'runner-fault'));
-    process.exit(EXIT.FAIL);
+  const { refusal, runEnv, cleanEnv, recoveryBrake } = readRunEnvDecision();
+  if (refusal) {
+    console.log(withActionRow(refusal.text, refusal.action));
+    process.exit(refusal.exit);
+    return;
   }
+  RUN_ENV = runEnv;
+  CLEAN_ENV = cleanEnv;
+  RECOVERY_BRAKE = recoveryBrake;
 }

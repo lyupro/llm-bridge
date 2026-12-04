@@ -58,25 +58,74 @@ function dieCalls(source, name = 'die') {
   return calls;
 }
 
+function refusalObjects(source) {
+  const { tokens } = lex(source);
+  const objects = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i].literal || tokens[i].value !== 'refusal' ||
+        tokens[i + 1]?.value !== ':' || tokens[i + 2]?.value !== '{') continue;
+    let depth = 1;
+    let end = i + 3;
+    for (; end < tokens.length; end += 1) {
+      const token = tokens[end];
+      if (token.literal) {
+        while (tokens[end + 1]?.start < token.end) end += 1;
+        continue;
+      }
+      if (token.value === '{') depth += 1;
+      if (token.value === '}' && --depth === 0) break;
+    }
+    assert.equal(depth, 0, 'unterminated refusal object');
+    objects.push({ offset: tokens[i].start, properties: splitArguments(tokens.slice(i + 3, end)) });
+  }
+  return objects;
+}
+
+function propertyValue(properties, key) {
+  const matches = properties.filter((property) => property[0]?.value === key && property[1]?.value === ':');
+  assert.equal(matches.length, 1, `object must have one ${key}: key`);
+  return matches[0].slice(2);
+}
+
+function isMember(tokens, object, member) {
+  return tokens.length === 3 && [object, '.', member].every((part, i) =>
+    !tokens[i].literal && tokens[i].value === part);
+}
+
+function assertLiteralAction(value) {
+  assert.equal(value.length, 1, 'action must be a single string literal');
+  assert.ok(value[0].literal && /^(['"])[a-z][a-z-]*\1$/.test(value[0].value),
+    'action must name a literal next-action variant');
+  assert.doesNotThrow(() => orderDiagnosticMessage('next-action', { variant: value[0].value.slice(1, -1) }));
+}
+
+function assertRefusalObject(properties) {
+  const action = propertyValue(properties, 'action');
+  // OW-098 D14: handoff-refusal.mjs validates its next-action variants at import.
+  if (!isMember(action, 'handoff', 'action')) assertLiteralAction(action);
+  propertyValue(properties, 'exit');
+}
+
 function assertAction(args, name = 'die') {
   const index = name === 'die' || name === 'deny' ? 1 : 3;
   assert.equal(args.length, index + 1, `${name} needs an action object`);
   const options = args[index];
   assert.equal(options[0]?.value, '{', 'options argument must be an object');
   assert.equal(options.at(-1)?.value, '}');
-  const actions = splitArguments(options.slice(1, -1)).filter((property) =>
-    property[0]?.value === 'action' && property[1]?.value === ':');
-  assert.equal(actions.length, 1, 'object must have one action: key');
-  const value = actions[0].slice(2);
+  const properties = splitArguments(options.slice(1, -1));
+  const value = propertyValue(properties, 'action');
   // OW-098 D14: handoff-refusal.mjs validates the action against the next-action variants at import.
   if (name === 'die' && ['availability.action', 'handoff.action'].includes(value.map((token) => token.value).join(''))) {
     assert.equal(value.length, 3);
     return;
   }
-  assert.equal(value.length, 1, 'action must be a string literal, availability.action, or handoff.action');
-  assert.ok(value[0].literal && /^(['"])[a-z][a-z-]*\1$/.test(value[0].value),
-    'action must name a literal next-action variant');
-  assert.doesNotThrow(() => orderDiagnosticMessage('next-action', { variant: value[0].value.slice(1, -1) }));
+  // Plan_85 A2b2a1 validates the action at the producer when the wrapper forwards all three fields.
+  if (name === 'die' && isMember(value, 'refusal', 'action')) {
+    assert.ok(isMember(args[0], 'refusal', 'text'), 'refusal.action requires a refusal.text message');
+    assert.ok(isMember(propertyValue(properties, 'exit'), 'refusal', 'exit'), 'refusal.action requires refusal.exit');
+    return;
+  }
+  assertLiteralAction(value);
 }
 
 test('every die call under src/home/lib passes an explicit known action', (t) => {
@@ -90,8 +139,25 @@ test('every die call under src/home/lib passes an explicit known action', (t) =>
       assert.doesNotThrow(() => assertAction(args), `${file}:${source.slice(0, offset).split('\n').length}`);
     }
   }
-  assert.ok(count >= 37, `scanner found only ${count} die calls`);
+  // A2b2a1 and A2b2a2 moved checks into decision functions. The producer scan covers those actions.
+  assert.ok(count >= 22, `scanner found only ${count} die calls`);
   t.diagnostic(`validated ${count} die calls in ${files.length} modules`);
+});
+
+test('every refusal object under src/home/lib defines a known action and an exit', (t) => {
+  const root = fileURLToPath(new URL('../../src/home/lib/', import.meta.url));
+  const files = fs.readdirSync(root, { recursive: true }).filter((file) => file.endsWith('.mjs'));
+  let count = 0;
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const { properties, offset } of refusalObjects(source)) {
+      count += 1;
+      assert.doesNotThrow(() => assertRefusalObject(properties), `${file}:${source.slice(0, offset).split('\n').length}`);
+    }
+  }
+  // A2b2a2 adds fourteen refusal objects across the pass gate and its input helpers.
+  assert.ok(count >= 19, `scanner found only ${count} refusal objects`);
+  t.diagnostic(`validated ${count} refusal objects in ${files.length} modules`);
 });
 
 test('scanner skips definitions, comments and strings and balances complete call arguments', () => {
@@ -104,9 +170,10 @@ test('scanner skips definitions, comments and strings and balances complete call
     "die(build(nested('),'), { items: [one(), two()] }), { action: 'usage' });",
     "die(`text ${nested(')', 2)}`, { action: availability.action, exit: 1 });",
     'die(handoff.message, { action: handoff.action });',
+    'die(refusal.text, { action: refusal.action, exit: refusal.exit });',
   ].join('\n');
   const calls = dieCalls(source);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   for (const { args } of calls) assertAction(args);
 });
 
@@ -121,6 +188,50 @@ test('scanner rejects missing, numeric, nested, unknown and computed actions', (
     assert.equal(calls.length, 1);
     assert.throws(() => assertAction(calls[0].args), { name: 'AssertionError' });
   }
+});
+
+test('scanner rejects refusal.action without forwarding refusal.text and refusal.exit', () => {
+  for (const source of [
+    'die(refusal.text, { action: refusal.action });',
+    'die(refusal.text, { action: refusal.action, exit: EXIT.FAIL });',
+    'die(refusal.text, { action: refusal.action, exit: refusal.exit, exit: EXIT.FAIL });',
+    'die(other.text, { action: refusal.action, exit: refusal.exit });',
+  ]) {
+    const calls = dieCalls(source);
+    assert.equal(calls.length, 1);
+    assert.throws(() => assertAction(calls[0].args), { name: 'AssertionError' }, source);
+  }
+});
+
+test('refusal object scanner rejects missing, duplicate and invalid required properties', () => {
+  for (const properties of [
+    'text, exit: EXIT.USAGE',
+    'text, action: chosen, exit: EXIT.USAGE',
+    'text, action: other.action, exit: EXIT.USAGE',
+    "text, action: 'bogus', exit: EXIT.USAGE",
+    "text, action: 'usage' + suffix, exit: EXIT.USAGE",
+    "text, action: 'usage'",
+    "text, action: 'usage', action: 'usage', exit: EXIT.USAGE",
+    "text, action: 'usage', exit: EXIT.USAGE, exit: EXIT.FAIL",
+  ]) {
+    const objects = refusalObjects(`return { refusal: { ${properties} } };`);
+    assert.equal(objects.length, 1);
+    assert.throws(() => assertRefusalObject(objects[0].properties), { name: 'AssertionError' }, properties);
+  }
+});
+
+test('refusal object scanner accepts literal and handoff actions and balances nested values', () => {
+  const source = [
+    '// refusal: { action: chosen }',
+    'const text = "refusal: { action: chosen }";',
+    'const empty = { refusal: null };',
+    "const first = { refusal: { text: build({ items: [one(), two()] }), action: 'usage', exit: EXIT.USAGE } };",
+    'const second = { refusal: { exit: EXIT.FAIL, action: "runner-fault", text, } };',
+    'const third = { refusal: { text: handoff.message, action: handoff.action, exit: EXIT.USAGE } };',
+  ].join('\n');
+  const objects = refusalObjects(source);
+  assert.equal(objects.length, 3);
+  for (const { properties } of objects) assertRefusalObject(properties);
 });
 
 test('every deny call in order-gate passes an explicit known literal action', (t) => {

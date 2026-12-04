@@ -30,12 +30,19 @@ export function advisorTaskArtifact({ taskText, phase, runsRoot, grantRun, decis
 
 // Called before makeRunDir: a scope result that cannot be carried is known before any quota is
 // spent, so it refuses like every other preflight gate instead of leaving a registered run behind.
-export function advisorTaskOrRefuse(input) {
+export function advisorTaskDecision(input) {
   try {
-    return advisorTaskArtifact(input);
+    return { advisorTask: advisorTaskArtifact(input) };
   } catch (error) {
-    return die([error.message, orderDiagnosticMessage('run-not-created')].join(' '), { action: 'advisor-scope-result', exit: EXIT.FAIL });
+    const text = [error.message, orderDiagnosticMessage('run-not-created')].join(' ');
+    return { refusal: { text, action: 'advisor-scope-result', exit: EXIT.FAIL } };
   }
+}
+
+export function advisorTaskOrRefuse(input) {
+  const { advisorTask, refusal } = advisorTaskDecision(input);
+  if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
+  return advisorTask;
 }
 
 export function adviseSection(artifact) {
