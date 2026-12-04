@@ -50,7 +50,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFailure, noRecountLine, renderReply, exitCodeFor, readJson } from './write-meta.mjs';
-import { setWorkerDir, getRun, emitReply, emitDiagnostic } from './runner/run-context.mjs';
+import { setWorkerDir, getRun, emitReply, emitDiagnostic, replyProvenFor, REPLY_OUTCOME } from './runner/run-context.mjs';
+import { RUNNER_CRASH_NOTE_FILE, RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes } from './meta/runner-crash-note.mjs';
+import { publishRunBytesOnce } from './publish-once.mjs';
 import { launcher } from './runner/launcher.mjs';
 import { worker } from './runner/worker.mjs';
 import { RunnerUsageError, withActionRow } from './runner/args.mjs';
@@ -76,6 +78,9 @@ const invokedDirectly =
 // exists, a crash still needs a FAIL backed by meta.json. Before the run folder exists
 // there is nowhere to write, so the reply says so.
 //
+// OW-098 D21: a proven reply is final because the caller may already have received it.
+// The write-once crash note records whether publication was proven or the crash reply failed.
+//
 // One handler, here, for both halves: it has to catch a crash whichever branch below is
 // running, and a second registration inside launcher.mjs or worker.mjs would be a second
 // answer to the same question.
@@ -84,6 +89,21 @@ export function installRunnerCrashBoundary() {
     const { dir: currentRun, agent: currentAgent } = getRun();
     const appendCrashLog = (text) => fs.appendFileSync(path.join(currentRun, 'stderr.log'), `\n${text}\n`);
     const replyWithVerdict = (meta) => {
+      const error = String(err.message).replace(/\s+/g, ' ').slice(0, 150);
+      const publishCrashNote = (phase) => {
+        try {
+          publishRunBytesOnce(path.join(currentRun, RUNNER_CRASH_NOTE_FILE), runnerCrashNoteBytes({
+            version: RUNNER_CRASH_NOTE_VERSION, phase, error, log: 'stderr.log',
+          }));
+        } catch {
+          // OW-098 D21: diagnostic publication is best effort, including conflicts with a prior note.
+        }
+      };
+      if (replyProvenFor(currentRun)) {
+        publishCrashNote(RUNNER_CRASH_PHASE.AFTER_REPLY);
+        return process.exit(exitCodeFor(meta.status));
+      }
+
       let reply;
       try {
         reply = renderReply(currentRun, currentAgent, meta);
@@ -91,13 +111,12 @@ export function installRunnerCrashBoundary() {
         reply = `${meta.status} — ${typeof meta.reason === 'string'
           ? meta.reason : 'verdict recorded in meta.json'}`;
       }
-      emitReply([
+      const { outcome } = emitReply([
         reply,
-        `Runner crashed after the verdict was recorded: ${
-          String(err.message).replace(/\s+/g, ' ').slice(0, 150)
-        }`,
+        `Runner crashed after the verdict was recorded: ${error}`,
         `Log: llm-bridge read ${currentRun}`,
       ].join('\n'));
+      if (outcome === REPLY_OUTCOME.FAILED) publishCrashNote(RUNNER_CRASH_PHASE.REPLY_NOT_PUBLISHED);
       process.exit(exitCodeFor(meta.status));
     };
     if (currentRun) {

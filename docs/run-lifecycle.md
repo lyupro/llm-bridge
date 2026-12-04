@@ -547,7 +547,10 @@ pass occurred.”
 7. `collect()` reads the artifacts, computes the verdict, and writes `meta.json`.
 8. After `meta.json`, the same `collect()` updates `status.json` to `state=finished`.
 9. `emitReply()` creates `reply.txt`. This is the final required file: its presence means that
-   `meta.json` and the final state are already on disk.
+   `meta.json` and the final state are already on disk. The reply is published once
+   (create-if-absent, OW-098 D20): it appears whole or not at all, an identical repeat reports
+   `existing`, and a different second reply is refused and leaves the first untouched. The call
+   returns the outcome, so the worker knows whether its reply is proven saved.
 10. The worker exits with the code corresponding to the verdict.
 
 Steps 3–8 form one `runPass`, shared by both attempts. After the parent's `collect()`,
@@ -602,11 +605,25 @@ and does not change verdict or reply logic.
 The crash handler lives in `run-codex.mjs` and applies to both halves. If the directory is already known,
 it appends the error to `stderr.log` — the file specifically for events outside the CLI protocol —
 and, when no verdict is recorded, creates `meta.json`, closes `status.json` as `failed`, and forms the
-response. A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical and
-re-renders the recorded reply, appending `Runner crashed after the verdict was recorded: <error>` and
-`Log: llm-bridge read <run>`. The recorded verdict also determines the exit code, preserving the stop
-assessment and ready resume grant (Plan_80 E17, A14/A15). The worker writes the response to a file;
-the launcher writes it to stdout.
+response. A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical,
+and the recorded verdict determines the exit code, preserving the stop assessment and ready resume
+grant (Plan_80 E17, A14/A15). What happens to the reply depends on whether this worker already
+proved its own reply published (OW-098 D21):
+
+- **Reply proven published** (this process saw `published` or an identical `existing`): `reply.txt`
+  is final and stays byte-identical, because the launcher may already have printed it. The crash is
+  recorded once in `runner-crash.json` with phase `after_reply`, the error (whitespace collapsed, at
+  most 150 characters) and a pointer to `stderr.log`, which holds the stack.
+- **No proven reply**: the handler re-renders the recorded reply, appends
+  `Runner crashed after the verdict was recorded: <error>` and `Log: llm-bridge read <run>`, and
+  publishes it once. If that publication fails (for example a reply written by someone else is
+  already there), the existing file stays untouched and `runner-crash.json` records phase
+  `reply_not_published`.
+
+`runner-crash.json` is a diagnostic only: it is not part of the verdict, the close record or the
+settlement, and failing to write it changes neither the reply nor the exit code. A file that merely
+exists never counts as proof of publication. The worker writes the response to a file; the launcher
+writes it to stdout.
 
 A run closed as FAIL before a verdict carries a `No recount` line pointing to the run folder and
 `git status` for manual inspection. The scan evidence is incomplete, and a later check would

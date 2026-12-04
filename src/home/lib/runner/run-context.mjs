@@ -7,19 +7,27 @@
  * reassign a binding it imported: as a plain `let` shared across files the crash handler would
  * always have read null and lost the one report a crash is supposed to leave behind.
  */
-import fs from 'node:fs';
 import path from 'node:path';
+import { publishRunBytesOnce } from '../publish-once.mjs';
+
+export const REPLY_OUTCOME = Object.freeze({
+  CONSOLE: 'console',
+  PUBLISHED: 'published',
+  EXISTING: 'existing',
+  FAILED: 'failed',
+});
 
 let workerDir = null;
+let replyProven = false;
 let currentRun = null;
 let currentAgent = null;
 
 /**
- * Marks this process as the worker half and points it at its run folder. Called once from the
- * CLI entry, before anything else runs: from here on emitReply() answers into reply.txt rather
- * than to a console the worker does not have.
+ * Points the worker at its run folder at CLI entry and when it adopts a child, so emitReply()
+ * answers into reply.txt for that run.
  */
 export function setWorkerDir(dir) {
+  if (workerDir !== dir) replyProven = false;
   workerDir = dir;
   currentRun = dir;
 }
@@ -36,12 +44,16 @@ export function setRun(dir, agent) {
  */
 export function adoptRun(dir, agent) {
   if (workerDir === null) throw new Error('adoptRun is for the worker half only');
-  workerDir = dir;
-  currentRun = dir;
+  setWorkerDir(dir);
   currentAgent = agent;
 }
 
 export const getRun = () => ({ dir: currentRun, agent: currentAgent });
+
+// OW-098 D21: proof belongs to the worker that observed publication for this run.
+export function replyProvenFor(dir) {
+  return replyProven && dir === workerDir;
+}
 
 // OW-067, Plan_81: a failure without a verdict may inform the launcher, never publish reply.txt.
 export function emitDiagnostic(text) {
@@ -57,12 +69,15 @@ export function emitDiagnostic(text) {
 export function emitReply(text) {
   if (!workerDir) {
     console.log(text);
-    return;
+    return { outcome: REPLY_OUTCOME.CONSOLE };
   }
   try {
-    fs.writeFileSync(path.join(workerDir, 'reply.txt'), `${text}\n`);
-  } catch {
-    // Disk gone: status.json and meta.json already carry the verdict, and the launcher
-    // falls back to them when reply.txt never appears.
+    const { outcome } = publishRunBytesOnce(path.join(workerDir, 'reply.txt'), Buffer.from(`${text}\n`, 'utf8'));
+    if (outcome === REPLY_OUTCOME.PUBLISHED || outcome === REPLY_OUTCOME.EXISTING) replyProven = true;
+    return { outcome };
+  } catch (error) {
+    // OW-098 D20: the result tells the caller whether the reply is proven saved. If the disk
+    // is gone or publication otherwise fails, the verdict stays on disk and the attempt is retryable.
+    return { outcome: REPLY_OUTCOME.FAILED, code: error?.code ?? null };
   }
 }
