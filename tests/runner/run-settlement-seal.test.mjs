@@ -1,15 +1,16 @@
-/** Guards OW-098 D19 attempt binding and byte-for-byte settlement retries. */
+/** Guards OW-098 D19 and D20 attempt binding and byte-for-byte publication retries. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parseSettlementCloseBytes, SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import {
   buildSettlementV1, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
 } from '../../src/home/lib/meta/run-settlement.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../../src/home/lib/publish-once.mjs';
 import { publishRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import {
-  sealRunSettlement, SETTLEMENT_INTEGRITY, settleRun,
+  recordSettlementClose, sealRunSettlement, SETTLEMENT_INTEGRITY, settleRun,
 } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -175,4 +176,63 @@ test('without a seal, settling accepts a valid existing settlement for the recor
   assert.deepEqual(settleRun(runDir), { outcome: 'existing' });
   assert.deepEqual(fs.readFileSync(file), bytes);
   assert.equal(fs.existsSync(path.join(runDir, SETTLEMENT_SEAL_FILE)), false);
+}));
+
+function closeObservations() {
+  return {
+    finishedAt: '2026-12-04T13:50:00.000Z',
+    endCause: 'completed',
+    recoveryDecision: { disposition: 'reserved', childRunId: OTHER_RUN_ID, reason: null },
+    reply: 'Reply text\r\nwith trailing whitespace \n',
+  };
+}
+
+test('records the exact close observations for the recorded attempt and accepts an identical retry', () =>
+  withAttempt((runDir) => {
+    const observations = closeObservations();
+    const file = path.join(runDir, SETTLEMENT_CLOSE_FILE);
+    assert.deepEqual(recordSettlementClose(runDir, observations), { outcome: 'recorded' });
+    const bytes = fs.readFileSync(file);
+    assert.deepEqual(parseSettlementCloseBytes(bytes), {
+      ...observations, version: 1, runId: RUN_ID, endCauseReason: null,
+    });
+    assert.deepEqual(recordSettlementClose(runDir, closeObservations()), { outcome: 'already_recorded' });
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    assert.deepEqual(fs.readdirSync(runDir).sort(), [RUN_ID_FILE, SETTLEMENT_CLOSE_FILE]);
+  }));
+
+test('records an unknown end cause with not_proven and preserves a null reply', () => withAttempt((runDir) => {
+  const observations = { ...closeObservations(), finishedAt: null, endCause: null, reply: null };
+  assert.deepEqual(recordSettlementClose(runDir, observations), { outcome: 'recorded' });
+  const bytes = fs.readFileSync(path.join(runDir, SETTLEMENT_CLOSE_FILE));
+  assert.deepEqual(parseSettlementCloseBytes(bytes), {
+    ...observations, version: 1, runId: RUN_ID, endCauseReason: 'not_proven',
+  });
+}));
+
+test('different close observations conflict and preserve the original bytes', () => withAttempt((runDir) => {
+  const observations = closeObservations();
+  recordSettlementClose(runDir, observations);
+  const file = path.join(runDir, SETTLEMENT_CLOSE_FILE);
+  const bytes = fs.readFileSync(file);
+
+  assert.throws(() => recordSettlementClose(runDir, { ...observations, reply: '' }), { code: PUBLISH_CONFLICT });
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.deepEqual(fs.readdirSync(runDir).sort(), [RUN_ID_FILE, SETTLEMENT_CLOSE_FILE]);
+}));
+
+for (const registration of ['legacy', 'missing']) {
+  test(`recording close observations rejects ${registration} registration without writing files`, () =>
+    withAttempt((runDir) => {
+      assert.throws(() => recordSettlementClose(runDir, closeObservations()), /Recorded run ID required/);
+      assert.deepEqual(fs.readdirSync(runDir), []);
+    }, registration));
+}
+
+test('invalid close observations fail before publishing', () => withAttempt((runDir) => {
+  const runIdFile = path.join(runDir, RUN_ID_FILE);
+  const registration = fs.readFileSync(runIdFile);
+  assert.throws(() => recordSettlementClose(runDir, { ...closeObservations(), reply: undefined }), /reply/);
+  assert.deepEqual(fs.readdirSync(runDir), [RUN_ID_FILE]);
+  assert.deepEqual(fs.readFileSync(runIdFile), registration);
 }));

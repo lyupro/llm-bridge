@@ -40,7 +40,7 @@ const SETTLEMENT_KEYS = [
   'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'endCauseReason', 'recoveryDecision', 'artifacts',
   'delivery', 'model',
 ];
-const RECOVERY_DECISION_KEYS = ['disposition', 'childRunId', 'reason'];
+export const RECOVERY_DECISION_KEYS = Object.freeze(['disposition', 'childRunId', 'reason']);
 const ARTIFACT_KEYS = ['path', 'sha256', 'reason'];
 const DELIVERY_KEYS = [
   'stdinSha256', 'taskBodySha256', 'bodyIncludedAndWriteCompleted', 'resumedFromRunId', 'reason',
@@ -79,7 +79,14 @@ export function isIsoTimestamp(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(`${match[1]}T`);
 }
 
-function validateRecoveryDecision(recoveryDecision) {
+export function validateEndCause(endCause, endCauseReason) {
+  requireField(endCause === null || Object.values(END_CAUSE).includes(endCause),
+    'endCause', 'must be an end cause or null');
+  requireField(endCauseReason === (endCause === null ? GAP_REASON.not_proven : null),
+    'endCauseReason', 'must be not_proven when the end cause is absent and null otherwise');
+}
+
+export function validateRecoveryDecision(recoveryDecision) {
   requireKeys(recoveryDecision, RECOVERY_DECISION_KEYS, 'recoveryDecision');
   const { disposition, childRunId, reason } = recoveryDecision;
   requireField(Object.values(RECOVERY_DISPOSITION).includes(disposition),
@@ -141,10 +148,7 @@ export function validateSettlementV1(value) {
     'outcome', 'must be a recorded status or null');
   requireField(value.outcome === null ? Object.values(OUTCOME_REASON).includes(value.outcomeReason)
     : value.outcomeReason === null, 'outcomeReason', 'must name a gap in outcome evidence or be null when recorded');
-  requireField(value.endCause === null || Object.values(END_CAUSE).includes(value.endCause),
-    'endCause', 'must be an end cause or null');
-  requireField(value.endCauseReason === (value.endCause === null ? GAP_REASON.not_proven : null),
-    'endCauseReason', 'must be not_proven when the end cause is absent and null otherwise');
+  validateEndCause(value.endCause, value.endCauseReason);
   validateRecoveryDecision(value.recoveryDecision);
   requireKeys(value.artifacts, ['task', 'report'], 'artifacts');
   validateArtifact(value.artifacts.task, 'artifacts.task');

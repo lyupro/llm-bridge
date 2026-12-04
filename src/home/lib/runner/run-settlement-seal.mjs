@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readRunAttemptId, RUN_ID_SOURCE } from '../meta/run-attempt-id.mjs';
 import {
-  buildSettlementV1, parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
+  buildSettlementCloseV1, SETTLEMENT_CLOSE_FILE, SETTLEMENT_CLOSE_VERSION, settlementCloseBytes,
+} from '../meta/run-settlement-close.mjs';
+import {
+  buildSettlementV1, GAP_REASON, parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
 } from '../meta/run-settlement.mjs';
 import { publishRunBytesOnce } from '../publish-once.mjs';
 
@@ -15,6 +18,22 @@ function recordedRunId(runDir) {
     throw new Error(`Recorded run ID required for ${runDir} (${reason ?? source})`);
   }
   return runId;
+}
+
+export function recordSettlementClose(runDir, observations) {
+  const runId = recordedRunId(runDir);
+  const { finishedAt, endCause, recoveryDecision, reply } = observations;
+  const record = buildSettlementCloseV1({
+    version: SETTLEMENT_CLOSE_VERSION,
+    runId,
+    finishedAt,
+    endCause,
+    endCauseReason: endCause === null ? GAP_REASON.not_proven : null,
+    recoveryDecision,
+    reply,
+  });
+  const { outcome } = publishRunBytesOnce(path.join(runDir, SETTLEMENT_CLOSE_FILE), settlementCloseBytes(record));
+  return { outcome: outcome === 'published' ? 'recorded' : 'already_recorded' };
 }
 
 function readValidatedSettlement(runDir, file) {
