@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
+import { registerHooks } from 'node:module';
 import { modelObservation, recordDispatcherModel } from '../../src/home/lib/dispatcher-model.mjs';
 import { readDispatcherPin } from '../../src/home/lib/dispatcher-pin.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
@@ -53,27 +54,65 @@ async function installPin(root) {
   assert.equal(pin.family, 'haiku', JSON.stringify(pin));
 }
 
+function gateBlock(source, start, end) {
+  const first = source.indexOf(start);
+  assert.notEqual(first, -1, `order-gate.mjs: missing start marker ${JSON.stringify(start)}`);
+  const last = source.indexOf(end, first + start.length);
+  assert.notEqual(last, -1, `order-gate.mjs: missing end marker ${JSON.stringify(end)}`);
+  return source.slice(first, last);
+}
+
 // OW-077 B1: diagnostic uncertainty may pass, but a broken refusal formatter must escape.
-test('diagnostic catches cannot swallow refusal formatter errors', async () => {
-  const source = await fs.readFile(new URL('../../src/home/hooks/order-gate.mjs', import.meta.url), 'utf8');
-  const definition = source.slice(source.indexOf('const deny ='), source.indexOf('let input;'));
+test('diagnostic catches cannot swallow refusal formatter errors', async (t) => {
+  const source = (await fs.readFile(new URL('../../src/home/hooks/order-gate.mjs', import.meta.url), 'utf8'))
+    .replaceAll('\r\n', '\n');
+  const definition = gateBlock(source, 'const deny =', 'let input;');
+  const block = gateBlock(source, 'let problem;', 'try {\n  const latch');
   const failure = new Error('refusal formatter failed');
-  const blocks = [
-    source.slice(source.indexOf('let problem;'), source.indexOf('try {\n  const latch')),
-    source.slice(source.indexOf('let owner;'), source.lastIndexOf('\npass();')),
-  ];
-  for (const block of blocks) {
-    await assert.rejects(vm.runInNewContext(`(async () => { ${definition}\n${block} })()`, {
-      withActionRow: () => { throw failure; }, orderDiagnosticMessage,
-      checkOutgoingRefusal: () => assert.fail('formatter must run before the outgoing check'),
-      systemMessage: undefined, process: { env: {} }, input: {}, agentType: 'codex-build',
-      transcriptHostVersion: async () => null, readDispatcherPin: () => ({ family: 'haiku' }),
-      BRAND_HOME: { root: 'home' }, envModelProblem: () => 'environment refusal',
-      resolveProjectRunsDir: () => ({ dir: 'runs' }), runsRoot: () => 'runs', repository: { repo: 'repo' },
-      fs: { readdirSync: () => [] }, path, readStatus: () => null,
-      conflictingOrderOwner: () => ({ run: 'owner' }), orderId: 'order', taskHash: 'hash',
-      orderOwnerConflictText: () => 'owner refusal',
-    }), (error) => error === failure);
+  await assert.rejects(vm.runInNewContext(`(async () => { ${definition}\n${block} })()`, {
+    withActionRow: () => { throw failure; }, orderDiagnosticMessage,
+    checkOutgoingRefusal: () => assert.fail('formatter must run before the outgoing check'),
+    process: { env: {} }, input: {}, agentType: 'codex-build',
+    transcriptHostVersion: async () => null, readDispatcherPin: () => ({ family: 'haiku' }),
+    BRAND_HOME: { root: 'home' }, envModelProblem: () => 'environment refusal',
+  }), (error) => error === failure, 'dispatcher-model formatter error must escape');
+
+  const root = await fixture(t);
+  const repo = path.join(root, 'project');
+  const orderId = 'formatter-guard';
+  await createStoredRun(root, repo, 'prior-owner', {
+    order_id: orderId, task_hash: 'a-different-task', task_hash_scheme: 2,
+    slug: 'prior-owner', started_at: VIOLATION_TIME,
+  });
+  const taskFilePath = await writeTaskFile(root, `order id: ${orderId}\nrepository: ${repo}`, 'Requested task\n');
+  const evaluationUrl = new URL('../../src/home/lib/order-evaluation.mjs?formatter-guard', import.meta.url).href;
+  const formatterUrl = `data:text/javascript,${encodeURIComponent(`
+    import assert from 'node:assert/strict';
+    export const failure = new Error('order-owner refusal formatter failed');
+    export function withActionRow(reason) {
+      assert.match(reason, /prior-owner.*with a different task/);
+      throw failure;
+    }
+  `)}`;
+  const { failure: ownerFailure } = await import(formatterUrl);
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === evaluationUrl && specifier === './runner/args.mjs') {
+        return { url: formatterUrl, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  const previousRunsRoot = process.env.LLM_BRIDGE_RUNS_ROOT;
+  process.env.LLM_BRIDGE_RUNS_ROOT = path.join(root, 'runs');
+  try {
+    const { evaluateOrder } = await import(evaluationUrl);
+    assert.throws(() => evaluateOrder({ agent: 'codex-review', taskFilePath, gitRoot: () => ({ outside: true }) }),
+      (error) => error === ownerFailure, 'order-owner formatter error must escape');
+  } finally {
+    hooks.deregister();
+    if (previousRunsRoot === undefined) delete process.env.LLM_BRIDGE_RUNS_ROOT;
+    else process.env.LLM_BRIDGE_RUNS_ROOT = previousRunsRoot;
   }
 });
 
