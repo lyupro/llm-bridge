@@ -249,9 +249,12 @@ test('Git exceptions, timeout errors and unwritable diagnostics never escape', (
 
 // Plan_80 E17/O5e: the worker now answers for two attempts (parent and automatic child) through
 // its dependency seams; every one of its five replies still comes before autocommit and exit.
+// OW-098 7.4e7: each reply goes through the attempt closer, which publishes it; a direct
+// emitReply in the worker would bypass the settlement close.
 test('every worker reply precedes autocommit and process exit (Plan_77 B6 ordering)', () => {
   const source = fs.readFileSync(new URL('../../src/home/lib/runner/worker.mjs', import.meta.url), 'utf8');
-  const replies = [...source.matchAll(/emitReply\([^;]*\);/g)];
+  assert.doesNotMatch(source, /emitReply\(/);
+  const replies = [...source.matchAll(/deps\.closeWorkerAttempt\([^;]*\);/g)];
   assert.equal(replies.length, 5);
   for (const reply of replies) {
     const tail = source.slice(reply.index + reply[0].length);

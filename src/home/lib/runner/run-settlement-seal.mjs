@@ -76,15 +76,28 @@ export function settleRun(runDir) {
 }
 
 export function closeRunSettlement(runDir, observations) {
-  const { markerFact, registration } = readRunSettlementRegistration({
+  const result = readRunSettlementRegistration({
     runDir,
     statusFact: readRecordFact(path.join(runDir, 'status.json')),
     runIdFact: readRunAttemptId({ runDir }),
   });
-  if (markerFact.kind === 'absent') return Object.freeze({ outcome: 'unmarked' });
-  if (markerFact.kind !== 'present' || registration?.settlementGeneration !== SETTLEMENT_MARKER_GENERATION) {
-    const marker = markerFact.kind === 'present' ? `generation ${markerFact.value}` : markerFact.kind;
-    throw Object.assign(new Error(`Settlement integrity failure for ${runDir}: marker ${marker}`), {
+  if (result.markerFact.kind === 'absent') return Object.freeze({ outcome: 'unmarked' });
+  return closeRegisteredRunSettlement(runDir, result, observations);
+}
+
+export function closeRegisteredRunSettlement(runDir, registrationResult, observations) {
+  const { markerFact, registration } = registrationResult ?? {};
+  try {
+    if (markerFact?.kind !== 'present' || markerFact.value !== SETTLEMENT_MARKER_GENERATION ||
+        registration?.settlementGeneration !== SETTLEMENT_MARKER_GENERATION) {
+      const marker = markerFact?.kind === 'present' ? `generation ${markerFact.value}` : markerFact?.kind;
+      throw new Error(`marker ${marker ?? 'missing'}`);
+    }
+    if (registration.runId !== recordedRunId(runDir)) {
+      throw new Error('registration runId does not match the recorded run ID');
+    }
+  } catch (error) {
+    throw Object.assign(new Error(`Settlement integrity failure for ${runDir}: ${error.message}`), {
       code: SETTLEMENT_INTEGRITY,
     });
   }

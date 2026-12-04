@@ -14,7 +14,8 @@ import {
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../../src/home/lib/publish-once.mjs';
 import { publishRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import {
-  closeRunSettlement, recordSettlementClose, sealRunSettlement, SETTLEMENT_INTEGRITY, settleRun,
+  closeRegisteredRunSettlement, closeRunSettlement, recordSettlementClose, sealRunSettlement,
+  SETTLEMENT_INTEGRITY, settleRun,
 } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -258,6 +259,26 @@ const settlementObservations = {
   endCause: 'completed',
   recoveryDecision: { disposition: 'not_applicable', childRunId: null, reason: null },
 };
+
+for (const [label, result] of [
+  ['absent marker', { markerFact: { kind: 'absent' }, registration: settlementRegistration }],
+  ['unchecked registration', settlementRegistration],
+  ['unknown marker value', { markerFact: { kind: 'present', value: null }, registration: settlementRegistration }],
+  ['missing registration', { markerFact: { kind: 'present', value: 1 }, registration: null }],
+  ['other generation', { markerFact: { kind: 'present', value: 2 },
+    registration: { ...settlementRegistration, settlementGeneration: 2 } }],
+  ['another recorded run ID', { markerFact: { kind: 'present', value: 1 },
+    registration: { ...settlementRegistration, runId: OTHER_RUN_ID } }],
+]) {
+  test(`pre-read close rejects ${label} without writing files`, () => withAttempt((runDir) => {
+    markAttempt(runDir, settlementRegistration);
+    const snapshot = () => fs.readdirSync(runDir).sort().map((name) => [name, fs.readFileSync(path.join(runDir, name))]);
+    const before = snapshot();
+    assert.throws(() => closeRegisteredRunSettlement(runDir, result, settlementObservations),
+      { code: SETTLEMENT_INTEGRITY });
+    assert.deepEqual(snapshot(), before);
+  }));
+}
 
 function writeStatusMarker(runDir, generation) {
   fs.writeFileSync(path.join(runDir, 'status.json'),

@@ -549,11 +549,13 @@ pass occurred.”
    writes `report.md`. Review leaves its report in `review.json`.
 7. `collect()` reads the artifacts, computes the verdict, and writes `meta.json`.
 8. After `meta.json`, the same `collect()` updates `status.json` to `state=finished`.
-9. `emitReply()` creates `reply.txt`. This is the final required file: its presence means that
-   `meta.json` and the final state are already on disk. The reply is published once
-   (create-if-absent, OW-098 D20): it appears whole or not at all, an identical repeat reports
-   `existing`, and a different second reply is refused and leaves the first untouched. The call
-   returns the outcome, so the worker knows whether its reply is proven saved.
+9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
+   only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
+   An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,
+   reply bytes and exit code. The close uses the verdict's `finished_at` and maps the first stop
+   trigger `exit` to `completed`, `deadline` to `deadline_stop`, and `stream-error` or `spawn-error`
+   to `infrastructure_failure`. A missing or unknown trigger gives null. A claim timeout or denied
+   child admission gives `pre_start_refusal`.
 10. The worker exits with the code corresponding to the verdict.
 
 Steps 3–8 form one `runPass`, shared by both attempts. After the parent's `collect()`,
@@ -568,7 +570,7 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
    `status.json#recovery` pointer with `{ child, child_run_id, reserved_at, automatic: true }`.
    Older pointers without `child_run_id` remain valid under the existing checks. A pointer
    with `child_run_id` is valid only when it equals the child's recorded run ID.
-   Once the pointer is on disk, re-render the recorded parent reply, publish it and commit its run record.
+   Once the pointer is on disk, re-render the recorded parent reply, close the parent attempt and commit its run record.
    The child's `status.json#recovery` records `{ automatic: true, attempt: 2, parent, reserved_at }`.
    The child folder carries the `.rid1_` marker. The same registration writes the child's startup
    `status.json`, publishes its own `run-id.json`, then captures and publishes
