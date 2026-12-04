@@ -171,6 +171,12 @@ here. Nothing was reworded on the way out.
 - **`install` grants the permission rules in the scope it installed into**, global or `--scope
   project`. `uninstall` removed them long before install granted them, and a host without the rule
   refuses the package command.
+- **Permission rules name only the installed command; a retired rule leaves by its exact list and text**
+  (OW-117 D1). `cli/settings-declarations.mjs` derives active rules from `CLI_NAMES` alone and keeps the retired
+  ones as a literal, versioned catalog of `{ list, rule }` pairs. Never grant a path or an interpreter spelling:
+  the relative `node bin/llm-bridge.mjs` allow in user scope authorized any repository's `bin/llm-bridge.mjs`.
+  Retirement removes a pair only from its own list, so an operator's stricter copy in another list survives; the
+  flat removal set of `removePermissionRules` is not a retirement tool.
 - **Agent and command markdown is placeholder-processed** on install: `{{LLM_BRIDGE_DIR}}` becomes
   the installed runner directory, `~/.lyupro/.llm-bridge/lib/` — not the directory the markdown
   itself lands in. Keep the placeholder, never a real path.

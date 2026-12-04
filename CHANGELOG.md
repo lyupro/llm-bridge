@@ -55,6 +55,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Permission rules now grant only the installed `llm-bridge` command. The relative `node bin/llm-bridge.mjs` rules
+  let any repository's `bin/llm-bridge.mjs` run without a prompt; they are kept as a literal catalog of retired
+  pairs, and `uninstall` removes each one only from its own permission list, so an operator's stricter copy in
+  another list stays (OW-117 S1).
+
 - Hooks that look for live runs now rule out closed and malformed run records before they touch the heartbeat file,
   so every hook call skips one file-system probe per closed run. Which runs count as live is unchanged (OW-116 S1).
 

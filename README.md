@@ -25,7 +25,7 @@ Shipped agents invoke delegated runs through `llm-bridge run`. This is a permiss
 not a style choice: the stable package command lets host permission rules match the invocation
 without exposing an installation-specific absolute path and prompting on every delegation.
 
-Installing optional permission rules now adds `model speed` rules to `ask`, previously left to the operator, alongside `allow` and `deny`. These narrow prompts outrank the broad command allow rules and are checked before hooks, so an agent must ask the operator before switching tiers even when acting in good faith. Removing the rules takes back these exact strings while preserving other operator settings.
+Optional permission rules grant only the installed `llm-bridge` command in Bash and PowerShell, with `prune` in `deny` and `model speed` in `ask`. These narrow rules take precedence over the broad command allow. The old relative `node bin/llm-bridge.mjs` rules are retired. Uninstall removes those rules from their original permission lists in the selected settings file.
 
 Use `--scope project` to install the Claude Code-facing files under `<repo>/.claude`; the default user scope uses `~/.claude`.
 
@@ -76,7 +76,7 @@ Output on a healthy host (trimmed):
 [ok] files: 53 installed file(s) present
 [ok] homeImage: 167 image file(s) on disk match this package
 [ok] rules: ~/.codex/rules/llm-bridge.rules (matches record)
-[ok] permissions: installed (24/24 own strings in allow/deny)
+[ok] permissions: installed (12/12 own strings in allow/deny/ask)
 [ok] hook:SubagentStop: matcher * -> ~/.lyupro/.llm-bridge/hooks/reply-guard.mjs
 [ok] hook:PreToolUse: matcher Agent|Task -> ~/.lyupro/.llm-bridge/hooks/order-gate.mjs
 [ok] hook:PreToolUse: matcher Write|Edit|MultiEdit|NotebookEdit -> ~/.lyupro/.llm-bridge/hooks/worktree-lock.mjs

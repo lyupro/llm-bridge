@@ -1,5 +1,5 @@
-/** Manages the optional shell permission rules for every llm-bridge command spelling. */
-import { PERMISSION_RULES } from './settings-declarations.mjs';
+/** Manages this package's active and retired shell permission rules. */
+import { PERMISSION_RULES, RETIRED_PERMISSION_RULES } from './settings-declarations.mjs';
 import { readSettings, updateSettings, withSettingsRun } from './settings-merge.mjs';
 
 const allRules = new Set(Object.values(PERMISSION_RULES).flat());
@@ -118,6 +118,30 @@ export async function removePermissionRules(settingsPath, { dryRun = false } = {
     }
     return { changed: removed > 0, removed };
   });
+}
+
+export async function retirePermissionRules(settingsPath, { dryRun = false } = {}) {
+  function retire(settings) {
+    const matched = [];
+    let removed = 0;
+    // OW-117 D1 preserves operator choices such as a historical allow moved into ask.
+    for (const { list, rule } of RETIRED_PERMISSION_RULES.entries) {
+      const entries = listValue(settings, list);
+      const remaining = entries.filter((entry) => entry !== rule);
+      const count = entries.length - remaining.length;
+      if (count === 0) continue;
+      matched.push({ list, rule, count });
+      removed += count;
+      if (!dryRun) settings.permissions[list] = remaining;
+    }
+    return { changed: !dryRun && removed > 0, removed, matched };
+  }
+
+  if (dryRun) {
+    const { settings } = await readSettings(settingsPath);
+    return retire(settings);
+  }
+  return updateSettings(settingsPath, retire);
 }
 
 function statusOutput(status, action) {

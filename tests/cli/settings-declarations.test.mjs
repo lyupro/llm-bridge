@@ -2,19 +2,29 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { test } from 'node:test';
-import { PERMISSION_RULES, declaredHook } from '../../cli/settings-declarations.mjs';
+import { PERMISSION_RULES, RETIRED_PERMISSION_RULES, declaredHook } from '../../cli/settings-declarations.mjs';
 
 test('permission declarations contain the complete three-category shell matrix', () => {
   assert.deepEqual(Object.keys(PERMISSION_RULES), ['allow', 'deny', 'ask']);
   assert.ok(Object.isFrozen(PERMISSION_RULES));
   for (const [category, suffix] of [['allow', ''], ['deny', ' prune'], ['ask', ' model speed']]) {
     const expected = ['Bash', 'PowerShell'].flatMap((tool) =>
-      ['llm-bridge', 'node bin/llm-bridge.mjs'].flatMap((command) =>
-        [`${tool}(${command}${suffix})`, `${tool}(${command}${suffix}:*)`]));
-    assert.equal(PERMISSION_RULES[category].length, 8);
+      [`${tool}(llm-bridge${suffix})`, `${tool}(llm-bridge${suffix}:*)`]);
+    assert.equal(PERMISSION_RULES[category].length, 4);
     assert.deepEqual(PERMISSION_RULES[category], expected);
     assert.ok(Object.isFrozen(PERMISSION_RULES[category]));
   }
+});
+
+test('OW-117 retirement catalog pins all historical list and rule pairs in version 1', () => {
+  const expected = [['allow', ''], ['deny', ' prune'], ['ask', ' model speed']].flatMap(([list, suffix]) =>
+    ['Bash', 'PowerShell'].flatMap((tool) => ['', ':*'].map((form) => ({
+      list, rule: `${tool}(node bin/llm-bridge.mjs${suffix}${form})`,
+    }))));
+  assert.deepEqual(RETIRED_PERMISSION_RULES, { version: 1, entries: expected });
+  assert.ok(Object.isFrozen(RETIRED_PERMISSION_RULES));
+  assert.ok(Object.isFrozen(RETIRED_PERMISSION_RULES.entries));
+  assert.ok(RETIRED_PERMISSION_RULES.entries.every((entry) => Object.isFrozen(entry)));
 });
 
 test('deny rules end in the exact prune forms', () => {

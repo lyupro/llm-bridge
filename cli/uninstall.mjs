@@ -10,7 +10,7 @@ import { hasOwnPending } from './install-pending.mjs';
 import { pendingUninstallView, pendingImageLine, imageOwnershipUnknown,
   pendingRemovalPlan, pendingDepartureLine } from './uninstall-pending.mjs';
 import { normalizeRepoPath } from '../src/home/lib/runner/project-dir.mjs';
-import { removePermissionRules } from './permissions.mjs';
+import { removePermissionRules, retirePermissionRules } from './permissions.mjs';
 import { inspectHost, hasPackageMarks } from './host-inspection.mjs';
 import { removeHostSide } from './host-removal.mjs';
 import { askRemoval, removalHint } from './inventory-removal.mjs';
@@ -42,7 +42,11 @@ export async function removePermissions(host, inspection, dryRun) {
 settings could not be read: ${inspection.settingsError}`;
   }
   const { removed } = await removePermissionRules(host.settingsPath, { dryRun });
-  return permissionOutput(host, removed, dryRun);
+  const retired = await retirePermissionRules(host.settingsPath, { dryRun });
+  const verb = dryRun ? 'Would retire' : 'Retired';
+  return [permissionOutput(host, removed + retired.removed, dryRun),
+    ...retired.matched.map(({ list, rule, count }) => `${verb} ${rule} from ${list} (${count}).`),
+  ].join('\n');
 }
 
 export function stillAttachedLine(host) {

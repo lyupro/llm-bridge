@@ -569,17 +569,20 @@ convenience.
 Optional rules for `llm-bridge` commands can be enabled separately from installation:
 
 ```bash
-node bin/llm-bridge.mjs permissions
-node bin/llm-bridge.mjs permissions add
-node bin/llm-bridge.mjs permissions remove
+llm-bridge permissions
+llm-bridge permissions add
+llm-bridge permissions remove
 ```
 
 Without an argument, the command shows the ruleset state: `installed`, `partially installed`, or
-`absent`. `add` adds exact allow and deny strings to the selected host's `settings.json` for both
-CLI names, the `node bin/llm-bridge.mjs` path, Bash, and PowerShell, without touching unrelated
-rules. `remove` removes only these strings from `allow`, `deny`, and `ask`, so a similar operator
-string remains in place. The same `--scope` and `--host` options as for `install` are available;
-`uninstall` removes these rules automatically.
+`absent`. `add` writes rules for the installed `llm-bridge` command only, with an `allow` for the
+command, a `deny` for `prune`, and an `ask` for `model speed` in both Bash and PowerShell. `remove`
+removes the exact active strings from `allow`, `deny`, and `ask` in the selected host's
+`settings.json`. The same `--scope` and `--host` options as for `install` are available.
+
+The old relative `node bin/llm-bridge.mjs` rules are retired. `uninstall` removes the active rules
+and retires each historical rule from its original list in the selected settings file. A historical
+allow that the operator moved into `ask` stays there.
 
 ## Environment configuration
 

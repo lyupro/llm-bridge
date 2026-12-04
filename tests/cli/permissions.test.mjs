@@ -5,10 +5,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { resolveHost } from '../../cli/hosts.mjs';
-import {
-  permissions,
-} from '../../cli/permissions.mjs';
-import { PERMISSION_RULES } from '../../cli/settings-declarations.mjs';
+import { permissions, retirePermissionRules } from '../../cli/permissions.mjs';
+import { PERMISSION_RULES, RETIRED_PERMISSION_RULES } from '../../cli/settings-declarations.mjs';
 import { uninstall } from '../../cli/uninstall.mjs';
 import { permissionsCheck } from '../../cli/doctor-installation.mjs';
 
@@ -29,7 +27,7 @@ async function readSettings(host) {
 }
 
 async function writeSettings(host, settings) {
-  await fs.writeFile(host.settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  await fs.writeFile(host.settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
 }
 
 function ownEntries(list, rules) {
@@ -45,10 +43,11 @@ async function backups(host) {
 
 test('permissions add builds the complete matrix and preserves foreign settings', async (t) => {
   const { host } = await fixture(t);
+  const oldAllow = 'Bash(node bin/llm-bridge.mjs)';
   await writeSettings(host, {
     model: 'operator-model',
     permissions: {
-      allow: ['Bash(foreign command)'],
+      allow: ['Bash(foreign command)', oldAllow],
       deny: ['PowerShell(foreign command)'],
       ask: ['Bash(foreign ask)'],
     },
@@ -57,18 +56,17 @@ test('permissions add builds the complete matrix and preserves foreign settings'
   await fs.writeFile(localSettings, 'operator-local-settings');
 
   const result = await permissions({ host, action: 'add' });
-  assert.equal(result.added, 24);
+  assert.equal(result.added, 12);
   assert.equal(result.present, ALL_PERMISSION_RULES.length);
   assert.equal(result.total, ALL_PERMISSION_RULES.length);
-  assert.equal(PERMISSION_RULES.allow.length, 8);
-  assert.equal(PERMISSION_RULES.deny.length, 8);
-  assert.equal(PERMISSION_RULES.ask.length, 8);
+  assert.equal(PERMISSION_RULES.allow.length, 4);
+  assert.equal(PERMISSION_RULES.deny.length, 4);
+  assert.equal(PERMISSION_RULES.ask.length, 4);
   const expectedAsk = ['Bash', 'PowerShell'].flatMap((tool) =>
-    ['llm-bridge', 'node bin/llm-bridge.mjs'].flatMap((command) =>
-      [`${tool}(${command} model speed)`, `${tool}(${command} model speed:*)`]));
+    [`${tool}(llm-bridge model speed)`, `${tool}(llm-bridge model speed:*)`]);
   assert.deepEqual(new Set(PERMISSION_RULES.ask), new Set(expectedAsk));
   assert.equal(result.askCount, 0);
-  assert.equal(result.output, `Added 24 permission rule strings. ${(await permissions({ host })).output}`);
+  assert.equal(result.output, `Added 12 permission rule strings. ${(await permissions({ host })).output}`);
   assert.doesNotMatch(result.output, /outranks allow/);
 
   const settings = await readSettings(host);
@@ -76,7 +74,7 @@ test('permissions add builds the complete matrix and preserves foreign settings'
   assert.deepEqual(ownEntries(settings.permissions.allow, PERMISSION_RULES.allow), PERMISSION_RULES.allow);
   assert.deepEqual(ownEntries(settings.permissions.deny, PERMISSION_RULES.deny), PERMISSION_RULES.deny);
   assert.deepEqual(ownEntries(settings.permissions.ask, PERMISSION_RULES.ask), PERMISSION_RULES.ask);
-  assert.ok(settings.permissions.allow.includes('Bash(foreign command)'));
+  assert.deepEqual(settings.permissions.allow, ['Bash(foreign command)', oldAllow, ...PERMISSION_RULES.allow]);
   assert.ok(settings.permissions.deny.includes('PowerShell(foreign command)'));
   assert.ok(settings.permissions.ask.includes('Bash(foreign ask)'));
   assert.equal(await fs.readFile(localSettings, 'utf8'), 'operator-local-settings');
@@ -91,14 +89,14 @@ test('repeated permissions add is idempotent and does not create another backup'
   const second = await permissions({ host, action: 'add' });
   const settings = await readSettings(host);
 
-  assert.equal(first.added, 24);
+  assert.equal(first.added, 12);
   assert.equal(second.added, 0);
   assert.equal(first.present, ALL_PERMISSION_RULES.length);
   assert.equal(second.present, ALL_PERMISSION_RULES.length);
   assert.equal(second.total, ALL_PERMISSION_RULES.length);
   // The 2026-09-07, 0.6.0 install incident made an already complete set sound like a failed add.
   assert.equal(second.output, (await permissions({ host })).output);
-  assert.match(second.output, /Permissions: installed \(24\/24 own strings in allow\/deny\/ask\)/);
+  assert.match(second.output, /Permissions: installed \(12\/12 own strings in allow\/deny\/ask\)/);
   assert.doesNotMatch(second.output, /Added 0/);
   assert.deepEqual(await backups(host), before);
   for (const [name, rules] of Object.entries(PERMISSION_RULES)) {
@@ -123,7 +121,7 @@ test('permissions remove takes back exact strings from allow, deny, and ask only
 
   const result = await permissions({ host, action: 'remove' });
   const remaining = await readSettings(host);
-  assert.equal(result.removed, 24);
+  assert.equal(result.removed, 12);
   for (const name of ['allow', 'deny', 'ask']) {
     assert.deepEqual(ownEntries(remaining.permissions[name], ALL_PERMISSION_RULES), []);
   }
@@ -131,17 +129,59 @@ test('permissions remove takes back exact strings from allow, deny, and ask only
   assert.deepEqual(remaining.permissions.ask, ['Bash(foreign ask)']);
 });
 
+test('OW-117 retirement matches exact pairs, previews duplicates, and backs up the original settings', async (t) => {
+  const { host } = await fixture(t);
+  const survivors = {
+    model: 'operator-model',
+    env: { EXAMPLE: 'operator-value' },
+    permissions: {
+      allow: ['Bash(node tools/bin/llm-bridge.mjs:*)', 'Bash(node bin/llm-bridge.mjs) '],
+      deny: [PERMISSION_RULES.deny[0]],
+      ask: ['Bash(node bin/llm-bridge.mjs)', 'PowerShell(operator command)'],
+      defaultMode: 'default',
+    },
+  };
+  const mixed = structuredClone(survivors);
+  for (const { list, rule } of RETIRED_PERMISSION_RULES.entries) {
+    mixed.permissions[list].unshift(rule);
+    mixed.permissions[list].push(rule);
+  }
+  await writeSettings(host, mixed);
+  const original = await fs.readFile(host.settingsPath, 'utf8');
+  const status = await permissions({ host });
+  assert.deepEqual(status.counts, { allow: 0, deny: 1, ask: 0 });
+  assert.equal(status.askCount, 0);
+
+  const matched = RETIRED_PERMISSION_RULES.entries.map((entry) => ({ ...entry, count: 2 }));
+  const preview = await retirePermissionRules(host.settingsPath, { dryRun: true });
+  assert.deepEqual(preview, { changed: false, removed: 24, matched });
+  assert.equal(await fs.readFile(host.settingsPath, 'utf8'), original);
+  assert.deepEqual(await backups(host), []);
+
+  const result = await retirePermissionRules(host.settingsPath);
+  assert.deepEqual(result, { changed: true, removed: 24, matched });
+  assert.deepEqual(await readSettings(host), survivors);
+  const saved = await backups(host);
+  assert.equal(saved.length, 1);
+  assert.equal(await fs.readFile(path.join(host.root, saved[0]), 'utf8'), original);
+
+  const cleaned = await fs.readFile(host.settingsPath, 'utf8');
+  assert.deepEqual(await retirePermissionRules(host.settingsPath), { changed: false, removed: 0, matched: [] });
+  assert.equal(await fs.readFile(host.settingsPath, 'utf8'), cleaned);
+  assert.deepEqual(await backups(host), saved);
+});
+
 test('permissions without an action reports absent, partial, and installed states', async (t) => {
   const { host } = await fixture(t);
   await writeSettings(host, { permissions: { allow: [], deny: [] } });
 
-  assert.match((await permissions({ host })).output, /Permissions: absent \(0\/24/);
+  assert.match((await permissions({ host })).output, /Permissions: absent \(0\/12/);
   await permissions({ host, action: 'add' });
   const complete = await permissions({ host });
   assert.equal(complete.complete, true);
   assert.equal(complete.askCount, 0);
-  assert.deepEqual(complete.counts, { allow: 8, deny: 8, ask: 8 });
-  assert.match(complete.output, /Permissions: installed \(24\/24 own strings in allow\/deny\/ask\)/);
+  assert.deepEqual(complete.counts, { allow: 4, deny: 4, ask: 4 });
+  assert.match(complete.output, /Permissions: installed \(12\/12 own strings in allow\/deny\/ask\)/);
   const settings = await readSettings(host);
   settings.permissions.deny.pop();
   settings.permissions.ask.pop();
@@ -149,8 +189,8 @@ test('permissions without an action reports absent, partial, and installed state
   const partial = await permissions({ host });
   assert.equal(partial.complete, false);
   assert.equal(partial.askCount, 0);
-  assert.deepEqual(partial.counts, { allow: 8, deny: 7, ask: 7 });
-  assert.match(partial.output, /Permissions: partially installed \(22\/24/);
+  assert.deepEqual(partial.counts, { allow: 4, deny: 3, ask: 3 });
+  assert.match(partial.output, /Permissions: partially installed \(10\/12/);
   assert.doesNotMatch(partial.output, /shadowed/);
 });
 
@@ -167,15 +207,15 @@ test('permissions add names its own strings left sitting in ask', async (t) => {
 
   const partial = await permissions({ host });
   assert.equal(partial.state, 'partially installed, shadowed by ask');
-  assert.equal(partial.present, 23);
+  assert.equal(partial.present, 11);
   assert.equal(partial.askCount, 1);
-  assert.match(partial.output, /shadowed by ask \(23\/24 .*outranks allow/);
+  assert.match(partial.output, /shadowed by ask \(11\/12 .*outranks allow/);
 
   const result = await permissions({ host, action: 'add' });
 
   assert.equal(result.added, 1);
   assert.equal(result.askCount, 1);
-  assert.equal(result.output, 'Added 1 permission rule string. Permissions: shadowed by ask (24/24 own strings in allow/deny/ask).'
+  assert.equal(result.output, 'Added 1 permission rule string. Permissions: shadowed by ask (12/12 own strings in allow/deny/ask).'
     + ' 1 own string(s) also sit in ask, which outranks allow; they were left there.');
   assert.match(result.output, /1 own string\(s\) also sit in ask, which outranks allow/);
   assert.deepEqual((await readSettings(host)).permissions.ask, settings.permissions.ask);
@@ -195,10 +235,10 @@ test('a complete set shadowed by ask is not reported as installed', async (t) =>
 
   const status = await permissions({ host });
 
-  assert.equal(status.present, 24);
+  assert.equal(status.present, 12);
   assert.equal(status.complete, true);
   assert.equal(status.state, 'shadowed by ask');
-  assert.match(status.output, /shadowed by ask \(24\/24 .*outranks allow/);
+  assert.match(status.output, /shadowed by ask \(12\/12 .*outranks allow/);
 });
 
 test('permissions without an action writes nothing at all', async (t) => {
@@ -213,11 +253,13 @@ test('permissions without an action writes nothing at all', async (t) => {
   assert.deepEqual(await backups(host), beforeBackups);
 });
 
-test('uninstall removes permission strings even without an installation record', async (t) => {
+test('uninstall removes active and retired pairs even without an installation record', async (t) => {
   const { host } = await fixture(t);
-  await writeSettings(host, {
-    permissions: { allow: ['Bash(foreign command)'], deny: [], ask: [] },
-  });
+  const foreign = 'Bash(foreign command)';
+  const moved = 'Bash(node bin/llm-bridge.mjs)';
+  const seeded = { permissions: { allow: [foreign], deny: [], ask: [moved] } };
+  for (const { list, rule } of RETIRED_PERMISSION_RULES.entries) seeded.permissions[list].push(rule);
+  await writeSettings(host, seeded);
   await permissions({ host, action: 'add' });
 
   const result = await uninstall({ host });
@@ -225,14 +267,13 @@ test('uninstall removes permission strings even without an installation record',
   assert.equal(result.exitCode, 1);
   assert.match(result.output, /Removed 24 permission rule strings/);
   assert.match(result.output, /not installed/);
-  assert.deepEqual(ownEntries(settings.permissions.allow, ALL_PERMISSION_RULES), []);
-  assert.deepEqual(ownEntries(settings.permissions.deny, ALL_PERMISSION_RULES), []);
-  assert.deepEqual(ownEntries(settings.permissions.ask, ALL_PERMISSION_RULES), []);
-  assert.ok(settings.permissions.allow.includes('Bash(foreign command)'));
+  assert.deepEqual(settings, { permissions: { allow: [foreign], deny: [], ask: [moved] } });
 });
 
 test('uninstall dry-run counts permission strings without writing settings', async (t) => {
   const { host } = await fixture(t);
+  const cloneRule = 'Bash(node bin/llm-bridge.mjs)';
+  await writeSettings(host, { permissions: { allow: [cloneRule, cloneRule], ask: [cloneRule] } });
   await permissions({ host, action: 'add' });
   const before = await fs.readFile(host.settingsPath, 'utf8');
   const beforeBackups = await backups(host);
@@ -240,7 +281,8 @@ test('uninstall dry-run counts permission strings without writing settings', asy
   const result = await uninstall({ host, dryRun: true });
 
   assert.equal(result.exitCode, 1);
-  assert.match(result.output, /Would remove 24 permission rule strings/);
+  assert.match(result.output, /Would remove 14 permission rule strings/);
+  assert.ok(result.output.includes(`Would retire ${cloneRule} from allow (2).`));
   assert.equal(await fs.readFile(host.settingsPath, 'utf8'), before);
   assert.deepEqual(await backups(host), beforeBackups);
 });
@@ -254,7 +296,7 @@ test('a deny string copied into ask does not shadow the allow set', async (t) =>
   const status = await permissions({ host });
   assert.equal(status.state, 'installed');
   assert.equal(status.askCount, 0);
-  assert.equal(status.present, 24);
+  assert.equal(status.present, 12);
 });
 
 test('an older allow/deny installation is partial until speed ask rules are installed', async (t) => {
@@ -264,19 +306,19 @@ test('an older allow/deny installation is partial until speed ask rules are inst
   } });
   const before = await permissions({ host });
   assert.equal(before.state, 'partially installed');
-  assert.equal(before.present, 16);
-  assert.equal(before.total, 24);
-  assert.equal((await permissions({ host, action: 'add' })).added, 8);
+  assert.equal(before.present, 8);
+  assert.equal(before.total, 12);
+  assert.equal((await permissions({ host, action: 'add' })).added, 4);
   assert.equal((await permissions({ host })).state, 'installed');
 });
 
 // Plan_56: doctor must name all three lists its count includes, even when an allow is shadowed.
 for (const [scenario, edit, state, level, present, shadow] of [
-  ['complete', () => {}, 'installed', 'ok', 24, ''],
-  ['partial', (rules) => rules.ask.pop(), 'partially installed', 'warn', 23, ''],
-  ['shadowed', (rules) => rules.ask.push(rules.allow[0]), 'shadowed by ask', 'warn', 24, ', 1 shadowed by ask'],
+  ['complete', () => {}, 'installed', 'ok', 12, ''],
+  ['partial', (rules) => rules.ask.pop(), 'partially installed', 'warn', 11, ''],
+  ['shadowed', (rules) => rules.ask.push(rules.allow[0]), 'shadowed by ask', 'warn', 12, ', 1 shadowed by ask'],
   ['moved allow', (rules) => rules.ask.push(rules.allow.shift()),
-    'partially installed, shadowed by ask', 'warn', 23, ', 1 shadowed by ask'],
+    'partially installed, shadowed by ask', 'warn', 11, ', 1 shadowed by ask'],
 ]) {
   test(`doctor reports truthful permission counts and list names for a ${scenario} set`, async (t) => {
     const { host } = await fixture(t);
@@ -286,6 +328,6 @@ for (const [scenario, edit, state, level, present, shadow] of [
     await writeSettings(host, settings);
     const result = await permissionsCheck(host);
     assert.equal(result.status, level);
-    assert.equal(result.value, `${state} (${present}/24 own strings in allow/deny/ask${shadow})`);
+    assert.equal(result.value, `${state} (${present}/12 own strings in allow/deny/ask${shadow})`);
   });
 }
