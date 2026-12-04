@@ -8,6 +8,7 @@ import { diagnose, renderDoctor } from '../../cli/doctor.mjs';
 import { install } from '../../cli/install.mjs';
 import { HOOK_DEFINITIONS, recordTarget } from '../../cli/manifest.mjs';
 import { addPermissionRules } from '../../cli/permissions.mjs';
+import { PERMISSION_RULES, RETIRED_PERMISSION_RULES } from '../../cli/settings-declarations.mjs';
 import { PROJECT_MARKER } from '../../src/home/lib/runner/project-dir.mjs';
 import { projectFolder } from '../../src/home/lib/write-meta.mjs';
 import { codexProbe, hostFixture, installedFixture, ownPackage, runsRootFixture, honestInstalledFixture } from './doctor-fixtures.mjs';
@@ -179,6 +180,45 @@ test('doctor warns for optional permissions without changing the exit code', asy
   assert.equal(partial.checks.find((item) => item.key === 'permissions').status, 'warn');
   assert.match(renderDoctor(partial), /permissions: partially installed/);
 });
+
+test('doctor fails readiness for each retired permission pair and leaves settings byte-identical', async (t) => {
+  const { host } = await honestInstalledFixture(t);
+  const settings = JSON.parse(await fs.readFile(host.settingsPath, 'utf8'));
+  const { entries } = RETIRED_PERMISSION_RULES;
+
+  for (const pairs of [...entries.map((pair) => [pair]), entries]) {
+    const label = pairs.length === 1 ? pairs[0].rule : 'all retired pairs';
+    await t.test(label, async () => {
+      settings.permissions = structuredClone(PERMISSION_RULES);
+      for (const { list, rule } of pairs) settings.permissions[list].push(rule);
+      const before = Buffer.from(`${JSON.stringify(settings, null, 2)}\r\n`, 'utf8');
+      await fs.writeFile(host.settingsPath, before);
+
+      const result = await diagnose({ host, codexProbe, currentPackage: ownPackage });
+      assert.deepEqual(await fs.readFile(host.settingsPath), before);
+      assert.equal(result.exitCode, 1);
+      const row = renderDoctor(result).split('\n').find((line) => line.startsWith('[fail] permissions:'));
+      assert.ok(row, 'doctor must render a failing permissions row');
+      assert.ok(row.includes(host.settingsPath));
+      assert.match(row, /llm-bridge update/);
+      for (const { list, rule } of pairs) assert.ok(row.includes(`${list}: ${rule}`), `${list}: ${rule}`);
+    });
+  }
+});
+
+test('doctor preserves the readiness of a retired allow copied to ask by the operator', async (t) => {
+  const { host } = await honestInstalledFixture(t);
+  const settings = JSON.parse(await fs.readFile(host.settingsPath, 'utf8'));
+  settings.permissions = { ...PERMISSION_RULES, ask: [...PERMISSION_RULES.ask, 'Bash(node bin/llm-bridge.mjs)'] };
+  const before = Buffer.from(`${JSON.stringify(settings, null, 2)}\r\n`, 'utf8');
+  await fs.writeFile(host.settingsPath, before);
+
+  const result = await diagnose({ host, codexProbe, currentPackage: ownPackage });
+  assert.deepEqual(await fs.readFile(host.settingsPath), before);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.checks.find((item) => item.key === 'permissions').status, 'ok');
+});
+
 // A global install puts a second copy of the package beside any clone, and `update` copies host
 // files from whichever copy was launched (Plan_19). Every other line here describes the host as
 // seen by THIS copy, so the diagnosis has to say which one answered.

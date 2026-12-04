@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   pairs, and `uninstall` removes each one only from its own permission list, so an operator's stricter copy in
   another list stays (OW-117 S1). `install` and `update` now retire those pairs too, and an otherwise current
   installation is no longer reported as having nothing to do while one of them is still in the settings (OW-117 S2a).
+  `doctor` now fails and exits 1 while a retired pair is back in its original list, naming the settings file, list
+  and rule, and `settings export` lists the retired pairs under `retired.entries` (OW-117 S2b).
 
 - Hooks that look for live runs now rule out closed and malformed run records before they touch the heartbeat file,
   so every hook call skips one file-system probe per closed run. Which runs count as live is unchanged (OW-116 S1).

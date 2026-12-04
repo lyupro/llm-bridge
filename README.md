@@ -27,6 +27,8 @@ without exposing an installation-specific absolute path and prompting on every d
 
 Optional permission rules grant only the installed `llm-bridge` command in Bash and PowerShell, with `prune` in `deny` and `model speed` in `ask`. These narrow rules take precedence over the broad command allow. The old relative `node bin/llm-bridge.mjs` rules are retired. Uninstall removes those rules from their original permission lists in the selected settings file.
 
+If a retired rule is still in its original list, `llm-bridge doctor` exits 1 and names the settings file, list, and rule. Run `llm-bridge update` for the same host and scope to retire it.
+
 Use `--scope project` to install the Claude Code-facing files under `<repo>/.claude`; the default user scope uses `~/.claude`.
 
 Installation has two roots:
@@ -145,7 +147,7 @@ Known failures are documented with stable case ids. Agents read the guide with `
 | `install [--scope user\|project] [--host <path>] [--dry-run] [--force]` | Install into a Claude Code host. |
 | `update [--scope user\|project] [--host <path>] [--dry-run] [--force]` | Refresh a recorded installation. |
 | `permissions [add\|remove] [--scope user\|project] [--host <path>]` | Inspect or manage optional shell rules. |
-| `settings export [--platform win32\|linux] [--scope user\|project] [--host <path>]` | Print, read-only, the settings.json entries this package writes on this host, as JSON; a foreign platform is refused. |
+| `settings export [--platform win32\|linux] [--scope user\|project] [--host <path>]` | Print the active settings entries and a separate list of retired permission pairs as read-only JSON. The command refuses a foreign platform. |
 | `uninstall [--scope user\|project] [--host <path>] [--dry-run] [--purge]` | Remove recorded package files while preserving run artifacts; `--purge` also deletes other operator data after one preflight and two consents, preserving `runs/` and its containing home (see [Uninstall and purge](docs/overview.md#uninstall-and-purge)). |
 | `inventory confirm [--scope user\|project] [--host <path>] [--dry-run]` | Confirm in a terminal that the recorded hosts are all the hosts using this home; until then the dispatcher model pin stays undetermined and `doctor` names this command. Changes only the inventory mark of the installation record. |
 | `runs move [--dry-run]` | Copy every run record from `~/.claude/codex-runs/` into `~/.lyupro/.llm-bridge/runs/`, verify each file by SHA-256, import the old repository's `codex-runs` git history, and write the move record last. Refused while a run is live (`--dry-run` names the refusal and still previews); offers to remove the old folder only when every file has an identical copy in the new store. |

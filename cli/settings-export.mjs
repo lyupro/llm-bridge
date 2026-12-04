@@ -1,8 +1,8 @@
-/** Prints, read-only, the settings.json entries this package's installer would write on this host. */
+/** Prints the active settings.json entries for this host and the retired permission catalog, read-only. */
 import { resolveBrandHome } from '../src/home/lib/brand-home.mjs';
 import { hookTargets } from './hook-targets.mjs';
 import { packageInfo } from './manifest.mjs';
-import { PERMISSION_RULES, declaredHook } from './settings-declarations.mjs';
+import { PERMISSION_RULES, RETIRED_PERMISSION_RULES, declaredHook } from './settings-declarations.mjs';
 
 export async function settingsExport({ host, env = process.env }) {
   const { name, version } = await packageInfo();
@@ -31,7 +31,7 @@ export async function settingsExport({ host, env = process.env }) {
       alternateCommands: spec.alternateCommands,
     })),
     retired: {
-      entries: [],
+      ...RETIRED_PERMISSION_RULES,
       boundary: 'Entries of the predecessor package are removed by its own uninstall and are not listed here.',
     },
   }, null, 2);

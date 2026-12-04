@@ -584,6 +584,12 @@ The old relative `node bin/llm-bridge.mjs` rules are retired. `uninstall` remove
 and retires each historical rule from its original list in the selected settings file. A historical
 allow that the operator moved into `ask` stays there.
 
+`llm-bridge doctor` exits 1 when a retired rule is present in its original list. The `permissions`
+row names the settings file, list, and rule. Run `llm-bridge update` with the same `--scope` and
+`--host` options used for doctor. Missing active rules remain a warning. The read-only
+`llm-bridge settings export` shows active rules under `permissions` and retired list-and-rule pairs
+under `retired.entries`.
+
 ## Environment configuration
 
 `config.json` controls the delegated Codex environment. By default, `hooks` and `plugins` are

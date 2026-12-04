@@ -170,7 +170,8 @@ export async function diagnose({
   checks.push(...await pendingInstallChecks(host));
   const claudeRules = await claudeRulesCheck(host, record);
   checks.push(claudeRules);
-  checks.push(await permissionsCheck(host));
+  const permissions = await permissionsCheck(host);
+  checks.push(permissions);
   const bridge = bridgeProbe();
   checks.push(bridgeCommandCheck(bridge));
   checks.push(...await hookChecks(host, record, launcherProbe));
@@ -254,7 +255,7 @@ export async function diagnose({
 
   return {
     exitCode: !record || recordBroken || missingFiles.length || agents.status === 'fail' || rules[0].status === 'fail'
-      || homeImage.status === 'fail' || claudeRules.status === 'fail'
+      || homeImage.status === 'fail' || claudeRules.status === 'fail' || permissions.status === 'fail'
       || hostContractStatus === 'fail' || retention.status === 'fail' || conventions.status === 'fail'
       || runsRoot.status === 'fail' || projectRuns.status === 'fail'
       || checks.some((item) => /^(hook|dispatcherContract|dispatcherModel|sandbox):/.test(item.key) && item.status === 'fail')
