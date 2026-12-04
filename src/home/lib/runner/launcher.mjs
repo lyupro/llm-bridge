@@ -35,7 +35,6 @@ import { agentRole } from '../agents.mjs';
 import { resolveSilencePolicy } from '../silence-policy.mjs';
 import { resolveWatchdogArming } from '../silence-watchdog-arming.mjs';
 import { resolveRecoveryPolicy } from '../recovery-policy.mjs';
-import { runProfile } from './codex-args.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
 import { resumeSituationKind, writeResumeArtifacts } from './resume-launch.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
@@ -235,7 +234,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     // orchestrator with a folder to look into.
     console.log(runLine(runDir, opts.orderId));
 
-    const { reviewScope: scope, questions, taskMarkdown, schemaText, codexArgv, resumedWorker } = buildLaunchPayload({
+    const { reviewScope: scope, questions, taskMarkdown, schemaText, codexArgv, profile, resumedWorker } = buildLaunchPayload({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs,
       isolationFlags: CLEAN_ENV,
     });
@@ -308,7 +307,7 @@ export async function launcher(argv = process.argv.slice(2)) {
         watchdog: resolveWatchdogArming({ silencePolicy, brake: RECOVERY_BRAKE }),
       },
       scopeNew: opts.scopeNewPatterns,
-      profile: resumedWorker ? resumedWorker.profile : runProfile({ ...opts, repo: repoRoot }),
+      profile,
       ...(resumedWorker ? { resume: resumedWorker.resume } : {}),
       args: codexArgv,
     });

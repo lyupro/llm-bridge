@@ -11,8 +11,10 @@ import path from 'node:path';
 import {
   HOME_ARTIFACTS,
   HOME_DIRECTORIES,
+  RECIPIENT_HOMES_DIR,
   classifyHomePath,
   homeArtifact,
+  isRecipientRulesDirectory,
 } from '../src/home/lib/home-registry.mjs';
 
 function knownDirectories(imageMembers) {
@@ -27,7 +29,7 @@ function knownDirectories(imageMembers) {
   for (const artifact of HOME_ARTIFACTS) {
     if (Array.isArray(artifact.primary)) {
       for (const relative of artifact.primary) addAncestors(relative);
-    } else {
+    } else if (typeof artifact.primary.dir === 'string') {
       directories.add(artifact.primary.dir);
       addAncestors(artifact.primary.dir);
     }
@@ -82,6 +84,7 @@ export function inspectHome(brandRoot, {
     }
     for (const name of names) {
       const child = relative ? `${relative}/${name}` : name;
+      const inRecipient = child === RECIPIENT_HOMES_DIR || child.startsWith(`${RECIPIENT_HOMES_DIR}/`);
       let stats;
       try {
         stats = lstat(path.join(absolute, name));
@@ -92,7 +95,8 @@ export function inspectHome(brandRoot, {
       if (stats.isSymbolicLink()) {
         result.links.push({ relative: child });
       } else if (stats.isFile()) {
-        const match = classifyHomePath(child, { imageMembers });
+        // D14 reserves the recipient homes for Codex apart from the registered rules artifact.
+        const match = classifyHomePath(child, { imageMembers: inRecipient ? [] : imageMembers });
         if (match) {
           result.files.push({ relative: child, ...match, removal: homeArtifact(match.id).removal });
         } else {
@@ -101,7 +105,7 @@ export function inspectHome(brandRoot, {
       } else if (stats.isDirectory()) {
         // An undeclared folder is unknown as a whole: its contents cannot be ours, and an
         // operator's large folder (a backup, a checkout) must not be walked to say so.
-        if (known.has(child)) {
+        if (inRecipient ? isRecipientRulesDirectory(child) : known.has(child)) {
           if (walk(child)) result.directories.push({ relative: child });
         } else {
           result.unknown.push({ relative: child, kind: 'directory' });

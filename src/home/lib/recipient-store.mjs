@@ -148,18 +148,42 @@ export async function beginRecipientEnrollment(homeRoot, {
     if (current.status === 'corrupt' && !recover) {
       throw recipientError('ERECIPIENTCORRUPT', 'The recipient record is corrupt and requires recovery');
     }
-    const sameWorkspace = workspaceUuid !== undefined && current.body?.workspace_uuid === workspaceUuid;
-    const generation = sameWorkspace ? current.body.generation : await nextGeneration(homeRoot, current, bytes);
+    // Plan_85 D14 allocates a new generation when a previous preparation was interrupted.
+    const reuseGeneration = current.status === 'enrolled' && current.body.workspace_uuid === workspaceUuid;
+    const generation = reuseGeneration ? current.body.generation : await nextGeneration(homeRoot, current, bytes);
     const revision = randomRevision().toString('hex');
     if (revision === current.body?.revision) throw new Error('The recipient revision must change');
     const body = {
-      state: 'enrolling',
+      state: 'preparing',
       revision,
       home: recipientHomePath(generation),
       generation,
       updated_at: now().toISOString(),
     };
     if (workspaceUuid !== undefined) body.workspace_uuid = workspaceUuid;
+    await writeRecord(homeRoot, body, bytes, operations);
+    return body;
+  });
+}
+
+export async function publishRecipientEnrolling(homeRoot, {
+  revision, rulesSha256, now = () => new Date(),
+}, operations) {
+  return withRecipientLock(homeRoot, async () => {
+    const bytes = await readRecordBytes(homeRoot);
+    const current = decodeRecipientRecord(bytes);
+    if (current.status !== 'preparing' || current.body.revision !== revision) {
+      throw recipientError('ERECIPIENTSTALE', 'The recipient preparation revision is stale');
+    }
+    const nextRevision = randomBytes(16).toString('hex');
+    if (nextRevision === revision) throw new Error('The recipient revision must change');
+    const body = {
+      ...current.body,
+      state: 'enrolling',
+      revision: nextRevision,
+      rules_sha256: rulesSha256,
+      updated_at: now().toISOString(),
+    };
     await writeRecord(homeRoot, body, bytes, operations);
     return body;
   });

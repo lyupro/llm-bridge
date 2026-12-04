@@ -1,7 +1,7 @@
 /** Computes what one launch hands Codex without writing run artifacts or creating a run folder. */
 import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
 import { arbiterInputSection } from './arbiter-launch.mjs';
-import { codexArgs } from './codex-args.mjs';
+import { codexArgs, runProfile } from './codex-args.mjs';
 import { renderConventions } from './conventions.mjs';
 import { reviewScope } from './git-state.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
@@ -28,7 +28,15 @@ export function buildLaunchPayload({
   // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
   if (resumedFrom) {
     const resumedWorker = resumeWorkerFields({ inputs: resumeInputs, runDir, resumedFrom, isolationFlags });
-    return { reviewScope: null, questions: null, taskMarkdown: null, schemaText: null, codexArgv: resumedWorker.args, resumedWorker };
+    return {
+      reviewScope: null,
+      questions: null,
+      taskMarkdown: null,
+      schemaText: null,
+      codexArgv: resumedWorker.args,
+      profile: resumedWorker.profile,
+      resumedWorker,
+    };
   }
 
   const scope = opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;
@@ -72,11 +80,15 @@ export function buildLaunchPayload({
   if (conventions) sections.push(conventions);
   sections.push(`## Instructions for Codex\n\n${INSTRUCTIONS[opts.agent](opts, scope, questions)}`);
 
+  const launchOpts = { ...opts, repo: repoRoot };
+  const profile = runProfile(launchOpts);
+  // Plan_85 / OW-074 C3b: one resolved profile feeds argv and worker.json, so they cannot disagree.
   return {
     reviewScope: scope,
     questions,
     taskMarkdown: `${sections.join('\n\n')}\n`,
     schemaText: `${JSON.stringify(schemaFor(opts.agent, opts.phase), null, 2)}\n`,
-    codexArgv: codexArgs({ ...opts, repo: repoRoot }, runDir, isGitRepo),
+    profile,
+    codexArgv: codexArgs(launchOpts, runDir, isGitRepo, profile),
   };
 }

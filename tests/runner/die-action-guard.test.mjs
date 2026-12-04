@@ -135,8 +135,47 @@ test('every deny call in order-gate passes an explicit known literal action', (t
     assert.ok(offset < definitionStart || offset >= definitionEnd, location + ': definition counted as a call');
     assert.doesNotThrow(() => assertAction(args, 'deny'), location);
   }
-  assert.ok(calls.length >= 11, 'scanner found only ' + calls.length + ' deny calls');
+  // Plan_85 A2a moved the host-neutral refusals into order-evaluation.mjs; the next test covers them.
+  assert.ok(calls.length >= 5, 'scanner found only ' + calls.length + ' deny calls');
   t.diagnostic('validated ' + calls.length + ' deny calls in ' + file);
+});
+
+// The action is the third positional argument of refusal(); a choice must be between known literals.
+function assertRefusalAction(args) {
+  assert.equal(args.length, 3, 'refusal needs rule id, reason and action');
+  const action = args[2];
+  const literals = action.length === 1 ? action
+    : action.filter((token, index) => index !== 0 && action[index - 1].value === '?' || action[index - 1]?.value === ':');
+  if (action.length !== 1) {
+    assert.ok(action.some((token) => token.value === '?'), 'action must be a literal or a choice between literals');
+    assert.equal(literals.length, 2, 'a choice must name exactly two literals');
+  }
+  for (const token of literals) {
+    assert.ok(token.literal && /^(['"])[a-z][a-z-]*\1$/.test(token.value), 'action must name a literal next-action variant');
+    assert.doesNotThrow(() => orderDiagnosticMessage('next-action', { variant: token.value.slice(1, -1) }));
+  }
+}
+
+test('every refusal in the order evaluator passes an explicit known literal action', (t) => {
+  const file = 'src/home/lib/order-evaluation.mjs';
+  const source = fs.readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
+  const calls = dieCalls(source, 'refusal');
+  for (const { args, offset } of calls) {
+    assert.doesNotThrow(() => assertRefusalAction(args), file + ':' + source.slice(0, offset).split('\n').length);
+  }
+  assert.ok(calls.length >= 7, 'scanner found only ' + calls.length + ' refusal calls');
+  t.diagnostic('validated ' + calls.length + ' refusal calls in ' + file);
+});
+
+test('refusal scanner rejects missing, computed and unknown actions', () => {
+  for (const source of [
+    "refusal('r', reason);", "refusal('r', reason, action);", "refusal('r', reason, 'unknown');",
+    "refusal('r', reason, ok ? 'usage' : chosen);", "refusal('r', reason, 'usage' + suffix);",
+  ]) {
+    const calls = dieCalls(source, 'refusal');
+    assert.equal(calls.length, 1);
+    assert.throws(() => assertRefusalAction(calls[0].args), { name: 'AssertionError' }, source);
+  }
 });
 
 test('order-gate emits deny decisions and reasons only inside the deny definition', () => {

@@ -19,6 +19,7 @@ const requiredFiles = [
   'src/home/lib/dispatcher-call.mjs',
   'src/home/lib/dispatcher-command.mjs',
   'src/home/hooks/order-gate.mjs',
+  'src/home/lib/order-evaluation.mjs',
 ];
 const sources = [
   ...sourceFiles(path.join(root, 'src/home/lib/runner')).filter((file) => file.endsWith('.mjs'))
@@ -113,12 +114,17 @@ test('comments, string literals and ordinary cwd values do not count', () => {
   ]) assert.deepEqual(cwdHits(source), [], source);
 });
 
+const importTokens = (file) => tokensWithOffsetsWithoutComments(sources.find((entry) => entry.file === file).source)
+  .map(({ text }) => text).join(' ');
+
+// Plan_85 A2a: the order gate reaches the resolver through the host-neutral order evaluator.
 test('task input and order gate import the single repository resolver', () => {
-  for (const file of ['src/home/lib/runner/task-input.mjs', 'src/home/hooks/order-gate.mjs']) {
-    const { source } = sources.find((entry) => entry.file === file);
-    const tokens = tokensWithOffsetsWithoutComments(source).map(({ text }) => text).join(' ');
-    assert.match(tokens,
+  for (const file of ['src/home/lib/runner/task-input.mjs', 'src/home/lib/order-evaluation.mjs']) {
+    assert.match(importTokens(file),
       /\bimport\s+\{[^}]*\bresolveOrderRepository\b[^}]*\}\s+from\s+['"][^'"]*order-repository\.mjs['"]/,
       `${file} must import resolveOrderRepository from order-repository.mjs`);
   }
+  assert.match(importTokens('src/home/hooks/order-gate.mjs'),
+    /\bimport\s+\{[^}]*\bevaluateOrder\b[^}]*\}\s+from\s+['"][^'"]*order-evaluation\.mjs['"]/,
+    'src/home/hooks/order-gate.mjs must evaluate orders through order-evaluation.mjs');
 });

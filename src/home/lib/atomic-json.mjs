@@ -103,13 +103,28 @@ const descriptorOperations = {
 export function writeHomeJsonAtomic(writer, id, file, record) {
   // Plan_65 B2: `state/` is shared by artifacts, so validate the file before mkdir can create it.
   writer.assertArtifact(id, file);
-  return publishJsonAtomic(file, record, {
+  return publishJsonAtomic(file, record, homeOperations(writer, id));
+}
+
+export function writeHomeBytesAtomic(writer, id, file, bytes, operations) {
+  writer.assertArtifact(id, file);
+  return publishAtomic(file, bytes, homeOperations(writer, id, operations));
+}
+
+function homeOperations(writer, id, { write, rename } = {}) {
+  const renameHome = (temporary, target) => writer.renameSync(id, temporary, target);
+  return {
     ...descriptorOperations,
     mkdir(directory, options) { return writer.mkdirSync(id, directory, options); },
     open(temporary, flags) { return writer.openSync(id, temporary, flags); },
-    rename(temporary, target) { return writer.renameSync(id, temporary, target); },
+    write(descriptor, contents) {
+      return write ? write(descriptor, contents, writeContents) : writeContents(descriptor, contents);
+    },
+    rename(temporary, target) {
+      return rename ? rename(temporary, target, renameHome) : renameHome(temporary, target);
+    },
     unlink(temporary) { return writer.unlinkSync(id, temporary); },
-  });
+  };
 }
 
 const runOperations = {

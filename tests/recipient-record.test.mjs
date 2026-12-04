@@ -11,12 +11,17 @@ import {
 } from '../src/home/lib/recipient-record.mjs';
 
 const workspaceUuid = '12345678-9abc-4def-8abc-123456789abc';
-const enrolling = {
-  state: 'enrolling',
+const preparing = {
+  state: 'preparing',
   revision: '0123456789abcdef0123456789abcdef',
   home: 'recipient/codex-home-3',
   generation: 3,
   updated_at: '2026-11-28T12:34:56.789Z',
+};
+const enrolling = {
+  ...preparing,
+  state: 'enrolling',
+  rules_sha256: 'ab'.repeat(32),
 };
 const enrolled = {
   ...enrolling,
@@ -43,15 +48,18 @@ function fixedLine(line) {
 
 const fixedEnvelope = (envelope) => fixedLine(JSON.stringify(envelope));
 
-test('encodes both recipient states as fixed-size checksummed UTF-8 records', () => {
+test('encodes all recipient states as fixed-size checksummed UTF-8 records', () => {
   assert.equal(RECIPIENT_RECORD_SCHEMA, 1);
   assert.equal(RECIPIENT_RECORD_BYTES, 4096);
-  assert.deepEqual(RECIPIENT_STATES, ['enrolling', 'enrolled']);
+  assert.deepEqual(RECIPIENT_STATES, ['preparing', 'enrolling', 'enrolled']);
   assert.equal(recipientHomePath(3), enrolling.home);
 
   // A version-7 or nil-variant id is still accepted: only the 8-4-4-4-12 lowercase hex shape is checked.
   const otherShape = { ...enrolled, workspace_uuid: '0190a1b2-c3d4-7e5f-0a1b-2c3d4e5f6a7b' };
-  for (const body of [enrolling, { ...enrolling, workspace_uuid: workspaceUuid }, enrolled, otherShape]) {
+  for (const body of [
+    preparing, { ...preparing, workspace_uuid: workspaceUuid },
+    enrolling, { ...enrolling, workspace_uuid: workspaceUuid }, enrolled, otherShape,
+  ]) {
     const bytes = encodeRecipientRecord(body);
     assert.ok(Buffer.isBuffer(bytes));
     assert.equal(bytes.length, 4096);
@@ -117,20 +125,22 @@ test('rejects duplicate JSON keys even when the parsed values have a valid check
 });
 
 test('rejects missing, extra, and state-specific keys despite a valid checksum', () => {
-  const { revision, ...withoutRevision } = enrolling;
-  const { workspace_uuid, ...withoutWorkspace } = enrolled;
-  for (const body of [
-    { ...enrolling, extra: 'private-extra-value' },
-    withoutRevision,
-    withoutWorkspace,
-    { ...enrolling, enrolled_at: enrolled.enrolled_at },
-    { ...enrolling, route: enrolled.route },
-    { ...enrolling, login_method: enrolled.login_method },
-  ]) {
-    assert.deepEqual(decodeRecipientRecord(fixedEnvelope(envelopeFor(body))), {
-      status: 'corrupt', reason: 'invalid body keys',
+  for (const valid of [preparing, enrolling, enrolled]) {
+    const invalid = Object.keys(valid).filter((key) => key !== 'state').map((key) => {
+      const missingKey = { ...valid };
+      delete missingKey[key];
+      return missingKey;
     });
-    assert.throws(() => encodeRecipientRecord(body), TypeError);
+    invalid.push({ ...valid, extra: 'private-extra-value' });
+    for (const key of ['rules_sha256', 'route', 'login_method', 'enrolled_at']) {
+      if (!Object.hasOwn(valid, key)) invalid.push({ ...valid, [key]: enrolled[key] });
+    }
+    for (const body of invalid) {
+      assert.deepEqual(decodeRecipientRecord(fixedEnvelope(envelopeFor(body))), {
+        status: 'corrupt', reason: 'invalid body keys',
+      });
+      assert.throws(() => encodeRecipientRecord(body), TypeError);
+    }
   }
 });
 
@@ -150,6 +160,10 @@ test('rejects invalid field values in both directions without echoing them', () 
     { ...enrolling, generation: 4 },
     { ...enrolling, generation: '3' },
     { ...enrolling, generation: 3.5 },
+    { ...enrolling, rules_sha256: 'A'.repeat(64) },
+    { ...enrolling, rules_sha256: 'a'.repeat(63) },
+    { ...enrolled, rules_sha256: 'g'.repeat(64) },
+    { ...enrolled, rules_sha256: 'a'.repeat(64) + '\n' },
     { ...enrolled, route: 'private-route-value' },
     { ...enrolled, login_method: 'private-login-value' },
     { ...enrolled, enrolled_at: 'private-timestamp-value' },
