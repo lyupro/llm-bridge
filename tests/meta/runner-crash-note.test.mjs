@@ -5,7 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   buildRunnerCrashNoteV1, parseRunnerCrashNoteBytes, readRunnerCrashNote, RUNNER_CRASH_NOTE_FILE,
-  RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes, validateRunnerCrashNoteV1,
+  RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes, runnerCrashNoteLines,
+  validateRunnerCrashNoteV1,
 } from '../../src/home/lib/meta/runner-crash-note.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -24,7 +25,9 @@ test('builds and parses frozen crash notes in v1 key order with stable bytes', (
 
   assert.equal(RUNNER_CRASH_NOTE_FILE, 'runner-crash.json');
   assert.equal(RUNNER_CRASH_NOTE_VERSION, 1);
-  assert.deepEqual(RUNNER_CRASH_PHASE, { AFTER_REPLY: 'after_reply', REPLY_NOT_PUBLISHED: 'reply_not_published' });
+  assert.deepEqual(RUNNER_CRASH_PHASE, {
+    AFTER_REPLY: 'after_reply', BEFORE_REPLY: 'before_reply', REPLY_NOT_PUBLISHED: 'reply_not_published',
+  });
   assert.ok(Object.isFrozen(RUNNER_CRASH_PHASE));
   assert.equal(validateRunnerCrashNoteV1(record), true);
   assert.deepEqual(parseRunnerCrashNoteBytes(expectedBytes), record);
@@ -42,9 +45,20 @@ test('round-trips the reply_not_published phase with a 150-character error', () 
   assert.deepEqual(parseRunnerCrashNoteBytes(runnerCrashNoteBytes(note)), note);
 });
 
+test('round-trips and renders the before_reply phase', () => withTempTree('runner-crash-note-', (dir) => {
+  const note = { ...facts, phase: RUNNER_CRASH_PHASE.BEFORE_REPLY };
+  const bytes = runnerCrashNoteBytes(note);
+  assert.deepEqual(parseRunnerCrashNoteBytes(bytes), note);
+  fs.writeFileSync(path.join(dir, RUNNER_CRASH_NOTE_FILE), bytes);
+  assert.deepEqual(runnerCrashNoteLines(dir), [
+    'Runner crashed before publishing its reply; the reply is the recorded close text: '
+      + `Échec · stack in ${path.join(dir, 'stderr.log')}`,
+  ]);
+}));
+
 for (const [label, fields, error] of [
   ['wrong version', { version: 2 }, /version/],
-  ['unknown phase', { phase: 'before_reply' }, /phase/],
+  ['unknown phase', { phase: 'unknown_phase' }, /phase/],
   ['non-string error', { error: null }, /error/],
   ['an LF in the error', { error: 'line\nbreak' }, /error/],
   ['a CR in the error', { error: 'line\rbreak' }, /error/],

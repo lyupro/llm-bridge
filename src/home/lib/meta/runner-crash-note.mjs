@@ -7,10 +7,16 @@ export const RUNNER_CRASH_NOTE_FILE = 'runner-crash.json';
 export const RUNNER_CRASH_NOTE_VERSION = 1;
 export const RUNNER_CRASH_PHASE = Object.freeze({
   AFTER_REPLY: 'after_reply',
+  BEFORE_REPLY: 'before_reply',
   REPLY_NOT_PUBLISHED: 'reply_not_published',
 });
 
 const NOTE_KEYS = ['version', 'phase', 'error', 'log'];
+const PHASE_MESSAGES = Object.freeze({
+  [RUNNER_CRASH_PHASE.AFTER_REPLY]: 'Runner crashed after answering',
+  [RUNNER_CRASH_PHASE.BEFORE_REPLY]: 'Runner crashed before publishing its reply; the reply is the recorded close text',
+  [RUNNER_CRASH_PHASE.REPLY_NOT_PUBLISHED]: 'Runner crashed and could not publish its reply',
+});
 
 export function validateRunnerCrashNoteV1(value) {
   requireKeys(value, NOTE_KEYS, 'runnerCrashNote');
@@ -60,8 +66,5 @@ export function runnerCrashNoteLines(runDir) {
   }
 
   const { phase, error, log } = note.value;
-  const message = phase === RUNNER_CRASH_PHASE.AFTER_REPLY
-    ? 'Runner crashed after answering'
-    : 'Runner crashed and could not publish its reply';
-  return [`${message}: ${error} · stack in ${path.join(runDir, log)}`];
+  return [`${PHASE_MESSAGES[phase]}: ${error} · stack in ${path.join(runDir, log)}`];
 }

@@ -24,6 +24,10 @@ const finishedCases = [
   ['an after_reply note', (dir) => saveNote(dir, 'after_reply'), (dir) => [
     `Runner crashed after answering: ${CRASH} · stack in ${path.join(dir, 'stderr.log')}`,
   ]],
+  ['a before_reply note', (dir) => saveNote(dir, 'before_reply'), (dir) => [
+    'Runner crashed before publishing its reply; the reply is the recorded close text: '
+      + `${CRASH} · stack in ${path.join(dir, 'stderr.log')}`,
+  ]],
   ['a reply_not_published note', (dir) => saveNote(dir, 'reply_not_published'), (dir) => [
     `Runner crashed and could not publish its reply: ${CRASH} · stack in ${path.join(dir, 'stderr.log')}`,
   ]],

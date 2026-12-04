@@ -43,14 +43,16 @@
  * environment a run gets, args.mjs reads and refuses the command line, schemas.mjs and
  * prompts.mjs are what each agent is asked for and told, git-state.mjs reads the repository,
  * codex-cmd.mjs invokes the Codex CLI, and launcher.mjs / worker.mjs are the two halves
- * above. This file is the command line and the fork between them; importers name it and
- * nothing below it.
+ * above. This file owns the command line, the fork between them and their shared crash
+ * boundary; importers name it and nothing below it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFailure, noRecountLine, renderReply, exitCodeFor, readJson } from './write-meta.mjs';
 import { setWorkerDir, getRun, emitReply, emitDiagnostic, replyProvenFor, REPLY_OUTCOME } from './runner/run-context.mjs';
+import { readRunAttemptId, RUN_ID_SOURCE } from './meta/run-attempt-id.mjs';
+import { readSettlementClose } from './meta/run-settlement-close.mjs';
 import { RUNNER_CRASH_NOTE_FILE, RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes } from './meta/runner-crash-note.mjs';
 import { publishRunBytesOnce } from './publish-once.mjs';
 import { launcher } from './runner/launcher.mjs';
@@ -73,13 +75,33 @@ export { runsPrefixInside, worktreeSnapshot } from './runner/git-state.mjs';
 const invokedDirectly =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
+function readCrashReplyFromClose(runDir) {
+  let close;
+  try {
+    close = readSettlementClose(runDir);
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  if (close.kind !== 'present') return close;
+
+  try {
+    const { runId, source } = readRunAttemptId({ runDir });
+    if (source !== RUN_ID_SOURCE.RECORDED) return { kind: 'unrecorded-run-id' };
+    if (runId !== close.value.runId) return { kind: 'foreign-run-id' };
+  } catch {
+    return { kind: 'unrecorded-run-id' };
+  }
+  if (close.value.reply === null) return { kind: 'null-reply' };
+  return close;
+}
+
 // Plan_80 E17, A14/A15: a recorded verdict must never be overwritten by a later runner
 // crash, or its stop assessment and ready resume grant would be lost. Before a verdict
 // exists, a crash still needs a FAIL backed by meta.json. Before the run folder exists
 // there is nowhere to write, so the reply says so.
 //
 // OW-098 D21: a proven reply is final because the caller may already have received it.
-// The write-once crash note records whether publication was proven or the crash reply failed.
+// The write-once crash note also records recovery of frozen close text or publication failure.
 //
 // One handler, here, for both halves: it has to catch a crash whichever branch below is
 // running, and a second registration inside launcher.mjs or worker.mjs would be a second
@@ -102,6 +124,24 @@ export function installRunnerCrashBoundary() {
       if (replyProvenFor(currentRun)) {
         publishCrashNote(RUNNER_CRASH_PHASE.AFTER_REPLY);
         return process.exit(exitCodeFor(meta.status));
+      }
+
+      const close = readCrashReplyFromClose(currentRun);
+      if (close.kind === 'present') {
+        const { outcome } = emitReply(close.value.reply);
+        if (outcome === REPLY_OUTCOME.PUBLISHED || outcome === REPLY_OUTCOME.EXISTING) {
+          publishCrashNote(RUNNER_CRASH_PHASE.BEFORE_REPLY);
+        } else if (outcome === REPLY_OUTCOME.FAILED) {
+          publishCrashNote(RUNNER_CRASH_PHASE.REPLY_NOT_PUBLISHED);
+        }
+        return process.exit(exitCodeFor(meta.status));
+      }
+      if (close.kind !== 'absent') {
+        try {
+          appendCrashLog(`settlement close record unusable: ${close.kind}`);
+        } catch {
+          // OW-098 D21: a failed diagnostic must still allow the E17 reply.
+        }
       }
 
       let reply;

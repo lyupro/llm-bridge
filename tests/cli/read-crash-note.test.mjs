@@ -32,6 +32,12 @@ const cases = [
   },
 ];
 
+const crashPhases = [
+  ['after_reply', 'Runner crashed after answering'],
+  ['before_reply', 'Runner crashed before publishing its reply; the reply is the recorded close text'],
+  ['reply_not_published', 'Runner crashed and could not publish its reply'],
+];
+
 for (const { label, events, state, exitCode, output } of cases) {
   test(`read preserves the output and exit code for ${label} and appends any later note`, () => (
     withTempTree('read-crash-note-', (dir) => {
@@ -42,11 +48,13 @@ for (const { label, events, state, exitCode, output } of cases) {
       const message = output(dir);
       assert.deepEqual(read(request), { exitCode, output: message });
 
-      fs.writeFileSync(path.join(dir, 'runner-crash.json'), runnerCrashNoteBytes({
-        version: 1, phase: 'after_reply', error: 'Échec', log: 'stderr.log',
-      }));
-      const diagnostic = `Runner crashed after answering: Échec · stack in ${path.join(dir, 'stderr.log')}`;
-      assert.deepEqual(read(request), { exitCode, output: `${message}\n\n${diagnostic}` });
+      for (const [phase, sentence] of crashPhases) {
+        fs.writeFileSync(path.join(dir, 'runner-crash.json'), runnerCrashNoteBytes({
+          version: 1, phase, error: 'Échec', log: 'stderr.log',
+        }));
+        const diagnostic = `${sentence}: Échec · stack in ${path.join(dir, 'stderr.log')}`;
+        assert.deepEqual(read(request), { exitCode, output: `${message}\n\n${diagnostic}` });
+      }
     })
   ));
 }

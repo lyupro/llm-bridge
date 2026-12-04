@@ -621,11 +621,17 @@ proved its own reply published (OW-098 D21):
   is final and stays byte-identical, because the launcher may already have printed it. The crash is
   recorded once in `runner-crash.json` with phase `after_reply`, the error (whitespace collapsed, at
   most 150 characters) and a pointer to `stderr.log`, which holds the stack.
-- **No proven reply**: the handler re-renders the recorded reply, appends
+- **No proven reply and no usable close record**: the handler re-renders the recorded reply, appends
   `Runner crashed after the verdict was recorded: <error>` and `Log: llm-bridge read <run>`, and
   publishes it once. If that publication fails (for example a reply written by someone else is
   already there), the existing file stays untouched and `runner-crash.json` records phase
   `reply_not_published`.
+
+With no proven reply and a valid `settlement-close.json` containing text for the recorded run ID,
+the handler publishes the frozen text as is with the usual trailing newline and records phase
+`before_reply` on success or `reply_not_published` on failure. If the close record is unusable, it
+stays untouched, the handler appends `settlement close record unusable: <kind>` to `stderr.log`,
+and the reply follows the E17 path above. The crash handler never seals or settles the attempt.
 
 `runner-crash.json` is a diagnostic only: it is not part of the verdict, the close record or the
 settlement, and failing to write it changes neither the reply nor the exit code. A file that merely
