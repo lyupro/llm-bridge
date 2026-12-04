@@ -23,7 +23,7 @@ import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
-import { setRun } from './run-context.mjs';
+import { setRun, ownAttempt, releaseAttempt } from './run-context.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
@@ -199,6 +199,7 @@ export async function launcher(argv = process.argv.slice(2)) {
         sandbox_probe: sandboxProbe,
       },
     });
+    ownAttempt(runDir);
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
@@ -349,6 +350,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       });
     });
     if (!started) return EXIT.FAIL;
+    releaseAttempt(runDir);
     worker.unref();
     writeStatus(runDir, { pid: worker.pid, runner_pid: worker.pid, process_started_at: null });
 

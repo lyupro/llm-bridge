@@ -1,8 +1,8 @@
 /**
- * Holds the state of the run in progress and is the only way to answer whoever asked for it.
+ * Holds the process-local context of the run in progress.
  *
  * Both halves of the program write here — launcher() and worker() each announce the run they
- * took over — and the crash handler in run-codex.mjs reads it to name the run that just died.
+ * are working on. The crash handler in run-codex.mjs reads it to name the run that just died.
  * The state lives behind functions rather than exported variables because an ES module cannot
  * reassign a binding it imported: as a plain `let` shared across files the crash handler would
  * always have read null and lost the one report a crash is supposed to leave behind.
@@ -21,6 +21,8 @@ let workerDir = null;
 let replyProven = false;
 let currentRun = null;
 let currentAgent = null;
+// OW-098 7.4f1: the current folder can be known before registration or admission succeeds.
+let ownedAttemptDir = null;
 
 /**
  * Points the worker at its run folder at CLI entry and when it adopts a child, so emitReply()
@@ -28,12 +30,14 @@ let currentAgent = null;
  */
 export function setWorkerDir(dir) {
   if (workerDir !== dir) replyProven = false;
+  if (currentRun !== dir) ownedAttemptDir = null;
   workerDir = dir;
   currentRun = dir;
 }
 
 /** The run this process is working on, for anything that has to report it. */
 export function setRun(dir, agent) {
+  if (currentRun !== dir) ownedAttemptDir = null;
   currentRun = dir;
   currentAgent = agent;
 }
@@ -49,6 +53,18 @@ export function adoptRun(dir, agent) {
 }
 
 export const getRun = () => ({ dir: currentRun, agent: currentAgent });
+
+export function ownAttempt(dir) {
+  ownedAttemptDir = dir;
+}
+
+export function releaseAttempt(dir) {
+  if (ownedAttemptDir === dir) ownedAttemptDir = null;
+}
+
+export function ownsAttempt(dir) {
+  return typeof dir === 'string' && ownedAttemptDir === dir;
+}
 
 // OW-098 D21: proof belongs to the worker that observed publication for this run.
 export function replyProvenFor(dir) {

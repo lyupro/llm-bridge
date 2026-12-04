@@ -17,7 +17,7 @@ import { readJsonFileSync } from '../json-file.mjs';
 import { collect, renderReply, exitCodeFor, AGENTS, writeFailure } from '../write-meta.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
 import { END_CAUSE, RECOVERY_DISPOSITION } from '../meta/run-settlement.mjs';
-import { setRun, adoptRun } from './run-context.mjs';
+import { setRun, adoptRun, ownAttempt } from './run-context.mjs';
 import { closeWorkerAttempt } from './run-attempt-close.mjs';
 import { writeBuildAfter } from './build-evidence.mjs';
 import { runCodex } from './codex-cmd.mjs';
@@ -74,6 +74,7 @@ export async function worker(runDir, deps = WORKER_DEPS) {
     deps.exit(EXIT.FAIL);
     return;
   }
+  ownAttempt(runDir);
 
   const { meta, reply, endCause } = await runPass(runDir, cfg, deps);
   let recoveryDecision = NO_RECOVERY;
@@ -101,6 +102,7 @@ export async function worker(runDir, deps = WORKER_DEPS) {
         deps.exit(EXIT.FAIL);
         return;
       }
+      ownAttempt(childDir);
       // E17/O5e: the child spends the recovery attempt; there is deliberately no loop.
       const { meta: childMeta, reply: childReply, endCause: childEndCause } = await runPass(childDir, order, deps);
       deps.closeWorkerAttempt(childDir, { reply: childReply, observations: {
