@@ -30,7 +30,13 @@ import {
 import { withLifecycle } from './lifecycle-transaction.mjs';
 import { withRulesDirLock } from './rules-dir-lock.mjs';
 import { addRulesOwner, readRulesRegistry } from './rules-owners.mjs';
-import { addPermissionRules, inspectPermissions } from './permissions.mjs';
+import {
+  addPermissionRules,
+  inspectPermissions,
+  retireCurrentPermissionRules,
+  retiredPermissionLines,
+  retirePermissionRules,
+} from './permissions.mjs';
 import { contractStatus, readHostContract } from './host-contract.mjs';
 import { readHostObservations } from '../src/home/lib/host-observations.mjs';
 import { brandStateDir } from '../src/home/lib/brand-home.mjs';
@@ -197,21 +203,16 @@ async function installInRun(options = {}) {
   // D11: the command doctor recommends must clear its warning about this host's image stamp.
   if (!hasOwnPending(rawRecord, host) && !transition && !changedFiles.length && !changedRule && inspectedHooks.every((state) => state.current)
     && recordHasHooks(record, targets) && sameRecord && ownImageStampCurrent(rawRecord, host)) {
+    const retirementLines = await retireCurrentPermissionRules(host.settingsPath, { dryRun });
+    const lines = ['llm-bridge is already installed; nothing to do.', ...retirementLines];
     if (!dryRun) {
       await addRulesOwner(host);
-      // Read, never write: this branch's whole claim is that there is nothing to do, and a
-      // sentence about permission rules must not be paid for by quietly restoring one.
+      // Report active grants without restoring any the operator removed.
       const permissionResult = await inspectPermissions(host.settingsPath);
-      return ownerSyncOutput(host, { packageRoot, env, dryRun }, contractOutput(
-        hostContract,
-        retentionOutput(
-          configuredRetentionLine,
-          `llm-bridge is already installed; nothing to do.\n${permissionOutput(permissionResult, host.settingsPath)}${hookEdits}`,
-        ),
-      ));
+      lines.push(permissionOutput(permissionResult, host.settingsPath));
     }
     return ownerSyncOutput(host, { packageRoot, env, dryRun },
-      contractOutput(hostContract, retentionOutput(configuredRetentionLine, `llm-bridge is already installed; nothing to do.${hookEdits}`)));
+      contractOutput(hostContract, retentionOutput(configuredRetentionLine, lines.join('\n') + hookEdits)));
   }
 
   if (dryRun) {
@@ -229,6 +230,8 @@ async function installInRun(options = {}) {
         : `Would register ${definition.event} hook ${definition.name} for matcher ${definition.matcher} with ${registration.form} command.`);
     });
     if (transition) lines.push(`A real run would ask whether this host is the only one using ${host.brandRoot}.`);
+    const retired = await retirePermissionRules(host.settingsPath, { dryRun });
+    lines.push(...retiredPermissionLines(retired, { dryRun }));
     lines.push('Would write installation record in the brand root.');
     return ownerSyncOutput(host, { packageRoot, env, dryRun },
       contractOutput(hostContract, retentionOutput(configuredRetentionLine, lines.join('\n') + hookEdits)));
@@ -261,20 +264,22 @@ async function installInRun(options = {}) {
   // it goes looking for a way around, down to the absolute path to run-codex.mjs that Plan_41
   // removed. The rule follows the scope of the install, because host.settingsPath already is the
   // scope — a --scope project install must not reach into the operator's global config.
-  const permissionResult = dryRun
-    ? { dryRun: true, added: 0, present: 0, total: 0 }
-    : await addPermissionRules(host.settingsPath);
+  const retired = await retirePermissionRules(host.settingsPath);
+  const permissionResult = await addPermissionRules(host.settingsPath);
+  const retirementLines = retiredPermissionLines(retired, { dryRun });
   const row = await ownerRecord({ plan, rule, targets, hookResults, prior: record, currentPackage });
   await writeInstallRecord(host, row, { homeHadImage, inventory, completes: pendingCommand === 'install' });
   const transitionLine = transition ? `\n${transitionOutcome(host, inventory)}` : '';
-  return ownerSyncOutput(host, { packageRoot, env, dryRun }, contractOutput(
+  const result = await ownerSyncOutput(host, { packageRoot, env, dryRun }, contractOutput(
     hostContract,
     retentionOutput(
       configuredRetentionLine,
-      `Installed ${plan.length} files and the Codex rules file, and registered ${hookSummary(targets)}.`
-        + `\n${permissionOutput(permissionResult, host.settingsPath)}${transitionLine}${hookEdits}`,
+      [`Installed ${plan.length} files and the Codex rules file, and registered ${hookSummary(targets)}.`,
+        ...retirementLines, `${permissionOutput(permissionResult, host.settingsPath)}${transitionLine}${hookEdits}`].join('\n'),
     ),
   ));
+  if (retirementLines.length) result.retirementLines = retirementLines;
+  return result;
 }
 
 export async function install(options = {}) {

@@ -33,6 +33,7 @@ import { addRulesOwner, readRulesRegistry } from './rules-owners.mjs';
 import { recordHomeWriter, removeRecordedFile } from './record-removal.mjs';
 import { askTransition, detectTransition, transitionOutcome } from './inventory-transition.mjs';
 import { hasPackageMarks, inspectHost } from './host-inspection.mjs';
+import { retireCurrentPermissionRules, retiredPermissionLines, retirePermissionRules } from './permissions.mjs';
 
 async function exists(target) {
   try {
@@ -275,23 +276,26 @@ async function updateInRun({
   // D11: the command doctor recommends must clear its warning about this host's image stamp.
   if (!hasOwnPending(rawRecord, host) && !changed && inspectedHooks.every(({ state }) => state.current)
     && recordHasHooks(record, targets) && recordCurrent && ownImageStampCurrent(rawRecord, host)) {
+    const retirementLines = await retireCurrentPermissionRules(host.settingsPath, { dryRun });
     if (!dryRun) {
       await addRulesOwner(host);
     }
     const ownerSync = await syncOtherOwners(host, { packageRoot, env, dryRun });
     return {
       exitCode: ownerSync.complete ? 0 : 1,
-      output: [`llm-bridge is up to date with ${source}${mismatch}`, ...ownerSync.lines]
+      output: [`llm-bridge is up to date with ${source}${mismatch}`, ...retirementLines, ...ownerSync.lines]
         .filter(Boolean).join('\n'),
     };
   }
   if (dryRun) {
+    const retired = await retirePermissionRules(host.settingsPath, { dryRun });
     const ownerSync = await syncOtherOwners(host, { packageRoot, env, dryRun });
     return {
       exitCode: 0,
       output: [`Would update llm-bridge with ${source}.${mismatch}`,
         ...(transition ? [`A real run would ask whether this host is the only one using ${host.brandRoot}.`] : []),
-        dryRunOutput(states, inspectedHooks, legacy, oldHooks), ...ownerSync.lines]
+        dryRunOutput(states, inspectedHooks, legacy, oldHooks),
+        ...retiredPermissionLines(retired, { dryRun }), ...ownerSync.lines]
         .filter(Boolean).join('\n'),
     };
   }
@@ -325,6 +329,7 @@ async function updateInRun({
   return {
     exitCode: installed.exitCode,
     output: [`${appliedOutput(states)}\nSource: ${source}${mismatch}`, outcome,
+      ...(installed.retirementLines ?? []),
       ...installed.ownerSync.lines]
       .filter(Boolean).join('\n'),
   };

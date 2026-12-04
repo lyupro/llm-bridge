@@ -144,6 +144,19 @@ export async function retirePermissionRules(settingsPath, { dryRun = false } = {
   return updateSettings(settingsPath, retire);
 }
 
+export function retiredPermissionLines({ matched }, { dryRun }) {
+  const verb = dryRun ? 'Would retire' : 'Retired';
+  return matched.map(({ list, rule, count }) => `${verb} ${rule} from ${list} (${count}).`);
+}
+
+export async function retireCurrentPermissionRules(settingsPath, { dryRun }) {
+  // OW-117: a relative allow in user scope authorized any repository's bin/llm-bridge.mjs.
+  // Current files and hooks say nothing about whether that grant is still in the selected settings.
+  const preview = await retirePermissionRules(settingsPath, { dryRun: true });
+  const retired = dryRun || preview.removed === 0 ? preview : await retirePermissionRules(settingsPath);
+  return retiredPermissionLines(retired, { dryRun });
+}
+
 function statusOutput(status, action) {
   const moved = status.askCount && action !== 'add'
     ? `; ${status.askCount} own string(s) in ask, which outranks allow`
