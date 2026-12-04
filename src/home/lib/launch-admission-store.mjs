@@ -132,7 +132,7 @@ export async function issueLaunchAdmission(home, binding, {
   return withAdmissionLock(address, async () => {
     try {
       writer.assertArtifact(ARTIFACT, file);
-      await writer.mkdir(ARTIFACT, path.dirname(file), { mode: 0o700 });
+      await writer.mkdir(ARTIFACT, path.dirname(file));
       const handle = await writer.open(ARTIFACT, file, CREATE_RECORD, 0o600);
       try {
         await writeAndConfirm(handle, record, 0, record.length + 1);
