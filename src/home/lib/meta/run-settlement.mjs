@@ -6,6 +6,7 @@ import { isRunId } from '../runner/run-id.mjs';
 import { LIFECYCLE, OUTCOME_REASON } from './run-classification.mjs';
 
 export const SETTLEMENT_FILE = 'settlement.json';
+export const SETTLEMENT_SEAL_FILE = 'settlement-seal.json';
 export const SETTLEMENT_VERSION = 1;
 
 export const END_CAUSE = Object.freeze({
