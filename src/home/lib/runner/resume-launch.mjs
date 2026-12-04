@@ -24,22 +24,29 @@ export function resumeSituationKind(namedRunDir) {
   return 'evidence-unknown';
 }
 
-export function writeResumeArtifacts({ runDir, inputs, situationKind, note }) {
+export function resumeLaunchBytes({ inputs, situationKind, note }) {
   if (typeof note !== 'string' || !note.trim()) {
     throw new TypeError('Resume requires a non-empty note.');
   }
-  const entries = Object.entries(inputs.files);
-  if (entries.some(([name]) => !ARTIFACT_NAMES.has(name)) ||
-      !Object.hasOwn(inputs.files, 'task-original.md') ||
-      !Object.hasOwn(inputs.files, 'schema.json')) {
+  const files = inputs.files;
+  if (Object.entries(files).some(([name]) => !ARTIFACT_NAMES.has(name)) ||
+      !Object.hasOwn(files, 'task-original.md') ||
+      !Object.hasOwn(files, 'schema.json')) {
     throw new TypeError('Resume requires original task and schema with only known artifact names.');
   }
-  const prompt = resumePrompt(situationKind);
-  for (const [name, text] of entries) {
+  return { files, taskMarkdown: resumePrompt(situationKind), schemaText: files['schema.json'], note };
+}
+
+export function writeResumeBytes(runDir, { files, taskMarkdown, note }) {
+  for (const [name, text] of Object.entries(files)) {
     fs.writeFileSync(path.join(runDir, name), text, 'utf8');
   }
-  fs.writeFileSync(path.join(runDir, 'task.md'), prompt, 'utf8');
+  fs.writeFileSync(path.join(runDir, 'task.md'), taskMarkdown, 'utf8');
   fs.writeFileSync(path.join(runDir, 'resume-note.md'), note, 'utf8');
+}
+
+export function writeResumeArtifacts({ runDir, inputs, situationKind, note }) {
+  writeResumeBytes(runDir, resumeLaunchBytes({ inputs, situationKind, note }));
 }
 
 export function resumeWorkerFields({ inputs, runDir, resumedFrom, isolationFlags }) {

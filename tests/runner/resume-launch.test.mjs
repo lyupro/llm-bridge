@@ -10,7 +10,7 @@ import { resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV } from '../../src/home/lib/runner/run-env.mjs';
 import { CONFIG_PATH } from '../../src/home/lib/run-config.mjs';
 import {
-  resumeSituationKind, writeResumeArtifacts, resumeWorkerFields,
+  resumeSituationKind, resumeLaunchBytes, writeResumeBytes, writeResumeArtifacts, resumeWorkerFields,
 } from '../../src/home/lib/runner/resume-launch.mjs';
 
 const THREAD_ID = '12345678-1234-1234-1234-123456789abc';
@@ -110,6 +110,23 @@ for (const [agent, phase, extra] of [
   });
 }
 
+test('writing prepared resume bytes produces the same files as writeResumeArtifacts', async () => {
+  await withTempTree('resume-launch-bytes-', (root) => {
+    const inputs = inputsOf(namedRun(root, 'codex-arbiter', 'advice'));
+    const order = { inputs, situationKind: KIND, note: NOTE };
+    const prepared = emptyRun(root, 'prepared');
+    const wrapped = emptyRun(root, 'wrapped');
+    writeResumeBytes(prepared, resumeLaunchBytes(order));
+    writeResumeArtifacts({ runDir: wrapped, ...order });
+
+    const files = fs.readdirSync(wrapped).sort();
+    assert.deepEqual(fs.readdirSync(prepared).sort(), files);
+    for (const name of files) {
+      assert.deepEqual(fs.readFileSync(path.join(prepared, name)), fs.readFileSync(path.join(wrapped, name)));
+    }
+  });
+});
+
 test('a resume of a resume preserves task-original.md instead of the short task.md', async () => {
   await withTempTree('resume-launch-chain-', (root) => {
     const named = namedRun(root, 'codex-advisor', 'advise');
@@ -179,6 +196,9 @@ for (const destination of ['unexpected.txt', '../escaped.md', 'nested/scope.txt'
       const inputs = inputsOf(named);
       inputs.files[destination] = 'must not be written';
       const runDir = emptyRun(root);
+      assert.throws(() => resumeLaunchBytes({ inputs, situationKind: KIND, note: NOTE }), {
+        name: 'TypeError', message: 'Resume requires original task and schema with only known artifact names.',
+      });
       assert.throws(() => writeResumeArtifacts({ runDir, inputs, situationKind: KIND, note: NOTE }), TypeError);
       assert.deepEqual(fs.readdirSync(runDir), []);
       assert.deepEqual(fs.readdirSync(root).sort(), ['named', 'resume']);
@@ -192,6 +212,9 @@ for (const missing of ['schema.json', 'task-original.md']) {
       const inputs = inputsOf(namedRun(root, 'codex-advisor', 'advise'));
       delete inputs.files[missing];
       const runDir = emptyRun(root);
+      assert.throws(() => resumeLaunchBytes({ inputs, situationKind: KIND, note: NOTE }), {
+        name: 'TypeError', message: 'Resume requires original task and schema with only known artifact names.',
+      });
       assert.throws(() => writeResumeArtifacts({ runDir, inputs, situationKind: KIND, note: NOTE }), TypeError);
       assert.deepEqual(fs.readdirSync(runDir), []);
     });

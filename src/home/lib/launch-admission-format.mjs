@@ -1,5 +1,6 @@
 /** Encodes and authenticates the versioned launch snapshot and its separate one-time receipt. */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { parseJsonText } from './json-file.mjs';
 
 export const LAUNCH_ADMISSION_VERSION = 1;
 export const LAUNCH_ADMISSION_ISSUER = 'llm-bridge.codex.pre-tool-use.v1';
@@ -131,7 +132,26 @@ function recordEncoder() {
   };
 }
 
-// V1 uses big-endian integers, counted lists, UTF-8 strings and opaque bytes with uint32 lengths.
+function canonicalProfile(profile) {
+  if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new TypeError('Expected a plain launch admission profile');
+  }
+  const prototype = Object.getPrototypeOf(profile);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError('Expected a plain launch admission profile');
+  }
+  const keys = Reflect.ownKeys(profile);
+  if (keys.some((key) => typeof key !== 'string')) throw new TypeError('Expected profile string keys');
+  const entries = keys.sort().map((key) => {
+    const value = profile[key];
+    if (typeof value !== 'string') throw new TypeError('Expected profile string values');
+    return `${JSON.stringify(key)}:${JSON.stringify(value)}`;
+  });
+  return `{${entries.join(',')}}`;
+}
+
+// V1 uses big-endian integers, counted lists and uint32 lengths for bytes and UTF-8 text.
+// A2b2 authenticates the worker argv and one canonical JSON spelling of its resolved profile.
 export function encodeLaunchAdmissionRecord({ issuer, homeIdentity, issuedAt, expiresAt, binding }, key) {
   requireKey(key);
   const out = recordEncoder();
@@ -155,6 +175,8 @@ export function encodeLaunchAdmissionRecord({ issuer, homeIdentity, issuedAt, ex
     out.field(bytes);
   });
   out.text(binding.runDir);
+  out.list(binding.workerArgv, out.text);
+  out.text(canonicalProfile(binding.profile));
   return out.finish(key);
 }
 
@@ -205,13 +227,17 @@ function decodeBinding(input) {
     return Object.freeze({ name, get bytes() { return Buffer.from(bytes); } });
   }, 8);
   const runDir = input.text();
+  const workerArgv = input.list(input.text, 4);
+  const profileText = input.text();
+  const profile = parseJsonText('launch admission profile', profileText);
+  if (canonicalProfile(profile) !== profileText) throw corruptRecord();
   // Node's nonempty byte views cannot be frozen. Copies keep the authenticated backing bytes private.
   return Object.freeze({
     executableIdentity, argv, cwd, repository, role, access, orderId,
     get taskBytes() { return Buffer.from(taskBytes); },
     get promptBytes() { return Buffer.from(promptBytes); },
     get schemaBytes() { return Buffer.from(schemaBytes); },
-    carriedInputs, runDir,
+    carriedInputs, runDir, workerArgv, profile: Object.freeze(profile),
   });
 }
 
