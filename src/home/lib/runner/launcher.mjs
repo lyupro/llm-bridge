@@ -36,7 +36,7 @@ import { resolveSilencePolicy } from '../silence-policy.mjs';
 import { resolveWatchdogArming } from '../silence-watchdog-arming.mjs';
 import { resolveRecoveryPolicy } from '../recovery-policy.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
-import { resumeSituationKind, writeResumeArtifacts } from './resume-launch.mjs';
+import { resumeSituationKind, writeResumeBytes } from './resume-launch.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
 import { codexHomeRootRefusal } from './codex-home-root-guard.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
@@ -234,8 +234,9 @@ export async function launcher(argv = process.argv.slice(2)) {
     // orchestrator with a folder to look into.
     console.log(runLine(runDir, opts.orderId));
 
-    const { reviewScope: scope, questions, taskMarkdown, schemaText, codexArgv, profile, resumedWorker } = buildLaunchPayload({
-      opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs,
+    const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
+    const { reviewScope: scope, questions, taskMarkdown, schemaText, codexArgv, profile, resumedWorker, resumeBytes } = buildLaunchPayload({
+      opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
       isolationFlags: CLEAN_ENV,
     });
     if (!resumedFrom) {
@@ -267,8 +268,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     fs.writeFileSync(path.join(runDir, 'env.json'), `${JSON.stringify(RUN_ENV, null, 2)}\n`);
 
     if (resumedFrom) {
-      writeResumeArtifacts({ runDir, inputs: resumeInputs, note: taskText,
-        situationKind: resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) });
+      writeResumeBytes(runDir, resumeBytes);
     } else {
       fs.writeFileSync(path.join(runDir, 'task.md'), taskMarkdown);
       fs.writeFileSync(path.join(runDir, 'schema.json'), schemaText);

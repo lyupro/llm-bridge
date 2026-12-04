@@ -5,7 +5,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
-import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
+import { INSTRUCTIONS, resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { resumeWorkerFields } from '../../src/home/lib/runner/resume-launch.mjs';
 import { CLEAN_ENV, loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { schemaFor } from '../../src/home/lib/runner/schemas.mjs';
@@ -219,10 +219,14 @@ test('fresh payload reads the configured profile once for argv and metadata', ()
 test('builds a resume payload using frozen inputs without a prior run folder', () => {
   const { tree, input } = launchFixture({ agent: 'codex-scout', phase: 'default' });
   input.resumedFrom = 'prior-run';
+  input.situationKind = 'recent-activity';
+  const schemaText = '{\r\n  "type" : "object", "title" : "Frozen café schema"\r\n}\r\n';
+  const files = { 'task-original.md': '# Original task\n', 'schema.json': schemaText };
   input.resumeInputs = {
     agent: 'codex-scout',
     thread_id: '11111111-2222-4333-8444-555555555555',
     profile: { effort: 'high' },
+    files,
   };
   const resumedWorker = resumeWorkerFields({
     inputs: input.resumeInputs,
@@ -230,13 +234,17 @@ test('builds a resume payload using frozen inputs without a prior run folder', (
     resumedFrom: input.resumedFrom,
     isolationFlags: input.isolationFlags,
   });
-  assert.deepEqual(checkRepeatedBuild(tree, input), {
+  const taskMarkdown = resumePrompt(input.situationKind);
+  const payload = checkRepeatedBuild(tree, input);
+  assert.deepEqual(payload, {
     reviewScope: null,
     questions: null,
-    taskMarkdown: null,
-    schemaText: null,
+    taskMarkdown,
+    schemaText,
     codexArgv: resumedWorker.args,
     profile: input.resumeInputs.profile,
     resumedWorker,
+    resumeBytes: { files, taskMarkdown, schemaText, note: taskText },
   });
+  assert.strictEqual(payload.resumeBytes.files, files);
 });

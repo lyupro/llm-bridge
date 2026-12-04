@@ -6,7 +6,7 @@ import { renderConventions } from './conventions.mjs';
 import { reviewScope } from './git-state.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
 import { questionsFromTexts, questionListLines } from './question-kind.mjs';
-import { resumeWorkerFields } from './resume-launch.mjs';
+import { resumeLaunchBytes, resumeWorkerFields } from './resume-launch.mjs';
 import { schemaFor } from './schemas.mjs';
 
 function readReviewScope(repoRoot, changeset) {
@@ -23,19 +23,21 @@ function readReviewScope(repoRoot, changeset) {
 }
 
 export function buildLaunchPayload({
-  opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, isolationFlags,
+  opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,
 }) {
   // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
   if (resumedFrom) {
     const resumedWorker = resumeWorkerFields({ inputs: resumeInputs, runDir, resumedFrom, isolationFlags });
+    const resumeBytes = resumeLaunchBytes({ inputs: resumeInputs, situationKind, note: taskText });
     return {
       reviewScope: null,
       questions: null,
-      taskMarkdown: null,
-      schemaText: null,
+      taskMarkdown: resumeBytes.taskMarkdown,
+      schemaText: resumeBytes.schemaText,
       codexArgv: resumedWorker.args,
       profile: resumedWorker.profile,
       resumedWorker,
+      resumeBytes,
     };
   }
 
