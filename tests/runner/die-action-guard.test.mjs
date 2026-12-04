@@ -87,8 +87,8 @@ function propertyValue(properties, key) {
   return matches[0].slice(2);
 }
 
-function isRefusalMember(tokens, member) {
-  return tokens.length === 3 && ['refusal', '.', member].every((part, i) =>
+function isMember(tokens, object, member) {
+  return tokens.length === 3 && [object, '.', member].every((part, i) =>
     !tokens[i].literal && tokens[i].value === part);
 }
 
@@ -100,7 +100,9 @@ function assertLiteralAction(value) {
 }
 
 function assertRefusalObject(properties) {
-  assertLiteralAction(propertyValue(properties, 'action'));
+  const action = propertyValue(properties, 'action');
+  // OW-098 D14: handoff-refusal.mjs validates its next-action variants at import.
+  if (!isMember(action, 'handoff', 'action')) assertLiteralAction(action);
   propertyValue(properties, 'exit');
 }
 
@@ -118,9 +120,9 @@ function assertAction(args, name = 'die') {
     return;
   }
   // Plan_85 A2b2a1 validates the action at the producer when the wrapper forwards all three fields.
-  if (name === 'die' && isRefusalMember(value, 'action')) {
-    assert.ok(isRefusalMember(args[0], 'text'), 'refusal.action requires a refusal.text message');
-    assert.ok(isRefusalMember(propertyValue(properties, 'exit'), 'exit'), 'refusal.action requires refusal.exit');
+  if (name === 'die' && isMember(value, 'refusal', 'action')) {
+    assert.ok(isMember(args[0], 'refusal', 'text'), 'refusal.action requires a refusal.text message');
+    assert.ok(isMember(propertyValue(properties, 'exit'), 'refusal', 'exit'), 'refusal.action requires refusal.exit');
     return;
   }
   assertLiteralAction(value);
@@ -137,12 +139,12 @@ test('every die call under src/home/lib passes an explicit known action', (t) =>
       assert.doesNotThrow(() => assertAction(args), `${file}:${source.slice(0, offset).split('\n').length}`);
     }
   }
-  // A2b2a1 consolidated twelve die calls into two wrappers. The producer scan covers the moved actions.
-  assert.ok(count >= 27, `scanner found only ${count} die calls`);
+  // A2b2a1 and A2b2a2 moved checks into decision functions. The producer scan covers those actions.
+  assert.ok(count >= 22, `scanner found only ${count} die calls`);
   t.diagnostic(`validated ${count} die calls in ${files.length} modules`);
 });
 
-test('every refusal object under src/home/lib defines a known literal action and an exit', (t) => {
+test('every refusal object under src/home/lib defines a known action and an exit', (t) => {
   const root = fileURLToPath(new URL('../../src/home/lib/', import.meta.url));
   const files = fs.readdirSync(root, { recursive: true }).filter((file) => file.endsWith('.mjs'));
   let count = 0;
@@ -153,8 +155,8 @@ test('every refusal object under src/home/lib defines a known literal action and
       assert.doesNotThrow(() => assertRefusalObject(properties), `${file}:${source.slice(0, offset).split('\n').length}`);
     }
   }
-  // A2b2a1 introduced five literals across task-input, preflight and run-env.
-  assert.ok(count >= 5, `scanner found only ${count} refusal objects`);
+  // A2b2a2 adds fourteen refusal objects across the pass gate and its input helpers.
+  assert.ok(count >= 19, `scanner found only ${count} refusal objects`);
   t.diagnostic(`validated ${count} refusal objects in ${files.length} modules`);
 });
 
@@ -205,6 +207,7 @@ test('refusal object scanner rejects missing, duplicate and invalid required pro
   for (const properties of [
     'text, exit: EXIT.USAGE',
     'text, action: chosen, exit: EXIT.USAGE',
+    'text, action: other.action, exit: EXIT.USAGE',
     "text, action: 'bogus', exit: EXIT.USAGE",
     "text, action: 'usage' + suffix, exit: EXIT.USAGE",
     "text, action: 'usage'",
@@ -217,16 +220,17 @@ test('refusal object scanner rejects missing, duplicate and invalid required pro
   }
 });
 
-test('refusal object scanner accepts literal actions and balances nested values', () => {
+test('refusal object scanner accepts literal and handoff actions and balances nested values', () => {
   const source = [
     '// refusal: { action: chosen }',
     'const text = "refusal: { action: chosen }";',
     'const empty = { refusal: null };',
     "const first = { refusal: { text: build({ items: [one(), two()] }), action: 'usage', exit: EXIT.USAGE } };",
     'const second = { refusal: { exit: EXIT.FAIL, action: "runner-fault", text, } };',
+    'const third = { refusal: { text: handoff.message, action: handoff.action, exit: EXIT.USAGE } };',
   ].join('\n');
   const objects = refusalObjects(source);
-  assert.equal(objects.length, 2);
+  assert.equal(objects.length, 3);
   for (const { properties } of objects) assertRefusalObject(properties);
 });
 

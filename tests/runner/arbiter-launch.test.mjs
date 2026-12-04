@@ -200,7 +200,9 @@ test('the OW-097 D4 launch saves the source and input before the prompt reaches 
   // Guard the wiring while arbiter is still unavailable through public admission.
   const read = (name) => fs.readFileSync(new URL(`../../src/home/lib/runner/${name}.mjs`, import.meta.url), 'utf8');
   const gate = read('pass-gate');
-  assert.match(gate, /!resumedFrom && opts\.agent === 'codex-arbiter'\s*\?\s*arbiterInputOrRefuse\(/);
+  // Plan_85 A2b2a2: the gate takes the value form; a refusal returns before the gate result.
+  assert.match(gate, /!resumedFrom && opts\.agent === 'codex-arbiter'\s*\?\s*arbiterInputDecision\(/);
+  assert.match(gate, /if \(arbiter\.refusal\) return arbiter;/);
 
   const launcher = read('launcher');
   assert.match(launcher.slice(launcher.indexOf('writeStatus(runDir,'), launcher.indexOf('console.log(`RUN=')),

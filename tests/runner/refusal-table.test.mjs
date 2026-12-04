@@ -73,14 +73,14 @@ const REFUSALS = [
     name: 'a new grant under a handed-off order',
     side: 'before',
     file: 'pass-gate.mjs',
-    marker: 'die(handoff.message, { action: handoff.action })',
+    marker: 'text: handoff.message, action: handoff.action',
     why: 'OW-098 D14: a new grant under an order handed off after LIMIT or UNAVAILABLE refuses before any run folder exists',
   },
   {
     name: 'a refused continuation',
     side: 'before',
     file: 'pass-gate.mjs',
-    marker: "if (continuationError) die(continuationError, { action: 'grant-decision' })",
+    marker: "if (continuationError) return { refusal: { text: continuationError, action: 'grant-decision'",
     why: 'the chain, not the tree, is what refuses; no folder may join the chain',
   },
   {
@@ -95,7 +95,7 @@ const REFUSALS = [
     name: 'a refused resume',
     side: 'before',
     file: 'pass-gate.mjs',
-    marker: "if (resumeError) die(resumeError, { action: 'grant-decision' })",
+    marker: "if (resumeError) return { refusal: { text: resumeError, action: 'grant-decision'",
     why: 'Plan_80 E13: a resume needs a finished, eligible, stopped run of its own order whose thread has not advanced',
   },
   {
@@ -116,7 +116,7 @@ const REFUSALS = [
     name: 'a refused retry',
     side: 'before',
     file: 'pass-gate.mjs',
-    marker: "if (retryError) die(retryError, { action: 'grant-decision' })",
+    marker: "if (retryError) return { refusal: { text: retryError, action: 'grant-decision'",
     why: 'Plan_75 D1: a same-pass retry needs a finished failed run of its own order',
   },
   {
@@ -210,7 +210,9 @@ for (const { name, side, marker, why, file } of REFUSALS) {
 }
 
 test('every refusal in the launcher is classified by the table', () => {
-  const sites = `${LAUNCHER}\n${PASS_GATE}`.match(/\bdie\(|\bwriteFailure\(/g) || [];
+  // Plan_85 A2b2a2: the gate returns refusal values; its one die() is the passGate wrapper.
+  assert.equal((PASS_GATE.match(/\bdie\(/g) || []).length, 1, 'pass-gate.mjs must refuse only through its wrapper');
+  const sites = [...(LAUNCHER.match(/\bdie\(|\bwriteFailure\(/g) || []), ...(PASS_GATE.match(/\brefusal: \{/g) || [])];
   assert.equal(
     sites.length,
     REFUSALS.length,

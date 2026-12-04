@@ -54,7 +54,7 @@ export function sourceRevision(repoRoot) {
   return { revision };
 }
 
-export function arbiterInputOrRefuse({ taskText, projectRunsRoot, repoRoot }) {
+export function arbiterInputDecision({ taskText, projectRunsRoot, repoRoot }) {
   // OW-097 D4: snapshot once before the paid probe so rejected input leaves no run.
   let input;
   try {
@@ -64,13 +64,21 @@ export function arbiterInputOrRefuse({ taskText, projectRunsRoot, repoRoot }) {
     if (!evidence.ok) throw new Error(evidence.refusal);
     input = { version: 1, task, evidence: evidence.runs };
   } catch (error) {
-    return die([error.message, orderDiagnosticMessage('run-not-created')].join(' '), { action: 'usage', exit: EXIT.FAIL });
+    const text = [error.message, orderDiagnosticMessage('run-not-created')].join(' ');
+    return { refusal: { text, action: 'usage', exit: EXIT.FAIL } };
   }
   try {
-    return { input, ...sourceRevision(repoRoot) };
+    return { arbiterInput: { input, ...sourceRevision(repoRoot) } };
   } catch (error) {
-    return die([error.message, orderDiagnosticMessage('run-not-created')].join(' '), { action: 'runner-fault', exit: EXIT.FAIL });
+    const text = [error.message, orderDiagnosticMessage('run-not-created')].join(' ');
+    return { refusal: { text, action: 'runner-fault', exit: EXIT.FAIL } };
   }
+}
+
+export function arbiterInputOrRefuse({ taskText, projectRunsRoot, repoRoot }) {
+  const { arbiterInput, refusal } = arbiterInputDecision({ taskText, projectRunsRoot, repoRoot });
+  if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
+  return arbiterInput;
 }
 
 export function arbiterInputSection(input) {
