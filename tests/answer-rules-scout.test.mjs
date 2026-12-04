@@ -102,6 +102,9 @@ test('web rules render only for web-research questions and carry the evidence ga
   }
   assert.equal(answerRuleMessage(AGENT, 'scout-web-searches', { questions: 'Q1', gap: 'missing previous' }),
     'responses to web-research questions without proven completed web searches: Q1; missing previous');
+  assert.match(rules['scout-web-reference'].rule,
+    /bare absolute HTTP\(S\) URL or one complete inline Markdown link with a bare absolute HTTP\(S\) target/);
+  assert.match(rules['scout-web-reference'].rule, /The target hostname must match a hostname returned/);
 });
 
 test('scout entries and their default phase and data are immutable', () => {

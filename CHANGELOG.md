@@ -75,6 +75,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and “receipt” now names only the `llm-bridge run` call lines (`RUN=`, `STARTED`, `ATTACH=`).
   Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
 
+### Fixed
+
+- A web-research answer that cites a searched page as one inline Markdown link (`[label](https://…)`) is no longer
+  failed with "no valid HTTP(S) reference": an evidence item counts when it is wholly a bare absolute HTTP(S) URL or
+  exactly one complete Markdown link, and only its target is judged against the searched hosts. Prose around a URL
+  or several links in one item do not count. A link label that looks like `file.rs:10–20` no longer trips the
+  unread-coordinate check on a marked web answer. The scout prompt now asks for bare URLs (OW-112 D1).
+
 ## [0.8.3] - 2026-11-20
 
 ### Added

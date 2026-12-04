@@ -88,6 +88,13 @@ test('order renders the shell list in the source array order', async (t) => {
   assert.equal(/Forbidden shell sequences are (.*?)\./.exec(text)?.[1], codeList(SHELL_UNSAFE_SEQUENCES));
 });
 
+test('order guidance explains both web citation forms and the host-binding fallback', () => {
+  const section = readTopic('order').split('## Scout question kinds\n')[1].split('\n## ')[0];
+  assert.match(section, /bare absolute HTTP\(S\) URL or one complete inline Markdown link\s+with a bare absolute HTTP\(S\) target/);
+  assert.match(section, /The target hostname must match a hostname returned by a completed search/);
+  assert.match(section, /If completed searches expose no URLs,\s+either form .* suffices \(`binding: unavailable`\)/);
+});
+
 test('order guidance renders the installed header schema, advisor ledger and build boundary', async (t) => {
   const { home, renderGuidance } = await installedHome(t);
   const { ORDER_AGENTS, orderLabelsFor } = await import(pathToFileURL(path.join(home, 'lib', 'order-schema.mjs')).href);

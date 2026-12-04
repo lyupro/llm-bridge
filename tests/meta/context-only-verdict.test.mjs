@@ -6,6 +6,7 @@ import { allStartupContext, contextOnlyGap } from '../../src/home/lib/meta/conte
 import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
 import { ANSWER_RULES } from '../../src/home/lib/answer-rules.mjs';
 import { QUESTION_KIND } from '../../src/home/lib/runner/question-kind.mjs';
+import { RECORDED_STATUS } from '../../src/home/lib/runner/recorded-statuses.mjs';
 import { COMPLETED_COMMAND, makeRun } from './test-fixtures.mjs';
 
 const noCommands = [
@@ -57,6 +58,21 @@ test('an answer citing an unread repository coordinate fails even with a startup
   assert.equal(meta.status, 'FAIL');
   assert.equal(meta.reason,
     `scout cited ${coordinate} without executing a command: an address nobody read`);
+});
+
+test('only marked web answers exempt a valid Markdown citation label from coordinate checking', async () => {
+  const link = '[src/example.mjs:12 — source](https://example.com/docs)';
+  const result = withEvidence(['startup:task', link]);
+  result.answers[0].question_id = ' q1 ';
+  const meta = await verdict({ result });
+  assert.equal(meta.status, RECORDED_STATUS.FAIL);
+  assert.equal(meta.reason_rule, 'scout-unread-coordinate');
+
+  const ordered = [{ ...questions[0], kind: QUESTION_KIND.WEB_RESEARCH }, questions[1]];
+  assert.equal(contextOnlyGap({ questions: ordered, result, commandsExecuted: 0 }), null);
+  result.answers[0].evidence.push(`${link} trailing prose`);
+  assert.equal(contextOnlyGap({ questions: ordered, result, commandsExecuted: 0 }).key,
+    'scout-unread-coordinate');
 });
 
 test('a finding citing an unread repository coordinate fails', async () => {
