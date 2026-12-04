@@ -1,8 +1,9 @@
 /** Parses the OW-097 arbitration brief chosen by the advise run named in `advice:`. */
 import path from 'node:path';
 import { orderRuleMessage } from '../order-rules.mjs';
+import { arbiterPolicy, arbiterRequiredSections } from './arbiter-policy.mjs';
 
-const SECTION_NAMES = ['Question', 'Options', 'Trigger', 'Position', 'Prior runs', 'Paths'];
+const SECTION_NAMES = ['Question', 'Options', 'Trigger', 'Position', 'Prior runs', 'Paths', ...arbiterRequiredSections()];
 const OPTION_ID = '[a-z0-9][a-z0-9-]*';
 const OPTION = new RegExp(`^\\s*-\\s+(${OPTION_ID}):\\s*(.*)$`);
 const POSITION = new RegExp(`^(${OPTION_ID}):\\s*(\\S.*)$`);
@@ -38,7 +39,7 @@ function repositoryRelative(value) {
 
 function inspectTask(text) {
   if (typeof text !== 'string') throw new TypeError('Arbiter task text must be a string.');
-  const [question, options, trigger, position, priorRuns, paths] = readSections(text);
+  const [question, options, trigger, position, priorRuns, paths, ...extraSections] = readSections(text);
   const start = { number: 1, value: text.split(/\r\n|\n|\r/, 1)[0] };
   const refuse = (section, violation, where = section.header ?? start) => ({
     refusal: orderRuleMessage('arbiter-task-shape', {
@@ -66,9 +67,8 @@ function inspectTask(text) {
   const [triggerLine, extraTriggerLine] = trigger.lines.filter(({ value }) => value.trim());
   if (!triggerLine) return refuse(trigger, 'empty-trigger');
   const triggerValue = triggerLine.value.trim();
-  if (triggerValue !== 'disagreement' && triggerValue !== 'irreversible') {
-    return refuse(trigger, 'trigger-value', triggerLine);
-  }
+  const policy = arbiterPolicy(triggerValue);
+  if (!policy) return refuse(trigger, 'trigger-value', triggerLine);
   if (extraTriggerLine) return refuse(trigger, 'multiple-trigger-lines', extraTriggerLine);
 
   if (!position.header) return refuse(position, 'missing');
@@ -82,7 +82,7 @@ function inspectTask(text) {
   const rationale = [firstRationaleLine, ...position.lines.slice(positionIndex + 1).map(({ value }) => value)]
     .join('\n').trimEnd();
 
-  if (!priorRuns.header && triggerValue === 'disagreement') return refuse(priorRuns, 'missing');
+  if (!priorRuns.header && policy.requiresPriorRuns) return refuse(priorRuns, 'missing');
   const names = [];
   const seen = new Set();
   for (const line of priorRuns.lines) {
@@ -96,7 +96,18 @@ function inspectTask(text) {
     seen.add(key);
     names.push(name);
   }
-  if (triggerValue === 'disagreement' && !names.length) return refuse(priorRuns, 'empty-prior-runs');
+  if (policy.requiresPriorRuns && !names.length) return refuse(priorRuns, 'empty-prior-runs');
+
+  const extraText = {};
+  for (const section of extraSections) {
+    if (!Object.hasOwn(policy.requiredSections, section.name)) {
+      if (section.header) return refuse(section, 'unexpected-section');
+      continue;
+    }
+    const content = section.lines.map(({ value }) => value).join('\n').trim();
+    if (!content) return refuse(section, 'missing-or-empty-section');
+    extraText[policy.requiredSections[section.name]] = content;
+  }
 
   if (!paths.header) return refuse(paths, 'missing');
   const repoPaths = [];
@@ -110,7 +121,7 @@ function inspectTask(text) {
 
   return { task: {
     question: questionText, options: [...choices.values()], trigger: triggerValue,
-    position: { option, rationale }, priorRuns: names, paths: repoPaths,
+    position: { option, rationale }, priorRuns: names, paths: repoPaths, ...extraText,
   }, refusal: null };
 }
 

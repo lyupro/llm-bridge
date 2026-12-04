@@ -121,3 +121,14 @@ export const expectedData = {
   'next-action-variant-required': [],
   'run-status-known': ['status'],
 };
+export const expectedArbiterRules = {
+  'advisor-task-arbiter-input': 'Send briefs with Trigger, Position, Prior runs, or Operator doubt headings to codex-arbiter so codex-advisor remains blind.',
+  'arbiter-task-shape': 'For codex-arbiter, write ## Question, ## Options (at least two distinct - option-id: description items ' +
+    'with ids matching [a-z0-9][a-z0-9-]*), ## Trigger (one line with disagreement, irreversible, or operator-request), ' +
+    '## Position (option-id: rationale), and ## Paths (repository-relative list items). ' +
+    'At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. ' +
+    'In ## Prior runs, list each bare run-folder name at most once. Include a non-empty ## Operator doubt only for operator-request.',
+  'arbiter-prior-run': "Name completed, OK codex-advisor advise runs from this project's runs root with intact advice results. " +
+    'At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. ' +
+    'For disagreement, at least one must recommend a different option from Position.',
+};

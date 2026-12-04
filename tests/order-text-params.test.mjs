@@ -168,6 +168,10 @@ for (const name of ['order-rules', 'order-diagnostics']) {
         path.join(installed, 'troubleshooting-cases.mjs'));
       fs.cpSync(${JSON.stringify(fileURLToPath(new URL(`${name}/`, lib)))}, path.join(installed, '${name}'), { recursive: true });
       if ('${name}' === 'order-rules') {
+        // OW-114 D1: arbitration rule texts render from the dependency-free trigger policy table.
+        fs.mkdirSync(path.join(installed, 'meta'));
+        fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('meta/arbiter-policy.mjs', lib)))},
+          path.join(installed, 'meta', 'arbiter-policy.mjs'));
         fs.mkdirSync(path.join(installed, 'runner'));
         fs.copyFileSync(${JSON.stringify(fileURLToPath(new URL('runner/question-kind.mjs', lib)))},
           path.join(installed, 'runner', 'question-kind.mjs'));

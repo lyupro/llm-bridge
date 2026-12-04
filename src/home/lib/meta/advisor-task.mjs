@@ -1,15 +1,18 @@
 /** Parses blind advisor task choices and guards their input boundary under Plan_59 D5 and OW-097. */
 import { orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { arbiterRequiredSections } from './arbiter-policy.mjs';
 
 const OPTION = /^\s*-\s+([a-z0-9][a-z0-9-]*):\s*(.*)$/;
 const PREFERENCE = /recommend|prefer|рекоменд|предпочт|\(✓\)|★/iu;
-const ARBITER_HEADING = /^(trigger|position|prior[ \t]+runs)$/i;
+const ARBITER_HEADINGS = ['Trigger', 'Position', 'Prior runs', ...arbiterRequiredSections()]
+  .map((heading) => heading.toLowerCase());
 
 function arbiterHeading(value, next) {
   const atx = value.match(/^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*$/);
   const name = atx ? atx[1].replace(/[ \t]+#+$/, '') : value.trim();
-  if (ARBITER_HEADING.test(name) && (atx || /^ {0,3}(?:=+|-+)[ \t]*$/.test(next))) return name;
+  if (ARBITER_HEADINGS.includes(name.toLowerCase().replace(/[ \t]+/g, ' '))
+    && (atx || /^ {0,3}(?:=+|-+)[ \t]*$/.test(next))) return name;
   return null;
 }
 

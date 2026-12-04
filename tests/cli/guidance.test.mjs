@@ -252,7 +252,7 @@ test('installed order guidance lists the OW-097 arbitration rules', async (t) =>
   const home = await makeHomeImage(t);
   const result = await guidance(['order'], { env: { LLM_BRIDGE_HOME: home } });
   assert.equal(result.exitCode, 0, result.output);
-  assert.match(result.output, /- `advisor-task-arbiter-input`:.*Trigger, Position or Prior runs.*codex-arbiter/);
+  assert.match(result.output, /- `advisor-task-arbiter-input`:.*Trigger, Position, Prior runs, or Operator doubt.*codex-arbiter/);
   assert.match(result.output, /- `arbiter-task-shape`:.*## Trigger.*## Position.*## Prior runs/);
   assert.match(result.output, /- `arbiter-prior-run`:.*OK codex-advisor advise runs.*different option/);
 });

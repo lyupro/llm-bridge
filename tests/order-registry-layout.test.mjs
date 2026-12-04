@@ -32,6 +32,9 @@ function copyRegistry(t, name) {
   fs.copyFileSync(path.join(lib, `${name}.mjs`), entryPoint);
   fs.copyFileSync(path.join(lib, 'order-text-record.mjs'), path.join(installedLib, 'order-text-record.mjs'));
   fs.copyFileSync(path.join(lib, 'troubleshooting-cases.mjs'), path.join(installedLib, 'troubleshooting-cases.mjs'));
+  // OW-114 D1: the arbitration rule texts are rendered from the dependency-free trigger policy table.
+  fs.mkdirSync(path.join(installedLib, 'meta'), { recursive: true });
+  fs.copyFileSync(path.join(lib, 'meta', 'arbiter-policy.mjs'), path.join(installedLib, 'meta', 'arbiter-policy.mjs'));
   fs.cpSync(path.join(lib, name), path.join(installedLib, name), { recursive: true });
   return { home, installedLib, entryPoint };
 }
