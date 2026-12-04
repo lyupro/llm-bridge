@@ -4,6 +4,18 @@
  */
 const outside = (module, sink, count, reason) => ({ module, sink, count, kind: 'outside-home', reason });
 
+// Registered writes pass through the home writer and need no raw-write exception.
+export const LAUNCH_ADMISSION_HOME_WRITES = Object.freeze({
+  module: 'src/home/lib/launch-admission-store.mjs',
+  artifact: 'launch-admission',
+  sinks: Object.freeze({
+    'writer.mkdir': 1, // Creates the registered admission directory.
+    'writer.open': 2, // Exclusively creates a record or opens an existing one for spending.
+    'handle.write': 1, // Shared by full-record issuance and in-place receipt spending.
+    'handle.sync': 1, // Flushes both writes on the descriptor returned by the writer.
+  }),
+});
+
 export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('cli/copy.mjs', 'mkdir', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
   outside('cli/copy.mjs', 'rename', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),

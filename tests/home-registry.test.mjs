@@ -1,6 +1,7 @@
 /** Verifies the Plan_62 D22 home artifact allowlist and its declared side-file spellings. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { inspectHome } from '../cli/home-inspection.mjs';
@@ -12,11 +13,14 @@ import {
   homeArtifact,
   RECIPIENT_HOMES_DIR,
 } from '../src/home/lib/home-registry.mjs';
+import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
+import { makeTempTree } from './temp-tree.mjs';
 
 const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', 'copy-temporary', 'pid-temporary'];
 
 function samples(entry) {
   if (entry.id === 'install-image') return ['image/hooks/guard.mjs'];
+  if (entry.id === 'launch-admission') return [`${entry.primary.dir}/${launchAdmissionRecordName(Buffer.alloc(32))}`];
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
   }
@@ -123,6 +127,26 @@ test('the recipient record and its lock are declared for purge only', () => {
   assert.equal(directoryArtifact('recipient'), null);
 });
 
+test('purge discovers admission records and leaves unrelated names alone', () => {
+  const root = makeTempTree('home-registry-admission-');
+  const directory = 'state/admissions';
+  const name = launchAdmissionRecordName(Buffer.alloc(32));
+  const relative = `${directory}/${name}`;
+  const unrelated = `${directory}/unrelated.bin`;
+  fs.mkdirSync(path.join(root, directory), { recursive: true });
+  fs.writeFileSync(path.join(root, relative), '');
+  fs.writeFileSync(path.join(root, unrelated), '');
+
+  assert.deepEqual(classifyHomePath(relative), { id: 'launch-admission', role: 'primary' });
+  assert.equal(classifyHomePath(unrelated), null);
+  assert.equal(classifyHomePath(`${relative}\n`), null);
+  assert.equal(classifyHomePath(`${relative}.lock`), null);
+  assert.equal(directoryArtifact(directory), 'launch-admission');
+  const inspection = inspectHome(root);
+  assert.deepEqual(inspection.files, [{ relative, id: 'launch-admission', role: 'primary', removal: 'purge-only' }]);
+  assert.deepEqual(inspection.unknown, [{ relative: unrelated, kind: 'file' }]);
+});
+
 test('only the managed rules and their atomic temporaries belong to recipient generations', () => {
   const artifact = homeArtifact('recipient-rules');
   assert.equal(artifact.removal, 'purge-only');
@@ -175,7 +199,7 @@ test('home inspection walks only the rules chain of recipient generations', () =
 });
 
 test('registry metadata is complete and no declared paths overlap', () => {
-  assert.deepEqual(HOME_DIRECTORIES, ['state', 'state/dispatchers', 'state/diagnostics']);
+  assert.deepEqual(HOME_DIRECTORIES, ['state', 'state/dispatchers', 'state/diagnostics', 'state/admissions']);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
   assert.equal(Object.isFrozen(HOME_DIRECTORIES), true);
   const removalClasses = new Set(['install-owned', 'purge-only', 'protected']);

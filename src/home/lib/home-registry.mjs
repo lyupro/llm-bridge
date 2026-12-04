@@ -9,6 +9,7 @@
  * caller: the home image ships without `cli/`, so this module cannot read the manifest itself.
  */
 import path from 'node:path';
+import { LAUNCH_ADMISSION_NAME } from './launch-admission-format.mjs';
 
 // Plan_85 D14: each canonical generation has one managed rules file alongside Codex data.
 export const RECIPIENT_HOMES_DIR = 'recipient';
@@ -16,6 +17,7 @@ const RECIPIENT_GENERATION_PATH = `${RECIPIENT_HOMES_DIR}/codex-home-[1-9][0-9]*
 const RECIPIENT_RULES_DIRECTORIES = new RegExp(`^${RECIPIENT_GENERATION_PATH}(?:/rules)?$`);
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const LAUNCH_ADMISSIONS_DIR = 'state/admissions';
 
 // Plan_62 D22 requires side files to be as explicit as their owning artifacts.
 const SIDE_SPELLINGS = Object.freeze({
@@ -110,6 +112,13 @@ const entries = [
     sides: ['lock'],
   },
   {
+    id: 'launch-admission',
+    removal: 'purge-only',
+    consequence: 'Outstanding launch admissions become unusable when their records are purged.',
+    primary: { dir: LAUNCH_ADMISSIONS_DIR, pattern: LAUNCH_ADMISSION_NAME },
+    sides: [], // D18 uses only a kernel lock and an in-place receipt write.
+  },
+  {
     id: 'recipient-rules',
     removal: 'purge-only',
     consequence: 'Carded Codex-window launches stay refused until the recipient home is prepared again.',
@@ -174,6 +183,7 @@ export const HOME_DIRECTORIES = Object.freeze([
   'state',
   'state/dispatchers',
   'state/diagnostics',
+  LAUNCH_ADMISSIONS_DIR,
 ]);
 
 const artifactsById = new Map(HOME_ARTIFACTS.map((entry) => [entry.id, entry]));

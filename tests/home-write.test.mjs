@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { LAUNCH_ADMISSION_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
+import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
 import { createHomeWriter } from '../src/home/lib/home-write.mjs';
 import { makeTempTree, removeTempTree } from './temp-tree.mjs';
 
@@ -19,6 +21,28 @@ function dotTemporary(absolutePath) {
     `.${path.basename(absolutePath)}.${randomUUID()}.tmp`,
   );
 }
+
+test('admission writes are inventoried and confined to their registered paths', async () => {
+  const { module, artifact, sinks } = LAUNCH_ADMISSION_HOME_WRITES;
+  const source = fs.readFileSync(new URL(`../${module}`, import.meta.url), 'utf8');
+  for (const [sink, count] of Object.entries(sinks)) {
+    assert.equal(source.split(`${sink}(`).length - 1, count, sink);
+  }
+
+  const root = makeTempTree('home-write-admission-');
+  const writer = createHomeWriter({ root });
+  const directory = path.join(root, 'state', 'admissions');
+  const unrelated = path.join(directory, 'unrelated.bin');
+  assert.throws(() => writer.open(artifact, unrelated, 'wx+'), { code: 'EHOMEREGISTRY' });
+  assert.throws(() => writer.mkdir('config', directory), { code: 'EHOMEREGISTRY' });
+  assert.equal(fs.existsSync(directory), false);
+
+  await writer.mkdir(artifact, directory);
+  const target = path.join(directory, launchAdmissionRecordName(Buffer.alloc(32)));
+  const handle = await writer.open(artifact, target, 'wx+');
+  await handle.close();
+  assert.deepEqual(fs.readdirSync(directory), [path.basename(target)]);
+});
 
 test('declared sync and promise writers preserve node:fs results and contents', async () => {
   const tree = makeTempTree('home-write-allowed-');
