@@ -1,7 +1,10 @@
-/** Implements OW-098 D19 by sealing immutable settlement bytes and publishing those exact bytes on retry. */
+/** Closes marked OW-098 D19/D20 runs by sealing immutable settlement bytes and publishing those exact bytes. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { readRecordFact } from '../meta/record-fact.mjs';
 import { readRunAttemptId, RUN_ID_SOURCE } from '../meta/run-attempt-id.mjs';
+import { SETTLEMENT_MARKER_GENERATION } from '../meta/run-classification.mjs';
+import { readRunSettlementRegistration } from '../meta/run-registration-reader.mjs';
 import {
   buildSettlementCloseV1, SETTLEMENT_CLOSE_FILE, SETTLEMENT_CLOSE_VERSION, settlementCloseBytes,
 } from '../meta/run-settlement-close.mjs';
@@ -9,6 +12,7 @@ import {
   buildSettlementV1, GAP_REASON, parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
 } from '../meta/run-settlement.mjs';
 import { publishRunBytesOnce } from '../publish-once.mjs';
+import { collectRunSettlementFacts } from './run-settlement-facts.mjs';
 
 export const SETTLEMENT_INTEGRITY = 'ESETTLEMENTINTEGRITY';
 
@@ -69,4 +73,29 @@ export function settleRun(runDir) {
 
   const { outcome } = publishRunBytesOnce(settlementFile, seal);
   return { outcome };
+}
+
+export function closeRunSettlement(runDir, observations) {
+  const { markerFact, registration } = readRunSettlementRegistration({
+    runDir,
+    statusFact: readRecordFact(path.join(runDir, 'status.json')),
+    runIdFact: readRunAttemptId({ runDir }),
+  });
+  if (markerFact.kind === 'absent') return Object.freeze({ outcome: 'unmarked' });
+  if (markerFact.kind !== 'present' || registration?.settlementGeneration !== SETTLEMENT_MARKER_GENERATION) {
+    const marker = markerFact.kind === 'present' ? `generation ${markerFact.value}` : markerFact.kind;
+    throw Object.assign(new Error(`Settlement integrity failure for ${runDir}: marker ${marker}`), {
+      code: SETTLEMENT_INTEGRITY,
+    });
+  }
+
+  let seal = 'already_sealed';
+  // D20 makes the first seal final, even if the closer's evidence has since changed.
+  if (!fs.lstatSync(path.join(runDir, SETTLEMENT_SEAL_FILE), { throwIfNoEntry: false })) {
+    const { finishedAt, endCause, recoveryDecision } = observations;
+    const facts = collectRunSettlementFacts(runDir, { registration, finishedAt, endCause, recoveryDecision });
+    ({ outcome: seal } = sealRunSettlement(runDir, facts));
+  }
+  const { outcome: settlement } = settleRun(runDir);
+  return Object.freeze({ outcome: 'settled', seal, settlement });
 }

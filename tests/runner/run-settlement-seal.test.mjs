@@ -3,14 +3,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import {
+  buildRunRegistrationV1, RUN_REGISTRATION_FILE, runRegistrationBytes,
+} from '../../src/home/lib/meta/run-registration-record.mjs';
+import { SETTLEMENT_GENERATION_STATUS_KEY } from '../../src/home/lib/meta/run-registration-reader.mjs';
 import { parseSettlementCloseBytes, SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import {
-  buildSettlementV1, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
+  buildSettlementV1, parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
 } from '../../src/home/lib/meta/run-settlement.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../../src/home/lib/publish-once.mjs';
 import { publishRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import {
-  recordSettlementClose, sealRunSettlement, SETTLEMENT_INTEGRITY, settleRun,
+  closeRunSettlement, recordSettlementClose, sealRunSettlement, SETTLEMENT_INTEGRITY, settleRun,
 } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -235,4 +239,136 @@ test('invalid close observations fail before publishing', () => withAttempt((run
   assert.throws(() => recordSettlementClose(runDir, { ...closeObservations(), reply: undefined }), /reply/);
   assert.deepEqual(fs.readdirSync(runDir), [RUN_ID_FILE]);
   assert.deepEqual(fs.readFileSync(runIdFile), registration);
+}));
+
+const settlementRegistration = buildRunRegistrationV1({
+  version: 1,
+  runId: RUN_ID,
+  settlementGeneration: 1,
+  orderId: 'OW-098',
+  phase: '7.4e5',
+  agent: 'codex-build',
+  registeredAt: '2026-12-04T13:40:00.000Z',
+  requestedModel: 'test-model',
+  requestedModelSource: 'family',
+  repositoryIdentity: { version: 1, gitCommonDir: '/registered/.git', rootCommits: [], reason: null },
+});
+const settlementObservations = {
+  finishedAt: '2026-12-04T13:55:00.000Z',
+  endCause: 'completed',
+  recoveryDecision: { disposition: 'not_applicable', childRunId: null, reason: null },
+};
+
+function writeStatusMarker(runDir, generation) {
+  fs.writeFileSync(path.join(runDir, 'status.json'),
+    JSON.stringify({ status: 'OK', [SETTLEMENT_GENERATION_STATUS_KEY]: generation }), 'utf8');
+}
+
+function markAttempt(runDir, registration) {
+  writeStatusMarker(runDir, registration.settlementGeneration);
+  fs.writeFileSync(path.join(runDir, RUN_REGISTRATION_FILE), runRegistrationBytes(registration));
+}
+
+test('a legacy close returns unmarked without writing files', () => withAttempt((runDir) => {
+  fs.writeFileSync(path.join(runDir, 'status.json'), '{"status":"OK"}', 'utf8');
+  const entries = fs.readdirSync(runDir);
+  const result = closeRunSettlement(runDir, settlementObservations);
+  assert.deepEqual(result, { outcome: 'unmarked' });
+  assert.ok(Object.isFrozen(result));
+  assert.deepEqual(fs.readdirSync(runDir), entries);
+}, 'legacy'));
+
+test('a marked close seals and publishes registration facts', () => withAttempt((runDir) => {
+  markAttempt(runDir, settlementRegistration);
+  fs.writeFileSync(path.join(runDir, 'meta.json'), '{"status":"OK","agent":"other","phase":"other"}', 'utf8');
+  // The D20 entry point gains close-record checks in 7.4e8.
+  fs.writeFileSync(path.join(runDir, SETTLEMENT_CLOSE_FILE), '{', 'utf8');
+  const result = closeRunSettlement(runDir, settlementObservations);
+  assert.deepEqual(result, { outcome: 'settled', seal: 'sealed', settlement: 'published' });
+  assert.ok(Object.isFrozen(result));
+
+  const bytes = fs.readFileSync(path.join(runDir, SETTLEMENT_FILE));
+  assert.deepEqual(bytes, fs.readFileSync(path.join(runDir, SETTLEMENT_SEAL_FILE)));
+  const settlement = parseSettlementBytes(bytes);
+  for (const key of ['runId', 'orderId', 'phase', 'agent', 'repositoryIdentity', 'registeredAt']) {
+    assert.deepEqual(settlement[key], settlementRegistration[key], key);
+  }
+  for (const [field, value] of Object.entries(settlementObservations)) {
+    assert.deepEqual(settlement[field], value, field);
+  }
+  assert.equal(settlement.outcome, 'OK');
+  assert.equal(settlement.model.requested, settlementRegistration.requestedModel);
+  assert.equal(settlement.model.requestedSource, settlementRegistration.requestedModelSource);
+  assert.equal(fs.readFileSync(path.join(runDir, SETTLEMENT_CLOSE_FILE), 'utf8'), '{');
+}));
+
+test('a repeat close ignores changed observations and never rereads meta', (t) => withAttempt((runDir) => {
+  markAttempt(runDir, settlementRegistration);
+  const metaFile = path.join(runDir, 'meta.json');
+  fs.writeFileSync(metaFile, '{"status":"OK"}', 'utf8');
+  closeRunSettlement(runDir, settlementObservations);
+  const settlementFile = path.join(runDir, SETTLEMENT_FILE);
+  const bytes = fs.readFileSync(settlementFile);
+  fs.unlinkSync(metaFile);
+
+  const readMock = t.mock.method(fs, 'readFileSync');
+  const result = closeRunSettlement(runDir, { finishedAt: 'invalid but ignored', endCause: 'manual_stop' });
+  assert.ok(readMock.mock.calls.every(({ arguments: [file] }) => file !== metaFile), 'replay must skip facts collection');
+  readMock.mock.restore();
+  assert.deepEqual(result, { outcome: 'settled', seal: 'already_sealed', settlement: 'existing' });
+  assert.ok(Object.isFrozen(result));
+  assert.deepEqual(fs.readFileSync(settlementFile), bytes);
+  assert.deepEqual(fs.readFileSync(path.join(runDir, SETTLEMENT_SEAL_FILE)), bytes);
+}));
+
+for (const [label, generation, registrationBytes] of [
+  ['registration for another run', 1, runRegistrationBytes({ ...settlementRegistration, runId: OTHER_RUN_ID })],
+  ['broken registration JSON', 1, Buffer.from('{', 'utf8')],
+  ['status marker alone', 1, null],
+  ['unknown generation', 2, runRegistrationBytes({ ...settlementRegistration, settlementGeneration: 2 })],
+  ['unknown registration version', 1, Buffer.from('{"version":2}', 'utf8')],
+]) {
+  test(`rejects ${label} without writing files`, () => withAttempt((runDir) => {
+    writeStatusMarker(runDir, generation);
+    if (registrationBytes !== null) fs.writeFileSync(path.join(runDir, RUN_REGISTRATION_FILE), registrationBytes);
+    const entries = fs.readdirSync(runDir).sort();
+
+    assert.throws(() => closeRunSettlement(runDir, settlementObservations), { code: SETTLEMENT_INTEGRITY });
+    assert.deepEqual(fs.readdirSync(runDir).sort(), entries);
+  }));
+}
+
+test('rejects unreadable registration without writing files', () => withAttempt((runDir) => {
+  writeStatusMarker(runDir, 1);
+  fs.mkdirSync(path.join(runDir, RUN_REGISTRATION_FILE));
+  const entries = fs.readdirSync(runDir).sort();
+  assert.throws(() => closeRunSettlement(runDir, settlementObservations), { code: SETTLEMENT_INTEGRITY });
+  assert.deepEqual(fs.readdirSync(runDir).sort(), entries);
+}));
+
+test('validates first-close observations before writing any file', () => withAttempt((runDir) => {
+  markAttempt(runDir, settlementRegistration);
+  const entries = fs.readdirSync(runDir).sort();
+  assert.throws(() => closeRunSettlement(runDir, { ...settlementObservations, finishedAt: 'invalid' }),
+    { name: 'TypeError', message: /finishedAt/ });
+  assert.deepEqual(fs.readdirSync(runDir).sort(), entries);
+}));
+
+test('a marked close republishes exact seal bytes when settlement is missing', () => withAttempt((runDir) => {
+  markAttempt(runDir, settlementRegistration);
+  const bytes = Buffer.from(` ${JSON.stringify(buildSettlementV1(facts()))}\r\n`, 'utf8');
+  publishRunBytesOnce(path.join(runDir, SETTLEMENT_SEAL_FILE), bytes);
+
+  const result = closeRunSettlement(runDir, settlementObservations);
+  assert.deepEqual(result, { outcome: 'settled', seal: 'already_sealed', settlement: 'published' });
+  assert.deepEqual(fs.readFileSync(path.join(runDir, SETTLEMENT_FILE)), bytes);
+}));
+
+test('a marked close propagates a settlement integrity error from a damaged seal', () => withAttempt((runDir) => {
+  markAttempt(runDir, settlementRegistration);
+  publishRunBytesOnce(path.join(runDir, SETTLEMENT_SEAL_FILE), Buffer.from('{', 'utf8'));
+  const entries = fs.readdirSync(runDir).sort();
+
+  assert.throws(() => closeRunSettlement(runDir, settlementObservations), { code: SETTLEMENT_INTEGRITY });
+  assert.deepEqual(fs.readdirSync(runDir).sort(), entries);
 }));
