@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
-import { codexArgs } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
 import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
 import { resumeWorkerFields } from '../../src/home/lib/runner/resume-launch.mjs';
@@ -166,6 +166,56 @@ for (const {
   });
 }
 
+for (const [source, scout, familyResolution, model] of [
+  ['config', { model: 'configured-model', effort: 'high', speed: 'fast' }, undefined, 'configured-model'],
+  ['codex default', {}, undefined, ''],
+  ['family', { family: 'sol' }, { family: 'sol', slug: 'resolved-model' }, 'resolved-model'],
+  ['family-unresolved', { family: 'sol' }, undefined, ''],
+]) {
+  test(`fresh payload exposes the ${source} profile`, () => {
+    const { input } = launchFixture({
+      agent: 'codex-scout', phase: 'default', questions: [], models: { scout }, familyResolution,
+    });
+    const expected = runProfile({ ...input.opts, repo: input.repoRoot });
+    assert.equal(expected.model_source, source);
+    assert.equal(expected.model, model);
+    if (source === 'family-unresolved') {
+      // OW-094: an unresolved family cannot launch, so no payload is built for it.
+      assert.throws(() => buildLaunchPayload(input), /scout.*family sol.*must be resolved at launch \(OW-094\)/);
+      return;
+    }
+    const payload = buildLaunchPayload(input);
+    assert.deepEqual(payload.profile, expected);
+
+    const { codexArgv, profile } = payload;
+    const modelIndex = codexArgv.indexOf('-m');
+    if (model) {
+      assert.ok(modelIndex >= 0);
+      assert.equal(codexArgv[modelIndex + 1], profile.model);
+    } else {
+      assert.equal(modelIndex, -1);
+    }
+    assert.deepEqual(codexArgv.filter((arg) => arg.startsWith('model_reasoning_effort=')), [
+      `model_reasoning_effort=${profile.effort}`,
+    ]);
+  });
+}
+
+test('fresh payload reads the configured profile once for argv and metadata', () => {
+  let reads = 0;
+  const models = {
+    get scout() {
+      reads += 1;
+      return { model: `model-${reads}`, effort: 'high' };
+    },
+  };
+  const { input } = launchFixture({ agent: 'codex-scout', phase: 'default', questions: [], models });
+  const { codexArgv, profile } = buildLaunchPayload(input);
+  assert.equal(reads, 1);
+  assert.equal(profile.model, 'model-1');
+  assert.equal(codexArgv[codexArgv.indexOf('-m') + 1], profile.model);
+});
+
 test('builds a resume payload using frozen inputs without a prior run folder', () => {
   const { tree, input } = launchFixture({ agent: 'codex-scout', phase: 'default' });
   input.resumedFrom = 'prior-run';
@@ -186,6 +236,7 @@ test('builds a resume payload using frozen inputs without a prior run folder', (
     taskMarkdown: null,
     schemaText: null,
     codexArgv: resumedWorker.args,
+    profile: input.resumeInputs.profile,
     resumedWorker,
   });
 });

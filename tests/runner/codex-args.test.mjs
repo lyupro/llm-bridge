@@ -76,6 +76,27 @@ for (const role of ['scout', 'build', 'review', 'advisor']) {
   });
 }
 
+test('fresh argv uses the supplied profile for model, effort, and speed', () => {
+  const opts = {
+    agent: 'codex-scout', repo: '/repo',
+    models: { scout: { model: 'configured-model', effort: 'low', speed: 'configured-tier' } },
+  };
+  const profile = runProfile({
+    ...opts,
+    models: { scout: { model: 'launch-model', effort: 'high', speed: 'launch-tier' } },
+  });
+  const args = codexArgs(opts, '/run', true, profile);
+  const modelIndex = args.indexOf('-m');
+  assert.ok(modelIndex >= 0);
+  assert.equal(args[modelIndex + 1], profile.model);
+  assert.deepEqual(args.filter((arg) => arg.startsWith('model_reasoning_effort=')), [
+    `model_reasoning_effort=${profile.effort}`,
+  ]);
+  assert.deepEqual(args.filter((arg) => arg.startsWith('service_tier=')), [
+    `service_tier=${profile.speed}`,
+  ]);
+});
+
 const familyOpts = { agent: 'codex-scout', repo: '/repo', models: { scout: { family: 'sol' } } };
 const familyResolution = { family: 'sol', slug: 'gpt-1-sol' };
 const resumeOpts = { agent: 'codex-scout', threadId: randomUUID(), runDir: '/run', isolationFlags: [] };
