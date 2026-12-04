@@ -29,6 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   recognised in memory from their frozen artifacts and re-rendered without touching the run folder
   (OW-074 D2, slice C2b).
 
+- A `resume:` or `retry:` grant naming such a capacity-then-silence run is now refused before start, also for grants
+  written earlier or by hand; no run folder is created and the refusal points to a new order after changing the
+  role's model or waiting. Retry stays refused until the bridge can prove the next pass runs on a different model
+  (OW-074 D2, slice C3a).
+
 - A free pre-start refusal for a Windows `codex-build` whose repository is the child's Codex home, when the
   `codex` the worker would launch reports a release on the shipped checked list; the list is still empty, so no
   build is refused yet. Troubleshooting case T07 explains the refusal (Plan_86 S3, D3).

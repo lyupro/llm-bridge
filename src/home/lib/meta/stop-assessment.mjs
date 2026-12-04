@@ -17,11 +17,13 @@ const EMPTY_RESUME_LIMIT = 2;
 // One reading of O1's evidence for both paths: two copies of this rule could drift apart.
 const codexProvenGone = (stop) => ['stopped', 'exited'].includes(stop?.tree_stop?.state);
 
-const stopBlockerFor = (status) => isRecordedStatus(status) ? recordedStatus(status).stopBlocker : null;
+// OW-074 D2: recovery policy cannot authorize continuing on the overloaded model.
+const stopBlockerFor = (status, stopFact) =>
+  stopFact?.kind ?? (isRecordedStatus(status) ? recordedStatus(status).stopBlocker : null);
 
 // Plan_80 E13/O2: grants depend on safety, identity and failure evidence, not the diagnosed stall kind.
 export function grantBlockers(args) {
-  return collectGrantBlockers(args, stopBlockerFor(args.status));
+  return collectGrantBlockers(args, stopBlockerFor(args.status, args.stopFact));
 }
 
 function collectGrantBlockers({ resultOk, turnFailed, agentWrites, threadId, stop, emptyResumes = 0 }, stopBlocker) {
@@ -45,8 +47,7 @@ function collectGrantBlockers({ resultOk, turnFailed, agentWrites, threadId, sto
 }
 
 export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWrites, threadId, stop, stopFact, silencePolicy, recoveryPolicy, resumedFrom, emptyResumes = 0 }) {
-  // OW-074 D2: recovery policy cannot authorize continuing on the overloaded model.
-  const stopBlocker = stopFact?.kind ?? stopBlockerFor(status);
+  const stopBlocker = stopBlockerFor(status, stopFact);
   const cause = stop?.trigger ?? null;
   const sessionState = stop?.session?.state ?? null;
   const commandFacts = stop?.session?.at_reference?.commands;
