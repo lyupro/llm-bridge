@@ -16,6 +16,7 @@ import {
   abandonedBranchDrift,
 } from '../write-meta.mjs';
 import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
+import { END_CAUSE, RECOVERY_DISPOSITION } from '../meta/run-settlement.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
@@ -24,6 +25,7 @@ import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
 import { setRun, ownAttempt, releaseAttempt } from './run-context.mjs';
+import { closeOwnedConsoleAttempt } from './run-attempt-close.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
@@ -299,13 +301,16 @@ export async function launcher(argv = process.argv.slice(2)) {
     const codexArgv = resumedWorker ? resumedWorker.args : codexArgs({ ...opts, repo: repoRoot }, runDir, isGitRepo);
     const unsafe = process.platform === 'win32' ? unsafeForCmd(codexArgv) : undefined;
     if (unsafe) {
-      const { reply } = writeFailure(
+      const { meta, reply } = writeFailure(
         runDir,
         opts.agent,
         orderDiagnosticMessage('cmd-argument-transport', { argument: unsafe }),
         { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
       );
-      console.log(reply);
+      closeOwnedConsoleAttempt(runDir, { reply, observations: {
+        finishedAt: meta.finished_at, endCause: END_CAUSE.pre_start_refusal,
+        recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
+      } });
       return EXIT.FAIL;
     }
     const silencePolicy = resolveSilencePolicy(opts.agent, opts.phase);
@@ -342,10 +347,13 @@ export async function launcher(argv = process.argv.slice(2)) {
     const started = await new Promise((resolve) => {
       worker.once('spawn', () => resolve(true));
       worker.once('error', (err) => {
-        const { reply } = writeFailure(runDir, opts.agent,
+        const { meta, reply } = writeFailure(runDir, opts.agent,
           orderDiagnosticMessage('run-worker-start-failure', { message: err.message }),
           { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true });
-        console.log(reply);
+        closeOwnedConsoleAttempt(runDir, { reply, observations: {
+          finishedAt: meta.finished_at, endCause: END_CAUSE.pre_start_refusal,
+          recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
+        } });
         resolve(false);
       });
     });

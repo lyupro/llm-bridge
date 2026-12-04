@@ -85,4 +85,15 @@ test('launcher owns its registered attempt through both refusals until successfu
   assert.ok(own < refusals[0].index && refusals[0].index < spawnPromise);
   assert.ok(spawnPromise < refusals[1].index && refusals[1].index < spawnPromiseEnd);
   assert.ok(spawnPromiseEnd < successfulSpawn && successfulSpawn < release && release < unref);
+
+  // OW-098 7.4f2: both refusal branches close while the launcher still owns the attempt.
+  const unsafeExit = source.indexOf('return EXIT.FAIL;', refusals[0].index);
+  const spawnRefused = source.indexOf('resolve(false);', refusals[1].index);
+  assert.ok(refusals[0].index < unsafeExit && unsafeExit < spawnPromise);
+  assert.ok(refusals[1].index < spawnRefused && spawnRefused < spawnPromiseEnd);
+  for (const [start, end] of [[refusals[0].index, unsafeExit], [refusals[1].index, spawnRefused]]) {
+    const branch = source.slice(start, end);
+    assert.match(branch, /\bcloseOwnedConsoleAttempt\(runDir,\s*\{\s*reply,\s*observations:/);
+    assert.doesNotMatch(branch, /\bconsole\.log\(\s*reply\s*\)/);
+  }
 });

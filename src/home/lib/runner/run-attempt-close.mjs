@@ -1,11 +1,11 @@
-/** Closes a worker-owned attempt in OW-098 D20 publication order. */
+/** Closes a runner-owned attempt in OW-098 D20 publication order. */
 import path from 'node:path';
 import { readRecordFact } from '../meta/record-fact.mjs';
 import { readRunAttemptId } from '../meta/run-attempt-id.mjs';
 import { SETTLEMENT_MARKER_GENERATION } from '../meta/run-classification.mjs';
 import { readRunSettlementRegistration } from '../meta/run-registration-reader.mjs';
 import { PUBLISH_CONFLICT } from '../publish-once.mjs';
-import { emitReply, REPLY_OUTCOME } from './run-context.mjs';
+import { emitReply, ownsAttempt, REPLY_OUTCOME } from './run-context.mjs';
 import { closeRegisteredRunSettlement, recordSettlementClose } from './run-settlement-seal.mjs';
 
 function diagnose(message) {
@@ -16,7 +16,7 @@ function diagnose(message) {
   }
 }
 
-export function closeWorkerAttempt(runDir, { reply, observations }) {
+function decideMarker(runDir) {
   let marker = 'integrity';
   let diagnostic = null;
   let registrationResult;
@@ -37,7 +37,11 @@ export function closeWorkerAttempt(runDir, { reply, observations }) {
   } catch (error) {
     diagnostic = `marker: ${error.message}`;
   }
+  return { marker, diagnostic, registrationResult };
+}
 
+export function closeWorkerAttempt(runDir, { reply, observations }) {
+  let { marker, diagnostic, registrationResult } = decideMarker(runDir);
   let stage = 'record';
   let replyResult = null;
   let settlement = marker === 'marked' ? 'blocked' : null;
@@ -69,4 +73,42 @@ export function closeWorkerAttempt(runDir, { reply, observations }) {
   }
   if (diagnostic !== null) diagnose(diagnostic);
   return Object.freeze({ marker, reply: replyResult, settlement });
+}
+
+export function closeOwnedConsoleAttempt(runDir, { reply, observations }) {
+  const decision = ownsAttempt(runDir) ? decideMarker(runDir) : { marker: 'unowned', diagnostic: null };
+  const { marker, registrationResult } = decision;
+  let { diagnostic } = decision;
+  let recorded = false;
+  let settlement = null;
+  if (marker === 'marked') {
+    try {
+      const { outcome } = recordSettlementClose(runDir, { ...observations, reply: null });
+      if (outcome !== 'recorded' && outcome !== 'already_recorded') throw new Error(`close record ${outcome}`);
+      recorded = true;
+    } catch (error) {
+      diagnostic = `record: ${error?.message ?? error}`;
+      settlement = error?.code === PUBLISH_CONFLICT ? 'blocked' : 'failed';
+    }
+  }
+
+  try {
+    console.log(reply);
+  } catch (error) {
+    if (marker === 'marked' && diagnostic === null) diagnostic = `reply: ${error?.message ?? error}`;
+  }
+
+  // OW-098 7.4f2: ownership and the reply:null record are sufficient to seal this route.
+  if (recorded) {
+    try {
+      closeRegisteredRunSettlement(runDir, registrationResult, observations);
+      settlement = 'settled';
+    } catch (error) {
+      const failure = `seal or settle: ${error?.message ?? error}`;
+      diagnostic = diagnostic === null ? failure : `${diagnostic}, ${failure}`;
+      settlement = 'failed';
+    }
+  }
+  if (diagnostic !== null) diagnose(diagnostic);
+  return Object.freeze({ marker, reply: REPLY_OUTCOME.CONSOLE, settlement });
 }

@@ -211,6 +211,9 @@ complete job before detaching from the launcher.
     are already in the folder, so the folder can explain itself. The separate state is not cosmetic: it
     lets the next startup distinguish an empty directory from a run backed by spent quota. A busy tree
     and an unavailable CLI are refused earlier, in step 9, and leave nothing behind.
+
+    For either refusal, the launcher records a marked attempt's close with `reply: null`, prints the
+    reply to stdout, then seals and publishes the settlement. An unmarked attempt only prints the reply.
 13. For review, the diff area selected by header `changeset:` (default `uncommitted`) is computed and
     written to `scope.txt`. For scout, subquestions parsed from `## Questions` in the task body are
     written to `questions.json` in the same order (`Q1..Qn`); the verdict reads this saved list rather
