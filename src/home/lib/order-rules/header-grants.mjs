@@ -122,6 +122,9 @@ export const RULES = Object.freeze({
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
           `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
       }
+      if (variant === 'capacity-then-silence') {
+        return 'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.';
+      }
       if (variant === 'handoff-limit') {
         return 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
           `after quota returns, the orchestrator may commission a new order id continuing from ${run}.`;

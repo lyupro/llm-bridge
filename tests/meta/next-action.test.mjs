@@ -8,6 +8,7 @@ const variants = [
   ['pending', 'the run is still working and nothing new was started; repeat the same call without --no-wait to wait for its verdict; never start the order again under another id'],
   ['pending-no-run', 'no run exists for this order and --no-wait never starts one; call again without --no-wait to start it'],
   ['capacity', "wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor"],
+  ['capacity-then-silence', 'Choose another model for this role and retry once on a fresh thread, or wait and submit a new order later.'],
   ['limit', 'the ChatGPT quota window is spent; do not retry or resume through this bridge, hand the order to the next executor; for a build, check the Worktree row first'],
   ['unavailable', 'Codex is signed out on this host; do not retry this bridge, hand the order to the next executor and ask the operator to run codex login'],
   ['fail-result', 'the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant'],

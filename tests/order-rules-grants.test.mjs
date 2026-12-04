@@ -34,6 +34,8 @@ const repairMessages = [
       'after Codex access returns, the orchestrator may commission a new order id continuing from B.'],
   ['ready-grant-line', { variant: 'unrecognized', run: 'B' },
     'Ready grant line: none (run B has no recognized verdict).'],
+  ['ready-grant-line', { variant: 'capacity-then-silence' },
+    'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.'],
 ];
 const hints = [4, 1, 2].map((index) => {
   const [key, values] = repairMessages[index];

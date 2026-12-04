@@ -22,6 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
   (OW-074 D2, slice C1).
 
+- Such a capacity-then-silence FAIL now answers accordingly on every delivery path (first reply, cached and waiting
+  attach, metadata-only attach, appended grant hints): the situation is named, automatic continuation and the grant
+  are blocked, the reply ends with one `Action:` row (another model and one retry on a fresh thread, or wait and
+  send a new order), and no ready `resume:` or `retry:` line is printed. Older FAIL runs without `stop_fact` are
+  recognised in memory from their frozen artifacts and re-rendered without touching the run folder
+  (OW-074 D2, slice C2b).
+
 - A free pre-start refusal for a Windows `codex-build` whose repository is the child's Codex home, when the
   `codex` the worker would launch reports a release on the shipped checked list; the list is still empty, so no
   build is refused yet. Troubleshooting case T07 explains the refusal (Plan_86 S3, D3).

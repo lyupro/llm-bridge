@@ -8,6 +8,7 @@ const codexHomeRootCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T07');
 
 const NEXT_ACTION_TEXT = Object.freeze({
   'capacity': "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor",
+  'capacity-then-silence': 'Action: Choose another model for this role and retry once on a fresh thread, or wait and submit a new order later.',
   'limit': 'Action: the ChatGPT quota window is spent; do not retry or resume through this bridge, hand the order to the next executor; for a build, check the Worktree row first',
   'unavailable': 'Action: Codex is signed out on this host; do not retry this bridge, hand the order to the next executor and ask the operator to run codex login',
   'fail-result': 'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant',

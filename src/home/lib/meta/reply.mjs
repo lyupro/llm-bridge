@@ -215,6 +215,7 @@ export function withProfileRow(rows, meta) {
 
 // OW-078: both FAIL producers share the selector so output-limit guidance cannot drift.
 export function failActionVariant(meta) {
+  if (meta.result_ok === false && meta.situation?.kind === 'capacity-then-silence') return 'capacity-then-silence';
   // OW-084 W5: the TradeForge web-only answer needs a marked new order, not a paid repeat.
   // OW-084 W6b: with completed searches, null binding proves the order has no web-research question.
   if (meta.result_ok && meta.reason_rule === 'scout-commands-run'
@@ -252,10 +253,13 @@ export function postRunActionVariant(meta) {
 
 export function failReply(ctx, meta) {
   const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
+  const variant = failActionVariant(meta);
+  const action = orderDiagnosticMessage('next-action', { variant });
+  const actionLast = variant === 'capacity-then-silence';
   return [
     `FAIL — ${line(meta.reason, 170)}`,
     `Artifacts: events.jsonl ${meta.events_bytes} B · stderr.log ${meta.stderr_bytes} B · ${path.basename(ctx.resultPath)} ${meta.result_ok ? 'filled' : 'empty or missing'} · exit=${meta.exit}`,
-    orderDiagnosticMessage('next-action', { variant: failActionVariant(meta) }),
+    ...(actionLast ? [] : [action]),
     // A failed build says what it left behind, exactly as a LIMIT does. "The work was not
     // done" is not "the tree is clean": a run can write half a change and then declare fail,
     // and the orchestrator has to know whether there is something to revert before it decides
@@ -264,6 +268,7 @@ export function failReply(ctx, meta) {
     ...(folderCheck ? [folderCheck] : []),
     ...(meta.result_ok === false ? stopRows(meta, ctx.runDir) : []),
     `Log: ${readCommand(ctx.runDir)}`,
+    ...(actionLast ? [action] : []),
   ];
 }
 

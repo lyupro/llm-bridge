@@ -44,8 +44,9 @@ function collectGrantBlockers({ resultOk, turnFailed, agentWrites, threadId, sto
   return blockers;
 }
 
-export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWrites, threadId, stop, silencePolicy, recoveryPolicy, resumedFrom, emptyResumes = 0 }) {
-  const stopBlocker = stopBlockerFor(status);
+export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWrites, threadId, stop, stopFact, silencePolicy, recoveryPolicy, resumedFrom, emptyResumes = 0 }) {
+  // OW-074 D2: recovery policy cannot authorize continuing on the overloaded model.
+  const stopBlocker = stopFact?.kind ?? stopBlockerFor(status);
   const cause = stop?.trigger ?? null;
   const sessionState = stop?.session?.state ?? null;
   const commandFacts = stop?.session?.at_reference?.commands;
@@ -119,6 +120,7 @@ export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWri
     limit: 'retain-stop-facts',
     unavailable: 'retain-stop-facts',
     capacity: 'retain-stop-facts',
+    'capacity-then-silence': 'retain-stop-facts',
     'output-limit': 'narrow-order-or-lower-effort',
     'silent-stall-candidate': 'retain-stop-facts',
     'recent-activity': 'retain-stop-facts',

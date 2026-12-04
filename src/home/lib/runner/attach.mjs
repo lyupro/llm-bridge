@@ -8,7 +8,8 @@ import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { automaticChildMarker, startedRuns } from '../meta/pre-start.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { processAlive } from '../process-identity.mjs';
-import { exitCodeFor, writeFailure, noRecountLine, chainRuns } from '../write-meta.mjs';
+import { exitCodeFor, writeFailure, noRecountLine, chainRuns, renderCapacitySilenceReply } from '../write-meta.mjs';
+import { finishedCapacitySilence } from '../meta/capacity-silence.mjs';
 import { readyGrantLines, sameRun } from './continuation.mjs';
 import { conflictingOrderOwner, orderOwnerConflictText, runsForOrder } from './order-owner.mjs';
 import { withActionRow } from './args.mjs';
@@ -150,6 +151,11 @@ export async function attach({
       candidate = entry;
       break;
     }
+    // OW-074 D2: the frozen verdict can still answer if the worker died before publishing its reply.
+    if (finishedCapacitySilence(dir, readJsonFile(path.join(dir, 'meta.json')))) {
+      candidate = { ...entry, metadataOnly: true };
+      break;
+    }
   }
   if (!candidate) {
     if (!noWait) return null;
@@ -182,6 +188,10 @@ export async function attach({
       announceSavedReply(runDir, orderId, entry.status.started_at);
       const reply = fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
       return afterReply(entry, followSuccessor, true, reply);
+    }
+    if (entry.metadataOnly) {
+      announceSavedReply(runDir, orderId, entry.status.started_at);
+      return answerDeath(entry, runDir);
     }
     // A successor can already be dead when the anchor's saved answer is read.
     if (!followSuccessor && !workerMayBeAlive({ runDir, status: entry.status })) {
@@ -216,7 +226,8 @@ export async function attach({
     const runDir = path.join(runsRoot, entry.run);
     const meta = readJsonFile(path.join(runDir, 'meta.json'));
     if (cached && reportRejected(runDir, meta)) return EXIT.FAIL;
-    console.log(cached ? savedAdviseReply(reply, runDir, entry.status) : reply);
+    const updatedReply = renderCapacitySilenceReply(runDir, meta?.agent ?? entry.status.agent, meta);
+    console.log(updatedReply ?? (cached ? savedAdviseReply(reply, runDir, entry.status) : reply));
     const code = exitCodeFor(meta?.status);
     if (followSuccessor) {
       // Plan_80 E18: the worker publishes the pointer before reply.txt, possibly during our wait.
@@ -234,7 +245,7 @@ export async function attach({
       }
     }
     // Plan_80 E18: a never-started child must not hide its parent's cached-failure repair.
-    if (cached && meta?.status !== RECORDED_STATUS.OK && entry.run === started.at(-1)) {
+    if (updatedReply === null && cached && meta?.status !== RECORDED_STATUS.OK && entry.run === started.at(-1)) {
       console.log(readyGrantLines(runsRoot, started));
     }
     return code;
@@ -246,6 +257,11 @@ export async function attach({
     const meta = readJsonFile(path.join(runDir, 'meta.json'));
     if (meta) {
       if (reportRejected(runDir, meta)) return EXIT.FAIL;
+      const updatedReply = renderCapacitySilenceReply(runDir, meta.agent ?? entry.status.agent, meta);
+      if (updatedReply !== null) {
+        console.log(updatedReply);
+        return exitCodeFor(meta.status);
+      }
       const variant = postRunActionVariant(meta);
       // OW-092 D4: the first published meta.json already contains the folder measurement.
       const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);

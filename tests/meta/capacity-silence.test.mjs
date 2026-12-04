@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
-import { capacitySilenceOf } from '../../src/home/lib/meta/capacity-silence.mjs';
+import { capacitySilenceOf, finishedCapacitySilence } from '../../src/home/lib/meta/capacity-silence.mjs';
 import { eventLines } from '../../src/home/lib/meta/events.mjs';
 import { streamCaptureFacts } from '../../src/home/lib/meta/stream-capture.mjs';
 import { resolveStatus } from '../../src/home/lib/meta/verdict.mjs';
@@ -61,6 +61,31 @@ test('standalone verdict resolution reads the same frozen deadline evidence', ()
 
   assert.equal(verdict.reason, namedReason);
   assert.deepEqual(verdict.stopFact, stopFact);
+});
+
+test('finished diagnosis trusts a recorded fact even when the stream is unavailable', () => {
+  const runDir = makeRun();
+  const meta = { status: RECORDED_STATUS.FAIL, stop_fact: stopFact, reason: namedReason };
+  assert.deepEqual(finishedCapacitySilence(runDir, meta), { fact: stopFact, reason: namedReason });
+});
+
+test('legacy diagnosis requires an absent field and a proven deadline verdict with no result', () => {
+  const runDir = makeRun({ events: incident, status: incidentStatus });
+  const meta = { status: RECORDED_STATUS.FAIL, result_ok: false, reason: deadlineReason };
+  assert.deepEqual(finishedCapacitySilence(runDir, meta), { fact: stopFact, reason: namedReason });
+  for (const overrides of [
+    { stop_fact: { kind: stopFact.kind, version: 2 } },
+    { stop_fact: null },
+    { reason: 'run committed during a build' },
+    { result_ok: true },
+    { result_ok: undefined },
+    { status: RECORDED_STATUS.OK },
+    { status: RECORDED_STATUS.CAPACITY },
+  ]) {
+    assert.equal(finishedCapacitySilence(runDir, { ...meta, ...overrides }), null, JSON.stringify(overrides));
+  }
+  const damaged = makeRun({ events: incident.trimEnd(), status: incidentStatus });
+  assert.equal(finishedCapacitySilence(damaged, meta), null);
 });
 
 const laterLines = [
