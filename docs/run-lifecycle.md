@@ -550,24 +550,27 @@ pass occurred.”
    process tree, the killing is recorded as `stopped_on_deadline` in `status.json`, and the worker closes
    the directory with a normal verdict. What Codex has already said survives because it is streamed to
    disk rather than accumulated in memory.
-4. Immediately after `runCodex()` returns, the worker appends `stopped_on_deadline` and `elapsed_ms` to
-   `status.json` — before `collect()` computes the verdict. The log line remains for people, but the
-   verdict uses these fields: `status.json` is outside the repository covered by `workspace-write`, so
-   Codex cannot forge it.
+4. On an unmarked attempt, the worker appends `stopped_on_deadline` and `elapsed_ms` to `status.json`
+   immediately after `runCodex()` returns and before `collect()` computes the verdict. The verdict
+   uses these fields because `status.json` is outside the repository covered by `workspace-write`.
 5. After Codex finishes, build writes `head-after.txt`, `branch-after.txt`, `git-after.txt`,
    `state-after.txt`, `diff.stat`, `flags.txt`, and `flags-coverage.txt`, in that order. Flags judge
    lines added since the start baseline; coverage gaps name files that could not be judged. The
    worker removes the `flags-baseline/` copies immediately after the scan, leaving the manifest.
-6. For scout and build, the worker reads the structured result and, if `report_markdown` is present,
-   writes `report.md`. Review leaves its report in `review.json`.
+6. For unmarked scouts and builds, the worker reads the structured result and writes `report.md`
+   if `report_markdown` is present. Review leaves its report in `review.json`.
 7. Verdict preparation reads the artifacts and computes the verdict without writing anything.
-   Verdict preparation can take the four stop fields from memory so the worker can write them
-   under the attempt gate after preparation (worker wiring in step 7.4g5c2).
+
+   For a marked attempt, the worker prepares the verdict with the stop fields in memory after any
+   build snapshots, then takes terminal authority by acquiring the gate and re-checking the owner.
+   A denial exits without writing terminal records. Under the gate, the worker writes the stop
+   fields, `report.md` when applicable, the verdict, final status, the recovery link or refusal,
+   and the attempt close. It releases the gate before autocommit and before starting recovery.
+   An admitted marked child repeats the sequence under its own gate.
 8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
    then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
    marked attempts. The marked close and the recovery reservation accept a held attempt gate
-   and refuse to write if a supplied gate fails validation. Step 7.4g5c2 will wire the worker
-   to pass its held gate for marked attempts.
+   and refuse to write if a supplied gate fails validation.
 9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
    only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
    An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,
@@ -577,14 +580,16 @@ pass occurred.”
    child admission gives `pre_start_refusal`.
 10. The worker exits with the code corresponding to the verdict.
 
-Steps 3–8 form one `runPass`, shared by both attempts. After the parent's `collect()`,
+Both attempts use `runPass` for steps 3–9. After the parent's verdict is published,
 Plan_80 E17/O5e adds this bounded path in the same worker process:
 
 1. Unless recorded `meta.continuation_eligibility.automatic.allowed` is exactly `true`, publish
    the collected parent reply, commit its run record, and exit by its verdict as before.
-2. Otherwise call `reserveRecoveryChild({ parentDir, meta })`. A refusal records only
+2. Otherwise call `reserveRecoveryChild` with the parent directory and verdict, plus the held gate
+   for a marked attempt. A refusal other than `authority-refused` records only
    `status.json#recovery_refused: { reason, at }` (ISO timestamp), preserving `meta.json`,
-   then follows the ordinary parent reply, commit and exit path.
+   then follows the ordinary parent reply, commit and exit path. An `authority-refused` result on
+   the marked path releases the gate and exits `FAIL` before closing or autocommitting.
 3. A reservation writes the child folder and frozen order before the parent's
    `status.json#recovery` pointer with `{ child, child_run_id, reserved_at, automatic: true }`.
    Older pointers without `child_run_id` remain valid under the existing checks. A pointer
