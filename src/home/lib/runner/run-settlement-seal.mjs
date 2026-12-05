@@ -16,7 +16,7 @@ import { collectRunSettlementFacts } from './run-settlement-facts.mjs';
 
 export const SETTLEMENT_INTEGRITY = 'ESETTLEMENTINTEGRITY';
 
-function recordedRunId(runDir) {
+export function recordedRunId(runDir) {
   const { runId, source, reason } = readRunAttemptId({ runDir });
   if (source !== RUN_ID_SOURCE.RECORDED) {
     throw new Error(`Recorded run ID required for ${runDir} (${reason ?? source})`);

@@ -31,7 +31,7 @@ export async function acquireAttemptGate({
   const result = await acquireKernelLock({
     address, holder, ...timing, parseAnswer: parseAttemptGateHolder, label: 'attempt gate', createServer,
   });
-  if (result.held) return { gated: true, release: result.release };
+  if (result.held) return { gated: true, runDir, runId, release: result.release };
   return { gated: false, busy: true, holder: result.holder };
 }
 

@@ -121,7 +121,9 @@ test('a same-process waiter times out with the holder and acquires after idempot
     let waiter;
     let next;
     try {
-      assert.equal(first.gated, true);
+      const { release, ...status } = first;
+      assert.deepEqual(status, { gated: true, runDir: tree, runId });
+      assert.equal(typeof release, 'function');
       waiter = await acquireAttemptGate({ ...options(tree, 'closer'), timing: { ...timing, waitMs: 50 } });
       assert.deepEqual(Object.keys(waiter).sort(), ['busy', 'gated', 'holder']);
       assert.equal(waiter.gated, false);
