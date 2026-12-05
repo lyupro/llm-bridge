@@ -7,27 +7,14 @@ import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import {
   ATTEMPT_OWNER_FILE, ATTEMPT_OWNER_VERSION, buildAttemptOwnerV1, readAttemptOwner,
 } from '../meta/run-attempt-owner.mjs';
-import { recordedRunId } from './run-settlement-seal.mjs';
+import { requireHeldAttemptGate } from './attempt-gate.mjs';
 
 function refusal(reason) {
   return Object.assign(new Error(`Attempt owner replacement refused: ${reason}`), { code: 'EATTEMPTOWNER' });
 }
 
 export function replaceAttemptOwner(runDir, gate, next) {
-  if (gate?.gated !== true) throw refusal('a held attempt gate is required');
-  if (typeof gate.runDir !== 'string' || typeof runDir !== 'string' ||
-      path.resolve(gate.runDir) !== path.resolve(runDir)) {
-    throw refusal('gate directory does not match the run directory');
-  }
-
-  let runId;
-  try {
-    runId = recordedRunId(runDir);
-  } catch (error) {
-    throw refusal(error.message);
-  }
-  if (gate.runId !== runId) throw refusal('gate run ID does not match the recorded run ID');
-
+  const runId = requireHeldAttemptGate(runDir, gate);
   const current = readAttemptOwner(runDir);
   let generation = 1;
   if (current.kind === 'present') {

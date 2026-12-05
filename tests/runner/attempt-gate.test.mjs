@@ -10,8 +10,9 @@ import {
 } from '../../src/home/lib/kernel-lock.mjs';
 import {
   acquireAttemptGate, ATTEMPT_GATE_ROLES, ATTEMPT_GATE_TIMING, attemptGateAddress, parseAttemptGateHolder,
+  requireHeldAttemptGate,
 } from '../../src/home/lib/runner/attempt-gate.mjs';
-import { isRunId } from '../../src/home/lib/runner/run-id.mjs';
+import { isRunId, publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
 const runId = 'c0e8ab00-09df-4d97-a9fe-65d9782f9036';
@@ -49,6 +50,24 @@ test('attempt gate timing and roles are fixed and frozen', () => {
   assert.deepEqual(ATTEMPT_GATE_ROLES, ['launcher', 'worker', 'closer', 'stop']);
   assert.ok(Object.isFrozen(ATTEMPT_GATE_ROLES));
 });
+
+test('requiring a held gate binds it to the directory and its recorded run ID', () =>
+  withTempTree('attempt-gate-binding-', (root) => {
+    const runDir = path.join(root, '2026-12-05_182000.rid1_slug');
+    fs.mkdirSync(runDir);
+    publishRunId(runDir, runId);
+    const gate = { gated: true, runDir, runId };
+
+    for (const [candidate, message] of [
+      [undefined, /held attempt gate/],
+      [{ ...gate, gated: false }, /held attempt gate/],
+      [{ ...gate, runDir: root }, /gate directory/],
+      [{ ...gate, runId: nextRunId }, /gate run ID/],
+    ]) {
+      assert.throws(() => requireHeldAttemptGate(runDir, candidate), { code: 'EATTEMPTGATE', message });
+    }
+    assert.equal(requireHeldAttemptGate(runDir, gate), runId);
+  }));
 
 test('addresses share a directory identity across aliases and distinguish successive attempts', async () => {
   await withTempTree('attempt-address-', (tree) => {

@@ -3,15 +3,38 @@
  * because a replacing write puts the verdict in meta.json before the one-shot close record.
  */
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { parseJsonText } from '../json-file.mjs';
 import {
   acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy,
 } from '../kernel-lock.mjs';
 import { isRunId } from './run-id.mjs';
+import { recordedRunId } from './run-settlement-seal.mjs';
 
 // D22 gate holders do short terminal work, and a waiter must refuse on timeout.
 export const ATTEMPT_GATE_TIMING = Object.freeze({ waitMs: 30_000, retryMs: 100, answerTimeoutMs: 1_000 });
 export const ATTEMPT_GATE_ROLES = Object.freeze(['launcher', 'worker', 'closer', 'stop']);
+
+function refusal(reason) {
+  return Object.assign(new Error(`Attempt gate refused: ${reason}`), { code: 'EATTEMPTGATE' });
+}
+
+export function requireHeldAttemptGate(runDir, gate) {
+  if (gate?.gated !== true) throw refusal('a held attempt gate is required');
+  if (typeof gate.runDir !== 'string' || typeof runDir !== 'string' ||
+      path.resolve(gate.runDir) !== path.resolve(runDir)) {
+    throw refusal('gate directory does not match the run directory');
+  }
+
+  let runId;
+  try {
+    runId = recordedRunId(runDir);
+  } catch (error) {
+    throw refusal(error.message);
+  }
+  if (gate.runId !== runId) throw refusal('gate run ID does not match the recorded run ID');
+  return runId;
+}
 
 export function attemptGateAddress(runDir, runId, platform = process.platform) {
   if (!isRunId(runId)) throw new TypeError('attempt gate requires a modern runId');

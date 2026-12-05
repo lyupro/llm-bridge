@@ -40,7 +40,7 @@ test('a missing, unheld or mismatched gate cannot write the owner file', () => w
     [{ ...gate, runDir: path.dirname(runDir) }, /gate directory/],
     [{ ...gate, runId: otherRunId }, /gate run ID/],
   ]) {
-    assert.throws(() => replaceAttemptOwner(runDir, candidate, launcher), { code: 'EATTEMPTOWNER', message: reason });
+    assert.throws(() => replaceAttemptOwner(runDir, candidate, launcher), { code: 'EATTEMPTGATE', message: reason });
     assert.equal(fs.existsSync(file), false);
   }
 }));
@@ -49,7 +49,7 @@ test('an attempt without a recorded run ID cannot write an owner file', () => wi
   const runDir = path.join(root, '2026-12-05_182000.rid1_slug');
   fs.mkdirSync(runDir);
   assert.throws(() => replaceAttemptOwner(runDir, { gated: true, runDir, runId }, launcher), {
-    code: 'EATTEMPTOWNER', message: /Recorded run ID required/,
+    code: 'EATTEMPTGATE', message: /Recorded run ID required/,
   });
   assert.deepEqual(fs.readdirSync(runDir), []);
 }));
