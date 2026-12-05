@@ -41,7 +41,7 @@ export const expectedData = {
   'advisor-scope-continuation': ['phaseLabel', 'continueLabel'],
   'retry-pass-identity': ['agent', 'phase'],
   'resume-pass-identity': ['agent', 'phase'],
-  'repeat-task-grant-required': ['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest'],
+  'repeat-task-grant-required': ['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest', 'orderId', 'run', 'repairLabels'],
   'advisor-advise-continuation': ['phaseLabel', 'continueLabel'],
   'build-advice-required': [],
   'advise-scope-run-required': ['violation'],

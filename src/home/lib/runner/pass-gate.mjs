@@ -19,9 +19,39 @@ import { handoffRefusal } from './handoff-refusal.mjs';
 import { advisorTaskDecision } from './advise-carry.mjs';
 import { arbiterInputDecision } from './arbiter-launch.mjs';
 import { scopeRunRefusal } from './preflight.mjs';
-import { orderInputName } from '../order-schema.mjs';
+import { orderInputName, orderLabelsFor, passIdentityFor } from '../order-schema.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { conflictingOrderOwner, orderOwnerConflictText } from './order-owner.mjs';
+import { GRANT_POLICY, RECORDED_STATUS, grantPolicyOf, isRecordedStatus } from './recorded-statuses.mjs';
+
+// A run written before phases existed has none. For every agent but the advisor that is 'default'.
+const phaseOf = (value) => String(value ?? '').trim() || 'default';
+const sameRetryPass = (status, opts) => status.agent === opts.agent && phaseOf(status.phase) === phaseOf(opts.phase);
+
+function arbitrationRepairLabels(runsRoot, startedChain, opts, run) {
+  const runDir = path.join(runsRoot, run);
+  const verdict = readJson(path.join(runDir, 'meta.json'))?.status;
+  if (!isRecordedStatus(verdict) || verdict === RECORDED_STATUS.OK || grantPolicyOf(verdict) === GRANT_POLICY.HANDOFF) {
+    return [];
+  }
+  const labels = orderLabelsFor(opts.agent);
+  const grant = { run };
+  const repairs = [];
+  const status = readJson(path.join(runDir, 'status.json'));
+  if (!status) return repairs;
+  if (labels.some(({ label }) => label === 'retry') && sameRetryPass(status, opts) &&
+      !retryRefusal(runsRoot, startedChain, true, opts.orderId, grant)) {
+    repairs.push(orderInputName('retry'));
+  }
+  // OW-114 S2b1: a resume reuses the named run's inputs and takes a separate note.
+  if (labels.some(({ label }) => label === 'resume') &&
+      !resumeRefusal(runsRoot, startedChain, opts.orderId, grant, { agent: opts.agent, phase: opts.phase }) &&
+      readResumeInputs(runDir).ok) {
+    repairs.push(orderInputName('resume'));
+  }
+  return repairs;
+}
 
 export async function passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait }) {
   const decision = await passDecision({
@@ -62,6 +92,17 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
   const resumedFrom = grant?.kind === 'resume' ? grant.run : null;
   let resumeInputs = null;
   const chain = chainRuns(projectRunsRoot, repoRoot, opts.agent, opts.slug, taskHash, opts.orderId, grant?.run);
+  const passIdentity = passIdentityFor(opts.agent);
+  if (passIdentity === 'order-id' && grant?.kind !== 'resume') {
+    // OW-114 S2b1: ordinary calls and retries must match the brief before attach. A resume carries only a note.
+    const records = chain.map((run) => ({ run, status: readJson(path.join(projectRunsRoot, run, 'status.json')) }));
+    const owner = conflictingOrderOwner(records, opts.orderId, taskHash);
+    if (owner) {
+      const ownerDir = path.join(projectRunsRoot, owner.run);
+      const text = orderOwnerConflictText(owner, ownerDir, opts.orderId, passIdentity);
+      return { refusal: { text, action: 'usage', exit: EXIT.USAGE } };
+    }
+  }
   const startedChain = startedRuns(projectRunsRoot, chain);
   // OW-073: the attach shortcut must not hand back another repository's verdict.
   if (grant) {
@@ -124,9 +165,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
     const retryError = retryRefusal(projectRunsRoot, startedChain, opts.continue, opts.orderId, grant);
     if (retryError) return { refusal: { text: retryError, action: 'grant-decision', exit: EXIT.USAGE } };
     const namedStatus = readJson(path.join(projectRunsRoot, grant.run, 'status.json'));
-    // A run written before phases existed has none; for every agent but the advisor that is 'default'.
-    const phaseOf = (value) => String(value ?? '').trim() || 'default';
-    if (namedStatus.agent !== opts.agent || phaseOf(namedStatus.phase) !== phaseOf(opts.phase)) {
+    if (!sameRetryPass(namedStatus, opts)) {
       const text = [orderRuleMessage('retry-pass-identity', {
         agent: namedStatus.agent, phase: namedStatus.phase,
       }), orderDiagnosticMessage('run-not-created')].join(' ');
@@ -167,14 +206,25 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
 
   if (startedChain.length && !opts.continue) {
     const last = startedChain[startedChain.length - 1];
-    const lastSlug = String(readJson(path.join(projectRunsRoot, last, 'status.json'))?.slug || '');
-    const renamed = lastSlug && lastSlug.toLowerCase() !== String(opts.slug).toLowerCase();
-    const text = [orderRuleMessage('repeat-task-grant-required', {
-      violation: renamed ? 'renamed' : 'existing',
-      continueLabel: orderInputName('continue'), slugLabel: orderInputName('slug'),
-      slug: renamed ? lastSlug : opts.slug, count: startedChain.length, latest: path.join(projectRunsRoot, last),
-      hints: readyGrantLines(projectRunsRoot, startedChain),
-    }), orderDiagnosticMessage('run-not-created')].join(' ');
+    const latest = path.join(projectRunsRoot, last);
+    let values;
+    if (passIdentity === 'order-id') {
+      // OW-114: VaultForge was told to add continue: to its arbiter order, whose schema refuses it.
+      values = {
+        violation: 'arbitration', orderId: opts.orderId, latest, run: last,
+        repairLabels: arbitrationRepairLabels(projectRunsRoot, startedChain, opts, last),
+      };
+    } else {
+      const lastSlug = String(readJson(path.join(latest, 'status.json'))?.slug || '');
+      const renamed = lastSlug && lastSlug.toLowerCase() !== String(opts.slug).toLowerCase();
+      values = {
+        violation: renamed ? 'renamed' : 'existing',
+        continueLabel: orderInputName('continue'), slugLabel: orderInputName('slug'),
+        slug: renamed ? lastSlug : opts.slug, count: startedChain.length, latest,
+        hints: readyGrantLines(projectRunsRoot, startedChain),
+      };
+    }
+    const text = [orderRuleMessage('repeat-task-grant-required', values), orderDiagnosticMessage('run-not-created')].join(' ');
     return { refusal: { text, action: 'grant-decision', exit: EXIT.USAGE } };
   }
 

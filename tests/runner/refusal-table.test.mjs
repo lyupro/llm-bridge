@@ -63,6 +63,13 @@ const REFUSALS = [
     why: 'the repository has to be returned to its branch first, by the operator',
   },
   {
+    name: 'a changed arbitration brief under the same order id',
+    side: 'before',
+    file: 'pass-gate.mjs',
+    marker: 'orderOwnerConflictText(owner, ownerDir, opts.orderId, passIdentity)',
+    why: 'OW-114 D1: a changed brief requires a new order id before any attached verdict can be returned',
+  },
+  {
     name: 'a grant naming another repository run',
     side: 'before',
     file: 'pass-gate.mjs',

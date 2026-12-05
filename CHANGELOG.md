@@ -34,6 +34,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   agent and the exact, case-sensitive order id, and arbiter runs never join another agent's task chain
   (OW-114 D1, slice S2a).
 
+- Repeating a `codex-arbiter` order id no longer advises `continue:`, which the arbiter refuses. The refusal says a
+  new arbitration needs a new order id and names `retry:` or `resume:` only when the runner would admit it. The same
+  order id with a changed brief is refused as an owner conflict before attaching; a `resume:` note is exempt
+  (OW-114 D1, slice S2b1).
+
 - A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
   capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
