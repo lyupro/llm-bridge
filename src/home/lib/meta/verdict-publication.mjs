@@ -38,7 +38,7 @@ function readRunnerVersion() {
 
 export const RUNNER_VERSION = readRunnerVersion();
 
-export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal }) {
+export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal, stop }) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
 
@@ -106,8 +106,8 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   };
   const trailingMeta = {
     ...(agent === 'codex-build' ? { write_refusal: writeRefusal ?? null } : {}),
-    // Plan_80 A4: preserve the runner's observation; an older run was never observed.
-    stop: launched.stop ?? null,
+    // D22 prepares before the stop record is written. Plan_80 A4 retains the disk fallback.
+    stop: stop ?? launched.stop ?? null,
     // An OK earned by an earlier pass of the same task reads differently from an OK earned
     // here, and accounting must not blur the two: always present, so its absence in a reply
     // is never mistaken for "false".

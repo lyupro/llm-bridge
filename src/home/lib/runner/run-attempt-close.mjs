@@ -5,6 +5,7 @@ import { readRunAttemptId } from '../meta/run-attempt-id.mjs';
 import { SETTLEMENT_MARKER_GENERATION } from '../meta/run-classification.mjs';
 import { readRunSettlementRegistration } from '../meta/run-registration-reader.mjs';
 import { PUBLISH_CONFLICT } from '../publish-once.mjs';
+import { requireHeldAttemptGate } from './attempt-gate.mjs';
 import { emitReply, ownsAttempt, REPLY_OUTCOME } from './run-context.mjs';
 import { closeRegisteredRunSettlement, recordSettlementClose } from './run-settlement-seal.mjs';
 
@@ -61,13 +62,14 @@ export function recordOwnedCrashClose(runDir, options) {
   }
 }
 
-export function closeWorkerAttempt(runDir, { reply, observations }) {
+export function closeWorkerAttempt(runDir, { reply, observations, gate }) {
   let { marker, diagnostic, registrationResult } = decideAttemptMarker(runDir);
   let stage = 'record';
   let replyResult = null;
   let settlement = marker === 'marked' ? 'blocked' : null;
   try {
     if (marker === 'marked') {
+      if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
       const { outcome } = recordSettlementClose(runDir, { ...observations, reply });
       if (outcome !== 'recorded' && outcome !== 'already_recorded') throw new Error(`close record ${outcome}`);
     }
@@ -88,7 +90,9 @@ export function closeWorkerAttempt(runDir, { reply, observations }) {
   } catch (error) {
     const failure = `${stage}: ${error.message}`;
     diagnostic = diagnostic === null ? failure : `${diagnostic}, ${failure}`;
-    if (marker === 'marked' && stage !== 'reply' && !(stage === 'record' && error.code === PUBLISH_CONFLICT)) {
+    const blockedRecord = stage === 'record' && (error.code === PUBLISH_CONFLICT ||
+      (gate !== undefined && error.code === 'EATTEMPTGATE'));
+    if (marker === 'marked' && stage !== 'reply' && !blockedRecord) {
       settlement = 'failed';
     }
   }

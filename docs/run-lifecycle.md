@@ -562,9 +562,10 @@ pass occurred.”
    writes `report.md`. Review leaves its report in `review.json`.
 7. Verdict preparation reads the artifacts and computes the verdict without writing anything.
 8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
-   then closes `status.json` with `state=finished`. Step 7.4g5c will wire the worker to publish
-   under the attempt gate for marked attempts. The direct `write-meta.mjs` collector refuses
-   marked attempts.
+   then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
+   marked attempts. The marked close and the recovery reservation accept a held attempt gate
+   and refuse to write if a supplied gate fails validation. Step 7.4g5c2 will wire the worker
+   to pass its held gate for marked attempts.
 9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
    only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
    An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,

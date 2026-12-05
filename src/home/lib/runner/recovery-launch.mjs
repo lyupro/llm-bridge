@@ -9,6 +9,7 @@ import path from 'node:path';
 import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
 import { disableFlags } from '../run-config.mjs';
+import { requireHeldAttemptGate } from './attempt-gate.mjs';
 import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
@@ -22,8 +23,15 @@ const refuse = (reason, details) => ({ reserved: false, reason, details });
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function reserveRecoveryChild({
-  parentDir, meta, readSession, platform = process.platform, now = () => new Date(),
+  parentDir, meta, readSession, platform = process.platform, now = () => new Date(), gate,
 }) {
+  if (gate !== undefined) {
+    try {
+      requireHeldAttemptGate(parentDir, gate);
+    } catch {
+      return refuse('authority-refused');
+    }
+  }
   if (meta?.continuation_eligibility?.automatic?.allowed !== true) return refuse('not-allowed');
 
   let status;
