@@ -252,19 +252,26 @@ test('Git exceptions, timeout errors and unwritable diagnostics never escape', (
 // emitReply in the worker would bypass the settlement close.
 // OW-098 D22: autocommit must also wait for the attempt gate's release.
 test('every worker reply precedes autocommit and process exit (Plan_77 B6 ordering)', () => {
-  const [worker, terminal] = ['worker.mjs', 'worker-terminal.mjs'].map((file) =>
+  const [worker, terminal, refusal] = ['worker.mjs', 'worker-terminal.mjs', 'owned-refusal.mjs'].map((file) =>
     fs.readFileSync(new URL(`../../src/home/lib/runner/${file}`, import.meta.url), 'utf8'));
   const closeCalls = /deps\.closeWorkerAttempt\([^;]*\);/g;
   const comments = /\/\/[^\n]*\n\s*/;
-  const preStartReplies = [...worker.matchAll(closeCalls)];
+  assert.doesNotMatch(worker, /\bcloseWorkerAttempt\(/);
+  const preStartReplies = [...worker.matchAll(/const \{ written \} = await writeOwnedRefusal\(\{[^]*?\n\s*\}\);/g)];
   assert.equal(preStartReplies.length, 2);
+  assert.match(preStartReplies[0][0], /failure: \{ action: 'run-in-progress'/);
+  assert.match(preStartReplies[1][0], /failure: \{ action: 'fail-no-result'/);
   assert.equal([...worker.matchAll(/deps\.commitRunRecord\(/g)].length, 2);
   for (const reply of preStartReplies) {
     const tail = worker.slice(reply.index + reply[0].length);
-    assert.match(tail, /^\s*(\/\/[^\n]*\n\s*)?deps\.commitRunRecord\(\{ runDir(: childDir)? \}\);/);
+    assert.match(reply[0], /route: 'file', deps/);
+    assert.match(tail, /^\s*(\/\/[^\n]*\n\s*)?if \(written\) deps\.commitRunRecord\(\{ runDir(: childDir)? \}\);/);
     assert.ok(tail.indexOf('deps.commitRunRecord(') < tail.indexOf('deps.exit('));
   }
-  assert.doesNotMatch(worker + terminal, /\bemitReply\b/);
+  assert.match(refusal, /const close = route === 'console' \? deps\.closeOwnedConsoleAttempt : deps\.closeWorkerAttempt;/);
+  assert.match(refusal, /close\(runDir, \{ reply, observations: \{[^]*?\}, \.\.\.gateInput \}\);\s*return \{ written: true \};/);
+  assert.match(refusal, /return publish\(\{ gate: authority\.gate \}\);\s*\} finally \{\s*await authority\.release\(\);/);
+  assert.doesNotMatch(worker + terminal + refusal, /\bemitReply\b/);
 
   const replies = [...terminal.matchAll(closeCalls)];
   assert.equal(replies.length, 1);

@@ -1,9 +1,8 @@
 /** OW-098 D22 requires a pending handoff under the attempt gate so worker admission and external close arbitrate ownership before paid work. */
-import { END_CAUSE, RECOVERY_DISPOSITION } from '../meta/run-settlement.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
-import { writeFailure } from '../write-meta.mjs';
 import { issueAttemptHandoff } from './attempt-handoff.mjs';
-import { closeOwnedConsoleAttempt, decideAttemptMarker } from './run-attempt-close.mjs';
+import { writeOwnedRefusal } from './owned-refusal.mjs';
+import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
 
 export async function prepareLauncherHandoff(runDir, { issue = issueAttemptHandoff } = {}) {
@@ -21,14 +20,9 @@ export async function prepareLauncherHandoff(runDir, { issue = issueAttemptHando
 }
 
 export function refuseLauncherHandoff(runDir, agent, reason) {
-  const { meta, reply } = writeFailure(
-    runDir,
-    agent,
-    `attempt handoff refused: ${reason}`,
-    { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
-  );
-  closeOwnedConsoleAttempt(runDir, { reply, observations: {
-    finishedAt: meta.finished_at, endCause: END_CAUSE.pre_start_refusal,
-    recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
-  } });
+  const refusal = `attempt handoff refused: ${reason}`;
+  return writeOwnedRefusal({
+    runDir, agent, reason: refusal, route: 'console',
+    failure: { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
+  });
 }

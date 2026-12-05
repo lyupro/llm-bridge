@@ -100,7 +100,7 @@ export function closeWorkerAttempt(runDir, { reply, observations, gate }) {
   return Object.freeze({ marker, reply: replyResult, settlement });
 }
 
-export function closeOwnedConsoleAttempt(runDir, { reply, observations }) {
+export function closeOwnedConsoleAttempt(runDir, { reply, observations, gate }) {
   const decision = ownsAttempt(runDir) ? decideAttemptMarker(runDir) : { marker: 'unowned', diagnostic: null };
   const { marker, registrationResult } = decision;
   let { diagnostic } = decision;
@@ -108,12 +108,15 @@ export function closeOwnedConsoleAttempt(runDir, { reply, observations }) {
   let settlement = null;
   if (marker === 'marked') {
     try {
+      if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
       const { outcome } = recordSettlementClose(runDir, { ...observations, reply: null });
       if (outcome !== 'recorded' && outcome !== 'already_recorded') throw new Error(`close record ${outcome}`);
       recorded = true;
     } catch (error) {
       diagnostic = `record: ${error?.message ?? error}`;
-      settlement = error?.code === PUBLISH_CONFLICT ? 'blocked' : 'failed';
+      const blockedRecord = error?.code === PUBLISH_CONFLICT ||
+        (gate !== undefined && error?.code === 'EATTEMPTGATE');
+      settlement = blockedRecord ? 'blocked' : 'failed';
     }
   }
 

@@ -205,15 +205,16 @@ complete job before detaching from the launcher.
     record stops the launch before the `RUN=` line or worker order. After registration, stdout
     receives the line `RUN=<directory> order-id=<id>`. The order id travels with the folder so a
     reply naming a run can be checked against the order that was placed.
-12. An argument `cmd.exe` cannot carry, or a worker that fails to spawn, is closed through `meta.json`
-    and `status.json` with status `FAIL` and state `aborted_pre_start`; no paid call has occurred. These
-    two are the only launcher refusals left after registration: by then the tree snapshot and the worker order
-    are already in the folder, so the folder can explain itself. The separate state is not cosmetic: it
-    lets the next startup distinguish an empty directory from a run backed by spent quota. A busy tree
-    and an unavailable CLI are refused earlier, in step 9, and leave nothing behind.
+12. On an unmarked attempt, the launcher records an unsafe `cmd.exe` argument, a handoff refusal,
+    or a worker spawn failure through `meta.json` and `status.json` with status `FAIL` and state
+    `aborted_pre_start`, then prints the reply. The state lets the next startup distinguish a free
+    refusal from a run backed by spent quota.
 
-    For either refusal, the launcher records a marked attempt's close with `reply: null`, prints the
-    reply to stdout, then seals and publishes the settlement. An unmarked attempt only prints the reply.
+    For a marked attempt, an owned refusal writes only under terminal authority. Without an owner
+    credential (currently an unsafe argument, handoff refusal, claim timeout, or refused child), it
+    emits a diagnostic and leaves the attempt to its closer without writing. After a spawn failure,
+    the launcher first withdraws its own pending handoff under the gate, then writes the FAIL verdict
+    and records the close with `reply: null` before printing the reply and sealing.
 13. For review, the diff area selected by header `changeset:` (default `uncommitted`) is computed and
     written to `scope.txt`. For scout, subquestions parsed from `## Questions` in the task body are
     written to `questions.json` in the same order (`Q1..Qn`); the verdict reads this saved list rather
@@ -231,8 +232,8 @@ complete job before detaching from the launcher.
     captured. The launcher also copies start-dirty tracked and untracked files into `flags-baseline/`
     and writes `flags-baseline.json` before the run starts, so earlier uncommitted work is not
     attributed to this run. An empty `branch-before.txt` means detached HEAD, not missing data.
-16. argv for `codex exec` is assembled; an argument unsafe for `cmd.exe` produces an artifacted `FAIL`
-    before Codex is invoked.
+16. argv for `codex exec` is assembled; an argument unsafe for `cmd.exe` takes the pre-start refusal
+    path in step 12.
     A resume uses `codex exec resume <thread>` with the frozen worker profile and
     `-c sandbox_mode=read-only`, without `--sandbox` or `-C`; process cwd is the repository.
     The same unsafe-argument refusal applies. Its budget is the full phase budget, and its
@@ -601,10 +602,11 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
    `repository-identity.json` from the parent's `worker.json#repo`. Registration comes before the
    child's environment, resume inputs and worker order.
 4. Call `adoptRun(childDir, agent)` once to move the reply target, current run and crash identity together.
-5. Admit the child under its saved `order_id`. Any refusal writes a pre-start failure with
+5. Admit the child under its saved `order_id`. A refusal on the unmarked path writes a pre-start failure with
    `automatic continuation was not admitted: <reason>` and `Codex was not started; quota was not spent`,
    publishes the child reply, commits its run record and exits `FAIL`. Its state is
    `aborted_pre_start`, so it cannot make a manual `resume:` of the parent fail `not-last` (A15).
+   A marked child's refusal leaves its run records to its closer and exits `FAIL`.
 6. If admitted, run the child pass using its frozen order, publish its reply, commit its run record,
    and exit by the child's verdict. There is no third attempt or loop: `resumed_from` blocks the
    child's eligibility with `recovery-attempt-spent`. The parent reply remains unchanged.

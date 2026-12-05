@@ -165,6 +165,12 @@ const REFUSALS = [
     why: 'the tree snapshot is already inside the folder, so the folder explains itself',
   },
   {
+    name: 'a launcher handoff that could not be prepared',
+    side: 'after',
+    marker: 'await refuseLauncherHandoff(',
+    why: 'handoff preparation requires the registered attempt',
+  },
+  {
     name: 'a worker that failed to spawn',
     side: 'after',
     marker: "'run-worker-start-failure'",
@@ -210,7 +216,7 @@ for (const { name, side, marker, why, file } of REFUSALS) {
 }
 
 test('every refusal in the launcher is classified by the table', () => {
-  const sites = `${LAUNCHER}\n${PASS_GATE}`.match(/\bdie\(|\bwriteFailure\(/g) || [];
+  const sites = `${LAUNCHER}\n${PASS_GATE}`.match(/\b(?:die|writeFailure|writeOwnedRefusal|refuseLauncherHandoff)\(/g) || [];
   assert.equal(
     sites.length,
     REFUSALS.length,

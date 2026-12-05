@@ -14,8 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonFileSync } from '../json-file.mjs';
-import { collect, prepareVerdict, publishVerdict, exitCodeFor, AGENTS, writeFailure } from '../write-meta.mjs';
-import { END_CAUSE } from '../meta/run-settlement.mjs';
+import { collect, prepareVerdict, publishVerdict, exitCodeFor, AGENTS } from '../write-meta.mjs';
 import { measureWriteRefusal } from '../meta/write-refusal-measurement.mjs';
 import { setRun, adoptRun, ownAttempt } from './run-context.mjs';
 import { closeWorkerAttempt } from './run-attempt-close.mjs';
@@ -23,12 +22,13 @@ import { acquireTerminalAuthority } from './attempt-authority.mjs';
 import { runCodex } from './codex-cmd.mjs';
 import { createSilenceWatchdog } from './silence-watchdog.mjs';
 import { admitWorker, isHandoffAdmissionRefusal } from './worker-admission.mjs';
-import { finishWorkerPass, NO_RECOVERY } from './worker-terminal.mjs';
+import { finishWorkerPass } from './worker-terminal.mjs';
 import { orderClaimHolderText } from './order-claim.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
 import { prepareLauncherHandoff } from './launcher-handoff.mjs';
+import { writeOwnedRefusal } from './owned-refusal.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
@@ -55,17 +55,15 @@ export async function worker(runDir, deps = WORKER_DEPS) {
   if (!admission.admitted) {
     // Plan_60 A4 r4: a replacement launcher may have closed this run while the worker was starting.
     if (admission.reason === 'claim-timeout') {
-      const { meta, reply } = writeFailure(
-        runDir, cfg.agent, 'run worker was not admitted: the order claim stayed busy',
-        { action: 'run-in-progress', extraLines: [
+      const { written } = await writeOwnedRefusal({
+        runDir, agent: cfg.agent, route: 'file', deps,
+        reason: 'run worker was not admitted: the order claim stayed busy',
+        failure: { action: 'run-in-progress', extraLines: [
           `Claim held by ${orderClaimHolderText(admission.holder)}`, 'Codex was not started; quota was not spent',
         ] },
-      );
-      deps.closeWorkerAttempt(runDir, { reply, observations: {
-        finishedAt: meta.finished_at, endCause: END_CAUSE.pre_start_refusal, recoveryDecision: NO_RECOVERY,
-      } });
+      });
       // Plan_77 B6: publish the verdict before Git can wait on a lock or repository hook.
-      deps.commitRunRecord({ runDir });
+      if (written) deps.commitRunRecord({ runDir });
     }
     deps.exit(EXIT.FAIL);
     return;
@@ -86,20 +84,17 @@ export async function worker(runDir, deps = WORKER_DEPS) {
     ...(handoff.marked ? { handoffToken: handoff.token } : {}),
   });
   if (!childAdmission.admitted) {
-    // OW-098 D22: the registrar can report preparation failure, but a worker denied
-    // handoff acceptance has no authority to write a verdict for the marked attempt.
+    // OW-098 D22: a worker denied handoff acceptance has no authority to publish.
     if (!handoff.refused && isHandoffAdmissionRefusal(childAdmission.reason)) {
       deps.exit(EXIT.FAIL);
       return;
     }
-    const { meta: childMeta, reply: childReply } = writeFailure(
-      childDir, cfg.agent, `automatic continuation was not admitted: ${childAdmission.reason}`,
-      { action: 'fail-no-result', extraLines: ['Codex was not started; quota was not spent'], preStart: true },
-    );
-    deps.closeWorkerAttempt(childDir, { reply: childReply, observations: {
-      finishedAt: childMeta.finished_at, endCause: END_CAUSE.pre_start_refusal, recoveryDecision: NO_RECOVERY,
-    } });
-    deps.commitRunRecord({ runDir: childDir });
+    const { written } = await writeOwnedRefusal({
+      runDir: childDir, agent: cfg.agent, route: 'file', deps,
+      reason: `automatic continuation was not admitted: ${childAdmission.reason}`,
+      failure: { action: 'fail-no-result', extraLines: ['Codex was not started; quota was not spent'], preStart: true },
+    });
+    if (written) deps.commitRunRecord({ runDir: childDir });
     deps.exit(EXIT.FAIL);
     return;
   }

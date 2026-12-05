@@ -147,7 +147,28 @@ test('launcher is admitted without pending migration, recording or guard opt-out
   assert.ok(ADMISSION_FILES.includes(file));
   assert.deepEqual(checkRefusalSites(source, file), { violations: [], optOuts: [] });
   assert.doesNotMatch(source, /recordOrderText|pending producer/);
-  assert.ok(source.trimEnd().split(/\r?\n/).length <= 400);
+  assert.ok(source.trimEnd().split(/\r?\n/).length <= 381);
+  const worker = fs.readFileSync(new URL('../src/home/lib/runner/worker.mjs', import.meta.url), 'utf8');
+  assert.ok(worker.trimEnd().split(/\r?\n/).length < 400);
+});
+
+test('launcher refusal reasons reach the shared console close while the launcher owns the attempt', () => {
+  const read = (file) => fs.readFileSync(new URL(`../src/home/lib/runner/${file}`, import.meta.url), 'utf8');
+  const launcher = read('launcher.mjs');
+  const handoff = read('launcher-handoff.mjs');
+  const refusal = read('owned-refusal.mjs');
+  const unsafe = launcher.slice(launcher.indexOf('if (unsafe)'), launcher.indexOf('const handoff = await'));
+  const spawn = launcher.slice(launcher.indexOf("worker.once('error'"), launcher.indexOf('releaseAttempt(runDir);'));
+  assert.match(unsafe, /await writeOwnedRefusal\(\{[^]*route: 'console',[^]*reason: orderDiagnosticMessage\('cmd-argument-transport'/);
+  assert.match(spawn, /writeOwnedRefusal\(\{[^]*route: 'console', credential: handoff.credential, withdrawHandoff: true,[^]*reason: orderDiagnosticMessage\('run-worker-start-failure'/);
+  assert.match(handoff, /return writeOwnedRefusal\(\{[^]*reason: refusal, route: 'console'/);
+  const failureOptions = /failure: \{ action: 'runner-fault', extraLines: \[orderDiagnosticMessage\('codex-not-started'\)\], preStart: true \}/;
+  for (const branch of [unsafe, spawn, handoff]) {
+    assert.match(branch, failureOptions);
+    assert.doesNotMatch(branch, /\b(?:writeFailure|closeOwnedConsoleAttempt|console\.log)\(/);
+  }
+  assert.match(refusal, /const close = route === 'console' \? deps\.closeOwnedConsoleAttempt : deps\.closeWorkerAttempt;/);
+  assert.match(refusal, /deps\.writeFailure\(runDir, agent, reason, failure\);\s*close\(runDir, \{ reply, observations:/);
 });
 
 // Plan_79 B4f D5: non-refusal path composition must pass the guard without an exemption or a behavior change.

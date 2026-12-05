@@ -1,7 +1,7 @@
 /** OW-098 D22 shares the attempt gate with external closers so a worker detached from a dead launcher cannot enter after the closer fences the attempt. */
 import { randomUUID } from 'node:crypto';
 import { readAttemptOwner } from '../meta/run-attempt-owner.mjs';
-import { acquireAttemptGate } from './attempt-gate.mjs';
+import { acquireAttemptGate, requireHeldAttemptGate } from './attempt-gate.mjs';
 import { replaceAttemptOwner } from './attempt-owner.mjs';
 
 export const ATTEMPT_HANDOFF_REASONS = Object.freeze({
@@ -34,6 +34,24 @@ export async function issueAttemptHandoff({
   } finally {
     await gate.release();
   }
+}
+
+// D22: a spawn failure must fence its own pending token before publishing a refusal.
+export function withdrawAttemptHandoff({ gate, credential }) {
+  const fencedWithdrawal = { withdrawn: false, reason: ATTEMPT_HANDOFF_REASONS.fenced };
+  const runDir = gate?.runDir;
+  if (requireHeldAttemptGate(runDir, gate) !== credential.runId) return fencedWithdrawal;
+
+  const current = readAttemptOwner(runDir);
+  if (current.kind !== 'present') return fencedWithdrawal;
+  const { runId, generation, owner, handoff } = current.value;
+  if (runId !== credential.runId || generation !== credential.generation ||
+      owner.role !== 'launcher' || credential.role !== owner.role ||
+      owner.pid !== credential.pid || owner.processStartedAt !== credential.processStartedAt ||
+      handoff === null || handoff.token !== credential.handoffToken) return fencedWithdrawal;
+
+  const record = replaceAttemptOwner(runDir, gate, { owner, handoff: null, updatedAt: new Date().toISOString() });
+  return { withdrawn: true, credential: ownerCredential(record) };
 }
 
 function fenced(state) {

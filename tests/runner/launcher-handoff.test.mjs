@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
-import { SETTLEMENT_CLOSE_FILE, parseSettlementCloseBytes } from '../../src/home/lib/meta/run-settlement-close.mjs';
+import { SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { prepareLauncherHandoff, refuseLauncherHandoff } from '../../src/home/lib/runner/launcher-handoff.mjs';
 import { ownAttempt, releaseAttempt } from '../../src/home/lib/runner/run-context.mjs';
@@ -79,20 +79,19 @@ test('conflicting marker evidence refuses without issuing a handoff', (t) =>
     assert.equal(issue.mock.callCount(), 0);
   }));
 
-test('a handoff refusal records a pre-start failure and closes via the console', (t) =>
-  withAttempt('marked', (runDir) => {
+test('an unmarked handoff refusal records a pre-start failure and replies via the console', (t) =>
+  withAttempt('absent', async (runDir) => {
     const output = t.mock.method(console, 'log', () => {});
     ownAttempt(runDir);
     try {
-      refuseLauncherHandoff(runDir, 'codex-scout', 'gate-timeout');
+      assert.deepEqual(await refuseLauncherHandoff(runDir, 'codex-scout', 'gate-timeout'), { written: true });
     } finally {
       releaseAttempt(runDir);
     }
 
     const status = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
     assert.equal(status.state, 'aborted_pre_start');
-    const close = parseSettlementCloseBytes(fs.readFileSync(path.join(runDir, SETTLEMENT_CLOSE_FILE)));
-    assert.equal(close.endCause, 'pre_start_refusal');
+    assert.equal(fs.existsSync(path.join(runDir, SETTLEMENT_CLOSE_FILE)), false);
     assert.equal(output.mock.callCount(), 1);
     assert.deepEqual(output.mock.calls[0].arguments[0].split('\n').slice(0, 3), [
       'FAIL — attempt handoff refused: gate-timeout',
@@ -100,6 +99,26 @@ test('a handoff refusal records a pre-start failure and closes via the console',
       orderDiagnosticMessage('codex-not-started'),
     ]);
     assert.equal(fs.existsSync(path.join(runDir, 'worker.json')), false);
+  }));
+
+test('a marked handoff refusal grants no terminal authority', (t) =>
+  withAttempt('marked', async (runDir) => {
+    const files = fs.readdirSync(runDir);
+    const output = t.mock.method(console, 'log', () => {});
+    const stderr = t.mock.method(process.stderr, 'write', () => true);
+    ownAttempt(runDir);
+    try {
+      assert.deepEqual(await refuseLauncherHandoff(runDir, 'codex-scout', 'gate-timeout'),
+        { written: false, reason: 'missing-credential' });
+    } finally {
+      releaseAttempt(runDir);
+    }
+    assert.deepEqual(fs.readdirSync(runDir), files);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8')),
+      { state: 'running', settlement_generation: 1 });
+    assert.equal(output.mock.callCount(), 0);
+    assert.equal(stderr.mock.callCount(), 1);
+    assert.match(stderr.mock.calls[0].arguments[0], /attempt handoff refused: gate-timeout.*left to its closer/);
   }));
 
 test('worker orders omit an undefined token and put a supplied token between resume and args', () => {

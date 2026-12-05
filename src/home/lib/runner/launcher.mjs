@@ -10,13 +10,11 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  writeFailure,
   writeStatus,
   markAbandoned,
   abandonedBranchDrift,
 } from '../write-meta.mjs';
 import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
-import { END_CAUSE, RECOVERY_DISPOSITION } from '../meta/run-settlement.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
@@ -25,7 +23,7 @@ import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
 import { setRun, ownAttempt, releaseAttempt } from './run-context.mjs';
-import { closeOwnedConsoleAttempt } from './run-attempt-close.mjs';
+import { writeOwnedRefusal } from './owned-refusal.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
@@ -302,21 +300,16 @@ export async function launcher(argv = process.argv.slice(2)) {
     const codexArgv = resumedWorker ? resumedWorker.args : codexArgs({ ...opts, repo: repoRoot }, runDir, isGitRepo);
     const unsafe = process.platform === 'win32' ? unsafeForCmd(codexArgv) : undefined;
     if (unsafe) {
-      const { meta, reply } = writeFailure(
-        runDir,
-        opts.agent,
-        orderDiagnosticMessage('cmd-argument-transport', { argument: unsafe }),
-        { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
-      );
-      closeOwnedConsoleAttempt(runDir, { reply, observations: {
-        finishedAt: meta.finished_at, endCause: END_CAUSE.pre_start_refusal,
-        recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
-      } });
+      await writeOwnedRefusal({
+        runDir, agent: opts.agent, route: 'console',
+        reason: orderDiagnosticMessage('cmd-argument-transport', { argument: unsafe }),
+        failure: { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
+      });
       return EXIT.FAIL;
     }
     const handoff = await prepareLauncherHandoff(runDir);
     if (handoff.refused) {
-      refuseLauncherHandoff(runDir, opts.agent, handoff.reason);
+      await refuseLauncherHandoff(runDir, opts.agent, handoff.reason);
       return EXIT.FAIL;
     }
     const silencePolicy = resolveSilencePolicy(opts.agent, opts.phase);
@@ -351,17 +344,14 @@ export async function launcher(argv = process.argv.slice(2)) {
       windowsHide: true,
       cwd: repoRoot,
     });
-    const started = await new Promise((resolve) => {
+    const started = await new Promise((resolve, reject) => {
       worker.once('spawn', () => resolve(true));
       worker.once('error', (err) => {
-        const { meta, reply } = writeFailure(runDir, opts.agent,
-          orderDiagnosticMessage('run-worker-start-failure', { message: err.message }),
-          { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true });
-        closeOwnedConsoleAttempt(runDir, { reply, observations: {
-          finishedAt: meta.finished_at, endCause: END_CAUSE.pre_start_refusal,
-          recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
-        } });
-        resolve(false);
+        writeOwnedRefusal({
+          runDir, agent: opts.agent, route: 'console', credential: handoff.credential, withdrawHandoff: true,
+          reason: orderDiagnosticMessage('run-worker-start-failure', { message: err.message }),
+          failure: { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
+        }).then(() => resolve(false), reject);
       });
     });
     if (!started) return EXIT.FAIL;

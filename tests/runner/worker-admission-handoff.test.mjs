@@ -143,7 +143,7 @@ test('a registered marked attempt transfers ownership through the real attempt g
   assert.ok(Object.isFrozen(admission.credential));
 }, { marked: true }));
 
-function withWorkerFixture(t, work, { orderFields = {}, parentRefusal, childRefusal, childHandoff } = {}) {
+function withWorkerFixture(t, work, { orderFields = {}, parentRefusal, childRefusal, childHandoff, markedChild } = {}) {
   return withTempTree('worker-handoff-', async (root) => {
     const parentDir = path.join(root, 'parent');
     const childDir = path.join(root, 'child');
@@ -171,6 +171,16 @@ function withWorkerFixture(t, work, { orderFields = {}, parentRefusal, childRefu
       }),
       reserveRecoveryChild: t.mock.fn(() => {
         prepare(childDir, order);
+        if (markedChild) {
+          publishRunId(childDir, runId);
+          writeJson(path.join(childDir, 'status.json'), { state: 'running', settlement_generation: 1 });
+          fs.writeFileSync(path.join(childDir, RUN_REGISTRATION_FILE), runRegistrationBytes({
+            version: 1, runId, settlementGeneration: 1, orderId: order.order_id, phase: '7.4g5d',
+            agent: config.agent, registeredAt: '2026-12-05T19:35:00.000Z',
+            requestedModel: 'test-model', requestedModelSource: 'family',
+            repositoryIdentity: { version: 1, gitCommonDir: '/registered/.git', rootCommits: [], reason: null },
+          }));
+        }
         return { reserved: true, childDir, childRunId: runId, order };
       }),
       prepareChildHandoff: t.mock.fn(async (dir) => {
@@ -243,3 +253,25 @@ test('a recovery child fenced during admission exits without publishing for the 
     assert.deepEqual(callArgs(deps.exit), [[EXIT.FAIL]]);
     assert.deepEqual(fs.readdirSync(childDir).sort(), ['status.json', 'task.md', 'worker.json']);
   }, { childHandoff: { marked: true, token }, childRefusal: 'fenced' }));
+
+for (const [label, childHandoff, childRefusal, reason, admissionCount] of [
+  ['handoff preparation', { refused: true, reason: 'gate-timeout' }, undefined, 'gate-timeout', 1],
+  ['claim timeout', { marked: true, token }, 'claim-timeout', 'claim-timeout', 2],
+  ['closed admission', { marked: true, token }, 'closed', 'closed', 2],
+]) {
+  test(`marked child ${label} refusal leaves the attempt to its closer`, (t) => {
+    const stderr = t.mock.method(process.stderr, 'write', () => true);
+    return withWorkerFixture(t, ({ parentDir, childDir, deps }) => {
+      assert.equal(deps.admitWorker.mock.callCount(), admissionCount);
+      assert.equal(deps.runCodex.mock.callCount(), 1);
+      assert.deepEqual(callArgs(deps.closeWorkerAttempt).map(([dir]) => dir), [parentDir]);
+      assert.deepEqual(callArgs(deps.commitRunRecord), [[{ runDir: parentDir }]]);
+      assert.deepEqual(callArgs(deps.exit), [[EXIT.FAIL]]);
+      assert.deepEqual(fs.readdirSync(childDir).sort(),
+        [RUN_REGISTRATION_FILE, 'run-id.json', 'status.json', 'task.md', 'worker.json'].sort());
+      assert.deepEqual(readJson(path.join(childDir, 'status.json')), { state: 'running', settlement_generation: 1 });
+      assert.equal(stderr.mock.callCount(), 1);
+      assert.match(callArgs(stderr)[0][0], new RegExp(`automatic continuation was not admitted: ${reason}.*left to its closer`));
+    }, { childHandoff, childRefusal, markedChild: true });
+  });
+}
