@@ -40,6 +40,12 @@ async function assertGateReleased(attempt) {
   await gate.release();
 }
 
+function assertCredential(credential, runDir) {
+  const { runId, generation, owner, handoff } = readAttemptOwner(runDir).value;
+  assert.deepEqual(credential, { runId, generation, ...owner, handoffToken: handoff?.token ?? null });
+  assert.ok(Object.isFrozen(credential));
+}
+
 test('attempt handoff refusal reasons are fixed and frozen', () => {
   assert.deepEqual(ATTEMPT_HANDOFF_REASONS, {
     fenced: 'fenced', gateTimeout: 'gate-timeout', gateUnsupported: 'gate-unsupported',
@@ -54,20 +60,23 @@ test('issue records a pending token that the worker can consume only once', kern
       clockReads++;
       return new Date(issuedAt);
     } });
-    assert.deepEqual(issued, { issued: true, token: issued.token, generation: 1 });
+    assert.deepEqual(issued, { issued: true, token: issued.token, generation: 1, credential: issued.credential });
     assert.equal(clockReads, 1);
     assert.deepEqual(readAttemptOwner(attempt.runDir).value, {
       version: 1, runId, generation: 1, owner: { role: 'launcher', ...launcher },
       handoff: { role: 'worker', token: issued.token, issuedAt }, updatedAt: issuedAt,
     });
+    assertCredential(issued.credential, attempt.runDir);
     await assertGateReleased(attempt);
 
     const accept = { ...attempt, ...worker, token: issued.token, now: () => new Date(acceptedAt) };
-    assert.deepEqual(await acceptAttemptHandoff(accept), { accepted: true, generation: 2 });
+    const accepted = await acceptAttemptHandoff(accept);
+    assert.deepEqual(accepted, { accepted: true, generation: 2, credential: accepted.credential });
     assert.deepEqual(readAttemptOwner(attempt.runDir).value, {
       version: 1, runId, generation: 2, owner: { role: 'worker', ...worker },
       handoff: null, updatedAt: acceptedAt,
     });
+    assertCredential(accepted.credential, attempt.runDir);
     await assertGateReleased(attempt);
 
     const bytes = fs.readFileSync(file);
@@ -80,7 +89,9 @@ test('defaults take this process identity and the current clock on both sides', 
   withAttempt(async (attempt) => {
     const issued = await issueAttemptHandoff(attempt);
     assert.equal(issued.issued, true);
-    assert.deepEqual(await acceptAttemptHandoff({ ...attempt, token: issued.token }), { accepted: true, generation: 2 });
+    const accepted = await acceptAttemptHandoff({ ...attempt, token: issued.token });
+    assert.deepEqual(accepted, { accepted: true, generation: 2, credential: accepted.credential });
+    assertCredential(accepted.credential, attempt.runDir);
     const { owner, updatedAt } = readAttemptOwner(attempt.runDir).value;
     assert.deepEqual(owner, { role: 'worker', pid: process.pid, processStartedAt: performance.timeOrigin });
     assert.ok(Math.abs(Date.parse(updatedAt) - Date.now()) < 60_000);
@@ -164,7 +175,8 @@ test('issuing again replaces the pending token and fences the older token', kern
     const first = await issueAttemptHandoff(attempt);
     await assertGateReleased(attempt);
     const second = await issueAttemptHandoff(attempt);
-    assert.deepEqual(second, { issued: true, token: second.token, generation: 2 });
+    assert.deepEqual(second, { issued: true, token: second.token, generation: 2, credential: second.credential });
+    assertCredential(second.credential, attempt.runDir);
     assert.notEqual(second.token, first.token);
     const { value, bytes } = readAttemptOwner(attempt.runDir);
     assert.equal(value.generation, 2);

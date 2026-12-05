@@ -10,6 +10,10 @@ export const ATTEMPT_HANDOFF_REASONS = Object.freeze({
   gateUnsupported: 'gate-unsupported',
 });
 
+function ownerCredential({ runId, generation, owner: { role, pid, processStartedAt }, handoff }) {
+  return Object.freeze({ runId, generation, role, pid, processStartedAt, handoffToken: handoff?.token ?? null });
+}
+
 export async function issueAttemptHandoff({
   runDir, runId, pid = process.pid, processStartedAt = performance.timeOrigin,
   now = () => new Date(), gateOptions = {},
@@ -21,12 +25,12 @@ export async function issueAttemptHandoff({
   try {
     const token = randomUUID();
     const updatedAt = now().toISOString();
-    const { generation } = replaceAttemptOwner(runDir, gate, {
+    const record = replaceAttemptOwner(runDir, gate, {
       owner: { role: 'launcher', pid, processStartedAt },
       handoff: { role: 'worker', token, issuedAt: updatedAt },
       updatedAt,
     });
-    return { issued: true, token, generation };
+    return { issued: true, token, generation: record.generation, credential: ownerCredential(record) };
   } finally {
     await gate.release();
   }
@@ -52,12 +56,12 @@ export async function acceptAttemptHandoff({
     if (handoff === null) return fenced('no-handoff');
     if (handoff.token !== token) return fenced('token-mismatch');
 
-    const { generation } = replaceAttemptOwner(runDir, gate, {
+    const record = replaceAttemptOwner(runDir, gate, {
       owner: { role: 'worker', pid, processStartedAt },
       handoff: null,
       updatedAt: now().toISOString(),
     });
-    return { accepted: true, generation };
+    return { accepted: true, generation: record.generation, credential: ownerCredential(record) };
   } finally {
     await gate.release();
   }

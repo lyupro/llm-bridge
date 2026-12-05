@@ -12,8 +12,8 @@ export async function prepareLauncherHandoff(runDir, { issue = issueAttemptHando
     if (marker === 'absent') return { marked: false };
     if (marker === 'integrity') return { refused: true, reason: diagnostic };
 
-    const { issued, token, reason } = await issue({ runDir, runId: recordedRunId(runDir) });
-    if (issued === true) return { marked: true, token };
+    const { issued, token, reason, credential } = await issue({ runDir, runId: recordedRunId(runDir) });
+    if (issued === true) return { marked: true, token, credential };
     return { refused: true, reason };
   } catch (error) {
     return { refused: true, reason: `${error?.message ?? error}` };

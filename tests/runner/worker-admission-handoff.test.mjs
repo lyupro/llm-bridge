@@ -77,14 +77,20 @@ test('a marked worker accepts under the order claim before writing its identity'
     };
     let listeningDuringAccept;
     let statusDuringAccept;
+    const credential = Object.freeze({
+      runId, generation: 2, role: 'worker', pid: process.pid,
+      processStartedAt: performance.timeOrigin, handoffToken: null,
+    });
     const accept = t.mock.fn(async () => {
       listeningDuringAccept = servers[0]?.listening;
       statusDuringAccept = fs.readFileSync(statusPath);
-      return { accepted: true };
+      return { accepted: true, credential };
     });
-    assert.deepEqual(await admitWorker({
+    const admission = await admitWorker({
       ...input, handoffToken: token, decideMarker: decide('marked'), accept, createServer,
-    }), { admitted: true });
+    });
+    assert.deepEqual(admission, { admitted: true, credential });
+    assert.equal(admission.credential, credential);
     assert.deepEqual(callArgs(accept), [[{ runDir: input.runDir, runId, token }]]);
     if (kernelLockStrategy() !== null) assert.equal(listeningDuringAccept, true);
     assert.deepEqual(statusDuringAccept, before);
@@ -123,13 +129,18 @@ test('a registered marked attempt transfers ownership through the real attempt g
 }, () => withAdmissionFixture(async ({ input, statusPath }) => {
   const { issued, token, generation } = await issueAttemptHandoff({ runDir: input.runDir, runId });
   assert.equal(issued, true);
-  assert.deepEqual(await admitWorker({ ...input, handoffToken: token }), { admitted: true });
+  const admission = await admitWorker({ ...input, handoffToken: token });
   assertIdentity(statusPath);
   const ownerFact = readAttemptOwner(input.runDir);
   assert.equal(ownerFact.kind, 'present');
   assert.equal(ownerFact.value.generation, generation + 1);
   assert.deepEqual(ownerFact.value.owner, { role: 'worker', pid: process.pid, processStartedAt: performance.timeOrigin });
   assert.equal(ownerFact.value.handoff, null);
+  assert.deepEqual(admission, {
+    admitted: true,
+    credential: { runId, generation: generation + 1, ...ownerFact.value.owner, handoffToken: null },
+  });
+  assert.ok(Object.isFrozen(admission.credential));
 }, { marked: true }));
 
 function withWorkerFixture(t, work, { orderFields = {}, parentRefusal, childRefusal, childHandoff } = {}) {

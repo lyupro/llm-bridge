@@ -42,10 +42,16 @@ test('an absent marker leaves the attempt unmarked without issuing a handoff', (
     assert.deepEqual(fs.readdirSync(runDir), files);
   }));
 
-test('a marked attempt issues with the recorded run ID and returns the token', (t) =>
+test('a marked attempt issues with the recorded run ID and returns the token and credential', (t) =>
   withAttempt('marked', async (runDir) => {
-    const issue = t.mock.fn(async () => ({ issued: true, token, generation: 1 }));
-    assert.deepEqual(await prepareLauncherHandoff(runDir, { issue }), { marked: true, token });
+    const credential = Object.freeze({
+      runId, generation: 1, role: 'launcher', pid: process.pid,
+      processStartedAt: performance.timeOrigin, handoffToken: token,
+    });
+    const issue = t.mock.fn(async () => ({ issued: true, token, generation: 1, credential }));
+    const prepared = await prepareLauncherHandoff(runDir, { issue });
+    assert.deepEqual(prepared, { marked: true, token, credential });
+    assert.equal(prepared.credential, credential);
     assert.deepEqual(issue.mock.calls.map((call) => call.arguments), [[{ runDir, runId }]]);
   }));
 

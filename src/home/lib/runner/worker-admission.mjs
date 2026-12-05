@@ -47,16 +47,20 @@ export async function admitWorker({
       return { admitted: false, reason: REASONS.closed, state: status?.state ?? null };
     }
     // OW-098 D22: a marked worker must take ownership under the attempt gate before paid work.
+    const admission = { admitted: true };
     try {
       const { marker } = decideMarker(runDir);
       if (marker === 'marked') {
-        const { accepted, reason, state } = await accept({ runDir, runId: recordedRunId(runDir), token: handoffToken });
+        const { accepted, reason, state, credential } = await accept({
+          runDir, runId: recordedRunId(runDir), token: handoffToken,
+        });
         if (accepted !== true) {
           if (handoffReasons.includes(reason)) {
             return { admitted: false, reason, ...(state !== undefined ? { state } : {}) };
           }
           return { admitted: false, reason: REASONS.markerIntegrity };
         }
+        admission.credential = credential;
       } else if (marker !== 'absent') {
         return { admitted: false, reason: REASONS.markerIntegrity };
       }
@@ -70,7 +74,7 @@ export async function admitWorker({
       runner_pid: process.pid,
       process_started_at: performance.timeOrigin,
     });
-    return { admitted: true };
+    return admission;
   } finally {
     await claim.release?.();
   }
