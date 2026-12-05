@@ -1,26 +1,34 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CODEX_HOOK_DEFINITIONS } from '../../src/home/lib/codex-host/hook-definitions.mjs';
 import { HOOK_DEFINITIONS } from '../../src/home/lib/hook-definitions.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
+import { evaluateOrder } from '../../src/home/lib/order-evaluation.mjs';
+import { withTempTree } from '../temp-tree.mjs';
 
 const HOOK = new URL('../../src/home/hooks/codex-pre-tool-use.mjs', import.meta.url);
 const HOOK_ENTRY = new URL('../../src/home/lib/hook-entry.mjs', import.meta.url);
 const RUN = 'llm-bridge run --agent codex-scout --task-file /tmp/t.md';
 
-function payload(command, toolName = 'Bash') {
+function runCommand(taskFile) {
+  return `llm-bridge run --agent codex-scout --task-file "${taskFile.split(path.sep).join('/')}"`;
+}
+
+function payload(command, toolName = 'Bash', cwd = process.cwd()) {
   return JSON.stringify({
     hook_event_name: 'PreToolUse',
     tool_name: toolName,
     tool_input: { command },
-    cwd: process.cwd(),
+    cwd,
   });
 }
 
-function invoke(input, args = [fileURLToPath(HOOK)]) {
-  const result = spawnSync(process.execPath, args, { input, encoding: 'utf8' });
+function invoke(input, args = [fileURLToPath(HOOK)], env = process.env) {
+  const result = spawnSync(process.execPath, args, { input, encoding: 'utf8', env });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, '');
@@ -48,11 +56,30 @@ test('unrelated Bash commands and non-Bash tools pass silently', () => {
   assert.equal(invoke(payload(RUN, 'PowerShell')), '');
 });
 
-test('a recognized run is refused until Codex launch admission is enabled', () => {
-  const reason = assertDeny(invoke(payload(RUN)));
-  assert.match(reason, /launches from a Codex window are not enabled yet \(Plan_85 A2c1c\)/);
+test('a recognized run with an unreadable task file is refused by order evaluation', () => withTempTree('hook-missing-order-', (dir) => {
+  const taskFile = path.join(dir, 'missing.md').split(path.sep).join('/');
+  const evaluation = evaluateOrder({ agent: 'codex-scout', taskFilePath: taskFile });
+  assert.equal(evaluation.ruleId, 'task-file-readable');
+  assert.equal(assertDeny(invoke(payload(runCommand(taskFile)))), evaluation.text);
+}));
+
+test('a valid order remains denied until Plan_85 A2c1c4', () => withTempTree('hook-valid-order-', (dir) => {
+  const repo = path.join(dir, 'repo');
+  const runsRoot = path.join(dir, 'runs');
+  const taskFile = path.join(repo, 'order.md');
+  execFileSync('git', ['init', '--quiet', repo]);
+  fs.writeFileSync(taskFile, [
+    'order id: 2026-02-03_hook-scout', `repository: ${repo}`, 'slug: 2026-02-03_hook-scout', '',
+    'Inspect how this repository stores its conventions.', '',
+    '## Questions', '', '1. [context-only] Where are the conventions stored?', '',
+  ].join('\n'), 'utf8');
+  const reason = assertDeny(invoke(payload(runCommand(taskFile), 'Bash', repo), undefined, {
+    ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot,
+  }));
+  assert.match(reason, /launches from a Codex window are not enabled until Plan_85 A2c1c4/);
   assert.ok(reason.endsWith(`\n${orderDiagnosticMessage('next-action', { variant: 'runner-fault' })}`));
-});
+  assert.equal(fs.existsSync(runsRoot), false);
+}));
 
 test('a compound bridge call is refused with the single-command form', () => {
   const reason = assertDeny(invoke(payload(`cd x && ${RUN}`)));
@@ -89,14 +116,16 @@ test('an exception reading stdin is refused', () => {
   assert.match(reason, /test stdin read error/);
 });
 
-test('runHook dispatches the Codex hook', () => {
+test('runHook dispatches the Codex hook', () => withTempTree('hook-dispatch-order-', (dir) => {
   const script = `
     import { runHook } from ${JSON.stringify(HOOK_ENTRY.href)};
     process.exitCode = await runHook('codex-pre-tool-use');
   `;
-  const reason = assertDeny(invoke(payload(RUN), ['--input-type=module', '--eval', script]));
-  assert.match(reason, /not enabled yet/);
-});
+  const taskFile = path.join(dir, 'missing.md').split(path.sep).join('/');
+  const evaluation = evaluateOrder({ agent: 'codex-scout', taskFilePath: taskFile });
+  const reason = assertDeny(invoke(payload(runCommand(taskFile)), ['--input-type=module', '--eval', script]));
+  assert.equal(reason, evaluation.text);
+}));
 
 test('Codex hook definitions are frozen and separate from Claude hook definitions', () => {
   assert.deepEqual(CODEX_HOOK_DEFINITIONS, [
