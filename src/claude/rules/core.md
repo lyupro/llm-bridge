@@ -4,7 +4,7 @@ The `llm-bridge` package installs, updates and removes this file. Edit the packa
 
 Dispatchers use a Codex CLI subscription: `codex-scout` (read-only research), `codex-build` (writes within `scope`),
 `codex-review` (second opinion on a diff), `codex-advisor` (pre-code design advice: `scope`, then `advise`),
-and `codex-arbiter` (third opinion on one disputed or irreversible design fork, one read-only pass, `report.md`).
+and `codex-arbiter` (read-only third opinion in one pass for `disagreement`, `irreversible`, or `operator-request`, `report.md`).
 
 - Call with one line, `task file: <absolute path>`. Put labels in the header and free text in the body.
   Pre-start refusals spend no quota.

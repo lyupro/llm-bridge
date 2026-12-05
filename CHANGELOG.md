@@ -43,6 +43,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   arbiter is never offered `continue:`, the builder never `resume:`. When no line fits, the runner says the agent
   does not accept that grant and a new order id starts a new pass (OW-114 D1, slice S2b2).
 
+- `llm-bridge guidance arbiter`, the `codex-arbiter` agent file and the core rules describe all three triggers and
+  how a repeated arbiter order id is handled. A test keeps both trigger lists equal to the policy table (OW-114 D1,
+  slice S3).
+
 - A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
   capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected

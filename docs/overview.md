@@ -12,7 +12,7 @@ response, log, worktree snapshots, and the verdict computed from them remain in 
 | `codex-build` | `workspace-write` | Implement a change, fix a defect, add tests, or add documentation. Requires an explicit `scope:` in the task-file header. |
 | `codex-review` | `read-only` | Get an independent second opinion on a diff after implementation. Checks for defects, not style. |
 | `codex-advisor` | `read-only` | Assess whether the listed paths cover a design question, then recommend among unbiased options before implementation. |
-| `codex-arbiter` | `read-only` | Get a third opinion in one pass when the advisor and orchestrator disagree and the operator is unsure, or when a design decision is irreversible or expensive. |
+| `codex-arbiter` | `read-only` | Get a third opinion in one pass under its own order id. Use `disagreement` with an OK `advise` run that recommends a different option from `## Position`, `irreversible` with no prior runs required, or `operator-request` with an OK `advise` run that may agree and a non-empty `## Operator doubt`. |
 
 ### Hard dispatcher boundary
 
