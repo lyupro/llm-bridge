@@ -1,4 +1,5 @@
 /** Renders the validated OW-097 arbitration and its receipts as deterministic Markdown. */
+import { isGitCommitId } from '../git-commit-id.mjs';
 
 function lf(text) {
   if (typeof text !== 'string') throw new TypeError('Expected report text to be a string.');
@@ -85,8 +86,9 @@ export function renderArbiterReport({ run, revision, task, evidence, result, rec
   if (typeof run !== 'string' || !run.trim() || /[\r\n]/.test(run)) {
     throw new TypeError('Expected run to be a non-empty run folder name.');
   }
-  if (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{40}$/i.test(revision))) {
-    throw new TypeError('Expected revision to be a 40-hex commit or null.');
+  // Lowercase for validation to keep accepting uppercase revisions while rendering their original casing.
+  if (revision !== null && (typeof revision !== 'string' || !isGitCommitId(revision.toLowerCase()))) {
+    throw new TypeError('Expected revision to be a 40- or 64-hex commit id or null.');
   }
   if (!isRecord(task) || !isRecord(result) || !Array.isArray(evidence) || !Array.isArray(receipts)) {
     throw new TypeError('Expected task and result objects and evidence and receipts arrays.');

@@ -159,7 +159,8 @@ test('the CLI reports match, missing or stale output, and invalid records with d
   const listPath = path.join(root, 'src/home/host-tool-versions.json');
   const entry = 'scripts/release-check/host-tool-versions.mjs';
   // Plan_84 D4 checks the real defaults inside an isolated copy so CLI writes stay in the test tree.
-  for (const file of [entry, 'scripts/release-check/host-tool-record.mjs', 'src/home/lib/json-file.mjs']) {
+  for (const file of [entry, 'scripts/release-check/host-tool-record.mjs', 'src/home/lib/git-commit-id.mjs',
+    'src/home/lib/json-file.mjs']) {
     const target = path.join(root, file);
     await mkdir(path.dirname(target), { recursive: true });
     await copyFile(new URL(`../../${file}`, import.meta.url), target);

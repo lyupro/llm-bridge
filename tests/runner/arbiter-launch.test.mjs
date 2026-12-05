@@ -115,9 +115,11 @@ test('an unresolved HEAD with an existing branch is a Git failure', (t) => {
   assert.throws(() => sourceRevision(repo), /rev-parse HEAD\^\{commit\} failed/);
 });
 
-test('source revision refuses a SHA-256 commit', () => {
+test('source revision records the full SHA-256 commit', () => {
   const repo = repository({ commit: true, objectFormat: 'sha256' });
-  assert.throws(() => sourceRevision(repo), /unsupported HEAD commit hash.*[0-9a-f]{64}/);
+  const revision = fixtureGit(repo, 'rev-parse', 'HEAD');
+  assert.match(revision, /^[0-9a-f]{64}$/);
+  assert.deepEqual(sourceRevision(repo), { revision });
 });
 
 test('the atomically saved OW-097 D4 input and the prompt use one advice snapshot', () => {

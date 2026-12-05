@@ -59,7 +59,8 @@ test('the CLI replaces the list with canonical bytes only after the whole corpus
   const recordsDir = path.join(path.dirname(generatorPath), 'codex-home-root-refusal-records');
   // Plan_86 D2 requires testing the real CLI defaults without writing into the shipped image.
   for (const relative of [entry, 'scripts/release-check/codex-home-root-refusal-record.mjs',
-    'src/home/lib/atomic-json.mjs', 'src/home/lib/json-file.mjs', 'src/home/lib/runner/codex-home-root-refusal-releases.mjs']) {
+    'src/home/lib/atomic-json.mjs', 'src/home/lib/git-commit-id.mjs', 'src/home/lib/json-file.mjs',
+    'src/home/lib/runner/codex-home-root-refusal-releases.mjs']) {
     const target = path.join(root, relative);
     await mkdir(path.dirname(target), { recursive: true });
     await copyFile(path.join(repositoryRoot, relative), target);

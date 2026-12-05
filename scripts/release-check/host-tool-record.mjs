@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isGitCommitId } from '../../src/home/lib/git-commit-id.mjs';
 
 export const DEFAULT_RECORDS_DIR = fileURLToPath(new URL('./host-tool-records/', import.meta.url));
 
@@ -41,7 +42,6 @@ export const REASON_CODES = Object.freeze({
 const versionPattern = /^[0-9]+(?:\.[0-9]+)+(?:-(?:alpha|beta|rc|canary|next|preview|nightly)(?:\.[0-9]+)*)?$/;
 const uuidV4Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const timestampPattern = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
-const revisionPattern = /^[0-9a-f]{40}$/;
 
 function isVersion(value) {
   return typeof value === 'string' && value.length <= 40 && versionPattern.test(value);
@@ -65,7 +65,7 @@ const attemptShape = {
   host: (value) => ['opencode', 'claude-code'].includes(value),
   host_version: isVersion,
   platform: (value) => ['win32', 'linux', 'darwin'].includes(value),
-  probe_revision: (value) => typeof value === 'string' && revisionPattern.test(value),
+  probe_revision: isGitCommitId,
   bridge_version: isVersion,
   verdicts: { V: verdictShape(REASON_CODES.V), R: verdictShape(REASON_CODES.R), A: verdictShape(REASON_CODES.A) },
 };

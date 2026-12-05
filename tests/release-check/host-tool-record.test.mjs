@@ -111,6 +111,12 @@ test('validation rejects bad and missing fields throughout the closed schema', (
   assert.ok(validateAttempt(null).length > 0);
 });
 
+test('validation accepts a SHA-256 probe revision', () => {
+  const attempt = fixedAttempt();
+  attempt.probe_revision = 'ab'.repeat(32);
+  assert.deepEqual(validateAttempt(attempt), []);
+});
+
 test('validation accepts both hosts, all platforms and all four outcomes', () => {
   const attempt = fixedAttempt();
   attempt.host = 'claude-code';

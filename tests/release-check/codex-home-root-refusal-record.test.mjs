@@ -11,6 +11,14 @@ const raw = await readFile(fixture, 'utf8');
 const freshRecord = () => parseJsonText(fixture, raw);
 const decode = (record) => decodeCheckRecord(fixture, JSON.stringify(record));
 
+test('accepts SHA-256 probe and policy source revisions', () => {
+  const record = freshRecord();
+  record.probeRevision = 'ab'.repeat(32);
+  const sourceRevision = 'cd'.repeat(32);
+  record.policy.sharedWriteRootFilter.sourceRevision = sourceRevision;
+  assert.equal(decode(record).admission.evidence.sourceRevision, sourceRevision);
+});
+
 test('stored version and verdict fields are ignored and version identity is reparsed from raw stdout', () => {
   const record = freshRecord();
   const version = '0.172.0-rc.2+windows';

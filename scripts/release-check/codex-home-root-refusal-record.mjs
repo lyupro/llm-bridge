@@ -1,12 +1,12 @@
 /** Decodes Plan_86 D4 check records and derives admission from their Windows observations. */
 import { win32 } from 'node:path';
+import { isGitCommitId } from '../../src/home/lib/git-commit-id.mjs';
 import { parseJsonText } from '../../src/home/lib/json-file.mjs';
 import { parseCodexReleaseLine } from '../../src/home/lib/runner/codex-home-root-refusal-releases.mjs';
 
 export const CHECK_RECORD_SCHEMA = 1;
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const revision = /^[0-9a-f]{40}$/;
 const sha256 = /^[0-9a-f]{64}$/;
 const hexBytes = /^(?:[0-9a-f]{2})*$/i;
 const timestamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/;
@@ -59,7 +59,7 @@ const launchShape = {
 const recordShape = {
   id: matches(uuid),
   checkedAt: isUtcTimestamp,
-  probeRevision: matches(revision),
+  probeRevision: isGitCommitId,
   platform: (value) => value === 'win32',
   codex: { versionStdout: isText, sha256: matches(sha256) },
   helper: { sha256: matches(sha256) },
@@ -76,7 +76,7 @@ const recordShape = {
 // The grants are release-specific descriptors from the policy review for both launch paths.
 const filterShape = {
   versionLine: isText,
-  sourceRevision: matches(revision),
+  sourceRevision: isGitCommitId,
   sameEffectiveWriteRootPolicy: nullable(isBoolean),
   supportedConfigurationCanMakeHomeWritable: nullable(isBoolean),
   effectiveGrants: { sandboxCommand: isTextArray, modelTurn: isTextArray },

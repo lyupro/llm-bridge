@@ -101,7 +101,7 @@ test('complete advisor advise run returns every frozen field and exact original 
   });
 });
 
-for (const source_revision of [revision, null]) {
+for (const source_revision of [revision, 'ab'.repeat(32), null]) {
   test(`arbiter replay keeps its frozen inputs and source revision (${source_revision})`, async () => {
     await withTempTree('resume-inputs-', (root) => {
       const { runDir } = fixture(root, { agent: 'codex-arbiter', source_revision });

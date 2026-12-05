@@ -1,4 +1,5 @@
 /** Freezes the inputs shared by an arbiter launch and its saved run record. */
+import { isGitCommitId } from '../git-commit-id.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { arbiterPolicy } from '../meta/arbiter-policy.mjs';
@@ -52,7 +53,8 @@ export function sourceRevision(repoRoot) {
   if (!head.error && head.status === 1 && !head.stderr?.trim() && unbornHead(runGit)) return { revision: null };
   if (head.error || head.status !== 0) throw gitFailure('rev-parse HEAD^{commit}', head);
   const revision = head.stdout.trim();
-  if (!/^[0-9a-f]{40}$/.test(revision)) throw revisionError(`unsupported HEAD commit hash ${JSON.stringify(revision)}`);
+  // OW-113: the PQC audit found that the arbiter refused a SHA-256 repository.
+  if (!isGitCommitId(revision)) throw revisionError(`unsupported HEAD commit hash ${JSON.stringify(revision)}`);
   return { revision };
 }
 

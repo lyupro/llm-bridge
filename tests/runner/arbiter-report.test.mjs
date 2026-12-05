@@ -230,6 +230,12 @@ export const value = 1;
   assert.equal(renderArbiterReport(reportInput()), expected);
 });
 
+test('renders a full SHA-256 source revision with its original casing', () => {
+  const input = reportInput();
+  input.revision = 'aB'.repeat(32);
+  assert.ok(renderArbiterReport(input).split('\n').includes(`- Source revision: \`${input.revision}\``));
+});
+
 test('renders the same bytes twice and formats null revision and empty mix rationale', () => {
   const input = reportInput();
   input.revision = null;

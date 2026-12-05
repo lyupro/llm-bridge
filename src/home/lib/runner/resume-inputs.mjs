@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isGitCommitId } from '../git-commit-id.mjs';
 import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { readEvents } from '../meta/events.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
@@ -62,7 +63,7 @@ export function readResumeInputs(runDir) {
     artifacts.push({ name: 'arbiter-input.json', json: true, shape: isObject });
     const revision = status.source_revision;
     if (!Object.hasOwn(status, 'source_revision')) reasons.push('source-revision-missing');
-    else if (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{40}$/.test(revision))) {
+    else if (revision !== null && !isGitCommitId(revision)) {
       reasons.push('source-revision-malformed');
     }
   }
