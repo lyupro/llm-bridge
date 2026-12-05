@@ -15,7 +15,10 @@ import { makeTempTree } from './temp-tree.mjs';
 
 const key = Buffer.alloc(32, 0x17);
 const issuedAt = 100_000;
-const expected = { executableIdentity: 'executable-id', argv: ['a b'], cwd: 'C:\\work' };
+const ttlMs = 300_000;
+const expected = {
+  executableIdentity: 'executable-id', argv: ['a b'], cwd: 'C:\\work', activationGeneration: 'activation-1',
+};
 const binding = {
   ...expected,
   repository: 'C:\\repo',
@@ -32,6 +35,8 @@ const binding = {
     model: 'gpt-5.5', model_source: 'config', effort: 'medium', effort_source: 'request',
     speed: '', speed_source: 'codex default',
   },
+  requestAgent: 'codex-review',
+  requestTaskFile: 'C:\\original tasks\\request.md',
 };
 
 const code = (suffix) => ({ code: `EADMISSION${suffix}` });
@@ -41,6 +46,7 @@ async function fixture(options = {}) {
   const home = makeTempTree('launch-admission-');
   const capability = await issueLaunchAdmission(home, binding, {
     now: () => issuedAt,
+    ttlMs,
     randomBytes(size) {
       assert.equal(size, 32);
       return key;
@@ -60,7 +66,7 @@ test('issue creates a pending record and consumption changes just the receipt on
   assert.deepEqual(await fs.readdir(path.dirname(file)), [path.basename(file)]);
   const pending = await fs.readFile(file);
   assert.equal(decodeLaunchAdmissionRecord(pending, key).receipt, 'pending');
-  await assert.rejects(issueLaunchAdmission(home, binding, { randomBytes: () => key }), code('WRITE'));
+  await assert.rejects(issueLaunchAdmission(home, binding, { ttlMs, randomBytes: () => key }), code('WRITE'));
   assert.deepEqual(await fs.readFile(file), pending);
 
   const snapshot = await consume();
@@ -78,20 +84,30 @@ test('issue creates a pending record and consumption changes just the receipt on
   spentLaunchAdmissionReceipt().copy(spent, LAUNCH_ADMISSION_RECEIPT_OFFSET);
   assert.deepEqual(await fs.readFile(file), spent);
   await assert.rejects(consume(), code('REPLAY'));
-  await assert.rejects(issueLaunchAdmission(home, binding, { randomBytes: () => key }), code('WRITE'));
+  await assert.rejects(issueLaunchAdmission(home, binding, { ttlMs, randomBytes: () => key }), code('WRITE'));
   assert.deepEqual(await fs.readFile(file), spent);
 });
 
-test('expiry is exclusive and uses the injected clock with the default or requested TTL', async () => {
-  const defaultTtl = await fixture();
+test('expiry is exclusive and uses the injected clock with the explicit TTL', async () => {
+  const longTtl = await fixture();
   const shortTtl = await fixture({ ttlMs: 42 });
-  for (const [{ file, consume }, ttl] of [[defaultTtl, 300_000], [shortTtl, 42]]) {
+  for (const [{ file, consume }, ttl] of [[longTtl, ttlMs], [shortTtl, 42]]) {
     const record = decodeLaunchAdmissionRecord(await fs.readFile(file), key);
     assert.equal(record.issuedAt, issuedAt);
     assert.equal(record.expiresAt, issuedAt + ttl);
     await assert.rejects(consume(expected, () => issuedAt + ttl), code('EXPIRED'));
     assert.deepEqual(await consume(expected, () => issuedAt + ttl - 1), binding);
   }
+});
+
+test('issuance requires an explicit positive safe-integer lifetime', async () => {
+  const home = makeTempTree('launch-admission-lifetime-');
+  const invalidLifetime = { name: 'RangeError', message: 'Invalid launch admission lifetime' };
+  await assert.rejects(issueLaunchAdmission(home, binding), invalidLifetime);
+  for (const value of [undefined, null, 0, -1, 0.5, '42', Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(issueLaunchAdmission(home, binding, { ttlMs: value }), invalidLifetime);
+  }
+  assert.deepEqual(await fs.readdir(home), []);
 });
 
 test('malformed, wrong, and deleted capabilities produce the appropriate refusal', async () => {
@@ -117,6 +133,25 @@ test('expected executable, argv and cwd compare literally before any spend', asy
   }
   await assert.rejects(consume(null), code('BINDING'));
   assert.deepEqual(await consume(), binding);
+});
+
+test('generation is checked after expiry and before invocation matching or spending', async () => {
+  const { file, consume } = await fixture();
+  const pending = await fs.readFile(file);
+  const differentGeneration = { ...expected, activationGeneration: 'activation-2' };
+  await assert.rejects(consume(differentGeneration, issuedAt + ttlMs), code('EXPIRED'));
+  await assert.rejects(consume(differentGeneration), {
+    ...code('GENERATION'), message: 'Launch admission belongs to a different bridge activation',
+  });
+  await assert.rejects(consume({ ...differentGeneration, argv: ['different'] }), code('GENERATION'));
+  await assert.rejects(consume({ ...expected, activationGeneration: undefined }), code('GENERATION'));
+  assert.deepEqual(await fs.readFile(file), pending);
+  assert.equal(decodeLaunchAdmissionRecord(pending, key).receipt, 'pending');
+  const snapshot = await consume({
+    ...expected, requestAgent: 'codex-other', requestTaskFile: '/different/request.md',
+  });
+  assert.deepEqual(snapshot, binding);
+  await assert.rejects(consume(), code('REPLAY'));
 });
 
 test('a different physical home or authenticated issuer is refused', async () => {
@@ -262,7 +297,7 @@ test('a platform without a kernel lock refuses issuance and consumption', async 
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'unsupported' });
   try {
-    await assert.rejects(issueLaunchAdmission(home, binding), code('UNSUPPORTED'));
+    await assert.rejects(issueLaunchAdmission(home, binding, { ttlMs }), code('UNSUPPORTED'));
     await assert.rejects(consumeLaunchAdmission(home, encodeLaunchAdmissionCapability(key), expected), code('UNSUPPORTED'));
   } finally {
     Object.defineProperty(process, 'platform', descriptor);

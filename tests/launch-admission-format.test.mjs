@@ -30,8 +30,12 @@ const binding = {
     model: 'gpt-5.5', model_source: 'family', family: 'gpt-5',
     effort: 'medium', effort_source: 'request', speed: '', speed_source: 'codex default',
   },
+  requestAgent: 'codex-review',
+  requestTaskFile: 'C:\\original tasks\\request Ñ.md',
+  activationGeneration: 'activation_1.A-2',
 };
 const envelope = { issuer: LAUNCH_ADMISSION_ISSUER, homeIdentity: 'home-a', issuedAt: 123, expiresAt: 456, binding };
+const requestFields = ['requestAgent', 'requestTaskFile', 'activationGeneration'];
 
 function resign(record) {
   const macOffset = record.length - 32;
@@ -39,6 +43,15 @@ function resign(record) {
     .update(record.subarray(0, LAUNCH_ADMISSION_RECEIPT_OFFSET))
     .update(record.subarray(receiptEnd, macOffset))
     .digest().copy(record, macOffset);
+}
+
+function replaceSignedText(file, offset, originalLength, text) {
+  const replacement = Buffer.from(text, 'utf8');
+  const record = Buffer.concat([file.subarray(0, offset), replacement, file.subarray(offset + originalLength)]);
+  record.writeUInt32BE(replacement.length, offset - 4);
+  record.writeUInt32BE(record.length, 4);
+  resign(record);
+  return record;
 }
 
 test('round trip preserves ordered elements, opaque bytes, the literal run directory and the worker snapshot', () => {
@@ -73,15 +86,69 @@ test('decoding rejects signed profile text with a non-canonical spelling or inva
   const file = encodeLaunchAdmissionRecord(envelope, key);
   const canonical = '{"effort":"medium","effort_source":"request","family":"gpt-5","model":"gpt-5.5",'
     + '"model_source":"family","speed":"","speed_source":"codex default"}';
-  const profileOffset = file.length - 32 - Buffer.byteLength(canonical, 'utf8');
-  assert.equal(file.toString('utf8', profileOffset, file.length - 32), canonical);
+  const requestBytes = requestFields.reduce((total, field) => total + 4 + Buffer.byteLength(binding[field], 'utf8'), 0);
+  const profileEnd = file.length - 32 - requestBytes;
+  const profileLength = Buffer.byteLength(canonical, 'utf8');
+  const profileOffset = profileEnd - profileLength;
+  assert.equal(file.toString('utf8', profileOffset, profileEnd), canonical);
   for (const text of [JSON.stringify(binding.profile), ` ${canonical}`, '{"effort":3}', '[]', 'null']) {
-    const replacement = Buffer.from(text, 'utf8');
-    const invalid = Buffer.concat([file.subarray(0, profileOffset), replacement, Buffer.alloc(32)]);
-    invalid.writeUInt32BE(replacement.length, profileOffset - 4);
-    invalid.writeUInt32BE(invalid.length, 4);
-    resign(invalid);
+    const invalid = replaceSignedText(file, profileOffset, profileLength, text);
     assert.throws(() => decodeLaunchAdmissionRecord(invalid, key), corrupt);
+  }
+});
+
+test('the original request and activation generation round trip as ordered fields after the profile', () => {
+  for (const [requestTaskFile, activationGeneration] of [
+    [binding.requestTaskFile, 'a'],
+    ['/original tasks/request Ñ.md', 'A'.repeat(128)],
+    ['D:/original tasks/request Ñ.md', binding.activationGeneration],
+  ]) {
+    const original = { ...binding, requestTaskFile, activationGeneration };
+    const file = encodeLaunchAdmissionRecord({ ...envelope, binding: original }, key);
+    const decoded = decodeLaunchAdmissionRecord(file, key).binding;
+    let end = file.length - 32;
+    for (const field of [...requestFields].reverse()) {
+      const start = end - Buffer.byteLength(original[field], 'utf8');
+      assert.equal(file.readUInt32BE(start - 4), end - start);
+      assert.equal(file.toString('utf8', start, end), original[field]);
+      assert.equal(decoded[field], original[field]);
+      end = start - 4;
+    }
+    assert.equal(file[end - 1], 0x7d); // The canonical profile ends with a closing brace.
+  }
+});
+
+test('invalid request and generation values are rejected even in a re-authenticated frame', () => {
+  const file = encodeLaunchAdmissionRecord(envelope, key);
+  for (const [field, values] of Object.entries({
+    requestAgent: ['', 'review', 'codex-', 'codex-Review', 'codex-review2', 'codex-review\n'],
+    requestTaskFile: ['', 'relative/task.md', 'C:task.md', '\\rooted\\task.md'],
+    activationGeneration: ['', 'A'.repeat(129), 'a/b', 'a b', 'a\n', 'Ñ'],
+  })) {
+    const offset = file.indexOf(binding[field], 0, 'utf8');
+    const length = Buffer.byteLength(binding[field], 'utf8');
+    assert.ok(offset >= 0);
+    for (const value of [...values, undefined, null, 1]) {
+      assert.throws(() => encodeLaunchAdmissionRecord({ ...envelope, binding: { ...binding, [field]: value } }, key),
+        TypeError, field);
+    }
+    for (const value of values) {
+      const invalid = replaceSignedText(file, offset, length, value);
+      assert.throws(() => decodeLaunchAdmissionRecord(invalid, key), corrupt, field);
+    }
+  }
+});
+
+test('changing one byte in each original request or generation field breaks authentication', () => {
+  const file = encodeLaunchAdmissionRecord(envelope, key);
+  for (const field of requestFields) {
+    const offset = file.indexOf(binding[field], 0, 'utf8');
+    assert.ok(offset >= 0);
+    const changed = Buffer.from(file);
+    changed[offset + Buffer.byteLength(binding[field], 'utf8') - 1] ^= 1;
+    assert.throws(() => decodeLaunchAdmissionRecord(changed, key), corrupt, field);
+    resign(changed);
+    assert.notEqual(decodeLaunchAdmissionRecord(changed, key).binding[field], binding[field]);
   }
 });
 
