@@ -21,6 +21,8 @@ const stdinHookExpressions = Object.freeze({
   'src/home/hooks/reply-guard.mjs': "JSON.parse(fs.readFileSync(0, 'utf8'))",
   'src/home/hooks/stop-guard.mjs': "JSON.parse(fs.readFileSync(0, 'utf8'))",
   'src/home/hooks/worktree-lock.mjs': "JSON.parse(fs.readFileSync(0, 'utf8'))",
+  // Plan_85 A2c1b: the Codex PreToolUse hook reads its payload from stdin like the hooks above.
+  'src/home/hooks/codex-pre-tool-use.mjs': "JSON.parse(fs.readFileSync(0, 'utf8'))",
   // Not a hook file itself: it carries the source of the throwaway probe hook as a template, and
   // that hook reads its payload from stdin exactly like the five above. The rig it runs in has no
   // access to this package, so the shared reader cannot be imported there.

@@ -24,9 +24,13 @@ async function fixture(t) {
   t.after(() => removeTempTree(root));
   const lib = path.join(root, 'lib');
   const hooks = path.join(root, 'hooks');
-  await fs.mkdir(lib, { recursive: true });
+  await fs.mkdir(path.join(lib, 'codex-host'), { recursive: true });
   await fs.mkdir(hooks, { recursive: true });
   await fs.copyFile(path.join(ROOT, 'src', 'home', 'lib', 'hook-entry.mjs'), path.join(lib, 'hook-entry.mjs'));
+  await fs.copyFile(
+    path.join(ROOT, 'src', 'home', 'lib', 'codex-host', 'hook-definitions.mjs'),
+    path.join(lib, 'codex-host', 'hook-definitions.mjs'),
+  );
   await fs.writeFile(path.join(lib, 'hook-definitions.mjs'), `export const HOOK_DEFINITIONS = [
     { name: 'home-only', file: 'home-guard.mjs' },
     { name: 'refusal', file: 'refusal.mjs' },

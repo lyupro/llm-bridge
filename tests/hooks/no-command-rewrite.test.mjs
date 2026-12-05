@@ -22,9 +22,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOOK_DEFINITIONS } from '../../src/home/lib/hook-definitions.mjs';
+import { CODEX_HOOK_DEFINITIONS } from '../../src/home/lib/codex-host/hook-definitions.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const HOOKS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'home', 'hooks');
+const ALL_HOOK_DEFINITIONS = [...HOOK_DEFINITIONS, ...CODEX_HOOK_DEFINITIONS];
 
 /**
  * Keys a hook may return. Everything here either refuses the call or speaks to the model after the
@@ -64,7 +66,7 @@ const HANDBACK_SUBSTITUTION = Object.freeze({
  * How many hook answers the behavioural checks must actually inspect. Fixed rather than derived, so
  * that losing a refusing input reddens the gate instead of quietly shrinking what it covers.
  */
-const MINIMUM_ANSWERS = 2;
+const MINIMUM_ANSWERS = 3;
 
 /**
  * The input that makes a hook actually answer, where one exists without a live run fixture.
@@ -78,6 +80,11 @@ const MINIMUM_ANSWERS = 2;
 const REFUSING_PAYLOADS = {
   'prune-guard': { tool_name: 'Bash', tool_input: { command: 'llm-bridge prune llm-bridge -f' } },
   'order-gate': { tool_name: 'Agent', tool_input: { subagent_type: 'codex-scout', prompt: 'do the thing' } },
+  'codex-pre-tool-use': {
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: 'llm-bridge run --agent codex-scout --task-file /tmp/t.md' },
+  },
 };
 
 /** A payload shaped for each hook's own event, carrying the probe command where the tool takes one. */
@@ -136,7 +143,7 @@ function withEmptyRunsRoot(body) {
 test('no hook returns a key that could change what the host runs', () => {
   withEmptyRunsRoot((runsRoot) => {
     let seen = 0;
-    for (const definition of HOOK_DEFINITIONS) {
+    for (const definition of ALL_HOOK_DEFINITIONS) {
       for (const result of answersOf(definition, runsRoot)) {
         seen += 1;
         const own = result.hookSpecificOutput;
@@ -170,7 +177,7 @@ test('no hook returns a key that could change what the host runs', () => {
 
 test('no hook hands back a command carrying anything it did not arrive with', () => {
   withEmptyRunsRoot((runsRoot) => {
-    for (const definition of HOOK_DEFINITIONS) {
+    for (const definition of ALL_HOOK_DEFINITIONS) {
       for (const result of answersOf(definition, runsRoot)) {
         // A refusal reason may name the command; what it may not do is hand back a longer command.
         // Anything quoting the probe is checked for the characters that break a permission rule.
@@ -195,7 +202,7 @@ test('no hook source builds a command line or claims a key that rewrites one', (
   // it is about to run; `updatedToolOutput` belongs to PostToolUse substitution, which this package
   // deliberately does not do — its PostToolUse hook adds context instead of replacing a result.
   const forbidden = ['updatedInput', 'updatedToolInput', 'updatedToolOutput', 'PIPESTATUS'];
-  for (const definition of HOOK_DEFINITIONS) {
+  for (const definition of ALL_HOOK_DEFINITIONS) {
     const source = fs.readFileSync(path.join(HOOKS_DIR, definition.file), 'utf8');
     const permitted = HANDBACK_SUBSTITUTION.file === definition.file ? HANDBACK_SUBSTITUTION : null;
     if (permitted) {
