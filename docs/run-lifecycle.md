@@ -561,6 +561,8 @@ pass occurred.”
 6. For scout and build, the worker reads the structured result and, if `report_markdown` is present,
    writes `report.md`. Review leaves its report in `review.json`.
 7. Verdict preparation reads the artifacts and computes the verdict without writing anything.
+   Verdict preparation can take the four stop fields from memory so the worker can write them
+   under the attempt gate after preparation (worker wiring in step 7.4g5c2).
 8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
    then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
    marked attempts. The marked close and the recovery reservation accept a held attempt gate

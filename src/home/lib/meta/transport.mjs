@@ -24,11 +24,11 @@ const hasJsonContract = (runDir) => {
  * archived run would make a quota refusal indistinguishable from a quoted one. The deadline
  * marker remains a second consistency check because the same worker also creates stderr.log.
  */
-export function transportGap(runDir, events = readEvents(runDir)) {
+export function transportGap(runDir, events = readEvents(runDir), status) {
   if (hasJsonContract(runDir) && !events.hasStream) {
     return 'artifacts disagree: worker.json requests --json, but events.jsonl is missing; the evidence was damaged, so a quota refusal cannot be told apart from a quoted one';
   }
-  const status = readJson(path.join(runDir, 'status.json'));
+  if (status === undefined) status = readJson(path.join(runDir, 'status.json'));
   if (!status || !('stopped_on_deadline' in status)) return null;
   if (fs.existsSync(stderrPath(runDir))) return null;
   return 'artifacts disagree: this run recorded a deadline watch but has no stderr.log, so a quota signal cannot be told apart from a quoted one';

@@ -38,7 +38,7 @@ function readRunnerVersion() {
 
 export const RUNNER_VERSION = readRunnerVersion();
 
-export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal, stop }) {
+export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal, stopFields }) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
 
@@ -69,6 +69,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
     runDir,
     events,
     execution: executionFact,
+    stopFields,
   });
   let { writeRefusal } = verdict;
   // OW-092 D4: if the worker dies after publication, attach reads the first meta.json.
@@ -107,7 +108,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   const trailingMeta = {
     ...(agent === 'codex-build' ? { write_refusal: writeRefusal ?? null } : {}),
     // D22 prepares before the stop record is written. Plan_80 A4 retains the disk fallback.
-    stop: stop ?? launched.stop ?? null,
+    stop: (stopFields === undefined ? launched.stop : stopFields.stop) ?? null,
     // An OK earned by an earlier pass of the same task reads differently from an OK earned
     // here, and accounting must not blur the two: always present, so its absence in a reply
     // is never mistaken for "false".

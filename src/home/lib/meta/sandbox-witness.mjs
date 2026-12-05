@@ -10,8 +10,7 @@ export function resumeOrigin(status) {
     ? resumedFrom : null;
 }
 
-export function sandboxWitnessGap(runDir, { resultOk } = {}) {
-  const status = readJson(path.join(runDir, 'status.json'));
+export function sandboxWitnessGap(runDir, { resultOk } = {}, status = readJson(path.join(runDir, 'status.json'))) {
   if (!resumeOrigin(status)) return null;
   const witness = status?.stop?.session?.sandbox_witness;
   if (witness?.state === 'observed' && witness.policy !== 'read-only') {

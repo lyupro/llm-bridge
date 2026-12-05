@@ -224,7 +224,7 @@ export function resolveStatus(input) {
   return { rule: null, ...resolveVerdict({ ...input, writeRefusal }), ...(writeRefusal && { writeRefusal }) };
 }
 
-function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal }) {
+function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal, stopFields }) {
   const eventData = events ?? readEvents(runDir);
   execution ??= readExecutionFact(runDir, eventData);
   // First, as the empty raw.log check was before it: a run that never started cannot be graded
@@ -242,11 +242,14 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     const branched = branchDuringRun(runDir);
     if (branched) return { status: RECORDED_STATUS.FAIL, reason: branched };
   }
-  const deadlineStopReason = deadlineReason(runDir);
+  // OW-098 D22 prepares the verdict before the worker publishes the final stop fields.
+  const stopStatus = stopFields === undefined
+    ? undefined : { ...readJson(path.join(runDir, 'status.json')), ...stopFields };
+  const deadlineStopReason = deadlineReason(runDir, stopStatus);
   if (deadlineStopReason) return { status: RECORDED_STATUS.FAIL, reason: deadlineStopReason };
   // Damaged transport evidence is not archived transport evidence. Checked before LIMIT, since
   // the fallback it guards is what LIMIT would otherwise use.
-  const transport = transportGap(runDir, eventData);
+  const transport = transportGap(runDir, eventData, stopStatus);
   if (transport) return { status: RECORDED_STATUS.FAIL, reason: transport };
   // Only a run with nothing to show is judged by its transport errors. The CLI prints an error
   // event for a dropped stream and then retries it, so a run that recovered, filled its result
@@ -268,7 +271,7 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     };
   }
   // Plan_80 E13/O9: a result produced outside the resumed turn's read-only sandbox is untrusted.
-  const witness = sandboxWitnessGap(runDir, { resultOk });
+  const witness = sandboxWitnessGap(runDir, { resultOk }, stopStatus);
   if (witness) return { status: RECORDED_STATUS.FAIL, reason: witness };
   // OW-092 D1: prefer a witnessed refusal to generic failure reasons, and allow recovery.
   if (agent === 'codex-build') {
@@ -319,7 +322,7 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
   }
   // OW-097 D4: earlier run failures keep precedence over the arbiter judge.
   if (agent === 'codex-arbiter') {
-    const gap = arbitrationGap(runDir, result);
+    const gap = arbitrationGap(runDir, result, stopStatus);
     if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };
   }
   // Files the task never authorised. Checked before the mismatch below, because a run that

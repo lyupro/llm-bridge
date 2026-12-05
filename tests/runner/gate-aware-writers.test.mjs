@@ -81,12 +81,13 @@ function assertBlockedClose(t, dir, gate, reason) {
   }
 }
 
-test('verdict preparation prefers the supplied stop and preserves the disk fallback', async () => {
+test('verdict preparation prefers the supplied stop fields and preserves the disk fallback', async () => {
   const diskStop = { trigger: 'spawn-error' };
   const stop = { trigger: 'exit', tree_stop: { state: 'exited' } };
+  const stopFields = { stopped_on_deadline: false, elapsed_ms: 10, stdio_drained: true, stop };
   const options = { measureWriteRefusal: assert.fail };
-  const runDir = makeRun({ status: { state: 'running', stop: diskStop } });
-  const prepared = await prepareVerdict(runDir, 'codex-scout', 1, { ...options, stop });
+  const runDir = makeRun({ status: { state: 'running', stop: diskStop }, stderr: '' });
+  const prepared = await prepareVerdict(runDir, 'codex-scout', 1, { ...options, stopFields });
   const fallback = await prepareVerdict(runDir, 'codex-scout', 1, options);
   assert.deepEqual(json(runDir, 'status.json'), { state: 'running', stop: diskStop });
 
