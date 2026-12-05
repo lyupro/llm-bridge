@@ -5,14 +5,16 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CODEX_HOOK_DEFINITIONS } from '../../src/home/lib/codex-host/hook-definitions.mjs';
+import { classifyShellCall } from '../../src/home/lib/codex-host/shell-call.mjs';
 import { HOOK_DEFINITIONS } from '../../src/home/lib/hook-definitions.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
-import { evaluateOrder } from '../../src/home/lib/order-evaluation.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
 const HOOK = new URL('../../src/home/hooks/codex-pre-tool-use.mjs', import.meta.url);
 const HOOK_ENTRY = new URL('../../src/home/lib/hook-entry.mjs', import.meta.url);
 const RUN = 'llm-bridge run --agent codex-scout --task-file /tmp/t.md';
+const D25_REASON = 'Bridge launches from a Codex window are not enabled until Plan_85 D25 provides a trusted session boundary.\n'
+  + orderDiagnosticMessage('next-action', { variant: 'runner-fault' });
 
 function runCommand(taskFile) {
   return `llm-bridge run --agent codex-scout --task-file "${taskFile.split(path.sep).join('/')}"`;
@@ -56,30 +58,50 @@ test('unrelated Bash commands and non-Bash tools pass silently', () => {
   assert.equal(invoke(payload(RUN, 'PowerShell')), '');
 });
 
-test('a recognized run with an unreadable task file is refused by order evaluation', () => withTempTree('hook-missing-order-', (dir) => {
-  const taskFile = path.join(dir, 'missing.md').split(path.sep).join('/');
-  const evaluation = evaluateOrder({ agent: 'codex-scout', taskFilePath: taskFile });
-  assert.equal(evaluation.ruleId, 'task-file-readable');
-  assert.equal(assertDeny(invoke(payload(runCommand(taskFile)))), evaluation.text);
+test('a recognized run with a missing task file receives the fixed D25 denial', () => withTempTree('hook-missing-order-', (dir) => {
+  const taskFile = path.join(dir, 'missing.md');
+  assert.equal(assertDeny(invoke(payload(runCommand(taskFile)))), D25_REASON);
 }));
 
-test('a valid order remains denied until Plan_85 A2c1c4', () => withTempTree('hook-valid-order-', (dir) => {
+test('a readable valid order receives the fixed D25 denial without exposing its path or contents', () => withTempTree('hook-valid-order-', (dir) => {
   const repo = path.join(dir, 'repo');
   const runsRoot = path.join(dir, 'runs');
-  const taskFile = path.join(repo, 'order.md');
+  const taskFile = path.join(repo, 'order.md').split(path.sep).join('/');
+  const sentinel = 'D25 task contents sentinel';
   execFileSync('git', ['init', '--quiet', repo]);
   fs.writeFileSync(taskFile, [
     'order id: 2026-02-03_hook-scout', `repository: ${repo}`, 'slug: 2026-02-03_hook-scout', '',
-    'Inspect how this repository stores its conventions.', '',
+    'Inspect how this repository stores its conventions.', sentinel, '',
     '## Questions', '', '1. [context-only] Where are the conventions stored?', '',
   ].join('\n'), 'utf8');
-  const reason = assertDeny(invoke(payload(runCommand(taskFile), 'Bash', repo), undefined, {
+  const stdout = invoke(payload(runCommand(taskFile), 'Bash', repo), undefined, {
     ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot,
-  }));
-  assert.match(reason, /launches from a Codex window are not enabled until Plan_85 A2c1c4/);
-  assert.ok(reason.endsWith(`\n${orderDiagnosticMessage('next-action', { variant: 'runner-fault' })}`));
+  });
+  assert.equal(assertDeny(stdout), D25_REASON);
+  assert.ok(!stdout.includes(taskFile));
+  assert.ok(!stdout.includes(sentinel));
   assert.equal(fs.existsSync(runsRoot), false);
 }));
+
+test('a recognized UNC task path receives the fixed D25 denial without exposing the path', () => {
+  let command = String.raw`llm-bridge run --agent codex-scout --task-file "\\\\host\\share\\t.md"`;
+  let call = classifyShellCall(command);
+  // Use the forward-slash UNC form when the classifier rejects backslash paths.
+  if (call.kind !== 'bridge-run') {
+    command = runCommand('//host/share/t.md');
+    call = classifyShellCall(command);
+  }
+  assert.equal(call.kind, 'bridge-run');
+  const stdout = invoke(payload(command));
+  assert.equal(assertDeny(stdout), D25_REASON);
+  assert.ok(!stdout.includes(JSON.stringify(call.taskFile).slice(1, -1)));
+});
+
+test('the D25 hook has no order evaluation or launch imports', () => {
+  const source = fs.readFileSync(HOOK, 'utf8');
+  assert.doesNotMatch(source, /['"`](?:[^'"`]*\/)?(?:order-check|order-evaluation|prepare-launch)\.mjs['"`]/);
+  assert.doesNotMatch(source, /['"`](?:[^'"`]*\/)?runner\/(?!args\.mjs['"`])[^'"`]+['"`]/);
+});
 
 test('a compound bridge call is refused with the single-command form', () => {
   const reason = assertDeny(invoke(payload(`cd x && ${RUN}`)));
@@ -121,10 +143,9 @@ test('runHook dispatches the Codex hook', () => withTempTree('hook-dispatch-orde
     import { runHook } from ${JSON.stringify(HOOK_ENTRY.href)};
     process.exitCode = await runHook('codex-pre-tool-use');
   `;
-  const taskFile = path.join(dir, 'missing.md').split(path.sep).join('/');
-  const evaluation = evaluateOrder({ agent: 'codex-scout', taskFilePath: taskFile });
+  const taskFile = path.join(dir, 'missing.md');
   const reason = assertDeny(invoke(payload(runCommand(taskFile)), ['--input-type=module', '--eval', script]));
-  assert.equal(reason, evaluation.text);
+  assert.equal(reason, D25_REASON);
 }));
 
 test('Codex hook definitions are frozen and separate from Claude hook definitions', () => {

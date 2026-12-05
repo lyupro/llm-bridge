@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-/** Checks exact Codex bridge orders and denies launches until Plan_85 A2c1c4 adds admission. */
+/** Refuses every bridge call until Plan_85 D25 provides a trusted session boundary. */
 import fs from 'node:fs';
-import { checkCodexOrder } from '../lib/codex-host/order-check.mjs';
 import { classifyShellCall } from '../lib/codex-host/shell-call.mjs';
 import { withActionRow } from '../lib/runner/args.mjs';
 
@@ -35,15 +34,10 @@ try {
       permissionDecisionReason = withActionRow(`${reason}\nThe one accepted form is llm-bridge run --agent `
         + '<codex-role> --task-file <absolute path> as a single command with nothing before or after it.', 'usage');
     } else if (call.kind === 'bridge-run') {
-      const { refusal } = await checkCodexOrder({
-        agent: call.agent, taskFile: call.taskFile, cwd: input.cwd, now: Date.now(), platform: process.platform,
-      });
-      if (refusal) {
-        permissionDecisionReason = refusal.action === null ? refusal.text : withActionRow(refusal.text, refusal.action);
-      } else {
-        permissionDecisionReason = withActionRow(
-          'Bridge launches from a Codex window are not enabled until Plan_85 A2c1c4.', 'runner-fault');
-      }
+      permissionDecisionReason = withActionRow(
+        'Bridge launches from a Codex window are not enabled until Plan_85 D25 provides a trusted session boundary.',
+        'runner-fault',
+      );
     } else {
       throw new Error(`Unknown shell call classification: ${call.kind}`);
     }
