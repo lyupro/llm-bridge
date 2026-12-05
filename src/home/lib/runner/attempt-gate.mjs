@@ -1,0 +1,52 @@
+/**
+ * OW-098 D22 requires a per-attempt lock before the first terminal write to serialize closers
+ * because a replacing write puts the verdict in meta.json before the one-shot close record.
+ */
+import { randomUUID } from 'node:crypto';
+import { parseJsonText } from '../json-file.mjs';
+import {
+  acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy,
+} from '../kernel-lock.mjs';
+import { isRunId } from './run-id.mjs';
+
+// D22 gate holders do short terminal work, and a waiter must refuse on timeout.
+export const ATTEMPT_GATE_TIMING = Object.freeze({ waitMs: 30_000, retryMs: 100, answerTimeoutMs: 1_000 });
+export const ATTEMPT_GATE_ROLES = Object.freeze(['launcher', 'worker', 'closer', 'stop']);
+
+export function attemptGateAddress(runDir, runId, platform = process.platform) {
+  if (!isRunId(runId)) throw new TypeError('attempt gate requires a modern runId');
+  const digest = directoryDigest(runDir, { suffix: runId });
+  if (digest === null) throw new Error(`attempt gate could not find run directory ${runDir}`);
+  if (kernelLockStrategy(platform) === null) return null;
+  return kernelLockAddress('attempt', digest, platform);
+}
+
+export async function acquireAttemptGate({
+  runDir, runId, role, platform = process.platform, timing = ATTEMPT_GATE_TIMING, createServer,
+}) {
+  if (!ATTEMPT_GATE_ROLES.includes(role)) throw new TypeError('unknown attempt gate role');
+  const address = attemptGateAddress(runDir, runId, platform);
+  if (address === null) return { gated: false, unsupported: true, release: async () => {} };
+  const holder = { pid: process.pid, role, runId, token: randomUUID() };
+  const result = await acquireKernelLock({
+    address, holder, ...timing, parseAnswer: parseAttemptGateHolder, label: 'attempt gate', createServer,
+  });
+  if (result.held) return { gated: true, release: result.release };
+  return { gated: false, busy: true, holder: result.holder };
+}
+
+// A holder answer diagnoses contention and grants no authority under D22.
+export function parseAttemptGateHolder(line) {
+  try {
+    const holder = parseJsonText('<attempt gate holder>', line);
+    if (holder === null || typeof holder !== 'object') return null;
+    if (!Number.isInteger(holder.pid) || holder.pid <= 0) return null;
+    if (!ATTEMPT_GATE_ROLES.includes(holder.role)) return null;
+    for (const key of ['runId', 'token', 'acquiredAt']) {
+      if (typeof holder[key] !== 'string' || holder[key].length === 0) return null;
+    }
+    return holder;
+  } catch {
+    return null;
+  }
+}
