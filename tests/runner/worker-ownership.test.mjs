@@ -40,6 +40,7 @@ function fixture(t, { parentRefusal = null, continuation = false, childRefusal =
   });
 
   const deps = {
+    prepareChildHandoff: async () => ({ marked: false }),
     async admitWorker({ runDir }) {
       observe('admit', runDir);
       const reason = runDir === parentDir ? parentRefusal : childRefusal;

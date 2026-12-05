@@ -73,6 +73,7 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
   const metaBytes = new Map();
   const sentinel = new Error('worker exit');
   const deps = {
+    prepareChildHandoff: async () => ({ marked: false }),
     async admitWorker({ runDir, orderId }) {
       calls.push(`admit:${path.basename(runDir)}`);
       assert.equal(orderId, runDir === parentDir ? cfg.order_id : order.order_id);

@@ -4,7 +4,7 @@
  * It takes its whole order from worker.json, written by launcher.mjs into the run folder —
  * after the split that file is the only connection between the two halves. Read here:
  * `repo`, `agent`, `args`, `is_git_repo`, `budget_minutes`, `order_id`, `silence_policy`,
- * `recovery_policy`. Written there: those fields plus
+ * `recovery_policy` and `handoff_token` (marked attempts only). Written there: those fields plus
  * `phase`, `slug`, `launcher_pid` and `scope_new`, which nothing here needs but a run folder read back
  * months later does. The launcher must write the selected phase's budget into worker.json before
  * spawning this half, so the worker never re-reads config.json and one run cannot acquire two
@@ -23,15 +23,17 @@ import { writeBuildAfter } from './build-evidence.mjs';
 import { runCodex } from './codex-cmd.mjs';
 import { createSilenceWatchdog } from './silence-watchdog.mjs';
 import { buildStopRecord } from './stop-record.mjs';
-import { admitWorker } from './worker-admission.mjs';
+import { admitWorker, isHandoffAdmissionRefusal } from './worker-admission.mjs';
 import { orderClaimHolderText } from './order-claim.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
+import { prepareLauncherHandoff } from './launcher-handoff.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
   admitWorker, runCodex, collect, reserveRecoveryChild, closeWorkerAttempt, commitRunRecord,
+  prepareChildHandoff: prepareLauncherHandoff,
   exit: (code) => process.exit(code),
 });
 
@@ -55,7 +57,10 @@ function endCauseForStop(trigger) {
 export async function worker(runDir, deps = WORKER_DEPS) {
   const cfg = readJsonFileSync(path.join(runDir, 'worker.json'));
   setRun(runDir, cfg.agent);
-  const admission = await deps.admitWorker({ runDir, orderId: cfg.order_id });
+  const admission = await deps.admitWorker({
+    runDir, orderId: cfg.order_id,
+    ...(Object.hasOwn(cfg, 'handoff_token') ? { handoffToken: cfg.handoff_token } : {}),
+  });
   if (!admission.admitted) {
     // Plan_60 A4 r4: a replacement launcher may have closed this run while the worker was starting.
     if (admission.reason === 'claim-timeout') {
@@ -89,8 +94,18 @@ export async function worker(runDir, deps = WORKER_DEPS) {
       deps.commitRunRecord({ runDir });
       const { childDir, order } = reservation;
       adoptRun(childDir, cfg.agent);
-      const childAdmission = await deps.admitWorker({ runDir: childDir, orderId: order.order_id });
+      const handoff = await deps.prepareChildHandoff(childDir);
+      const childAdmission = handoff.refused ? { admitted: false, reason: handoff.reason } : await deps.admitWorker({
+        runDir: childDir, orderId: order.order_id,
+        ...(handoff.marked ? { handoffToken: handoff.token } : {}),
+      });
       if (!childAdmission.admitted) {
+        // OW-098 D22: the registrar can report preparation failure, but a worker denied
+        // handoff acceptance has no authority to write a verdict for the marked attempt.
+        if (!handoff.refused && isHandoffAdmissionRefusal(childAdmission.reason)) {
+          deps.exit(EXIT.FAIL);
+          return;
+        }
         const { meta: childMeta, reply: childReply } = writeFailure(
           childDir, cfg.agent, `automatic continuation was not admitted: ${childAdmission.reason}`,
           { action: 'fail-no-result', extraLines: ['Codex was not started; quota was not spent'], preStart: true },

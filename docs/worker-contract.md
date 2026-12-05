@@ -112,13 +112,13 @@ The runner never reads the watchdog's answer (Plan_80 E28).
 
 ## What the worker reads
 
-The current implementation reads the fields below. Starting in OW-098 step 7.4g4c, the worker
-also reads `handoff_token` during admission. The token is present only for a marked attempt.
+The worker reads the fields below.
 
 - `repo` — for post-execution snapshots;
 - `agent` — to select build artifacts and the result;
 - `args` — to start Codex;
 - `order_id` — to admit each attempt under the exact-order claim;
+- `handoff_token` — to accept the launcher's pending handoff during admission for a marked attempt;
 - `silence_policy.threshold_ms` — the frozen silence threshold (`null` for older orders);
 - `recovery_policy.watchdog.arming` — the frozen `off` or `shadow` state since Plan_80 E25 (`off` for older orders);
 - `is_git_repo` — to decide whether to read HEAD after build;

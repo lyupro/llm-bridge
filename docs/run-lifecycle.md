@@ -529,6 +529,12 @@ pass occurred.”
    without Codex and without writing anything. A claim that stays busy produces `FAIL` with
    `run worker was not admitted: the order claim stayed busy`, naming the holder's answer; the worker
    exits with code 1, Codex was not started and quota was not spent.
+
+   A marked attempt is admitted only if the launcher owner still holds a pending handoff with the
+   same `handoff_token` when the worker checks under the attempt gate. If the handoff is fenced,
+   the gate stays busy or is unsupported, or marker integrity cannot be established, the worker
+   exits with code 1 without writing anything. An automatic recovery child receives its handoff
+   from the worker process that registered it.
 3. `runCodex()` receives the full `task.md` through stdin. The run uses `--json`, so stdout is a JSONL
    event stream written to `events.jsonl`, while stderr goes to `stderr.log`; each file has its own
    256 MiB limit, and exceeding it truncates the file rather than killing the run. `events.jsonl` is
