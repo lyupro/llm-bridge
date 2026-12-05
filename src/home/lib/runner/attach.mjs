@@ -171,7 +171,7 @@ export async function attach({
     }
     // Plan_80 E18: a never-started child must not hide its parent's cached-failure repair.
     if (updatedReply === null && cached && meta?.status !== RECORDED_STATUS.OK && entry.run === started.at(-1)) {
-      console.log(readyGrantLines(runsRoot, started));
+      console.log(readyGrantLines(runsRoot, started, agent));
     }
     return code;
   }

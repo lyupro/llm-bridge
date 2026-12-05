@@ -266,7 +266,7 @@ export function failReply(ctx, meta) {
     // anything else.
     ...(ctx.agent === 'codex-build' ? [`Worktree: ${worktreeState(ctx.runDir)}`] : []),
     ...(folderCheck ? [folderCheck] : []),
-    ...(meta.result_ok === false ? stopRows(meta, ctx.runDir) : []),
+    ...(meta.result_ok === false ? stopRows(meta, ctx.runDir, ctx.agent) : []),
     `Log: ${readCommand(ctx.runDir)}`,
     ...(actionLast ? [action] : []),
   ];

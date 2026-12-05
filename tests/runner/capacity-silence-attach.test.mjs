@@ -59,8 +59,8 @@ function assertIncidentReply(reply) {
 }
 
 function assertHints(runsRoot) {
-  assert.equal(readyGrantLines(runsRoot, [runName], 'retry anyway'), noGrant);
-  assert.equal(lastRunHints(runsRoot, [runName], 'retry anyway'),
+  assert.equal(readyGrantLines(runsRoot, [runName], agent, 'retry anyway'), noGrant);
+  assert.equal(lastRunHints(runsRoot, [runName], agent, 'retry anyway'),
     `Last run: ${runName}. Outcome: ${RECORDED_STATUS.FAIL} — ${namedReason} ${noGrant}`);
 }
 
@@ -172,7 +172,7 @@ test('ordinary deadline keeps its existing Action and ready grants under the sam
   const attached = await attaching(args);
   assert.equal(attached.code, EXIT.FAIL);
   assert.equal(attached.lines.at(-2), reply);
-  assert.equal(attached.lines.at(-1), readyGrantLines(runsRoot, [runName]));
+  assert.equal(attached.lines.at(-1), readyGrantLines(runsRoot, [runName], agent));
   assert.match(attached.lines.at(-1), /Ready grant line: continue:.*Ready retry line: retry:/u);
 });
 
@@ -183,7 +183,7 @@ test('unrelated legacy FAIL keeps its saved reply and appended grants despite th
   const attached = await attaching(args);
   assert.equal(attached.code, EXIT.FAIL);
   assert.equal(attached.lines.at(-2), reply);
-  assert.equal(attached.lines.at(-1), readyGrantLines(runsRoot, [runName]));
+  assert.equal(attached.lines.at(-1), readyGrantLines(runsRoot, [runName], agent));
   assert.match(attached.lines.at(-1), /Ready grant line: continue:.*Ready retry line: retry:/u);
 });
 

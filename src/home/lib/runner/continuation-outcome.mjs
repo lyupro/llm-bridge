@@ -7,6 +7,7 @@ import { readJson } from '../write-meta.mjs';
 import { finishedCapacitySilence } from '../meta/capacity-silence.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
+import { orderInputName, orderLabelsFor } from '../order-schema.mjs';
 import { GRANT_POLICY, RECORDED_STATUS_NAMES, grantPolicyOf, isRecordedStatus, recordedStatus } from './recorded-statuses.mjs';
 
 // One comparison of run names for the grant gate and for attach, so a repeat and a grant can never
@@ -32,32 +33,32 @@ export function lastRunOutcome(runsRootPath, chain) {
   return { run, status: outcomeStatus, reason: outcomeReason, verdict: meta.status, orderId: status.order_id, capacitySilence };
 }
 
-function continueLine(last, grantReason) {
+function continueGrant(last, grantReason) {
   const reason = String(grantReason ?? last.reason).trim() || last.reason;
-  return orderRuleMessage('ready-grant-line', { variant: 'continue', run: last.run, reason });
+  return { variant: 'continue', run: last.run, reason };
 }
 
 const grantPolicyHandlers = {
-  [GRANT_POLICY.NEXT_PASS]: continueLine,
+  [GRANT_POLICY.NEXT_PASS]: (last, grantReason) => [continueGrant(last, grantReason)],
   [GRANT_POLICY.REPAIR](last, grantReason) {
-    const continuation = continueLine(last, grantReason);
+    const continuation = continueGrant(last, grantReason);
     const orderId = String(last.orderId ?? '').trim();
     // Plan_75 D1: the TradeForge failed advise spent its continuation, so show the same-pass repair.
     // A run without order_id cannot be retried (retryRefusal step d), so it gets no retry line.
-    if (!orderId) return continuation;
-    return [continuation, orderRuleMessage('ready-grant-line', {
+    if (!orderId) return [continuation];
+    return [continuation, {
       variant: 'retry', run: last.run, reason: last.reason, orderId,
-    })].join(' ');
+    }];
   },
   [GRANT_POLICY.CAPACITY_RETRY](last) {
     const orderId = String(last.orderId ?? '').trim();
-    return orderRuleMessage('ready-grant-line', {
+    return [{
       variant: orderId ? 'capacity' : 'none', run: last.run, orderId,
-    });
+    }];
   },
   [GRANT_POLICY.HANDOFF](last) {
     const { stopBlocker } = recordedStatus(last.verdict);
-    return orderRuleMessage('ready-grant-line', { variant: `handoff-${stopBlocker}`, run: last.run });
+    return [{ variant: `handoff-${stopBlocker}`, run: last.run }];
   },
 };
 
@@ -79,27 +80,41 @@ for (const policy of Reflect.ownKeys(grantPolicyHandlers)) {
 for (const verdict of RECORDED_STATUS_NAMES) {
   if (grantPolicyOf(verdict) !== GRANT_POLICY.HANDOFF) continue;
   try {
-    grantPolicyHandlers[GRANT_POLICY.HANDOFF]({ verdict, run: '<run>' });
+    const [handoff] = grantPolicyHandlers[GRANT_POLICY.HANDOFF]({ verdict, run: '<run>' });
+    orderRuleMessage('ready-grant-line', handoff);
   } catch (error) {
     throw new Error(format('ready grant lines: cannot render handoff for status "%s": %s', verdict, error.message));
   }
 }
 
-function readyGrantLinesFor(last, grantReason) {
+const grantLabels = ['continue', 'retry', 'resume'];
+
+function readyGrantLinesFor(last, agent, grantReason) {
+  const labels = orderLabelsFor(agent);
+  if (!labels.length) throw new TypeError(`Missing or invalid agent for ready grant lines: ${agent}`);
   if (!last) return orderRuleMessage('ready-grant-line', { variant: 'none' });
   if (last.capacitySilence) return orderRuleMessage('ready-grant-line', { variant: 'capacity-then-silence' });
-  if (last.verdict == null) return continueLine(last, grantReason);
-  if (!isRecordedStatus(last.verdict)) {
+  if (last.verdict != null && !isRecordedStatus(last.verdict)) {
     return orderRuleMessage('ready-grant-line', { variant: 'unrecognized', run: last.run });
   }
-  return grantPolicyHandlers[grantPolicyOf(last.verdict)](last, grantReason);
+  const policy = last.verdict == null ? GRANT_POLICY.NEXT_PASS : grantPolicyOf(last.verdict);
+  const candidates = grantPolicyHandlers[policy](last, grantReason);
+  // OW-114: VaultForge's arbiter was offered a continue: line its order schema refuses.
+  const ready = candidates.filter(({ variant }) =>
+    !grantLabels.includes(variant) || labels.some(({ label }) => label === variant));
+  if (!ready.length) {
+    return orderRuleMessage('ready-grant-line', {
+      variant: 'none', agent, labels: candidates.map(({ variant }) => orderInputName(variant)),
+    });
+  }
+  return ready.map((values) => orderRuleMessage('ready-grant-line', values)).join(' ');
 }
 
-export function readyGrantLines(runsRootPath, chain, grantReason) {
-  return readyGrantLinesFor(lastRunOutcome(runsRootPath, chain), grantReason);
+export function readyGrantLines(runsRootPath, chain, agent, grantReason) {
+  return readyGrantLinesFor(lastRunOutcome(runsRootPath, chain), agent, grantReason);
 }
 
-export function lastRunHints(runsRootPath, chain, grantReason) {
+export function lastRunHints(runsRootPath, chain, agent, grantReason) {
   const last = lastRunOutcome(runsRootPath, chain);
   const hint = last
     ? orderRuleMessage('grant-last-run-hint', {
@@ -107,7 +122,7 @@ export function lastRunHints(runsRootPath, chain, grantReason) {
       reason: last.capacitySilence ? last.reason.replace(/\.$/u, '') : last.reason,
     })
     : orderRuleMessage('grant-last-run-hint', { variant: 'none' });
-  return [hint, readyGrantLinesFor(last, grantReason)].join(' ');
+  return [hint, readyGrantLinesFor(last, agent, grantReason)].join(' ');
 }
 
 // Plan_80 E18 O6c: explain only a validated automatic child that became the started chain's last run.

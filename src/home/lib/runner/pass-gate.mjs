@@ -125,7 +125,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
   if (attachedExitCode !== null) return { exitCode: attachedExitCode };
 
   if (grant) {
-    const handoff = handoffRefusal(projectRunsRoot, startedChain, opts.orderId, grant);
+    const handoff = handoffRefusal(projectRunsRoot, startedChain, opts.orderId, grant, opts.agent);
     if (handoff) return { refusal: { text: handoff.message, action: handoff.action, exit: EXIT.USAGE } };
   }
 
@@ -181,7 +181,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
       opts.continue,
       opts.orderId,
       continuationGrant,
-      { taskHash },
+      { agent: opts.agent, taskHash },
     );
     if (continuationError) return { refusal: { text: continuationError, action: 'grant-decision', exit: EXIT.USAGE } };
   }
@@ -221,7 +221,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
         violation: renamed ? 'renamed' : 'existing',
         continueLabel: orderInputName('continue'), slugLabel: orderInputName('slug'),
         slug: renamed ? lastSlug : opts.slug, count: startedChain.length, latest,
-        hints: readyGrantLines(projectRunsRoot, startedChain),
+        hints: readyGrantLines(projectRunsRoot, startedChain, opts.agent),
       };
     }
     const text = [orderRuleMessage('repeat-task-grant-required', values), orderDiagnosticMessage('run-not-created')].join(' ');

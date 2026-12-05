@@ -6,6 +6,7 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { advisorTaskDecision, advisorTaskOrRefuse } from '../../src/home/lib/runner/advise-carry.mjs';
 import { arbiterInputDecision, arbiterInputOrRefuse } from '../../src/home/lib/runner/arbiter-launch.mjs';
 import { RunnerUsageError, withActionRow } from '../../src/home/lib/runner/args.mjs';
+import { attach } from '../../src/home/lib/runner/attach.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { inspectAttachTarget } from '../../src/home/lib/runner/attach-target.mjs';
 import { passDecision, passGate } from '../../src/home/lib/runner/pass-gate.mjs';
@@ -72,6 +73,21 @@ test('a same-order repeat without a grant has refusal value and launcher parity'
   assert.equal(stderr.mock.callCount(), 0);
   await assert.rejects(passGate(input), expected);
   assert.deepEqual(stderr.mock.calls.map(({ arguments: args }) => args), [[`run-codex: ${expected.message}`]]);
+});
+
+test('OW-114: arbitration replay preserves the saved FAIL and only appends an accepted grant', async (t) => {
+  const { input, run } = fixture(t, 'codex-arbiter');
+  const replyPath = path.join(run('FAIL'), 'reply.txt');
+  const legacy = 'FAIL — Recorded outcome\nReady grant line: continue: A — Recorded outcome.';
+  fs.writeFileSync(replyPath, `${legacy}\n`, 'utf8');
+  const stdout = t.mock.method(console, 'log', () => {});
+
+  assert.deepEqual(await passDecision({ ...input, attachAt: attach }), { exitCode: EXIT.FAIL });
+  assert.deepEqual(stdout.mock.calls.map(({ arguments: args }) => args.join(' ')).slice(-2), [
+    legacy,
+    'Ready retry line: retry: A — Recorded outcome (repeats that pass under order old).',
+  ]);
+  assert.equal(fs.readFileSync(replyPath, 'utf8'), `${legacy}\n`);
 });
 
 for (const [verdict, repair] of [

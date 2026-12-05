@@ -33,7 +33,7 @@ export const expectedData = {
   'retry-grant-usable': ['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor', 'status'],
   'resume-grant-usable': ['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName',
     'blockers', 'state', 'reason', 'recordedAt', 'currentAt', 'reasons', 'successor', 'frozenDecisions', 'decisions', 'status'],
-  'ready-grant-line': ['variant', 'run', 'reason', 'orderId'],
+  'ready-grant-line': ['variant', 'run', 'reason', 'orderId', 'agent', 'labels'],
   'grant-last-run-hint': ['variant', 'run', 'status', 'reason'],
   'advise-scope-input-required': [],
   'advise-scope-result-readable': ['scopeFile', 'message'],

@@ -119,13 +119,18 @@ export const RULES = Object.freeze({
     },
   }),
   'ready-grant-line': Object.freeze({
-    data: Object.freeze(['variant', 'run', 'reason', 'orderId']),
+    data: Object.freeze(['variant', 'run', 'reason', 'orderId', 'agent', 'labels']),
     topic: 'order',
     rule: 'Write a ready continue grant with the latest run and the orchestrator\'s reason, or a retry grant ' +
       'with that failed pass\'s recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the ' +
       'handoff instead of a grant; without a run there is no ready grant.',
-    message: ({ variant, run, reason, orderId }) => {
-      if (variant === 'none') return 'Ready grant line: none (there is no run to continue).';
+    message: ({ variant, run, reason, orderId, agent, labels }) => {
+      if (variant === 'none') {
+        return labels
+          ? `Ready grant line: none (${agent} does not accept ${labels.join(' or ')} as a grant label). ` +
+            'A new order id starts a new pass.'
+          : 'Ready grant line: none (there is no run to continue).';
+      }
       if (variant === 'capacity') {
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
           `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
