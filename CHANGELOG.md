@@ -52,6 +52,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Codex home is refused with access denied and unchanged bytes, and writes a create-once evidence record that the
   release-list generator decodes (Plan_86 D4, slice S4b).
 
+- A per-root live-run catalog format and its reader: a checksummed snapshot plus a separate activation record, read
+  with at most two file reads however many closed runs the root holds. `doctor` reports its coverage as
+  `liveCatalog` (legacy, idle, candidates or unknown). Nothing writes the catalog yet; hooks still scan every run
+  (OW-116 D1, slice S2).
+
 - A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
   capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
