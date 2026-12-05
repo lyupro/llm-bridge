@@ -560,8 +560,11 @@ pass occurred.”
    worker removes the `flags-baseline/` copies immediately after the scan, leaving the manifest.
 6. For scout and build, the worker reads the structured result and, if `report_markdown` is present,
    writes `report.md`. Review leaves its report in `review.json`.
-7. `collect()` reads the artifacts, computes the verdict, and writes `meta.json`.
-8. After `meta.json`, the same `collect()` updates `status.json` to `state=finished`.
+7. Verdict preparation reads the artifacts and computes the verdict without writing anything.
+8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
+   then closes `status.json` with `state=finished`. Step 7.4g5c will wire the worker to publish
+   under the attempt gate for marked attempts. The direct `write-meta.mjs` collector refuses
+   marked attempts.
 9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
    only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
    An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,
