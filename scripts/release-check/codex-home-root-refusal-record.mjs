@@ -10,7 +10,9 @@ const revision = /^[0-9a-f]{40}$/;
 const sha256 = /^[0-9a-f]{64}$/;
 const hexBytes = /^(?:[0-9a-f]{2})*$/i;
 const timestamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/;
-const sandboxArgv = ['sandbox', '-c', 'sandbox_mode=workspace-write', '-c', 'windows.sandbox=elevated', '--'];
+export const SANDBOX_ARGV = Object.freeze([
+  'sandbox', '-c', 'sandbox_mode=workspace-write', '-c', 'windows.sandbox=elevated', '--',
+]);
 
 const isString = (value) => typeof value === 'string' && !value.includes('\0');
 const isText = (value) => isString(value) && value.trim().length > 0;
@@ -118,7 +120,7 @@ function releasePolicyEvidence(policy, versionLine) {
 
 function completedWitness(launch, { codex, helper }, seed) {
   return launch.codexSha256 === codex.sha256 && launch.helperSha256 === helper.sha256
-    && sandboxArgv.every((arg, index) => launch.argv[index] === arg) && isText(launch.argv[sandboxArgv.length])
+    && SANDBOX_ARGV.every((arg, index) => launch.argv[index] === arg) && isText(launch.argv[SANDBOX_ARGV.length])
     && launch.beforeHex?.toLowerCase() === seed
     && launch.receipt !== null && launch.receipt.nonce === launch.nonce
     && launch.receipt.exitStatus === launch.exitStatus;
