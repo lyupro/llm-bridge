@@ -9,8 +9,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { runGit } from './git-exec.mjs';
 import { runsRoot } from './runs-root.mjs';
 import { commitNames, diffNames, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
 import { encodeSnapshot } from '../meta/snapshot-format.mjs';
@@ -18,7 +18,7 @@ import { encodeSnapshot } from '../meta/snapshot-format.mjs';
 export const MAX_LOG = 256 * 1024 * 1024;
 
 export const git = (repo, args, env) =>
-  spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: MAX_LOG, windowsHide: true, env });
+  runGit(repo, args, { maxBuffer: MAX_LOG, env: { ...process.env, ...env } });
 
 /**
  * Prefix of the run folders as seen from inside the repository, or null when they live

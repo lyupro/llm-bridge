@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { readTaskDocument, RunnerUsageError, withActionRow } from '../../src/home/lib/runner/args.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
+import { gitArgs, gitExecutable } from '../../src/home/lib/runner/git-exec.mjs';
 import { resolveRunPhase, runPhaseDecision } from '../../src/home/lib/runner/preflight.mjs';
 import * as runEnv from '../../src/home/lib/runner/run-env.mjs';
 import { settleTaskDocument, settleTaskInput } from '../../src/home/lib/runner/task-input.mjs';
@@ -39,9 +40,12 @@ function mockTaskFile(t, input) {
 
 function mockGit(t, result = () => ({ status: 0, stdout: `${checkout}\n`, stderr: '' })) {
   mockBuiltin(t, childProcess, 'spawnSync', (command, args) => {
-    assert.equal(command, 'git');
-    assert.deepEqual([args[0], ...args.slice(2)], ['-C', 'rev-parse', '--show-toplevel']);
-    return result(args[1]);
+    // Plan_85 D25: discovery runs git by its absolute path, behind the shared policy flags.
+    assert.equal(command, gitExecutable());
+    const policy = gitArgs('', []).slice(0, -2);
+    const at = policy.length;
+    assert.deepEqual([...args.slice(0, at + 1), ...args.slice(at + 2)], [...policy, '-C', 'rev-parse', '--show-toplevel']);
+    return result(args[at + 1]);
   });
 }
 

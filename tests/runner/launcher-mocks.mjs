@@ -64,8 +64,11 @@ if (launcherMocksFakeBin) {
 // On Windows the whole Codex command line is one cmd.exe argument, hence the token search.
 const launcherMocksIsProbe = (args = []) => /(?:^|[\\s"])sandbox(?:[\\s"]|$)/.test(args.join(' '));
 
+// Plan_85 D25: the runner starts git by its absolute path, so git is recognised by file name.
+const launcherMocksIsGit = (command) => /(?:^|[\\\\/])git(?:\\.exe)?$/i.test(String(command));
+
 childProcess.spawnSync = (command, args = [], options) => {
-  if (command === 'git' || launcherMocksProbe === 'real') return launcherMocksRealSpawnSync(command, args, options);
+  if (launcherMocksIsGit(command) || launcherMocksProbe === 'real') return launcherMocksRealSpawnSync(command, args, options);
   if (!launcherMocksIsProbe(args)) {
     return { status: 0, signal: null, error: null, stderr: '', stdout: launcherMocksProbe === 'marker' ? 'llm-bridge-sandbox-ok' : '' };
   }

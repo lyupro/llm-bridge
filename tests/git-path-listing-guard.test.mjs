@@ -115,6 +115,7 @@ test('the guard reports direct, helper, bound-array and unconfigured display pla
     { file: 'src/direct.mjs', source: "// ignored header\nspawnSync('git', ['ls-files']);" },
     { file: 'cli/helper.mjs', source: "/* ignored\ncomment */\ngit(repo, ['diff', '--name-only', x]);" },
     { file: 'bin/bound.mjs', source: "const args = ['status', '--porcelain'];\nspawnSync('git', args);" },
+    { file: 'src/shared.mjs', source: "runGit(repo, ['diff', '--name-status']);" },
     {
       file: 'src/home/lib/runner/build-evidence.mjs',
       source: "\nfs.writeFileSync(path.join(runDir, 'diff.stat'), git(repoRoot, ['diff', '--stat']).stdout || '');",
@@ -125,6 +126,7 @@ test('the guard reports direct, helper, bound-array and unconfigured display pla
     { file: 'cli/helper.mjs', line: 3, literal: '--name-only' },
     { file: 'src/direct.mjs', line: 2, literal: 'ls-files' },
     { file: 'src/home/lib/runner/build-evidence.mjs', line: 2, literal: '--stat' },
+    { file: 'src/shared.mjs', line: 1, literal: '--name-status' },
   ];
   assert.deepEqual(offenders(tree), expected);
   assert.throws(() => assertCentralized(tree), (error) => {
