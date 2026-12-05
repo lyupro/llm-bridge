@@ -38,9 +38,9 @@ export const readJsonFile = (file) => {
  * launcher's attach() re-reads reply.txt and the successor at answer time, never this observation.
  */
 export function inspectAttachTarget({
-  runsRoot, repo, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
+  runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
 }) {
-  const runs = chain || chainRuns(runsRoot, repo, slug, taskHash, orderId);
+  const runs = chain || chainRuns(runsRoot, repo, agent, slug, taskHash, orderId);
   const started = startedRuns(runsRoot, runs);
   const runRecords = runs
     .map((run) => ({ run, status: readJsonFile(path.join(runsRoot, run, 'status.json')) }))

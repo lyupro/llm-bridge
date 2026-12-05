@@ -166,6 +166,15 @@ folder never feeds two hosts:
   evidence that the sandbox command and the model turn share one write-root policy no supported setting can widen.
   Any malformed, duplicate, misnamed or conflicting record stops generation before the list is touched; `--write`
   replaces the list atomically, and `--check` stays byte-exact.
+- **Arbitration triggers have one owner** (OW-114 D1). `lib/meta/arbiter-policy.mjs` is a dependency-free table:
+  for `disagreement`, `irreversible` and `operator-request` it states whether prior advise runs are required,
+  whether one must recommend an option other than Position, which extra brief sections are required
+  (`## Operator doubt` for `operator-request`), and the arbiter's stance. The brief parser (`lib/meta/arbiter-task.mjs`),
+  the evidence check (`lib/runner/arbiter-evidence.mjs`), the frozen launch input (`lib/runner/arbiter-launch.mjs`),
+  the prompt section (`lib/runner/prompts.mjs`), the advisor's blindness list and the rule texts in
+  `lib/order-rules/task-document.mjs` all read it, so adding a trigger is one row. The rule catalog may import this
+  table only because it imports nothing itself; `tests/order-registry-layout.test.mjs` and
+  `tests/order-text-params.test.mjs` copy the catalog with exactly that module.
 - **The judged host is the one sessions ran on, named by its transcript** (Plan_66). `lib/host-version.mjs`
   reads the `version` the host writes into its own transcript; `lib/host-observations.mjs` records it once
   per session from the gate, before its dispatcher filter (`state/host-observations.json`).

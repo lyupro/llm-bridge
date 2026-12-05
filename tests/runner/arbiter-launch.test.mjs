@@ -7,6 +7,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { writeRunJsonAtomic } from '../../src/home/lib/atomic-json.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
+import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
 import { arbiterTaskRefusal } from '../../src/home/lib/meta/arbiter-task.mjs';
 import { RunnerUsageError } from '../../src/home/lib/runner/args.mjs';
 import { arbiterEvidenceSection } from '../../src/home/lib/runner/arbiter-evidence.mjs';
@@ -15,6 +17,8 @@ import {
 } from '../../src/home/lib/runner/arbiter-launch.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { git } from '../../src/home/lib/runner/git-state.mjs';
+import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
+import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { validAdvice } from '../meta/advisor-fixtures.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
@@ -135,6 +139,7 @@ test('the atomically saved OW-097 D4 input and the prompt use one advice snapsho
       priorRuns: [PRIOR_RUN],
       paths: ['src/entry.mjs'],
     },
+    policy: arbiterPolicy('disagreement'),
     evidence: [snapshot],
   });
   assert.ok(Object.isFrozen(input.evidence));
@@ -142,17 +147,42 @@ test('the atomically saved OW-097 D4 input and the prompt use one advice snapsho
   const file = path.join(projectRunsRoot, 'arbiter', 'arbiter-input.json');
   writeRunJsonAtomic(file, input);
   fs.writeFileSync(resultFile, '{}', 'utf8');
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const saved = readJsonFileSync(file);
   assert.deepEqual(saved, input);
   const section = arbiterInputSection(saved);
-  assert.equal(section, arbiterEvidenceSection(saved.evidence));
-  assert.match(section, /^## Prior advice\n/);
+  assert.ok(section.includes(arbiterPolicy('disagreement').stance));
+  assert.ok(section.endsWith(arbiterEvidenceSection(saved.evidence)));
   assert.deepEqual(Buffer.from(section, 'utf8'), Buffer.from(arbiterInputSection(input), 'utf8'));
+});
+
+test('a fresh operator request passes the validated stance, doubt and agreeing evidence to the payload', () => {
+  loadRunEnv();
+  const repoRoot = makeTempTree('arbiter-doubt-repo-');
+  const projectRunsRoot = makeTempTree('arbiter-doubt-runs-');
+  const { snapshot } = adviceFixture(projectRunsRoot);
+  const doubt = 'Does the current boundary own retries?\nCheck timeouts.';
+  const taskText = TASK.replace('\ndisagreement\n', '\noperator-request\n')
+    .replace('\nsplit: Each caller', `\n${snapshot.recommendation.option_id}: Each caller`) +
+    `\n## Operator doubt\n${doubt}\n`;
+  const arbiterInput = arbiterInputOrRefuse({ taskText, projectRunsRoot, repoRoot });
+  assert.equal(arbiterInput.input.policy, arbiterPolicy('operator-request'));
+  assert.equal(arbiterInput.input.task.operatorDoubt, doubt);
+  assert.deepEqual(arbiterInput.input.evidence, [snapshot]);
+
+  const { taskMarkdown } = buildLaunchPayload({
+    opts: { agent: 'codex-arbiter', models: {} }, taskText, repoRoot, arbiterInput,
+    isGitRepo: false, runDir: path.join(projectRunsRoot, 'arbiter'),
+  });
+  assert.ok(taskMarkdown.includes(arbiterInputSection(arbiterInput.input)));
+  assert.match(taskMarkdown, /^> Does the current boundary own retries\?\n> Check timeouts\.$/m);
+  assert.match(taskMarkdown, /^## Prior advice$/m);
+  assert.doesNotMatch(taskMarkdown, /disagre|expensive to undo/i);
 });
 
 for (const [name, taskText, cause] of [
   ['malformed task', '## Options\n- keep: Keep.\n', /add a "## Question" section/],
   ['missing prior run', TASK, /Prior run "2026-11-19_145500_keep-boundary".*folder does not exist/],
+  ['missing operator doubt', TASK.replace('\ndisagreement\n', '\noperator-request\n'), /add a non-empty "## Operator doubt"/],
 ]) {
   test(`refuses ${name} before a launch can create a run`, (t) => {
     const repoRoot = makeTempTree('arbiter-refusal-repo-');

@@ -306,8 +306,11 @@ test('strict mode rejects a missing checklist folder even when the register is v
 });
 
 test('real repository register passes the CLI', (context) => {
-  if (['docs/plans', 'docs/checklists'].every((directory) => !fs.existsSync(path.join(root, directory)))) {
-    context.skip('Both workroom folders are absent in this public clone; there is no real register to validate.');
+  // OW-118: Worktree copies may contain the untracked workroom folders without the CLI inputs.
+  const missingInput = [registerPath, 'docs/checklists/operator-checklists.md']
+    .find((file) => !fs.existsSync(path.join(root, file)));
+  if (missingInput) {
+    context.skip(`Required workroom file is missing: ${missingInput}`);
     return;
   }
   const result = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 15_000 });

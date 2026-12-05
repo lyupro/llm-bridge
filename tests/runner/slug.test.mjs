@@ -60,10 +60,10 @@ test('an old generic-slug folder is found by order id and task fingerprint', () 
     },
   ]);
 
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'plan-29-new-order', '', orderId), [
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'plan-29-new-order', '', orderId), [
     '2026-08-04_203514_build',
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'plan-29-new-order', hash, ''), [
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'plan-29-new-order', hash, ''), [
     '2026-08-04_203514_build',
   ]);
 });

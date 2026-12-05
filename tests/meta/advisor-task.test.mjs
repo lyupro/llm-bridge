@@ -42,6 +42,13 @@ test('empty input has no parsed values and explicitly refuses the missing sectio
   assert.equal(advisorTaskRefusal(TASK), null);
 });
 
+test('OW-114 keeps the advisor blind to Operator doubt', () => {
+  for (const heading of ['## Operator doubt', '### OPERATOR  DOUBT ###', 'Operator doubt\n--------------']) {
+    assert.match(advisorTaskRefusal(`${TASK}\n${heading}\nCheck the shared premise.\n`),
+      /Operator +doubt line .*belongs to codex-arbiter/i);
+  }
+});
+
 const INVALID_TASKS = [
   ['missing Options', TASK.replace('## Options', '## Alternatives'), /Options.*## Options/],
   ['no options', TASK.replace(/- keep:.*\n- split-2:.*\n/, ''), /Options line 4.*two/],

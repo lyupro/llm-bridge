@@ -314,7 +314,7 @@ test('gentle prune leaves the run chain and tree snapshots readable', async (t) 
   const result = await prune(['alpha', '-f'], options(root));
 
   assert.equal(result.exitCode, 0);
-  assert.deepEqual(chainRuns(path.join(root, 'alpha'), repo, 'chain'), [first, second]);
+  assert.deepEqual(chainRuns(path.join(root, 'alpha'), repo, 'codex-build', 'chain'), [first, second]);
   assert.equal(fs.readFileSync(path.join(root, 'alpha', first, 'state-before.txt'), 'utf8'), `before-${first}`);
   assert.equal(fs.readFileSync(path.join(root, 'alpha', second, 'state-after.txt'), 'utf8'), `after-${second}`);
 });

@@ -119,13 +119,18 @@ export const RULES = Object.freeze({
     },
   }),
   'ready-grant-line': Object.freeze({
-    data: Object.freeze(['variant', 'run', 'reason', 'orderId']),
+    data: Object.freeze(['variant', 'run', 'reason', 'orderId', 'agent', 'labels']),
     topic: 'order',
     rule: 'Write a ready continue grant with the latest run and the orchestrator\'s reason, or a retry grant ' +
       'with that failed pass\'s recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the ' +
       'handoff instead of a grant; without a run there is no ready grant.',
-    message: ({ variant, run, reason, orderId }) => {
-      if (variant === 'none') return 'Ready grant line: none (there is no run to continue).';
+    message: ({ variant, run, reason, orderId, agent, labels }) => {
+      if (variant === 'none') {
+        return labels
+          ? `Ready grant line: none (${agent} does not accept ${labels.join(' or ')} as a grant label). ` +
+            'A new order id starts a new pass.'
+          : 'Ready grant line: none (there is no run to continue).';
+      }
       if (variant === 'capacity') {
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
           `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
@@ -252,10 +257,17 @@ export const RULES = Object.freeze({
     message: ({ agent, phase }) => `a resume continues the named run's own agent and phase: ${agent}/${phase}.`,
   }),
   'repeat-task-grant-required': Object.freeze({
-    data: Object.freeze(['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest']),
+    data: Object.freeze(['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest', 'orderId', 'run', 'repairLabels']),
     topic: 'order',
     rule: 'Ask the orchestrator for a continue grant before repeating an existing task, even under a different slug.',
-    message: ({ violation, continueLabel, slugLabel, slug, count, latest, hints }) => {
+    message: ({ violation, continueLabel, slugLabel, slug, count, latest, hints, orderId, run, repairLabels }) => {
+      if (violation === 'arbitration') {
+        const previous = `Order id ${JSON.stringify(orderId)} already has a started arbitration. ` +
+          `Latest started pass: ${latest}. A new arbitration needs a new order id.`;
+        return repairLabels.length
+          ? `${previous} To repeat the failed pass of this arbitration, use ${repairLabels.join(' or ')} naming ${run}.`
+          : previous;
+      }
       let previous;
       if (violation === 'renamed') previous = `this task already ran in this repository under the name “${slug}”`;
       else if (violation === 'existing') previous = `runs for task “${slug}” already exist in this repository`;

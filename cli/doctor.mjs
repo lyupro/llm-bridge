@@ -36,6 +36,7 @@ import { readHostObservations } from '../src/home/lib/host-observations.mjs';
 import { activeHostVersions } from './active-hosts.mjs';
 import { otherHostCheck, sessionHostCheck, sessionHostVersions } from './session-hosts.mjs';
 import { liveRunsCheck, projectRunsCheck, retentionCheck, runsRootCheck } from './doctor-runs.mjs';
+import { liveCatalogCheck } from './doctor-live-catalog.mjs';
 import { modelFamilyCheck } from './doctor-model-family.mjs';
 import { scanRunRecords } from './doctor-run-records.mjs';
 
@@ -170,7 +171,8 @@ export async function diagnose({
   checks.push(...await pendingInstallChecks(host));
   const claudeRules = await claudeRulesCheck(host, record);
   checks.push(claudeRules);
-  checks.push(await permissionsCheck(host));
+  const permissions = await permissionsCheck(host);
+  checks.push(permissions);
   const bridge = bridgeProbe();
   checks.push(bridgeCommandCheck(bridge));
   checks.push(...await hookChecks(host, record, launcherProbe));
@@ -229,6 +231,9 @@ export async function diagnose({
   const runsRoot = runsRootCheck({ get resolution() { return (resolution = runsRootResolution()); } });
   checks.push(runsRoot);
   const unavailable = 'unavailable: LLM_BRIDGE_RUNS_ROOT points under a retired runs root';
+  checks.push(resolution?.staleOverride ? check('liveCatalog', 'warn', `unknown: ${unavailable}`)
+    : resolution ? liveCatalogCheck(resolution.root)
+      : check('liveCatalog', 'warn', `unknown: runs root unavailable: ${runsRoot.value}`));
   const projectRuns = resolution?.staleOverride ? check('projectRuns', 'fail', unavailable)
     : resolution ? projectRunsCheck(resolution) : check('projectRuns', 'fail', runsRoot.value);
   checks.push(resolution?.staleOverride ? check('liveRuns', 'fail', unavailable)
@@ -254,7 +259,7 @@ export async function diagnose({
 
   return {
     exitCode: !record || recordBroken || missingFiles.length || agents.status === 'fail' || rules[0].status === 'fail'
-      || homeImage.status === 'fail' || claudeRules.status === 'fail'
+      || homeImage.status === 'fail' || claudeRules.status === 'fail' || permissions.status === 'fail'
       || hostContractStatus === 'fail' || retention.status === 'fail' || conventions.status === 'fail'
       || runsRoot.status === 'fail' || projectRuns.status === 'fail'
       || checks.some((item) => /^(hook|dispatcherContract|dispatcherModel|sandbox):/.test(item.key) && item.status === 'fail')

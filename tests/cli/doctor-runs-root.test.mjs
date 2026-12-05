@@ -143,6 +143,9 @@ test('a corrupt move record fails default resolution and keeps all doctor run di
   });
   assert.equal(result.checks.find((item) => item.key === 'projectRuns').status, 'fail');
   assert.equal(result.checks.find((item) => item.key === 'liveRuns').status, 'warn');
+  assert.deepEqual(result.checks.find((item) => item.key === 'liveCatalog'), {
+    key: 'liveCatalog', status: 'warn', value: `unknown: runs root unavailable: ${message}`,
+  });
   assert.equal(result.exitCode, 1);
 });
 
@@ -175,6 +178,9 @@ test('doctor marks stale-root checks unavailable without reading it (Plan_77 F2)
   }
   const result = await diagnose({ host, codexProbe, currentPackage: ownPackage });
   assert.equal(staleReads, 0, 'Plan_77 D6 refuses the retired root before any run reads');
+  assert.deepEqual(result.checks.find((item) => item.key === 'liveCatalog'), {
+    key: 'liveCatalog', status: 'warn', value: 'unknown: unavailable: LLM_BRIDGE_RUNS_ROOT points under a retired runs root',
+  });
   for (const key of ['projectRuns', 'liveRuns']) {
     assert.deepEqual(result.checks.find((item) => item.key === key), {
       key, status: 'fail', value: 'unavailable: LLM_BRIDGE_RUNS_ROOT points under a retired runs root',

@@ -20,7 +20,7 @@ import { AGENTS } from '../agents.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
 import { automaticSuccessorOf, lastRunHints, sameRun } from './continuation-outcome.mjs';
 import { GRANT_POLICY, RECORDED_STATUS, grantPolicyOf, isRecordedStatus, statusDispatch } from './recorded-statuses.mjs';
-export { readyGrantLines } from './continuation-outcome.mjs';
+export { lastRunHints, readyGrantLines } from './continuation-outcome.mjs';
 export { sameRun } from './continuation-outcome.mjs';
 
 function namedRunDirectory(runsRootPath, run) {
@@ -52,7 +52,7 @@ function normalizeGrant(grant) {
  * unrunnable, which is a worse failure than the retry storm this limit exists to stop.
  */
 export function continuationRefusal(runsRootPath, chain, isContinue, orderId, grant, {
-  taskHash, liveness = workerMayBeAlive,
+  agent, taskHash, liveness = workerMayBeAlive,
 } = {}) {
   const continuation = normalizeGrant(grant);
   // Plan_63 D9: only header grant objects authorize a pass; a string is no grant.
@@ -60,7 +60,7 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
 
   const refuse = (violation, values) => [orderRuleMessage('continuation-grant-usable', {
     violation, labelName: orderInputName('continue'), run: continuation.run,
-    hints: lastRunHints(runsRootPath, chain, continuation.reason), ...values,
+    hints: lastRunHints(runsRootPath, chain, agent, continuation.reason), ...values,
   }), orderDiagnosticMessage('run-not-created')].join(' ');
 
   const namedDirectory = namedRunDirectory(runsRootPath, continuation.run);

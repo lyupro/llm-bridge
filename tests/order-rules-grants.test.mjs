@@ -36,6 +36,8 @@ const repairMessages = [
     'Ready grant line: none (run B has no recognized verdict).'],
   ['ready-grant-line', { variant: 'capacity-then-silence' },
     'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.'],
+  ['ready-grant-line', { variant: 'none', agent: 'codex-arbiter', labels: ['`continue:`'] },
+    'Ready grant line: none (codex-arbiter does not accept `continue:` as a grant label). A new order id starts a new pass.'],
 ];
 const hints = [4, 1, 2].map((index) => {
   const [key, values] = repairMessages[index];
@@ -227,20 +229,20 @@ test('continuation callers preserve every complete refusal and null success', ()
   const meta = { status: 'FAIL', reason: 'capacity' };
   for (const name of ['A', 'B']) writeRun(root, name, status, meta);
   for (const [index, chain, run] of [[0, ['A', 'B'], 'missing'], [1, ['A', 'B'], 'A'], [2, ['A', 'B'], 'B']]) {
-    assert.equal(continuationRefusal(root, chain, true, 'o', grant(run)),
+    assert.equal(continuationRefusal(root, chain, true, 'o', grant(run), { agent: 'codex-scout' }),
       atRoot(continuationMessages[index][2], root) + suffix);
   }
   writeRun(root, 'B', { ...status, state: 'running' }, meta);
-  assert.equal(continuationRefusal(root, ['B'], true, 'o', grant('B')),
+  assert.equal(continuationRefusal(root, ['B'], true, 'o', grant('B'), { agent: 'codex-scout' }),
     atRoot(continuationMessages[3][2], root) + suffix);
   writeRun(root, 'B', status, meta);
-  assert.equal(continuationRefusal(root, ['B'], true, 'o', grant('B')), null);
-  assert.equal(continuationRefusal(root, ['B'], true, 'new-order', grant('B')), null);
+  assert.equal(continuationRefusal(root, ['B'], true, 'o', grant('B'), { agent: 'codex-scout' }), null);
+  assert.equal(continuationRefusal(root, ['B'], true, 'new-order', grant('B'), { agent: 'codex-scout' }), null);
   for (const input of [undefined, null, 'continue: B — finish tests', { run: 'B' }]) {
-    assert.equal(continuationRefusal(root, ['B'], true, 'o', input), null);
+    assert.equal(continuationRefusal(root, ['B'], true, 'o', input, { agent: 'codex-scout' }), null);
   }
-  assert.equal(continuationRefusal(root, ['A', 'B'], false, 'o', grant('B')), null);
-  const empty = continuationRefusal(root, [], true, 'o', grant('missing'));
+  assert.equal(continuationRefusal(root, ['A', 'B'], false, 'o', grant('B'), { agent: 'codex-scout' }), null);
+  const empty = continuationRefusal(root, [], true, 'o', grant('missing'), { agent: 'codex-scout' });
   assert.ok(empty.includes('Last run: none. Outcome: none. Ready grant line: none (there is no run to continue).'));
   assert.deepEqual(fs.readdirSync(root).sort(), ['A', 'B']);
 });
@@ -267,7 +269,7 @@ test('retry callers preserve every complete refusal, gate priority and null succ
   assert.equal(retryRefusal(root, ['B'], true, 'o', grant('B'), () => false), null);
   for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     writeRun(root, 'B', status, { status: verdict });
-    const refusal = handoffRefusal(root, ['B'], 'o', { ...grant('B'), kind: 'retry' });
+    const refusal = handoffRefusal(root, ['B'], 'o', { ...grant('B'), kind: 'retry' }, 'codex-scout');
     assert.ok(refusal.message.startsWith(`Retry is refused: run B ended ${verdict} and order o was handed off to the next executor; a retry would repeat it on the same bridge. `));
     assert.ok(refusal.message.endsWith(suffix));
   }
@@ -276,22 +278,22 @@ test('retry callers preserve every complete refusal, gate priority and null succ
 
 test('ready grant callers preserve reason selection and retry eligibility', () => {
   const root = makeTempTree('order-rules-grants-ready-');
-  assert.equal(readyGrantLines(root, []), repairMessages[0][2]);
+  assert.equal(readyGrantLines(root, [], 'codex-scout'), repairMessages[0][2]);
   const status = { state: 'finished', order_id: ' o ', reason: 'status reason' };
   for (const [verdict, handoff] of [['FAIL'], ['LIMIT', repairMessages[6][2]], ['UNAVAILABLE', repairMessages[7][2]]]) {
     writeRun(root, 'B', status, { status: verdict, reason: ' capacity ' });
     if (handoff) {
-      assert.equal(readyGrantLines(root, ['B'], ' finish tests '), handoff);
-      assert.equal(readyGrantLines(root, ['B'], ' '), handoff);
+      assert.equal(readyGrantLines(root, ['B'], 'codex-scout', ' finish tests '), handoff);
+      assert.equal(readyGrantLines(root, ['B'], 'codex-scout', ' '), handoff);
       continue;
     }
-    assert.equal(readyGrantLines(root, ['B'], ' finish tests '), repairMessages[1][2] + ' ' + repairMessages[2][2]);
-    assert.equal(readyGrantLines(root, ['B'], ' '),
+    assert.equal(readyGrantLines(root, ['B'], 'codex-scout', ' finish tests '), repairMessages[1][2] + ' ' + repairMessages[2][2]);
+    assert.equal(readyGrantLines(root, ['B'], 'codex-scout', ' '),
       'Ready grant line: continue: B — capacity. Ready retry line: retry: B — capacity (repeats that pass under order o).');
   }
   for (const [record, verdict] of [[status, 'OK'], [{ state: 'finished' }, 'FAIL'], [status, undefined]]) {
     writeRun(root, 'B', record, { status: verdict, reason: 'capacity' });
-    assert.equal(readyGrantLines(root, ['B']), 'Ready grant line: continue: B — capacity.');
+    assert.equal(readyGrantLines(root, ['B'], 'codex-scout'), 'Ready grant line: continue: B — capacity.');
   }
 });
 

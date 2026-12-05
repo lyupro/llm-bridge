@@ -7,7 +7,7 @@ import {
   fileFingerprint,
 } from './manifest.mjs';
 import { plannedContent } from './copy.mjs';
-import { RULE_LIST_NAMES, inspectPermissions } from './permissions.mjs';
+import { RULE_LIST_NAMES, inspectPermissions, retirePermissionRules } from './permissions.mjs';
 import { readRulesIndex } from './rules-index.mjs';
 import { classifyRulesOwnership } from './rules-ownership.mjs';
 import { installRecordPath } from './install-record.mjs';
@@ -124,6 +124,14 @@ export async function rulesCheck(host, record) {
 
 export async function permissionsCheck(host) {
   try {
+    // OW-117: a relative allow in user scope authorized any repository's bin/llm-bridge.mjs.
+    // A retired pair restored by a backup or an old writer must fail host readiness.
+    const { matched } = await retirePermissionRules(host.settingsPath, { dryRun: true });
+    if (matched.length) {
+      const pairs = matched.map(({ list, rule }) => `${list}: ${rule}`);
+      return check('permissions', 'fail',
+        `retired permission rules in ${host.settingsPath}. Found ${pairs.join(', ')}. Run llm-bridge update for the same host and scope.`);
+    }
     const status = await inspectPermissions(host.settingsPath);
     // Permission rules are an optional operator action; Plan_22 keeps their absence a warning so
     // doctor does not turn a healthy installation red merely because hardening was not requested.

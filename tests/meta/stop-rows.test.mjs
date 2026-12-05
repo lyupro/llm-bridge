@@ -5,6 +5,7 @@ import path from 'node:path';
 import { collect } from '../../src/home/lib/write-meta.mjs';
 import { failReply } from '../../src/home/lib/meta/reply.mjs';
 import { stopRows } from '../../src/home/lib/meta/stop-rows.mjs';
+import { ORDER_AGENTS, orderLabelsFor } from '../../src/home/lib/order-schema.mjs';
 import { makeRun } from './test-fixtures.mjs';
 
 function storedMeta() {
@@ -29,7 +30,7 @@ test('renders exactly three rows from stored assessments, without reclassifying 
   meta.silence_policy = { threshold_ms: 1 };
   meta.treatment.action = 'inspect-evidence';
   const before = structuredClone(meta);
-  assert.deepEqual(stopRows(meta), [
+  assert.deepEqual(stopRows(meta, undefined, 'codex-advisor'), [
     'Situation: silent-stall-candidate · silence=12345 ms · threshold=996000 ms · command=none',
     'Continuation: automatic blocked (recovery-policy-missing) · grant blocked ()',
     'Treatment: inspect-evidence · diagnostic only, nothing runs it',
@@ -45,7 +46,7 @@ for (const [field, expected] of [
   test(`renders the ${field} null placeholder independently`, () => {
     const meta = storedMeta();
     meta.situation[field] = field === 'commands' ? { state: null } : null;
-    assert.equal(stopRows(meta)[0], expected);
+    assert.equal(stopRows(meta, undefined, 'codex-advisor')[0], expected);
   });
 }
 
@@ -53,7 +54,7 @@ test('zero silence and threshold remain numeric rather than becoming placeholder
   const meta = storedMeta();
   meta.situation.silence_ms = 0;
   meta.situation.threshold_ms = 0;
-  assert.equal(stopRows(meta)[0],
+  assert.equal(stopRows(meta, undefined, 'codex-advisor')[0],
     'Situation: silent-stall-candidate · silence=0 ms · threshold=0 ms · command=none');
 });
 
@@ -68,7 +69,7 @@ test('preserves all blocking codes, their stored order and duplicates without tr
     'writer-role-not-approved', 'stop-record-missing',
     'thread-unavailable', 'session-evidence-not-observed', 'process-tree-stop-unverified',
   ];
-  assert.equal(stopRows(meta)[1],
+  assert.equal(stopRows(meta, undefined, 'codex-advisor')[1],
     'Continuation: automatic blocked (z-stored-first, a-stored-second, z-stored-first, recovery-policy-missing, writer-role-not-approved, thread-unavailable, session-evidence-not-observed, command-evidence-unknown, threshold-unconfigured, process-tree-stop-unverified) · grant blocked (writer-role-not-approved, stop-record-missing, thread-unavailable, session-evidence-not-observed, process-tree-stop-unverified)');
 });
 
@@ -84,13 +85,13 @@ for (const [automatic, grant, expected] of [
       automatic: { allowed: automatic, blocking_reasons: [] },
       grant: { allowed: grant, blocking_reasons: [] },
     };
-    assert.equal(stopRows(meta, makeRun())[1], expected);
+    assert.equal(stopRows(meta, makeRun(), 'codex-advisor')[1], expected);
   });
 }
 
 test('an absent or null situation keeps older records free of stop rows', () => {
-  assert.deepEqual(stopRows({}), []);
-  assert.deepEqual(stopRows({ situation: null }), []);
+  assert.deepEqual(stopRows({}, undefined, 'codex-advisor'), []);
+  assert.deepEqual(stopRows({ situation: null }, undefined, 'codex-advisor'), []);
 });
 
 test('an allowed grant with an order id inserts the exact ready resume line after Continuation', () => {
@@ -99,7 +100,7 @@ test('an allowed grant with an order id inserts the exact ready resume line afte
   meta.continuation_eligibility.grant = { allowed: true, blocking_reasons: [] };
   const before = structuredClone(meta);
   const expected = `Ready resume line: resume: ${path.basename(dir)} — continue after silent-stall-candidate (continues that pass's Codex thread under order ow066-o7).`;
-  const rows = stopRows(meta, dir);
+  const rows = stopRows(meta, dir, 'codex-advisor');
   assert.equal(rows.length, 4);
   assert.equal(rows[1], 'Continuation: automatic blocked (recovery-policy-missing) · grant allowed');
   assert.equal(rows[2], expected);
@@ -117,8 +118,33 @@ test('the ready resume reason uses the recorded situation kind', () => {
   const meta = storedMeta();
   meta.situation.kind = 'recent-activity';
   meta.continuation_eligibility.grant = { allowed: true, blocking_reasons: [] };
-  assert.equal(stopRows(meta, dir)[2],
+  assert.equal(stopRows(meta, dir, 'codex-advisor')[2],
     `Ready resume line: resume: ${path.basename(dir)} — continue after recent-activity (continues that pass's Codex thread under order ow066-o7).`);
+});
+
+test('OW-114: FAIL replies advertise only resume and retry labels the order agent accepts', () => {
+  const dir = makeRun({ status: { order_id: 'ow114-s2b2' } });
+  for (const [label, grant] of [
+    ['resume', { allowed: true, blocking_reasons: [] }],
+    ['retry', { allowed: false, blocking_reasons: ['empty-resumes-exhausted'] }],
+  ]) {
+    const meta = { ...storedMeta(), reason: 'no result', events_bytes: 0, stderr_bytes: 0, result_ok: false, exit: 1 };
+    meta.continuation_eligibility.grant = grant;
+    for (const agent of ORDER_AGENTS) {
+      const accepted = orderLabelsFor(agent).some((entry) => entry.label === label);
+      const reply = failReply({ runDir: dir, agent, resultPath: path.join(dir, 'result.json') }, meta);
+      const ready = reply.filter((row) => row.startsWith('Ready '));
+      assert.equal(ready.length, Number(accepted), `${agent} ${label}`);
+      if (accepted) assert.ok(ready[0].startsWith(`Ready ${label} line: ${label}: `), agent);
+    }
+  }
+});
+
+test('a ready stop row requires an order agent', () => {
+  const dir = makeRun({ status: { order_id: 'ow114-s2b2' } });
+  const meta = storedMeta();
+  meta.continuation_eligibility.grant = { allowed: true, blocking_reasons: [] };
+  assert.throws(() => stopRows(meta, dir), /Missing or invalid agent/);
 });
 
 test('only exhausted empty resumes offer the original order on a fresh thread with a ready retry line', () => {
@@ -128,7 +154,7 @@ test('only exhausted empty resumes offer the original order on a fresh thread wi
     allowed: false, policy_version: 3, blocking_reasons: ['empty-resumes-exhausted'],
   };
   const before = structuredClone(meta);
-  const rows = stopRows(meta, dir);
+  const rows = stopRows(meta, dir, 'codex-advisor');
   assert.deepEqual(rows, [
     'Situation: silent-stall-candidate · silence=12345 ms · threshold=996000 ms · command=none',
     'Continuation: automatic blocked (recovery-policy-missing) · grant blocked (empty-resumes-exhausted)',
@@ -157,7 +183,7 @@ test('empty resumes combined with another blocker preserve exactly the existing 
   ]) {
     const meta = storedMeta();
     meta.continuation_eligibility.grant.blocking_reasons = blocking_reasons;
-    assert.deepEqual(stopRows(meta, dir), [
+    assert.deepEqual(stopRows(meta, dir, 'codex-advisor'), [
       'Situation: silent-stall-candidate · silence=12345 ms · threshold=996000 ms · command=none',
       `Continuation: automatic blocked (recovery-policy-missing) · grant blocked (${blocking_reasons.join(', ')})`,
       'Treatment: retain-stop-facts · diagnostic only, nothing runs it',
@@ -169,7 +195,7 @@ test('exhausted empty resumes without a usable order id add no explanation or re
   const meta = storedMeta();
   meta.continuation_eligibility.grant.blocking_reasons = ['empty-resumes-exhausted'];
   for (const order_id of [undefined, null, '', '   ', 42]) {
-    const rows = stopRows(meta, makeRun({ status: { order_id } }));
+    const rows = stopRows(meta, makeRun({ status: { order_id } }), 'codex-advisor');
     assert.equal(rows.length, 3);
     assert.equal(rows.some((row) => /Ready|fresh thread/.test(row)), false);
   }
@@ -181,7 +207,7 @@ test('the ready resume line requires grant.allowed to be exactly true', () => {
     const meta = storedMeta();
     meta.continuation_eligibility.automatic.allowed = true;
     meta.continuation_eligibility.grant = { allowed, blocking_reasons: [] };
-    const rows = stopRows(meta, dir);
+    const rows = stopRows(meta, dir, 'codex-advisor');
     assert.equal(rows.length, 3);
     assert.equal(rows.some((row) => row.startsWith('Ready resume line:')), false);
   }
@@ -192,9 +218,9 @@ test('an allowed grant without a recorded order id adds no ready resume line', (
   meta.continuation_eligibility.grant = { allowed: true, blocking_reasons: [] };
   for (const order_id of [undefined, null, '', '   ', 42]) {
     const dir = makeRun({ status: { order_id } });
-    assert.equal(stopRows(meta, dir).length, 3);
+    assert.equal(stopRows(meta, dir, 'codex-advisor').length, 3);
   }
-  assert.equal(stopRows(meta, makeRun()).length, 3);
+  assert.equal(stopRows(meta, makeRun(), 'codex-advisor').length, 3);
 });
 
 test('a stored Codex-failed-turn blocker renders without a ready resume line', () => {
@@ -203,7 +229,7 @@ test('a stored Codex-failed-turn blocker renders without a ready resume line', (
   meta.continuation_eligibility.grant.blocking_reasons = ['codex-turn-failed'];
   meta.continuation_eligibility.automatic.blocking_reasons = ['codex-turn-failed', 'not-silent-stall'];
   meta.treatment.action = 'narrow-order-or-lower-effort';
-  const rows = stopRows(meta, makeRun({ status: { order_id: 'ow078-b2' } }));
+  const rows = stopRows(meta, makeRun({ status: { order_id: 'ow078-b2' } }), 'codex-advisor');
   assert.equal(rows.length, 3);
   assert.match(rows[1], /grant blocked \(codex-turn-failed\)/);
   assert.equal(rows.some((row) => row.startsWith('Ready resume line:')), false);
@@ -211,7 +237,7 @@ test('a stored Codex-failed-turn blocker renders without a ready resume line', (
 });
 
 test('a present situation requires its stored assessments instead of supplying silent defaults', () => {
-  assert.throws(() => stopRows({ situation: storedMeta().situation }), TypeError);
+  assert.throws(() => stopRows({ situation: storedMeta().situation }, undefined, 'codex-advisor'), TypeError);
 });
 
 test('an archived FAIL reply without assessments adds only its Action row', () => {

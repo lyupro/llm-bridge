@@ -33,7 +33,7 @@ export const expectedData = {
   'retry-grant-usable': ['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor', 'status'],
   'resume-grant-usable': ['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName',
     'blockers', 'state', 'reason', 'recordedAt', 'currentAt', 'reasons', 'successor', 'frozenDecisions', 'decisions', 'status'],
-  'ready-grant-line': ['variant', 'run', 'reason', 'orderId'],
+  'ready-grant-line': ['variant', 'run', 'reason', 'orderId', 'agent', 'labels'],
   'grant-last-run-hint': ['variant', 'run', 'status', 'reason'],
   'advise-scope-input-required': [],
   'advise-scope-result-readable': ['scopeFile', 'message'],
@@ -41,7 +41,7 @@ export const expectedData = {
   'advisor-scope-continuation': ['phaseLabel', 'continueLabel'],
   'retry-pass-identity': ['agent', 'phase'],
   'resume-pass-identity': ['agent', 'phase'],
-  'repeat-task-grant-required': ['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest'],
+  'repeat-task-grant-required': ['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest', 'orderId', 'run', 'repairLabels'],
   'advisor-advise-continuation': ['phaseLabel', 'continueLabel'],
   'build-advice-required': [],
   'advise-scope-run-required': ['violation'],
@@ -120,4 +120,15 @@ export const expectedData = {
   'next-action-row-conflict': [],
   'next-action-variant-required': [],
   'run-status-known': ['status'],
+};
+export const expectedArbiterRules = {
+  'advisor-task-arbiter-input': 'Send briefs with Trigger, Position, Prior runs, or Operator doubt headings to codex-arbiter so codex-advisor remains blind.',
+  'arbiter-task-shape': 'For codex-arbiter, write ## Question, ## Options (at least two distinct - option-id: description items ' +
+    'with ids matching [a-z0-9][a-z0-9-]*), ## Trigger (one line with disagreement, irreversible, or operator-request), ' +
+    '## Position (option-id: rationale), and ## Paths (repository-relative list items). ' +
+    'At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. ' +
+    'In ## Prior runs, list each bare run-folder name at most once. Include a non-empty ## Operator doubt only for operator-request.',
+  'arbiter-prior-run': "Name completed, OK codex-advisor advise runs from this project's runs root with intact advice results. " +
+    'At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. ' +
+    'For disagreement, at least one must recommend a different option from Position.',
 };

@@ -1,6 +1,6 @@
 ---
 name: codex-arbiter
-description: Независимое третье мнение по одной спорной или необратимой развилке в дизайне. Работу выполняет Codex CLI по подписке ChatGPT, строго read-only. Вызывай только когда advisor и оркестратор выбрали разные варианты, а оператор сомневается, либо когда решение необратимо или дорого. Это отдельный запуск вне цепочки advisor. Полный отчёт — `report.md` в папке прогона, в чате — не более пяти строк и путь. {{CODEX_REQUIRED_INPUTS_SUMMARY}} {{CODEX_STOP_SUMMARY}}
+description: Независимое третье мнение по одной развилке в дизайне. Работу выполняет Codex CLI по подписке ChatGPT, строго read-only. Поводы: `disagreement`, `irreversible` или `operator-request`. Арбитраж — отдельный заказ со своим order id, вне цепочки advisor. Полный отчёт — `report.md` в папке прогона, в чате — не более пяти строк и путь. {{CODEX_REQUIRED_INPUTS_SUMMARY}} {{CODEX_STOP_SUMMARY}}
 model: haiku
 tools: Bash
 ---
@@ -20,12 +20,33 @@ The task file must use these headings and formats.
 
 - `## Question` — the design question to arbitrate.
 - `## Options` — at least two `- option-id: description` items with distinct ids matching `[a-z0-9][a-z0-9-]*`.
-- `## Trigger` — one line containing `disagreement` or `irreversible`.
+- `## Trigger` — one line with a value from the list below.
 - `## Position` — the orchestrator's position in `option-id: rationale` format.
 - `## Paths` — repository-relative paths, one per list item.
-- `## Prior runs` — required for `disagreement`. List at least one bare run-folder name from a
-  completed `OK` advisor `advise` run of this repository, each at most once. At least one must
-  recommend a different option from `## Position`.
+- `## Prior runs` — bare run-folder names of completed `OK` `codex-advisor` `advise` runs from this
+  project with intact results. List each at most once.
+
+### Trigger values
+
+- `disagreement` requires at least one completed `OK` `codex-advisor` `advise` run that recommends
+  a different option from `## Position`.
+- `irreversible` is for a decision that is irreversible or expensive to undo. No prior runs are needed.
+- `operator-request` requires at least one completed `OK` `codex-advisor` `advise` run, which may
+  agree with `## Position`. Add a non-empty `## Operator doubt` section naming what to examine.
+
+## Repeating an order
+
+Within the project, one exact, case-sensitive `codex-arbiter` order id identifies an arbitration.
+Slug and task text never join it to other runs. Advisor runs in `## Prior runs` are evidence
+only and stay outside the arbitration's chain.
+
+Resending the same order id and brief attaches to the run in flight or returns its saved verdict.
+A changed brief under the same id is refused as a conflict. A new arbitration needs a new order
+id, even for the same question.
+
+Repeat a failed pass under the same order id only when the runner offers `retry:` or `resume:`.
+Name the failed run in the grant. For `retry:`, resend the original brief to start a fresh thread.
+For `resume:`, send a plain note as the body to continue the failed run's own thread.
 
 ## What you return
 

@@ -34,16 +34,17 @@ export function ownerPredatesHashScheme(owner) {
   return owner.status.task_hash_scheme !== TASK_HASH_SCHEME;
 }
 
-export function orderOwnerConflictText(owner, ownerDir, orderId) {
+export function orderOwnerConflictText(owner, ownerDir, orderId, passIdentity) {
+  const arbitration = passIdentity === 'order-id';
   // Plan_75 D5, 2026-10-03: an old hash cannot prove that a repeated order is a different task.
   if (ownerPredatesHashScheme(owner)) {
     return orderRuleMessage('order-id-owner', {
-      violation: 'predates-hash-scheme', orderId, ownerDir,
+      violation: arbitration ? 'arbitration-predates-hash-scheme' : 'predates-hash-scheme', orderId, ownerDir,
       slug: owner.status.slug, startedAt: owner.status.started_at, hashScheme: TASK_HASH_SCHEME,
     });
   }
   return orderRuleMessage('order-id-owner', {
-    violation: 'different-task', orderId, ownerDir,
+    violation: arbitration ? 'arbitration-brief-changed' : 'different-task', orderId, ownerDir,
     slug: owner.status.slug, startedAt: owner.status.started_at, labelName: orderInputName('order id'),
   });
 }

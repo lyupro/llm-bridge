@@ -1,16 +1,29 @@
 /** Owns task-body order rules under Plan_79 D4, including OW-097's arbitration brief and prior advice. */
+import { ARBITER_POLICIES, arbiterRequiredSections } from '../meta/arbiter-policy.mjs';
 
-// The rule catalog imports nothing from the runner (tests/order-registry-layout.test.mjs copies it alone).
+// The rule catalog imports nothing from the runner, only dependency-free data modules such as the OW-114 trigger
+// policy (tests/order-registry-layout.test.mjs copies the catalog with exactly those modules).
 // tests/runner/question-kind.test.mjs fails when this list drifts from the classifier's marker table.
 const REGISTERED_MARKERS = '[context-only], [web-research]';
+
+const andList = new Intl.ListFormat('en');
+const orList = new Intl.ListFormat('en', { type: 'disjunction' });
+const triggers = ARBITER_POLICIES.map(({ trigger }) => trigger);
+const quotedTriggers = orList.format(triggers.map((trigger) => JSON.stringify(trigger)));
+const requiredPriorRuns = andList.format(ARBITER_POLICIES.filter((entry) => entry.requiresPriorRuns).map(({ trigger }) => trigger));
+const optionalPriorRuns = andList.format(ARBITER_POLICIES.filter((entry) => !entry.requiresPriorRuns).map(({ trigger }) => trigger));
+const differentOption = andList.format(ARBITER_POLICIES.filter((entry) => entry.requiresDifferentOption).map(({ trigger }) => trigger));
+const priorRunPolicy = `At least one prior run is required for ${requiredPriorRuns}. Prior runs are optional for ${optionalPriorRuns}.`;
+const extraSectionRules = ARBITER_POLICIES.flatMap(({ trigger, requiredSections }) =>
+  Object.keys(requiredSections).map((heading) => `Include a non-empty ## ${heading} only for ${trigger}.`));
 
 const ARBITER_TASK_DETAILS = {
   'empty-question': 'write a non-empty question.',
   'option-shape': 'use "- option-id: description" with id matching [a-z0-9][a-z0-9-]*.',
   'duplicate-option': 'replace the duplicate option id.',
   'too-few-options': 'provide at least two distinct options.',
-  'empty-trigger': 'write one line with "disagreement" or "irreversible".',
-  'trigger-value': 'use "disagreement" or "irreversible".',
+  'empty-trigger': `write one line with ${quotedTriggers}.`,
+  'trigger-value': `use ${quotedTriggers}.`,
   'multiple-trigger-lines': 'keep exactly one non-empty line.',
   'empty-position': 'write "option-id: rationale" as the first non-empty line.',
   'position-shape': 'use "option-id: rationale" with a non-empty rationale on the first line.',
@@ -18,7 +31,8 @@ const ARBITER_TASK_DETAILS = {
   'prior-run-item': 'put each prior run on its own "- run-folder" line.',
   'prior-run-name': 'use a bare run-folder name with no drive prefix or path separators.',
   'duplicate-prior-run': 'list the same prior run only once.',
-  'empty-prior-runs': 'list at least one prior run for disagreement.',
+  'empty-prior-runs': `list at least one prior run for ${requiredPriorRuns}.`,
+  'unexpected-section': 'remove this section for the selected trigger.',
   'path-item': 'use "- repository-relative-path" and keep the path inside the repository.',
   'empty-paths': 'add at least one repository-relative path as a list item.',
 };
@@ -136,7 +150,8 @@ export const RULES = Object.freeze({
   'advisor-task-arbiter-input': Object.freeze({
     data: Object.freeze(['heading', 'lineNo', 'line']),
     topic: 'order',
-    rule: 'Send briefs with Trigger, Position or Prior runs headings to codex-arbiter so codex-advisor remains blind.',
+    rule: `Send briefs with ${orList.format(['Trigger', 'Position', 'Prior runs', ...arbiterRequiredSections()])} ` +
+      'headings to codex-arbiter so codex-advisor remains blind.',
     message: ({ heading, lineNo, line }) =>
       `${heading} line ${lineNo} ${JSON.stringify(line)}: this arbitration order belongs to codex-arbiter.`,
   }),
@@ -144,13 +159,13 @@ export const RULES = Object.freeze({
     data: Object.freeze(['section', 'violation', 'lineNo', 'line']),
     topic: 'order',
     rule: 'For codex-arbiter, write ## Question, ## Options (at least two distinct - option-id: description items ' +
-      'with ids matching [a-z0-9][a-z0-9-]*), ## Trigger (one line with disagreement or irreversible), ' +
+      `with ids matching [a-z0-9][a-z0-9-]*), ## Trigger (one line with ${orList.format(triggers)}), ` +
       '## Position (option-id: rationale), and ## Paths (repository-relative list items). ' +
-      'For disagreement, include ## Prior runs with at least one bare run-folder name. ' +
-      'List each prior run at most once.',
+      `${priorRunPolicy} In ## Prior runs, list each bare run-folder name at most once. ${extraSectionRules.join(' ')}`,
     message: ({ section, violation, lineNo, line }) => {
       const location = `${section} line ${lineNo} ${JSON.stringify(line)}`;
       if (violation === 'missing') return `${location}: add a "## ${section}" section.`;
+      if (violation === 'missing-or-empty-section') return `${location}: add a non-empty "## ${section}" section.`;
       if (!Object.hasOwn(ARBITER_TASK_DETAILS, violation)) {
         throw new Error(`unknown arbiter-task-shape violation: ${violation}`);
       }
@@ -161,10 +176,13 @@ export const RULES = Object.freeze({
     data: Object.freeze(['run', 'violation']),
     topic: 'order',
     rule: "Name completed, OK codex-advisor advise runs from this project's runs root with intact advice results. " +
-      'For disagreement, at least one must recommend a different option from Position.',
+      `${priorRunPolicy} For ${differentOption}, at least one must recommend a different option from Position.`,
     message: ({ run, violation }) => {
       if (violation === 'no-disagreement') {
-        return `Prior runs ${JSON.stringify(run)}: for disagreement, at least one must recommend a different option from Position.`;
+        return `Prior runs ${JSON.stringify(run)}: for ${differentOption}, at least one must recommend a different option from Position.`;
+      }
+      if (violation === 'empty-prior-runs') {
+        return `Prior runs ${JSON.stringify(run)}: ${ARBITER_TASK_DETAILS['empty-prior-runs']}`;
       }
       if (!Object.hasOwn(ARBITER_RUN_DETAILS, violation)) {
         throw new Error(`unknown arbiter-prior-run violation: ${violation}`);

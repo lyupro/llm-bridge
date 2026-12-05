@@ -9,7 +9,7 @@ import { resolveHost } from '../../cli/hosts.mjs';
 import { install } from '../../cli/install.mjs';
 import { HOOK_DEFINITIONS, packageInfo } from '../../cli/manifest.mjs';
 import { hookTargets } from '../../cli/hook-targets.mjs';
-import { PERMISSION_RULES } from '../../cli/settings-declarations.mjs';
+import { PERMISSION_RULES, RETIRED_PERMISSION_RULES } from '../../cli/settings-declarations.mjs';
 import { resolveBrandHome } from '../../src/home/lib/brand-home.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { launcherEnv } from './launcher-shim.mjs';
@@ -120,7 +120,8 @@ function compareInstalled(document, fixture, proven) {
       .flatMap((group) => group.hooks);
     assert.deepEqual(written, hooks, `${event}/${matcher}: hook payloads and order`);
   }
-  assert.deepEqual(document.retired.entries, []);
+  assert.equal(document.retired.version, RETIRED_PERMISSION_RULES.version);
+  assert.deepEqual(document.retired.entries, RETIRED_PERMISSION_RULES.entries);
   assert.match(document.retired.boundary, /predecessor package.*own uninstall.*not listed here/);
 }
 

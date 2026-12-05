@@ -60,6 +60,34 @@ test('irreversible orders may omit prior runs or supply valid ones', () => {
   assert.match(arbiterTaskRefusal(irreversible.replace('2026-11-18_110000_split', '../split')), /bare run-folder/);
 });
 
+test('operator request accepts an agreeing run name and retains multiline doubt', () => {
+  const text = TASK.replace('\ndisagreement\n', '\noperator-request\n')
+    .replace('- 2026-11-18_110000_split\n', '') +
+    '\n## Operator doubt\n  Does the current boundary own retries?\n\nCheck timeouts.  \n';
+  const task = parseArbiterTask(text);
+  assert.equal(task.trigger, 'operator-request');
+  assert.equal(task.position.option, 'keep');
+  assert.deepEqual(task.priorRuns, ['2026-11-18_120000_keep']);
+  assert.equal(task.operatorDoubt, 'Does the current boundary own retries?\n\nCheck timeouts.');
+});
+
+test('operator request refuses absent or blank doubt and missing or empty prior runs', () => {
+  const text = TASK.replace('\ndisagreement\n', '\noperator-request\n');
+  for (const doubt of ['', '\n## Operator doubt\n  \n']) {
+    assert.match(arbiterTaskRefusal(text + doubt), /Operator doubt line .*add a non-empty "## Operator doubt"/);
+  }
+  const empty = text.replace(/^- 2026.*\n/gm, '') + '\n## Operator doubt\nCheck retries.\n';
+  assert.match(arbiterTaskRefusal(empty), /list at least one prior run.*operator-request/);
+  assert.match(arbiterTaskRefusal(empty.replace('## Prior runs\n', '')), /add a "## Prior runs" section/);
+});
+
+test('refuses Operator doubt under either of the other triggers', () => {
+  for (const text of [TASK, TASK.replace('\ndisagreement\n', '\nirreversible\n')]) {
+    assert.match(arbiterTaskRefusal(text + '\n## Operator doubt\nCheck retries.\n'),
+      /Operator doubt line .*remove this section for the selected trigger/);
+  }
+});
+
 test('required headings name their section and the start of the document when absent', () => {
   for (const section of ['Question', 'Options', 'Trigger', 'Position', 'Prior runs', 'Paths']) {
     const text = TASK.replace(`## ${section}\n`, '## Other\n');
@@ -78,6 +106,7 @@ const cases = [
   ['duplicate option', TASK.replace('- split-2:', '- keep:'), 'Options', 7, /duplicate option/],
   ['empty Trigger', TASK.replace('\ndisagreement\n', '\n\n'), 'Trigger', 9, /write one line/],
   ['unknown trigger', TASK.replace('\ndisagreement\n', '\nDisagreement\n'), 'Trigger', 10, /disagreement.*irreversible/],
+  ['invented trigger', TASK.replace('\ndisagreement\n', '\ninvented\n'), 'Trigger', 10, /disagreement.*irreversible.*operator-request/],
   ['two trigger lines', TASK.replace('\ndisagreement\n', '\ndisagreement\nirreversible\n'), 'Trigger', 11, /exactly one/],
   ['empty Position', TASK.replace(/^keep:.*\n\n.*integration.*\n/m, ''), 'Position', 12, /first non-empty line/],
   ['position without id', TASK.replace('keep: The migration cost is high.', 'Keep the existing design.'), 'Position', 13, /option-id: rationale/],

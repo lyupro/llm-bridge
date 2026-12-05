@@ -3,13 +3,14 @@
  *
  * The reply guard and the worktree lock must answer the same question: a status.json is live
  * only while it says `running`, its runner pid is judged alive for this run, and its progress
- * heartbeat is fresh. Keeping those probes and the directory scan here prevents the two protections from
- * disagreeing about a run, which would recreate the 2026-08-06 incident where a dead Codex
- * child left its worker and lock looking live through a grandchild-held stdio pipe.
+ * heartbeat satisfies the caller's freshness policy. Ordinary scans accept legacy records with
+ * no heartbeat. Sharing the probes and directory scan prevents the two protections from
+ * disagreeing about a run, which would recreate the 2026-08-06 incident where a dead Codex child
+ * left its worker and lock looking live through a grandchild-held stdio pipe.
  *
- * The heartbeat is required here and deliberately NOT in meta/run-state.mjs: releasing a lock
- * early costs an operator one knowing edit, while closing a record early makes a second writer
- * of its meta.json. See the comment above markAbandoned() in meta/run-state.mjs.
+ * The freshness check belongs here because releasing a lock early costs an operator one knowing
+ * edit, while closing a record early makes a second writer of its meta.json. See the comment above
+ * markAbandoned() in meta/run-state.mjs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,15 +41,13 @@ function isNonEmptyString(value) {
 }
 
 /**
- * The hook requires pid judgment plus a fresh heartbeat. Identity uncertainty stays live here
- * (fail-open), while the identity module deliberately treats a missing heartbeat as unverified;
- * isHeartbeatFresh() keeps its pre-Plan_20 missing-file compatibility for this separate question.
+ * Ordinary scans accept uncertain identity and preserve pre-Plan_20 missing-heartbeat support.
+ * Strict scans require a fresh heartbeat and confirmed identity.
  */
 function recognizedStatus(runDir, status, options) {
-  const heartbeatFresh = isHeartbeatFresh(runDir)
-    && (options.requireConfirmedIdentity !== true || heartbeatAge(runDir) !== null);
-  // Judged last: an identity probe can spawn PowerShell, and every hook call scans every project,
-  // so a record already ruled out by its fields or a stale heartbeat must never pay for one.
+  // Check status fields before the heartbeat so closed runs skip the file-system probe. OW-116
+  // recorded 11,962 folders and CPU near 76% during hook scans. Judge identity last because that
+  // probe can spawn PowerShell.
   const judged = () => {
     const liveness = runLiveness({ runDir, status });
     // Plan_31 needs confirmed process identity before warning about paid work that TaskStop leaves
@@ -65,7 +64,8 @@ function recognizedStatus(runDir, status, options) {
     && isNonEmptyString(status.agent)
     && isNonEmptyString(status.slug)
     && isNonEmptyString(status.repo)
-    && heartbeatFresh
+    && isHeartbeatFresh(runDir)
+    && (options.requireConfirmedIdentity !== true || heartbeatAge(runDir) !== null)
     && judged();
 }
 

@@ -1,11 +1,13 @@
 /** Freezes the inputs shared by an arbiter launch and its saved run record. */
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
+import { arbiterPolicy } from '../meta/arbiter-policy.mjs';
 import { parseArbiterTask } from '../meta/arbiter-task.mjs';
 import { die } from './args.mjs';
 import { arbiterEvidence, arbiterEvidenceSection } from './arbiter-evidence.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { git } from './git-state.mjs';
+import { arbiterPolicySection } from './prompts.mjs';
 
 function revisionError(error) {
   return new Error(orderRuleMessage('repository-source', {
@@ -62,7 +64,7 @@ export function arbiterInputDecision({ taskText, projectRunsRoot, repoRoot }) {
     const { priorRuns, position, trigger } = task;
     const evidence = arbiterEvidence({ projectRunsRoot, priorRuns, position, trigger });
     if (!evidence.ok) throw new Error(evidence.refusal);
-    input = { version: 1, task, evidence: evidence.runs };
+    input = { version: 1, task, policy: arbiterPolicy(trigger), evidence: evidence.runs };
   } catch (error) {
     const text = [error.message, orderDiagnosticMessage('run-not-created')].join(' ');
     return { refusal: { text, action: 'usage', exit: EXIT.FAIL } };
@@ -81,8 +83,8 @@ export function arbiterInputOrRefuse({ taskText, projectRunsRoot, repoRoot }) {
   return arbiterInput;
 }
 
-export function arbiterInputSection(input) {
-  return arbiterEvidenceSection(input.evidence);
+export function arbiterInputSection({ task, policy, evidence }) {
+  return [arbiterPolicySection(policy, task.operatorDoubt), arbiterEvidenceSection(evidence)].filter(Boolean).join('\n\n');
 }
 
 export function arbiterStatusFields({ arbiterInput, resumeInputs }) {

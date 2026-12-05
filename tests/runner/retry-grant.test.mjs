@@ -242,7 +242,7 @@ test('retry gate g: FAIL can repeat the same pass, while LIMIT and UNAVAILABLE r
   assert.equal(retryRefusal(root, ['FAIL'], true, 'o', grant('retry', 'FAIL'), dead), null);
   for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     run(root, verdict, finished, { status: verdict });
-    const refusal = handoffRefusal(root, [verdict], 'o', grant('retry', verdict));
+    const refusal = handoffRefusal(root, [verdict], 'o', grant('retry', verdict), 'codex-scout');
     assert.match(refusal.message, /was handed off to the next executor/);
     noQuota(refusal.message);
   }
@@ -257,7 +257,7 @@ test('TradeForge: the failed advise can be retried after scope and advise spent 
   const chain = ['S', 'A'];
   assert.equal(retryRefusal(root, chain, true, 'o', parseTaskHeader('retry: A — model at capacity').grant, dead), null);
   assert.match(retryRefusal(root, chain, true, 'o', grant('retry', 'S'), dead), /not the LAST run/);
-  const message = continuationRefusal(root, chain, true, 'o', grant('continue', 'A'));
+  const message = continuationRefusal(root, chain, true, 'o', grant('continue', 'A'), { agent: 'codex-scout' });
   assert.match(message, /already spent its allowed continuation/);
   assert.match(message, /Ready retry line: retry: A — Selected model is at capacity… \(repeats that pass under order o\)\./);
   noQuota(message);
@@ -270,7 +270,7 @@ test('an OK retry does not enter the spent-pass list: S and A remain the two pas
   run(root, 'S', finished, { status: 'OK' });
   run(root, 'A', { ...finished, continued_from: 'S' }, { status: 'FAIL' });
   run(root, 'R', { ...finished, retry_of: 'A' }, { status: 'OK' });
-  const message = continuationRefusal(root, ['S', 'A', 'R'], true, 'o', grant('continue', 'R'));
+  const message = continuationRefusal(root, ['S', 'A', 'R'], true, 'o', grant('continue', 'R'), { agent: 'codex-scout' });
   assert.match(message, /already spent its allowed continuation/);
   const spent = message.split('. Last run:')[0];
   assert.ok(spent.includes(path.join(root, 'S')));
@@ -283,7 +283,7 @@ test('a retry adds no continuation count when only one original pass carries thi
   const root = fixture(t);
   run(root, 'S', finished, { status: 'OK' });
   run(root, 'R', { ...finished, retry_of: 'S' }, { status: 'OK' });
-  assert.equal(continuationRefusal(root, ['S', 'R'], true, 'o', grant('continue', 'R')), null);
+  assert.equal(continuationRefusal(root, ['S', 'R'], true, 'o', grant('continue', 'R'), { agent: 'codex-scout' }), null);
 });
 
 test('an empty retry_of still counts as a new pass', (t) => {
@@ -291,29 +291,58 @@ test('an empty retry_of still counts as a new pass', (t) => {
   run(root, 'S', finished, { status: 'OK' });
   for (const retryOf of ['', '  ']) {
     run(root, 'A', { ...finished, retry_of: retryOf }, { status: 'FAIL' });
-    assert.match(continuationRefusal(root, ['S', 'A'], true, 'o', grant('continue', 'A')), /already spent/);
+    assert.match(continuationRefusal(root, ['S', 'A'], true, 'o', grant('continue', 'A'), { agent: 'codex-scout' }), /already spent/);
   }
 });
 
 test('readyGrantLines: an OK last run offers only the next pass', (t) => {
   const root = fixture(t);
   run(root, 'S', finished, { status: 'OK', reason: 'scope accepted' });
-  assert.equal(readyGrantLines(root, ['S']), 'Ready grant line: continue: S — scope accepted.');
+  assert.equal(readyGrantLines(root, ['S'], 'codex-scout'), 'Ready grant line: continue: S — scope accepted.');
 });
 
 test('readyGrantLines: a finished FAIL last run also names the retry and its order', (t) => {
   const root = fixture(t);
   run(root, 'A', finished, { status: 'FAIL', reason: 'model at capacity' });
-  assert.equal(readyGrantLines(root, ['A']),
+  assert.equal(readyGrantLines(root, ['A'], 'codex-scout'),
     'Ready grant line: continue: A — model at capacity. ' +
     'Ready retry line: retry: A — model at capacity (repeats that pass under order o).');
+});
+
+test('OW-114: ready grants and last-run hints intersect verdict eligibility with every agent schema', (t) => {
+  const root = fixture(t);
+  const continued = 'Ready grant line: continue: A — assigned reason.';
+  const retried = 'Ready retry line: retry: A — recorded reason (repeats that pass under order o).';
+  const none = 'Ready grant line: none (codex-arbiter does not accept `continue:` as a grant label). ' +
+    'A new order id starts a new pass.';
+  for (const [verdict, status] of [['FAIL', finished], ['OK', finished], ['FAIL', { state: 'finished' }],
+    [undefined, finished]]) {
+    run(root, 'A', status, { status: verdict, reason: 'recorded reason' });
+    for (const agent of ORDER_AGENTS) {
+      const labels = orderLabelsFor(agent).map(({ label }) => label);
+      const expected = [
+        ...(labels.includes('continue') ? [continued] : []),
+        ...(verdict === 'FAIL' && status.order_id && labels.includes('retry') ? [retried] : []),
+      ].join(' ') || none;
+      assert.equal(readyGrantLines(root, ['A'], agent, 'assigned reason'), expected, agent);
+      assert.equal(lastRunHints(root, ['A'], agent, 'assigned reason'),
+        `Last run: A. Outcome: ${verdict ?? 'finished'} — recorded reason. ${expected}`, agent);
+    }
+  }
+});
+
+test('ready grant formatting requires the order agent even with an empty chain', (t) => {
+  const root = fixture(t);
+  for (const format of [readyGrantLines, lastRunHints]) {
+    assert.throws(() => format(root, []), /Missing or invalid agent/);
+  }
 });
 
 test('readyGrantLines: LIMIT and UNAVAILABLE offer a handoff', (t) => {
   const root = fixture(t);
   for (const [status, recovery] of [['LIMIT', 'quota'], ['UNAVAILABLE', 'Codex access']]) {
     run(root, 'A', finished, { status, reason: 'model at capacity' });
-    assert.equal(readyGrantLines(root, ['A']),
+    assert.equal(readyGrantLines(root, ['A'], 'codex-scout'),
       `Ready grant line: none after ${status}: hand this order to the next executor; ` +
       `after ${recovery} returns, the orchestrator may commission a new order id continuing from A.`);
   }
@@ -324,30 +353,30 @@ test('continuation outcome loads with wording for every recorded handoff status'
   for (const status of RECORDED_STATUS_NAMES) {
     if (grantPolicyOf(status) !== GRANT_POLICY.HANDOFF) continue;
     run(root, status, finished, { status });
-    assert.match(readyGrantLines(root, [status]), new RegExp(`none after ${status}:`));
+    assert.match(readyGrantLines(root, [status], 'codex-scout'), new RegExp(`none after ${status}:`));
   }
 });
 
 test('readyGrantLines: an explicit unrecognized verdict gives a safe refusal hint', (t) => {
   const root = fixture(t);
   run(root, 'A', finished, { status: 'PENDING', reason: 'waiting' });
-  const ready = readyGrantLines(root, ['A']);
+  const ready = readyGrantLines(root, ['A'], 'codex-scout');
   assert.equal(ready, 'Ready grant line: none (run A has no recognized verdict).');
-  assert.equal(lastRunHints(root, ['A']), 'Last run: A. Outcome: PENDING — waiting. ' + ready);
+  assert.equal(lastRunHints(root, ['A'], 'codex-scout'), 'Last run: A. Outcome: PENDING — waiting. ' + ready);
 });
 
 test('readyGrantLines: a failed run without order_id is not advertised for a retry gate d would refuse', (t) => {
   const root = fixture(t);
   const { order_id: _dropped, ...preOrder } = finished;
   run(root, 'A', preOrder, { status: 'FAIL', reason: 'model at capacity' });
-  assert.equal(readyGrantLines(root, ['A']), 'Ready grant line: continue: A — model at capacity.');
+  assert.equal(readyGrantLines(root, ['A'], 'codex-scout'), 'Ready grant line: continue: A — model at capacity.');
 });
 
 test('readyGrantLines: no verdict never advertises a retry, even with a failed state', (t) => {
   const root = fixture(t);
   run(root, 'A', { ...finished, state: 'failed', reason: 'not started' }, null);
-  assert.doesNotMatch(readyGrantLines(root, ['A']), /Ready retry line/);
-  assert.equal(readyGrantLines(root, []), 'Ready grant line: none (there is no run to continue).');
+  assert.doesNotMatch(readyGrantLines(root, ['A'], 'codex-scout'), /Ready retry line/);
+  assert.equal(readyGrantLines(root, [], 'codex-scout'), 'Ready grant line: none (there is no run to continue).');
 });
 
 test('every continuation refusal includes the ready retry when the last run failed', (t) => {
@@ -355,12 +384,12 @@ test('every continuation refusal includes the ready retry when the last run fail
   run(root, 'S', finished, { status: 'OK' });
   run(root, 'A', finished, { status: 'FAIL', reason: 'capacity' });
   // Plan_63 D8: without a header grant there is no continuation; flag/grant mismatches cannot occur.
-  assert.equal(continuationRefusal(root, ['S', 'A'], false, 'o', null), null);
+  assert.equal(continuationRefusal(root, ['S', 'A'], false, 'o', null, { agent: 'codex-scout' }), null);
   for (const input of [grant('continue', 'missing'), grant('continue', 'S'), grant('continue', 'A')]) {
-    const message = continuationRefusal(root, ['S', 'A'], Boolean(input), 'o', input);
+    const message = continuationRefusal(root, ['S', 'A'], Boolean(input), 'o', input, { agent: 'codex-scout' });
     assert.match(message, /Ready retry line: retry: A — capacity \(repeats that pass under order o\)/);
     noQuota(message);
   }
   run(root, 'A', { ...finished, state: 'running' }, { status: 'FAIL', reason: 'capacity' });
-  assert.match(continuationRefusal(root, ['A'], true, 'o', grant('continue', 'A')), /Ready retry line: retry: A/);
+  assert.match(continuationRefusal(root, ['A'], true, 'o', grant('continue', 'A'), { agent: 'codex-scout' }), /Ready retry line: retry: A/);
 });

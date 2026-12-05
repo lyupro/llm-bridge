@@ -8,7 +8,14 @@ import {
 import {
   DIAGNOSTIC_CATEGORIES, ORDER_DIAGNOSTICS, orderDiagnosticMessage, validateOrderDiagnostics,
 } from '../src/home/lib/order-diagnostics.mjs';
-import { expectedData } from './order-guard/expected-data.mjs';
+import { expectedArbiterRules, expectedData } from './order-guard/expected-data.mjs';
+
+test('arbitration order rules publish the OW-114 trigger and advisor input contracts', () => {
+  for (const [key, line] of Object.entries(expectedArbiterRules)) {
+    assert.equal(ORDER_RULES[key].rule, line, key);
+    assert.deepEqual(ORDER_RULES[key].data, expectedData[key], key);
+  }
+});
 
 test('registry maps and entries are frozen and have exactly their contracted fields', () => {
   assert.ok(Object.isFrozen(ORDER_RULES));

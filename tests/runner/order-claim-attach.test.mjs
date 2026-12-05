@@ -68,8 +68,8 @@ test('a saved reply attach does not call beforeWait', async (t) => {
   assert.equal(calls, 0);
 });
 
-function raceOptions(projectRunsRoot, repoRoot, chainBefore) {
-  return { projectRunsRoot, repoRoot, slug: 'async-start', taskHash: 'hash-1', orderId: 'order-1', chainBefore };
+function raceOptions(projectRunsRoot, repoRoot, agent, chainBefore) {
+  return { projectRunsRoot, repoRoot, agent, slug: 'async-start', taskHash: 'hash-1', orderId: 'order-1', chainBefore };
 }
 
 test('an unsupported-platform race refuses a newly registered same-order run for free', (t) => {
@@ -79,7 +79,7 @@ test('an unsupported-platform race refuses a newly registered same-order run for
   run(root, prior, running(repo));
   const appeared = '2026-08-04_090000_async-start';
   run(root, appeared, running(repo, { task_hash: 'another-hash', slug: 'another-slug' }));
-  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, [prior])),
+  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, 'codex-build', [prior])),
     `another launch of order id "order-1" registered ${appeared} while this one was preparing; `
       + 'repeat the same command — it attaches to that run. The run folder was not created; quota was not spent.');
   assert.deepEqual(fs.readdirSync(root), [prior, appeared]);
@@ -88,10 +88,10 @@ test('an unsupported-platform race refuses a newly registered same-order run for
 test('no newly registered same-order run means no race refusal', (t) => {
   const root = fixture(t);
   const repo = path.join(root, 'repo');
-  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, [])), null);
+  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, 'codex-build', [])), null);
   const prior = '2026-08-04_090000_async-start';
   run(root, prior, running(repo));
-  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, [prior])), null);
+  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, 'codex-build', [prior])), null);
 });
 
 test('a newly registered run of another exact order id is not a race refusal', (t) => {
@@ -100,7 +100,19 @@ test('a newly registered run of another exact order id is not a race refusal', (
   for (const [index, orderId] of ['order-2', 'Order-1'].entries()) {
     run(root, `2026-08-04_09000${index}_async-start`, running(repo, { order_id: orderId }));
   }
-  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, [])), null);
+  assert.equal(unclaimedRaceRefusal(raceOptions(root, repo, 'codex-build', [])), null);
+});
+
+test('the launcher race check ignores a matching advisor run for an arbiter order', (t) => {
+  const root = fixture(t);
+  const repo = path.join(root, 'repo');
+  const options = raceOptions(root, repo, 'codex-arbiter', []);
+  run(root, '2026-08-04_090000_async-start', running(repo, { agent: 'codex-advisor' }));
+  assert.equal(unclaimedRaceRefusal(options), null);
+
+  const arbiterRun = '2026-08-04_090001_async-start';
+  run(root, arbiterRun, running(repo, { agent: 'codex-arbiter' }));
+  assert.ok(unclaimedRaceRefusal(options)?.includes(`registered ${arbiterRun} while`));
 });
 
 test('launcher holds the claim from before abandonment until worker registration, including refusals', () => {
@@ -143,5 +155,6 @@ test('launcher holds the claim from before abandonment until worker registration
     position = next;
   }
   assert.match(source, /beforeWait: claim\.release/);
+  assert.match(source, /unclaimedRaceRefusal\(\{\s*projectRunsRoot, repoRoot, agent: opts\.agent,/);
   assert.match(source, /if \(text\) die\(text, \{ action: 'run-in-progress', exit: EXIT\.FAIL \}\);\s*}\s*const runDir = makeRunDir\(/);
 });

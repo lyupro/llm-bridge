@@ -34,8 +34,11 @@ export const RESUME_ORDER_INPUT = Object.freeze({
   conditional: 'when this pass continues or repeats a named run',
 });
 
-const REQUIRED_ORDER_INPUTS = Object.freeze({
-  'codex-scout': freezeEntries([
+const orderEntry = (passIdentity, requiredInputs) =>
+  Object.freeze({ passIdentity, requiredInputs: freezeEntries(requiredInputs) });
+
+const ORDER_REGISTRY = Object.freeze({
+  'codex-scout': orderEntry('task-chain', [
     {
       label: 'order id',
       explanation: 'The label this order is known by. Repeating a call with the same label joins the run already in flight and costs no quota; a different piece of work needs a new label, never a reused one.',
@@ -45,7 +48,7 @@ const REQUIRED_ORDER_INPUTS = Object.freeze({
     RETRY_ORDER_INPUT,
     RESUME_ORDER_INPUT,
   ]),
-  'codex-build': freezeEntries([
+  'codex-build': orderEntry('task-chain', [
     {
       label: 'order id',
       explanation: 'The label this order is known by. Repeating a call with the same label joins the run already in flight and costs no quota; a different piece of work needs a new label, never a reused one.',
@@ -59,7 +62,7 @@ const REQUIRED_ORDER_INPUTS = Object.freeze({
     CONTINUATION_ORDER_INPUT,
     RETRY_ORDER_INPUT,
   ]),
-  'codex-review': freezeEntries([
+  'codex-review': orderEntry('task-chain', [
     {
       label: 'order id',
       explanation: 'The label this order is known by. Repeating a call with the same label joins the run already in flight and costs no quota; a different piece of work needs a new label, never a reused one.',
@@ -70,7 +73,7 @@ const REQUIRED_ORDER_INPUTS = Object.freeze({
     RESUME_ORDER_INPUT,
   ]),
   // Plan_59 D7: the caller must name the phase and authorize the continued decision pass.
-  'codex-advisor': freezeEntries([
+  'codex-advisor': orderEntry('task-chain', [
     {
       label: 'order id',
       explanation: 'The label this design order is known by. Keep the same order id for scope and advise so phase 2 can settle the risks predicted in phase 1.',
@@ -85,7 +88,8 @@ const REQUIRED_ORDER_INPUTS = Object.freeze({
       example: 'scope',
     },
   ]),
-  'codex-arbiter': freezeEntries([
+  // OW-114 D1: matching an advisor's task once made a fresh arbitration look like a repeat.
+  'codex-arbiter': orderEntry('order-id', [
     {
       label: 'order id',
       explanation: 'The label of one arbitration. A repeated arbitration of the same question gets a new order id.',
@@ -96,7 +100,15 @@ const REQUIRED_ORDER_INPUTS = Object.freeze({
   ]),
 });
 
-export const ORDER_AGENTS = Object.freeze(Object.keys(REQUIRED_ORDER_INPUTS));
+export const ORDER_AGENTS = Object.freeze(Object.keys(ORDER_REGISTRY));
+
+export function passIdentityFor(agentType) {
+  const policy = Object.hasOwn(ORDER_REGISTRY, agentType) ? ORDER_REGISTRY[agentType].passIdentity : undefined;
+  if (policy !== 'task-chain' && policy !== 'order-id') {
+    throw new TypeError(`Missing or invalid pass identity policy for agent: ${agentType}`);
+  }
+  return policy;
+}
 
 const OPTIONAL_ORDER_INPUTS = freezeEntries([
   {
@@ -139,7 +151,7 @@ const OPTIONAL_ORDER_INPUTS = freezeEntries([
 
 const schemas = new Map(ORDER_AGENTS.map((agentType) => [agentType,
   freezeEntries([
-    ...REQUIRED_ORDER_INPUTS[agentType],
+    ...ORDER_REGISTRY[agentType].requiredInputs,
     ...OPTIONAL_ORDER_INPUTS.filter((entry) => entry.agents.includes(agentType))
       .map((entry) => ({ ...entry, optional: true })),
   ].map((entry) => ({

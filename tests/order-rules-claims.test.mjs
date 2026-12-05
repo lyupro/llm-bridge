@@ -196,7 +196,10 @@ test('owner callers preserve both conflicts, missing schemes and JSON order-id f
 test('unclaimed race keeps its complete refusal and null successes without writing a run', () => {
   const root = makeTempTree('order-rules-claims-race-');
   const repo = path.join(root, 'repo');
-  const input = { projectRunsRoot: root, repoRoot: repo, slug: 'new-run', taskHash: 'hash', orderId: 'Order-A', chainBefore: [] };
+  const input = {
+    projectRunsRoot: root, repoRoot: repo, agent: 'codex-build', slug: 'new-run', taskHash: 'hash',
+    orderId: 'Order-A', chainBefore: [],
+  };
   assert.equal(unclaimedRaceRefusal(input), null);
   const run = '2026-10-04_120000_new-run';
   fs.mkdirSync(path.join(root, run));

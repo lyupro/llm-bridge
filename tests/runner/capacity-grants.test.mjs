@@ -66,10 +66,10 @@ test('capacity ready grants contain only the wait or model-change instruction', 
     'then grant retry for A once under order o; a second CAPACITY goes to the next executor.';
   assert.equal(orderRuleMessage('ready-grant-line', { variant: 'capacity', run: 'A', orderId: 'o' }), expected);
   for (const reason of [undefined, 'finish the pass', ' ']) {
-    const ready = readyGrantLines(root, ['A'], reason);
+    const ready = readyGrantLines(root, ['A'], identity.agent, reason);
     assert.equal(ready, expected);
     assert.doesNotMatch(ready, /continue:|retry: /);
-    assert.ok(lastRunHints(root, ['A'], reason).endsWith(expected));
+    assert.ok(lastRunHints(root, ['A'], identity.agent, reason).endsWith(expected));
   }
 });
 
@@ -77,7 +77,7 @@ test('capacity without a recorded order has no ready grant', (t) => {
   const root = fixture(t);
   for (const order_id of [undefined, '', ' ']) {
     writeRun(root, 'A', 'CAPACITY', { order_id });
-    assert.equal(readyGrantLines(root, ['A']), orderRuleMessage('ready-grant-line', { variant: 'none' }));
+    assert.equal(readyGrantLines(root, ['A'], identity.agent), orderRuleMessage('ready-grant-line', { variant: 'none' }));
   }
 });
 
@@ -115,7 +115,7 @@ test('capacity predecessor does not change other verdicts or bypass earlier gate
   assert.equal(retryRefusal(root, ['A', 'B'], true, 'o', grant('B'), () => false), null);
   for (const verdict of ['LIMIT', 'UNAVAILABLE']) {
     writeRun(root, 'B', verdict, { retry_of: 'A' });
-    const refusal = handoffRefusal(root, ['A', 'B'], 'o', { ...grant('B'), kind: 'retry' });
+    const refusal = handoffRefusal(root, ['A', 'B'], 'o', { ...grant('B'), kind: 'retry' }, identity.agent);
     assert.match(refusal.message, /was handed off to the next executor/);
   }
   writeRun(root, 'B', 'OK', { retry_of: 'A' });

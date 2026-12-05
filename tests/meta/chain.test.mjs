@@ -17,7 +17,7 @@ test('chainRuns collects the passes of one task and nothing else', () => {
     { name: 'c-other-repo', at: '2026-07-31T11:00:00Z', repo: '/repo/elsewhere' },
     { name: 'd-other-slug', at: '2026-07-31T11:30:00Z', slug: 'another-task' },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, CHAIN_SLUG), ['a-first', 'b-second']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', CHAIN_SLUG), ['a-first', 'b-second']);
 });
 
 test('chainRuns orders the passes by when they started, not by folder name', () => {
@@ -25,13 +25,13 @@ test('chainRuns orders the passes by when they started, not by folder name', () 
     { name: 'zzz-earliest', at: '2026-07-31T09:00:00Z' },
     { name: 'aaa-latest', at: '2026-07-31T19:00:00Z' },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, CHAIN_SLUG), ['zzz-earliest', 'aaa-latest']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', CHAIN_SLUG), ['zzz-earliest', 'aaa-latest']);
 });
 
 test('an empty task context finds no chain rather than every run in the folder', () => {
   const root = makeChainRoot([{ name: 'a-first', at: '2026-07-31T10:00:00Z' }]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, ''), []);
-  assert.deepEqual(chainRuns(root, '', CHAIN_SLUG), []);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', ''), []);
+  assert.deepEqual(chainRuns(root, '', 'codex-build', CHAIN_SLUG), []);
 });
 
 test('a repeat that renamed its slug is still the same task', () => {
@@ -42,16 +42,16 @@ test('a repeat that renamed its slug is still the same task', () => {
     { name: 'a-first', at: '2026-08-02T01:42:00Z', taskHash: hash },
     { name: 'b-renamed', at: '2026-08-02T01:45:00Z', slug: `${CHAIN_SLUG}-v2`, taskHash: hash },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, `${CHAIN_SLUG}-v2`, hash), ['a-first', 'b-renamed']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', `${CHAIN_SLUG}-v2`, hash), ['a-first', 'b-renamed']);
   // Without the fingerprint the rename still hides, which is what the old behaviour was.
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, `${CHAIN_SLUG}-v2`), ['b-renamed']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', `${CHAIN_SLUG}-v2`), ['b-renamed']);
 });
 
 test('a different task under the same slug is not chained by fingerprint', () => {
   const root = makeChainRoot([
     { name: 'a-first', at: '2026-08-02T01:42:00Z', taskHash: taskFingerprint('one task') },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'other-slug', taskFingerprint('another task')), []);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'other-slug', taskFingerprint('another task')), []);
 });
 
 test('an order id chains renamed and reworded passes', () => {
@@ -59,7 +59,7 @@ test('an order id chains renamed and reworded passes', () => {
     { name: 'a-first', at: '2026-08-02T01:42:00Z', slug: 'old-slug', taskHash: taskFingerprint('one task'), orderId: 'order-42' },
     { name: 'b-renamed', at: '2026-08-02T01:45:00Z', slug: 'new-slug', taskHash: taskFingerprint('another task'), orderId: 'order-42' },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'new-slug', taskFingerprint('another task'), 'order-42'), [
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'new-slug', taskFingerprint('another task'), 'order-42'), [
     'a-first',
     'b-renamed',
   ]);
@@ -71,7 +71,7 @@ test('an order chain exposes both spent passes for the one-continuation cap', ()
     { name: 'b-second', at: '2026-08-02T01:45:00Z', orderId: 'order-42' },
   ]);
 
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, CHAIN_SLUG, '', 'order-42'), ['a-first', 'b-second']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', CHAIN_SLUG, '', 'order-42'), ['a-first', 'b-second']);
 });
 
 test('an empty order id does not chain older unlabeled runs extra', () => {
@@ -79,14 +79,14 @@ test('an empty order id does not chain older unlabeled runs extra', () => {
     { name: 'a-first', at: '2026-08-02T01:42:00Z', slug: 'old-slug', taskHash: taskFingerprint('one task') },
     { name: 'b-other', at: '2026-08-02T01:45:00Z', slug: 'other-slug', taskHash: taskFingerprint('another task') },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'new-slug', taskFingerprint('new task'), ''), []);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'new-slug', taskFingerprint('new task'), ''), []);
 });
 
 test('a different order id does not chain a different slug and hash', () => {
   const root = makeChainRoot([
     { name: 'a-first', at: '2026-08-02T01:42:00Z', slug: 'old-slug', taskHash: taskFingerprint('one task'), orderId: 'order-41' },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'new-slug', taskFingerprint('another task'), 'order-42'), []);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'new-slug', taskFingerprint('another task'), 'order-42'), []);
 });
 
 test('the fingerprint ignores rewrapping but not rewording', () => {
@@ -121,10 +121,10 @@ test('a named run adds its saved handles alongside all original handles', () => 
     { name: 'H-unrelated', at: '2026-10-03T00:08:00Z', slug: 'h', taskHash: 'h', orderId: 'h' },
     { name: 'I-foreign', at: '2026-10-03T00:09:00Z', repo: '/other/repo', slug: 'old-slug', orderId: 'o1' },
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'new-slug', 'new-hash', 'o2', 'A'), [
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'new-slug', 'new-hash', 'o2', 'A'), [
     'A', 'B-slug', 'C-hash', 'D-order', 'E-original-slug', 'F-original-hash', 'G-original-order',
   ]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, '', '', '', 'A'), ['A', 'B-slug', 'C-hash', 'D-order']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', '', '', '', 'A'), ['A', 'B-slug', 'C-hash', 'D-order']);
 });
 
 test('foreign, missing and invalid named runs add no handles', () => {
@@ -134,19 +134,19 @@ test('foreign, missing and invalid named runs add no handles', () => {
     { name: 'original', at: '2026-10-03T00:03:00Z', slug: 'new-slug' },
   ]);
   for (const name of ['foreign', 'missing', '../A', '..\\A', '.', '..', 'A/status.json', 'A\\status.json']) {
-    assert.deepEqual(chainRuns(root, CHAIN_REPO, 'new-slug', 'new-hash', 'o2', name), ['original'], name);
-    assert.deepEqual(chainRuns(root, CHAIN_REPO, '', '', '', name), [], name);
+    assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', 'new-slug', 'new-hash', 'o2', name), ['original'], name);
+    assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', '', '', '', name), [], name);
   }
 });
 
 test('runs from before the fingerprint existed still chain by slug', () => {
   const root = makeChainRoot([{ name: 'a-old', at: '2026-07-31T10:00:00Z' }]);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, CHAIN_SLUG, taskFingerprint('anything')), ['a-old']);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-build', CHAIN_SLUG, taskFingerprint('anything')), ['a-old']);
 });
 
 test('a runs root that does not exist is an empty chain, not a crash', () => {
   const missing = path.join(os.tmpdir(), 'codex-runs-never-created');
-  assert.deepEqual(chainRuns(missing, CHAIN_REPO, CHAIN_SLUG), []);
+  assert.deepEqual(chainRuns(missing, CHAIN_REPO, 'codex-build', CHAIN_SLUG), []);
 });
 
 test('the baseline is the first pass snapshot, even when a later pass has none at all', () => {
@@ -155,7 +155,7 @@ test('the baseline is the first pass snapshot, even when a later pass has none a
     // 2026-07-31_114736: killed with neither state-after.txt nor meta.json.
     { name: 'b-killed', at: '2026-07-31T11:00:00Z' },
   ]);
-  assert.equal(chainBaseline(root, CHAIN_REPO, CHAIN_SLUG), 'U\t10\tsrc/a.ts\n');
+  assert.equal(chainBaseline(root, CHAIN_REPO, 'codex-build', CHAIN_SLUG), 'U\t10\tsrc/a.ts\n');
 });
 
 test('the baseline skips a pre-start folder that sorts before the first started run', () => {
@@ -164,21 +164,21 @@ test('the baseline skips a pre-start folder that sorts before the first started 
     { name: 'b-started', at: '2026-08-01T10:00:00Z', before: 'U\t10\tsrc/a.ts\n' },
   ]);
 
-  assert.equal(chainBaseline(root, CHAIN_REPO, CHAIN_SLUG), 'U\t10\tsrc/a.ts\n');
+  assert.equal(chainBaseline(root, CHAIN_REPO, 'codex-build', CHAIN_SLUG), 'U\t10\tsrc/a.ts\n');
 });
 
 test('the baseline can be found through the order id alone', () => {
   const root = makeChainRoot([
     { name: 'a-first', at: '2026-08-02T01:42:00Z', slug: 'old-slug', before: 'U\t10\tsrc/a.ts\n', orderId: 'order-42' },
   ]);
-  assert.equal(chainBaseline(root, CHAIN_REPO, 'new-slug', '', 'order-42'), 'U\t10\tsrc/a.ts\n');
+  assert.equal(chainBaseline(root, CHAIN_REPO, 'codex-build', 'new-slug', '', 'order-42'), 'U\t10\tsrc/a.ts\n');
 });
 
 test('an empty first snapshot is a clean tree, a missing one is no baseline at all', () => {
   const clean = makeChainRoot([{ name: 'a-first', at: '2026-07-31T09:00:00Z', before: '' }]);
-  assert.equal(chainBaseline(clean, CHAIN_REPO, CHAIN_SLUG), '');
+  assert.equal(chainBaseline(clean, CHAIN_REPO, 'codex-build', CHAIN_SLUG), '');
 
   const none = makeChainRoot([{ name: 'a-first', at: '2026-07-31T09:00:00Z' }]);
-  assert.equal(chainBaseline(none, CHAIN_REPO, CHAIN_SLUG), null);
-  assert.equal(chainBaseline(none, CHAIN_REPO, 'no-such-task'), null);
+  assert.equal(chainBaseline(none, CHAIN_REPO, 'codex-build', CHAIN_SLUG), null);
+  assert.equal(chainBaseline(none, CHAIN_REPO, 'codex-build', 'no-such-task'), null);
 });

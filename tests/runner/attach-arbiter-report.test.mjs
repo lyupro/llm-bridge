@@ -30,7 +30,7 @@ for (const hasReply of [true, false]) {
           return kill.call(process, pid, signal);
         });
       };
-      const { code, lines } = await attaching(order(runsRoot, repo, { beforeWait }));
+      const { code, lines } = await attaching(order(runsRoot, repo, { agent: 'codex-arbiter', beforeWait }));
 
       const rejection = `FAIL — arbiter report check failed: report.md no longer matches meta.json#report_sha256\nRun: ${dir}`;
       assert.equal(code, edited ? EXIT.FAIL : 0);
@@ -55,7 +55,7 @@ test('attach fails when a dead arbiter left a report without a verdict', async (
       return kill.call(process, pid, signal);
     });
   };
-  const { code, lines } = await attaching(order(runsRoot, repo, { beforeWait }));
+  const { code, lines } = await attaching(order(runsRoot, repo, { agent: 'codex-arbiter', beforeWait }));
 
   assert.equal(code, EXIT.FAIL);
   const output = lines.join('\n');

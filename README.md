@@ -25,7 +25,9 @@ Shipped agents invoke delegated runs through `llm-bridge run`. This is a permiss
 not a style choice: the stable package command lets host permission rules match the invocation
 without exposing an installation-specific absolute path and prompting on every delegation.
 
-Installing optional permission rules now adds `model speed` rules to `ask`, previously left to the operator, alongside `allow` and `deny`. These narrow prompts outrank the broad command allow rules and are checked before hooks, so an agent must ask the operator before switching tiers even when acting in good faith. Removing the rules takes back these exact strings while preserving other operator settings.
+Optional permission rules grant only the installed `llm-bridge` command in Bash and PowerShell, with `prune` in `deny` and `model speed` in `ask`. These narrow rules take precedence over the broad command allow. The old relative `node bin/llm-bridge.mjs` rules are retired. Uninstall removes those rules from their original permission lists in the selected settings file.
+
+If a retired rule is still in its original list, `llm-bridge doctor` exits 1 and names the settings file, list, and rule. Run `llm-bridge update` for the same host and scope to retire it.
 
 Use `--scope project` to install the Claude Code-facing files under `<repo>/.claude`; the default user scope uses `~/.claude`.
 
@@ -61,7 +63,7 @@ Run records in `~/.lyupro/.llm-bridge/runs/` (or `~/.claude/codex-runs/` before 
 - **Every run leaves an audit folder.** The verbatim task, scope, before/after git state, events, report, verdict, and reason remain together.
 - **Zero runtime dependencies and zero build steps.** The package is plain `.mjs` on the Node.js standard library.
 
-The current suite contains **7516 automated tests: 7510 passing and 6 skipped**.
+The current suite contains **8393 automated tests: 8385 passing and 8 skipped**.
 ## Verify
 
 ```bash
@@ -76,7 +78,7 @@ Output on a healthy host (trimmed):
 [ok] files: 53 installed file(s) present
 [ok] homeImage: 167 image file(s) on disk match this package
 [ok] rules: ~/.codex/rules/llm-bridge.rules (matches record)
-[ok] permissions: installed (24/24 own strings in allow/deny)
+[ok] permissions: installed (12/12 own strings in allow/deny/ask)
 [ok] hook:SubagentStop: matcher * -> ~/.lyupro/.llm-bridge/hooks/reply-guard.mjs
 [ok] hook:PreToolUse: matcher Agent|Task -> ~/.lyupro/.llm-bridge/hooks/order-gate.mjs
 [ok] hook:PreToolUse: matcher Write|Edit|MultiEdit|NotebookEdit -> ~/.lyupro/.llm-bridge/hooks/worktree-lock.mjs
@@ -145,7 +147,7 @@ Known failures are documented with stable case ids. Agents read the guide with `
 | `install [--scope user\|project] [--host <path>] [--dry-run] [--force]` | Install into a Claude Code host. |
 | `update [--scope user\|project] [--host <path>] [--dry-run] [--force]` | Refresh a recorded installation. |
 | `permissions [add\|remove] [--scope user\|project] [--host <path>]` | Inspect or manage optional shell rules. |
-| `settings export [--platform win32\|linux] [--scope user\|project] [--host <path>]` | Print, read-only, the settings.json entries this package writes on this host, as JSON; a foreign platform is refused. |
+| `settings export [--platform win32\|linux] [--scope user\|project] [--host <path>]` | Print the active settings entries and a separate list of retired permission pairs as read-only JSON. The command refuses a foreign platform. |
 | `uninstall [--scope user\|project] [--host <path>] [--dry-run] [--purge]` | Remove recorded package files while preserving run artifacts; `--purge` also deletes other operator data after one preflight and two consents, preserving `runs/` and its containing home (see [Uninstall and purge](docs/overview.md#uninstall-and-purge)). |
 | `inventory confirm [--scope user\|project] [--host <path>] [--dry-run]` | Confirm in a terminal that the recorded hosts are all the hosts using this home; until then the dispatcher model pin stays undetermined and `doctor` names this command. Changes only the inventory mark of the installation record. |
 | `runs move [--dry-run]` | Copy every run record from `~/.claude/codex-runs/` into `~/.lyupro/.llm-bridge/runs/`, verify each file by SHA-256, import the old repository's `codex-runs` git history, and write the move record last. Refused while a run is live (`--dry-run` names the refusal and still previews); offers to remove the old folder only when every file has an identical copy in the new store. |

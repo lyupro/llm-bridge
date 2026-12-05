@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeRunBytesAtomic } from '../../src/home/lib/atomic-json.mjs';
 import { decodeCheckRecord } from './codex-home-root-refusal-record.mjs';
 
-const defaultRecordsDir = new URL('./codex-home-root-refusal-records/', import.meta.url);
+export const DEFAULT_RECORDS_DIR = fileURLToPath(new URL('./codex-home-root-refusal-records', import.meta.url));
 const defaultListFile = new URL('../../src/home/codex-home-root-refusal-releases.json', import.meta.url);
 const scriptName = 'release-check:codex-home-root-refusal-releases';
 
@@ -53,7 +53,7 @@ async function main(args) {
     return 2;
   }
 
-  const expected = await renderReleaseList(defaultRecordsDir);
+  const expected = await renderReleaseList(DEFAULT_RECORDS_DIR);
   if (mode === '--write') {
     writeRunBytesAtomic(fileURLToPath(defaultListFile), Buffer.from(expected, 'utf8'));
     return 0;

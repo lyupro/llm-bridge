@@ -96,8 +96,9 @@ for (const [verdict, action] of [['LIMIT', 'limit'], ['UNAVAILABLE', 'unavailabl
     await refuses('continue', 'B', /identical task of order “old”/, { orderId: 'new', taskText: 'Changed task.' });
     await refuses('continue', 'A', /not the LAST run/, { orderId: 'new' });
     const candidate = grant('continue', 'B');
-    assert.match(continuationRefusal(root, ['A', 'B'], true, 'new', candidate), /identical task/);
+    assert.match(continuationRefusal(root, ['A', 'B'], true, 'new', candidate, { agent: 'codex-scout' }), /identical task/);
     assert.equal(continuationRefusal(root, ['A', 'B'], true, 'new', candidate, {
+      agent: 'codex-scout',
       taskHash: ` ${hash.toUpperCase()} `,
     }), null);
   });

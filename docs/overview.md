@@ -12,7 +12,7 @@ response, log, worktree snapshots, and the verdict computed from them remain in 
 | `codex-build` | `workspace-write` | Implement a change, fix a defect, add tests, or add documentation. Requires an explicit `scope:` in the task-file header. |
 | `codex-review` | `read-only` | Get an independent second opinion on a diff after implementation. Checks for defects, not style. |
 | `codex-advisor` | `read-only` | Assess whether the listed paths cover a design question, then recommend among unbiased options before implementation. |
-| `codex-arbiter` | `read-only` | Get a third opinion in one pass when the advisor and orchestrator disagree and the operator is unsure, or when a design decision is irreversible or expensive. |
+| `codex-arbiter` | `read-only` | Get a third opinion in one pass under its own order id. Use `disagreement` with an OK `advise` run that recommends a different option from `## Position`, `irreversible` with no prior runs required, or `operator-request` with an OK `advise` run that may agree and a non-empty `## Operator doubt`. |
 
 ### Hard dispatcher boundary
 
@@ -569,17 +569,26 @@ convenience.
 Optional rules for `llm-bridge` commands can be enabled separately from installation:
 
 ```bash
-node bin/llm-bridge.mjs permissions
-node bin/llm-bridge.mjs permissions add
-node bin/llm-bridge.mjs permissions remove
+llm-bridge permissions
+llm-bridge permissions add
+llm-bridge permissions remove
 ```
 
 Without an argument, the command shows the ruleset state: `installed`, `partially installed`, or
-`absent`. `add` adds exact allow and deny strings to the selected host's `settings.json` for both
-CLI names, the `node bin/llm-bridge.mjs` path, Bash, and PowerShell, without touching unrelated
-rules. `remove` removes only these strings from `allow`, `deny`, and `ask`, so a similar operator
-string remains in place. The same `--scope` and `--host` options as for `install` are available;
-`uninstall` removes these rules automatically.
+`absent`. `add` writes rules for the installed `llm-bridge` command only, with an `allow` for the
+command, a `deny` for `prune`, and an `ask` for `model speed` in both Bash and PowerShell. `remove`
+removes the exact active strings from `allow`, `deny`, and `ask` in the selected host's
+`settings.json`. The same `--scope` and `--host` options as for `install` are available.
+
+The old relative `node bin/llm-bridge.mjs` rules are retired. `uninstall` removes the active rules
+and retires each historical rule from its original list in the selected settings file. A historical
+allow that the operator moved into `ask` stays there.
+
+`llm-bridge doctor` exits 1 when a retired rule is present in its original list. The `permissions`
+row names the settings file, list, and rule. Run `llm-bridge update` with the same `--scope` and
+`--host` options used for doctor. Missing active rules remain a warning. The read-only
+`llm-bridge settings export` shows active rules under `permissions` and retired list-and-rule pairs
+under `retired.entries`.
 
 ## Environment configuration
 

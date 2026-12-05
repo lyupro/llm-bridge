@@ -16,7 +16,7 @@ for (const status of RECORDED_STATUS_NAMES) {
   }
 }
 
-export function handoffRefusal(runsRootPath, chain, orderId, grant) {
+export function handoffRefusal(runsRootPath, chain, orderId, grant, agent) {
   const last = chain[chain.length - 1];
   if (!last || !grant?.run || !sameRun(runsRootPath, grant.run, last)) return null;
   const runDir = path.join(runsRootPath, last);
@@ -28,7 +28,7 @@ export function handoffRefusal(runsRootPath, chain, orderId, grant) {
   const rule = grant.kind === 'continue' ? 'continuation-grant-usable' : `${grant.kind}-grant-usable`;
   const message = [orderRuleMessage(rule, {
     violation: 'handoff', labelName: orderInputName(grant.kind), run: grant.run, status: verdict, orderId: wanted,
-    hints: lastRunHints(runsRootPath, chain),
+    hints: lastRunHints(runsRootPath, chain, agent),
   }), orderDiagnosticMessage('run-not-created')].join(' ');
   return { message, action: recordedStatus(verdict).stopBlocker };
 }

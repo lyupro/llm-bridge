@@ -62,7 +62,7 @@ test('the closed continuation flag is refused before any run folder exists', (t)
 test('a grant naming a missing run is refused in the project runs directory', (t) => {
   const runsRoot = fixture(t);
   const missing = '2026-08-05_092913_plan14-build';
-  const message = continuationRefusal(runsRoot, [missing], true, 'order-1', grant(missing));
+  const message = continuationRefusal(runsRoot, [missing], true, 'order-1', grant(missing), { agent: 'codex-build' });
 
   assert.match(message, new RegExp(missing));
   assert.match(message, new RegExp(runsRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -87,6 +87,7 @@ test('a missing-folder grant refusal names the last outcome and ready grant line
     true,
     'order-1',
     grant('2026-08-10_220535_plan25-2-install-table-two-root'),
+    { agent: 'codex-build' },
   );
 
   assert.match(message, new RegExp(`Last run: ${last}`));
@@ -102,7 +103,7 @@ test('a grant for an earlier chain run is refused as single-use', (t) => {
   run(runsRoot, first);
   run(runsRoot, second);
 
-  const message = continuationRefusal(runsRoot, [first, second], true, 'order-1', grant(first));
+  const message = continuationRefusal(runsRoot, [first, second], true, 'order-1', grant(first), { agent: 'codex-build' });
 
   assert.match(message, /not the LAST run/);
   assert.match(message, /single-use/);
@@ -117,7 +118,7 @@ test('an explicit grant for the current finished run permits the first continuat
   const name = '2026-08-05_092913_plan14-build';
   run(runsRoot, name);
 
-  assert.equal(continuationRefusal(runsRoot, [name], true, 'order-1', grant(name)), null);
+  assert.equal(continuationRefusal(runsRoot, [name], true, 'order-1', grant(name), { agent: 'codex-build' }), null);
 });
 
 test('OW-049: adding a grant under a new order keeps the finished FAIL run in the chain', (t) => {
@@ -131,11 +132,11 @@ test('OW-049: adding a grant under a new order keeps the finished FAIL run in th
   // Plan_75 D5: the grant lives in the header, and the hash sees only the body below it.
   const continued = parseTaskHeader(`continue: A — why\n\n${task}`);
   const continuationGrant = continued.grant;
-  const chain = chainRuns(runsRoot, repo, 'new-slug', taskFingerprint(continued.body), 'o2', continuationGrant?.run);
+  const chain = chainRuns(runsRoot, repo, 'codex-build', 'new-slug', taskFingerprint(continued.body), 'o2', continuationGrant?.run);
 
   assert.equal(taskFingerprint(continued.body), taskFingerprint(task));
   assert.deepEqual(chain, ['A']);
-  assert.equal(continuationRefusal(runsRoot, startedRuns(runsRoot, chain), true, 'o2', continuationGrant), null);
+  assert.equal(continuationRefusal(runsRoot, startedRuns(runsRoot, chain), true, 'o2', continuationGrant, { agent: 'codex-build' }), null);
 });
 
 test('a retroactive pre-start folder leaves the same order eligible for its first launch', (t) => {
@@ -149,7 +150,7 @@ test('a retroactive pre-start folder leaves the same order eligible for its firs
 
   const started = startedRuns(runsRoot, [name]);
   assert.deepEqual(started, []);
-  assert.equal(continuationRefusal(runsRoot, started, false, 'order-1'), null);
+  assert.equal(continuationRefusal(runsRoot, started, false, 'order-1', undefined, { agent: 'codex-build' }), null);
 });
 
 test('Plan_80 E13 O5: resumes spend no continuation but the next pass still spends it', (t) => {
@@ -157,9 +158,9 @@ test('Plan_80 E13 O5: resumes spend no continuation but the next pass still spen
   run(runsRoot, 'A');
   run(runsRoot, 'B', { resumed_from: 'A' });
   run(runsRoot, 'C', { resumed_from: ' B ' });
-  assert.equal(continuationRefusal(runsRoot, ['A', 'B', 'C'], true, 'order-1', grant('C')), null);
+  assert.equal(continuationRefusal(runsRoot, ['A', 'B', 'C'], true, 'order-1', grant('C'), { agent: 'codex-build' }), null);
   run(runsRoot, 'D', { resumed_from: '  ' });
-  const message = continuationRefusal(runsRoot, ['A', 'B', 'C', 'D'], true, 'order-1', grant('D'));
+  const message = continuationRefusal(runsRoot, ['A', 'B', 'C', 'D'], true, 'order-1', grant('D'), { agent: 'codex-build' });
   assert.match(message, /already spent its allowed continuation/);
   assert.ok(message.includes(path.join(runsRoot, 'A') + ', ' + path.join(runsRoot, 'D')));
 });

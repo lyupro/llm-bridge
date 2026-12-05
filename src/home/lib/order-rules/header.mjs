@@ -280,10 +280,15 @@ export const RULES = Object.freeze({
       }
       const identity = `Order id collision: ${JSON.stringify(String(orderId ?? ''))} already belongs to run folder ${ownerDir} ` +
         `(slug ${slug}, started_at ${startedAt})`;
-      if (violation === 'predates-hash-scheme') {
+      if (violation === 'predates-hash-scheme' || violation === 'arbitration-predates-hash-scheme') {
         return `${identity}, recorded before the task header (hash scheme ${hashScheme}), so its task cannot be compared. ` +
           `Its answer is already on disk in that folder (llm-bridge read "${ownerDir}"). ` +
-          'Another pass of that order needs a continue:/retry: header line; a new task needs a new order id.';
+          (violation === 'arbitration-predates-hash-scheme'
+            ? 'A changed arbitration brief needs a new order id.'
+            : 'Another pass of that order needs a continue:/retry: header line; a new task needs a new order id.');
+      }
+      if (violation === 'arbitration-brief-changed') {
+        return `${identity} with a different arbitration brief. A changed brief needs a new order id (${labelName}).`;
       }
       if (violation === 'different-task') {
         return `${identity} with a different task. Use a new order id (${labelName}), or a continue:/retry: header line ` +

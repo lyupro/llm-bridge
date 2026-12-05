@@ -86,10 +86,10 @@ export async function waitForReply(runDir, workerPid, status) {
  * Attach to the run this order already has, returning null when this call must start one.
  */
 export async function attach({
-  runsRoot, repo, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
+  runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
 } = {}) {
   const target = inspectAttachTarget({
-    runsRoot, repo, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
+    runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
   });
   if (target.kind === 'miss') return null;
   if (target.kind === 'no-run') {
@@ -171,7 +171,7 @@ export async function attach({
     }
     // Plan_80 E18: a never-started child must not hide its parent's cached-failure repair.
     if (updatedReply === null && cached && meta?.status !== RECORDED_STATUS.OK && entry.run === started.at(-1)) {
-      console.log(readyGrantLines(runsRoot, started));
+      console.log(readyGrantLines(runsRoot, started, agent));
     }
     return code;
   }

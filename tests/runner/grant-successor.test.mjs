@@ -58,7 +58,7 @@ function fixture(t, started = true) {
 
 function refusals(root, chain) {
   return [
-    continuationRefusal(root, chain, true, 'o', grant),
+    continuationRefusal(root, chain, true, 'o', grant, options),
     retryRefusal(root, chain, true, 'o', grant, () => false),
     resumeRefusal(root, chain, 'o', grant, options),
   ];
@@ -155,7 +155,7 @@ test('only a non-empty string successor on not-last selects the new rule wording
     const input = { violation: 'not-last', run: 'A' };
     if (key === 'continuation-grant-usable') Object.assign(input, {
       labelName: label, lastRun: 'B', example: CONTINUATION_ORDER_INPUT.example,
-      hints: lastRunHints('', []),
+      hints: lastRunHints('', [], options.agent),
     });
     const original = orderRuleMessage(key, input);
     for (const successor of [undefined, null, '', false, 7, {}]) {
@@ -172,8 +172,8 @@ test('extracted ready grants and last-run hints retain literal bytes and public 
   t.after(() => removeTempTree(root));
   assert.equal(readyGrantLines, outcomeReadyGrantLines);
   assert.equal(lastRunOutcome(root, []), null);
-  assert.equal(readyGrantLines(root, []), 'Ready grant line: none (there is no run to continue).');
-  assert.equal(lastRunHints(root, []),
+  assert.equal(readyGrantLines(root, [], options.agent), 'Ready grant line: none (there is no run to continue).');
+  assert.equal(lastRunHints(root, [], options.agent),
     'Last run: none. Outcome: none. Ready grant line: none (there is no run to continue).');
   const handoffs = {
     LIMIT: 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
@@ -190,14 +190,14 @@ test('extracted ready grants and last-run hints retain literal bytes and public 
         const ready = handoffs[verdict] ?? (`Ready grant line: continue: B — ${continueReason}.` +
           (verdict && verdict !== 'OK' && orderId
             ? ' Ready retry line: retry: B — capacity (repeats that pass under order o).' : ''));
-        assert.equal(readyGrantLines(root, ['B'], reason), ready);
-        assert.equal(lastRunHints(root, ['B'], reason),
+        assert.equal(readyGrantLines(root, ['B'], options.agent, reason), ready);
+        assert.equal(lastRunHints(root, ['B'], options.agent, reason),
           `Last run: B. Outcome: ${verdict || 'finished'} — capacity. ` + ready);
       }
     }
   }
   writeRun(root, 'B', {}, {});
-  assert.equal(lastRunHints(root, ['B']),
+  assert.equal(lastRunHints(root, ['B'], options.agent),
     'Last run: B. Outcome: unknown — reason not recorded. ' +
     'Ready grant line: continue: B — reason not recorded.');
 });

@@ -46,7 +46,7 @@ async function checkedAttach(f, options = {}) {
   const before = snapshot(f.parentDir);
   const folders = fs.readdirSync(f.runsRoot).sort();
   try {
-    return await attaching(order(f.runsRoot, f.repo, options));
+    return await attaching(order(f.runsRoot, f.repo, { agent: 'codex-advisor', ...options }));
   } finally {
     assert.deepEqual(snapshot(f.parentDir), before, 'attach must preserve every parent file and byte');
     assert.deepEqual(fs.readdirSync(f.runsRoot).sort(), folders, 'attach must not reserve another run');
@@ -73,7 +73,7 @@ for (const [verdict, expected] of [['OK', EXIT.OK], ['LIMIT', EXIT.LIMIT], ['UNA
       `ATTACH=${f.childDir} order-id=order-1 started=2026-10-03T18:02:00.000Z`,
       'This is the answer of the previous run started at 2026-10-03T18:02:00.000Z; no new work was started.',
       `${verdict} — child verdict`,
-      ...(verdict === 'OK' ? [] : [readyGrantLines(f.runsRoot, [PARENT, CHILD])]),
+      ...(verdict === 'OK' ? [] : [readyGrantLines(f.runsRoot, [PARENT, CHILD], 'codex-advisor')]),
     ]);
   });
 }
@@ -121,7 +121,7 @@ for (const childLive of [false, true]) {
     let releases = 0;
     let parentAfterWorker;
     const folders = fs.readdirSync(f.runsRoot).sort();
-    const { code, lines } = await attaching(order(f.runsRoot, f.repo, { beforeWait: () => {
+    const { code, lines } = await attaching(order(f.runsRoot, f.repo, { agent: 'codex-advisor', beforeWait: () => {
       releases += 1;
       const parentTimer = setTimeout(() => {
         fs.writeFileSync(path.join(f.parentDir, 'status.json'), JSON.stringify({
@@ -216,7 +216,7 @@ test('a never-started child keeps the parent verdict without announcing a transi
   assert.equal(code, EXIT.FAIL);
   assert.equal(lines[2], PARENT_REPLY);
   assert.equal(lines[3], `Automatic continuation ${f.childDir} never started Codex; the verdict above is final.`);
-  assert.equal(lines[4], readyGrantLines(f.runsRoot, [PARENT]));
+  assert.equal(lines[4], readyGrantLines(f.runsRoot, [PARENT], 'codex-advisor'));
   assert.ok(lines[4].includes(`continue: ${PARENT} —`));
   assert.ok(lines[4].includes(`retry: ${PARENT} —`));
   assert.equal(lines.length, 5);
@@ -234,7 +234,7 @@ for (const [pointer, parent, notice] of [
     if (notice) {
       assert.equal(lines[3], `Automatic continuation record of ${f.parentDir} is unusable (child-name); the verdict above is final.`);
     }
-    assert.equal(lines.at(-1), readyGrantLines(f.runsRoot, [PARENT]));
+    assert.equal(lines.at(-1), readyGrantLines(f.runsRoot, [PARENT], 'codex-advisor'));
     assert.ok(lines.at(-1).includes(`continue: ${PARENT} —`));
     assert.ok(lines.at(-1).includes(`retry: ${PARENT} —`));
     assert.equal(lines.length, notice ? 5 : 4);
@@ -250,7 +250,7 @@ test('cached parent FAIL and cached started child FAIL print repair grants after
     `ATTACH=${f.childDir} order-id=order-1 started=2026-10-03T18:02:00.000Z`,
     'This is the answer of the previous run started at 2026-10-03T18:02:00.000Z; no new work was started.',
     'FAIL — child stalled',
-    readyGrantLines(f.runsRoot, [PARENT, CHILD]),
+    readyGrantLines(f.runsRoot, [PARENT, CHILD], 'codex-advisor'),
   ]);
   assert.ok(lines.at(-1).includes(`continue: ${CHILD} —`));
   assert.ok(lines.at(-1).includes(`retry: ${CHILD} —`));

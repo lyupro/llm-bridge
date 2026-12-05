@@ -51,7 +51,7 @@ test('a live run still answers when a pre-start folder leads the full chain', as
     'reply.txt': 'OK — the live work landed\nRun: somewhere\n',
     'meta.json': JSON.stringify({ status: 'OK' }),
   });
-  const chain = chainRuns(runsRoot, repo, 'async-start', 'hash-1', 'order-1');
+  const chain = chainRuns(runsRoot, repo, 'codex-build', 'async-start', 'hash-1', 'order-1');
 
   const { code, lines } = await attaching(order(runsRoot, repo, { chain }));
 
@@ -197,7 +197,7 @@ test('a second continue: grant names the runs already spent and requires a new o
   }
 
   const message = continuationRefusal(runsRoot, [first, second], true, 'order-1',
-    grant(second, 'FAIL requires another pass'));
+    grant(second, 'FAIL requires another pass'), { agent: 'codex-build' });
 
   assert.match(message, new RegExp(first));
   assert.match(message, new RegExp(second));
@@ -234,7 +234,7 @@ test('a continue: grant behind a run without a verdict is refused before another
   run(runsRoot, name, running(repo));
 
   const message = continuationRefusal(runsRoot, [name], true, 'order-1',
-    grant(name, 'continue the unfinished work'));
+    grant(name, 'continue the unfinished work'), { agent: 'codex-build' });
 
   assert.match(message, /no finished verdict/);
   assert.match(message, /Repeat without `continue:` to attach/);

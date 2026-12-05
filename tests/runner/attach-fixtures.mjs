@@ -49,6 +49,7 @@ export const running = (repo, overrides = {}) => ({
 export const order = (runsRoot, repo, overrides = {}) => ({
   runsRoot,
   repo,
+  agent: 'codex-build',
   slug: 'async-start',
   taskHash: 'hash-1',
   orderId: 'order-1',

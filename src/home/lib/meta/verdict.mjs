@@ -107,7 +107,8 @@ export function reportVersusWork(runDir, result, ctx) {
     return broken(buildReason('build-report-service-directories', { service }));
   }
 
-  const baseline = chainBaseline(ctx?.runsRoot, ctx?.repo, ctx?.slug, ctx?.taskHash, ctx?.orderId);
+  // Only build orders compare reported changes with work carried from earlier passes.
+  const baseline = chainBaseline(ctx?.runsRoot, ctx?.repo, 'codex-build', ctx?.slug, ctx?.taskHash, ctx?.orderId);
   if (baseline !== null) {
     const chainSnapshots = { before: baseline, after: snapshots.after };
     const chain = compareSnapshots(chainSnapshots.before, chainSnapshots.after);

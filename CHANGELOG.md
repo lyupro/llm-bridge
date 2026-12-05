@@ -23,6 +23,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Malformed, duplicate or conflicting records stop generation, and the list stays empty until the first live check
   (Plan_86 D4, slice S4a).
 
+- `codex-arbiter` accepts a third trigger, `operator-request`. Use it when the operator doubts a reversible decision
+  on which the advisor and the orchestrator agree. It needs at least one completed OK advise run, which may agree
+  with Position, and a non-empty `## Operator doubt` section naming what to examine. The arbiter tests the weakest
+  shared premise and returns a better option or a concrete strengthening. All trigger rules (parser, evidence check,
+  prompt stance, refusal texts) now come from one table (OW-114 D1, slice S1).
+
+- A new `codex-arbiter` order is no longer treated as a repeat of an advisor run that shares its slug or task text.
+  Each agent in the order registry now declares how its earlier passes are found: the arbiter only by the same
+  agent and the exact, case-sensitive order id, and arbiter runs never join another agent's task chain
+  (OW-114 D1, slice S2a).
+
+- Repeating a `codex-arbiter` order id no longer advises `continue:`, which the arbiter refuses. The refusal says a
+  new arbitration needs a new order id and names `retry:` or `resume:` only when the runner would admit it. The same
+  order id with a changed brief is refused as an owner conflict before attaching; a `resume:` note is exempt
+  (OW-114 D1, slice S2b1).
+
+- Ready grant lines name only labels the order's agent accepts, both in runner hints and in failure replies: the
+  arbiter is never offered `continue:`, the builder never `resume:`. When no line fits, the runner says the agent
+  does not accept that grant and a new order id starts a new pass (OW-114 D1, slice S2b2).
+
+- `llm-bridge guidance arbiter`, the `codex-arbiter` agent file and the core rules describe all three triggers and
+  how a repeated arbiter order id is handled. A test keeps both trigger lists equal to the policy table (OW-114 D1,
+  slice S3).
+
+- `npm run release-check:codex-home-root-refusal` checks one Codex release on Windows: in a fresh fixture outside
+  TEMP and git it runs `codex sandbox` twice with a small witness, proves that a plain folder is writable and the
+  Codex home is refused with access denied and unchanged bytes, and writes a create-once evidence record that the
+  release-list generator decodes (Plan_86 D4, slice S4b).
+
+- A per-root live-run catalog format and its reader: a checksummed snapshot plus a separate activation record, read
+  with at most two file reads however many closed runs the root holds. `doctor` reports its coverage as
+  `liveCatalog` (legacy, idle, candidates or unknown). Nothing writes the catalog yet; hooks still scan every run
+  (OW-116 D1, slice S2).
+
 - A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
   capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected
@@ -48,6 +82,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
 
 ### Changed
+
+- Permission rules now grant only the installed `llm-bridge` command. The relative `node bin/llm-bridge.mjs` rules
+  let any repository's `bin/llm-bridge.mjs` run without a prompt; they are kept as a literal catalog of retired
+  pairs, and `uninstall` removes each one only from its own permission list, so an operator's stricter copy in
+  another list stays (OW-117 S1). `install` and `update` now retire those pairs too, and an otherwise current
+  installation is no longer reported as having nothing to do while one of them is still in the settings (OW-117 S2a).
+  `doctor` now fails and exits 1 while a retired pair is back in its original list, naming the settings file, list
+  and rule, and `settings export` lists the retired pairs under `retired.entries` (OW-117 S2b).
+
+- Hooks that look for live runs now rule out closed and malformed run records before they touch the heartbeat file,
+  so every hook call skips one file-system probe per closed run. Which runs count as live is unchanged (OW-116 S1).
 
 - Order guidance now says who chooses a build's file boundary: for assigned work the orchestrator picks `scope`
   and `scope new` itself, also after continuing a conversation, and asks the operator only about a real product

@@ -170,3 +170,16 @@ test('omitting the trigger fails loudly instead of bypassing disagreement', () =
     name: 'TypeError', message: /valid trigger/,
   });
 });
+
+test('operator request accepts all-agreeing advice and validates every listed run', () => {
+  const root = makeTempTree('arbiter-operator-request-');
+  for (const name of [RUN, 'second-advisor']) writeRun(root, name);
+  const names = [RUN, 'second-advisor'];
+  const result = evidence(root, names, 'operator-request', RESULT.recommendation.option_id);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.runs.map(({ run }) => run), names);
+  assert.ok(Object.isFrozen(result.runs));
+  assert.ok(result.runs.every(Object.isFrozen));
+  assertRefusal(evidence(root, [], 'operator-request'), [], /list at least one prior run.*operator-request/);
+  assertRefusal(evidence(root, [...names, 'missing'], 'operator-request'), 'missing', /folder does not exist/);
+});
