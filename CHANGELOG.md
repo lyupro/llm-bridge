@@ -76,7 +76,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A free pre-start refusal for a Windows `codex-build` whose repository is the child's Codex home, when the
   `codex` the worker would launch reports a release on the shipped checked list; the list is still empty, so no
-  build is refused yet. Troubleshooting case T07 explains the refusal (Plan_86 S3, D3).
+  build is refused yet. Troubleshooting case T07 explains the refusal (Plan_86 S3, D3). Codex CLI 0.172.0, and the
+  same sandbox code through 0.176.0-alpha.21, was reviewed and not admitted: a configured writable folder above the
+  Codex home passes write access down to it, so a refusal could stop a build that would succeed (Plan_86 D5). Keep
+  writing builds in a working copy outside the Codex home.
 
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
