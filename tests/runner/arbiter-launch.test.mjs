@@ -172,6 +172,8 @@ test('a fresh operator request passes the validated stance, doubt and agreeing e
   const { taskMarkdown } = buildLaunchPayload({
     opts: { agent: 'codex-arbiter', models: {} }, taskText, repoRoot, arbiterInput,
     isGitRepo: false, runDir: path.join(projectRunsRoot, 'arbiter'),
+    // A2c0b: a fresh payload takes its isolation flags, review scope and conventions explicitly.
+    isolationFlags: [], reviewScope: null, conventions: '',
   });
   assert.ok(taskMarkdown.includes(arbiterInputSection(arbiterInput.input)));
   assert.match(taskMarkdown, /^> Does the current boundary own retries\?\n> Check timeouts\.$/m);

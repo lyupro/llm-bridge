@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { ENV_KEYS } from '../../src/home/lib/package-identity.mjs';
+import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 let fixtureRoot;
@@ -152,7 +153,10 @@ for (const [name, agent, fields, names] of [
     ['scope.txt', ...baseFiles]],
   ['advisor', 'codex-advisor', { opts: { phase: 'advise' }, advisorTask: { decisions: 'Keep the résumé.' } },
     ['advisor-task.json', ...baseFiles]],
-  ['arbiter', 'codex-arbiter', { arbiterInput: { input: { evidence: [], statement: 'Check the résumé.' } } },
+  // OW-114: the arbiter input section now renders the trigger policy and the operator doubt.
+  ['arbiter', 'codex-arbiter', { arbiterInput: { input: {
+    evidence: [], statement: 'Check the résumé.', task: { operatorDoubt: null }, policy: arbiterPolicy('disagreement'),
+  } } },
     ['arbiter-input.json', ...baseFiles]],
   ['resume', 'codex-advisor', { opts: { phase: 'advise' }, resumedFrom: 'stopped-advisor', resumeInputs, situationKind: 'evidence-unknown' },
     ['env.json', ...Object.keys(resumeInputs.files), 'task.md', 'resume-note.md']],
