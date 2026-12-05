@@ -86,10 +86,10 @@ export async function waitForReply(runDir, workerPid, status) {
  * Attach to the run this order already has, returning null when this call must start one.
  */
 export async function attach({
-  runsRoot, repo, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
+  runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
 } = {}) {
   const target = inspectAttachTarget({
-    runsRoot, repo, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
+    runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
   });
   if (target.kind === 'miss') return null;
   if (target.kind === 'no-run') {

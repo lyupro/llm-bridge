@@ -43,6 +43,13 @@ test('inspection misses an order without runs', (t) => {
   assert.deepEqual(inspectReadOnly(t, args), { kind: 'miss' });
 });
 
+test('inspection requires an agent when it reads the chain', (t) => {
+  const { args } = setup(t);
+  assert.throws(() => inspectAttachTarget({ ...args, agent: undefined }), {
+    name: 'TypeError', message: 'Missing or invalid pass identity policy for agent: undefined',
+  });
+});
+
 test('no-wait inspection reports no run without announcing pending', (t) => {
   const { args } = setup(t);
   assert.deepEqual(inspectReadOnly(t, { ...args, noWait: true }), { kind: 'no-run' });
@@ -69,7 +76,7 @@ test('inspection refuses a changed advisor ledger before returning a target', (t
     'reply.txt': 'OK — saved advisor answer\n',
   });
 
-  const { kind, refusal } = inspectReadOnly(t, { ...args, decisions: path.join(repo, 'new-ledger.md') });
+  const { kind, refusal } = inspectReadOnly(t, { ...args, agent: 'codex-advisor', decisions: path.join(repo, 'new-ledger.md') });
   assert.equal(kind, 'refusal');
   assert.equal(refusal.action, 'usage');
   assert.equal(refusal.exit, EXIT.USAGE);
@@ -106,7 +113,7 @@ test('inspection selects a metadata-only capacity silence verdict after the work
     'meta.json': JSON.stringify({ status: 'FAIL', stop_fact: { kind: 'capacity-then-silence', version: 1 } }),
   });
 
-  assert.deepEqual(inspectReadOnly(t, args), {
+  assert.deepEqual(inspectReadOnly(t, { ...args, agent: 'codex-scout' }), {
     kind: 'target', entry: { run: firstRun, status, metadataOnly: true }, started: [firstRun],
     state: 'metadata-only', successorLive: false,
   });

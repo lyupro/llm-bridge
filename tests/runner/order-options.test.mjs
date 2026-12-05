@@ -28,7 +28,7 @@ test('different order ids do not collapse into one default-slug chain', () => {
     },
   ]);
   assert.notEqual(first.slug, second.slug);
-  assert.deepEqual(chainRuns(root, CHAIN_REPO, second.slug, '', second.orderId), []);
+  assert.deepEqual(chainRuns(root, CHAIN_REPO, 'codex-review', second.slug, '', second.orderId), []);
 });
 
 test('an explicit slug wins and is sanitized while dots, underscores and hyphens survive', () => {

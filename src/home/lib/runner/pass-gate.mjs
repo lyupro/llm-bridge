@@ -61,7 +61,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
   const retryOf = grant?.kind === 'retry' ? grant.run : null;
   const resumedFrom = grant?.kind === 'resume' ? grant.run : null;
   let resumeInputs = null;
-  const chain = chainRuns(projectRunsRoot, repoRoot, opts.slug, taskHash, opts.orderId, grant?.run);
+  const chain = chainRuns(projectRunsRoot, repoRoot, opts.agent, opts.slug, taskHash, opts.orderId, grant?.run);
   const startedChain = startedRuns(projectRunsRoot, chain);
   // OW-073: the attach shortcut must not hand back another repository's verdict.
   if (grant) {
@@ -75,7 +75,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
     }
   }
   const attachExistingRun = () => attachAt({
-    runsRoot: projectRunsRoot, repo: repoRoot, slug: opts.slug, taskHash, orderId: opts.orderId, chain,
+    runsRoot: projectRunsRoot, repo: repoRoot, agent: opts.agent, slug: opts.slug, taskHash, orderId: opts.orderId, chain,
     decisions: opts.decisions ? normalizeRepoPath(opts.decisions) : null,
     grantRun: continuationGrant?.run, isContinue: opts.continue, noWait: opts.noWait,
     retryRun: retryOf ?? undefined, resumeRun: resumedFrom ?? undefined,

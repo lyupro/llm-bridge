@@ -131,7 +131,7 @@ test('OW-049: adding a grant under a new order keeps the finished FAIL run in th
   // Plan_75 D5: the grant lives in the header, and the hash sees only the body below it.
   const continued = parseTaskHeader(`continue: A — why\n\n${task}`);
   const continuationGrant = continued.grant;
-  const chain = chainRuns(runsRoot, repo, 'new-slug', taskFingerprint(continued.body), 'o2', continuationGrant?.run);
+  const chain = chainRuns(runsRoot, repo, 'codex-build', 'new-slug', taskFingerprint(continued.body), 'o2', continuationGrant?.run);
 
   assert.equal(taskFingerprint(continued.body), taskFingerprint(task));
   assert.deepEqual(chain, ['A']);

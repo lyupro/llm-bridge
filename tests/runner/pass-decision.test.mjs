@@ -70,7 +70,7 @@ test('the ordinary attach checkpoint uses the target without beforeWait and retu
   const decision = await passDecision({ ...input, attachAt });
   assert.deepEqual(decision, { exitCode: EXIT.OK });
   assert.deepEqual(attachAt.mock.calls.map(({ arguments: args }) => args), [[{
-    runsRoot: input.projectRunsRoot, repo: input.repoRoot, slug: input.opts.slug,
+    runsRoot: input.projectRunsRoot, repo: input.repoRoot, agent: input.opts.agent, slug: input.opts.slug,
     taskHash: taskFingerprint(taskText), orderId: input.opts.orderId, chain: [], decisions: null,
     grantRun: undefined, isContinue: false, noWait: undefined, retryRun: undefined, resumeRun: undefined,
   }]]);
@@ -86,7 +86,7 @@ test('the granted attach checkpoint precedes the handoff refusal', async (t) => 
   const hit = t.mock.fn(() => EXIT.LIMIT);
   assert.deepEqual(await passDecision({ ...granted, attachAt: hit }), { exitCode: EXIT.LIMIT });
   assert.deepEqual(hit.mock.calls.map(({ arguments: args }) => args), [[{
-    runsRoot: input.projectRunsRoot, repo: input.repoRoot, slug: input.opts.slug,
+    runsRoot: input.projectRunsRoot, repo: input.repoRoot, agent: input.opts.agent, slug: input.opts.slug,
     taskHash: taskFingerprint(taskText), orderId: input.opts.orderId, chain: ['A'], decisions: null,
     grantRun: undefined, isContinue: true, noWait: undefined, retryRun: 'A', resumeRun: undefined,
   }]]);

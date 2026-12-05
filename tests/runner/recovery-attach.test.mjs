@@ -46,7 +46,7 @@ async function checkedAttach(f, options = {}) {
   const before = snapshot(f.parentDir);
   const folders = fs.readdirSync(f.runsRoot).sort();
   try {
-    return await attaching(order(f.runsRoot, f.repo, options));
+    return await attaching(order(f.runsRoot, f.repo, { agent: 'codex-advisor', ...options }));
   } finally {
     assert.deepEqual(snapshot(f.parentDir), before, 'attach must preserve every parent file and byte');
     assert.deepEqual(fs.readdirSync(f.runsRoot).sort(), folders, 'attach must not reserve another run');
@@ -121,7 +121,7 @@ for (const childLive of [false, true]) {
     let releases = 0;
     let parentAfterWorker;
     const folders = fs.readdirSync(f.runsRoot).sort();
-    const { code, lines } = await attaching(order(f.runsRoot, f.repo, { beforeWait: () => {
+    const { code, lines } = await attaching(order(f.runsRoot, f.repo, { agent: 'codex-advisor', beforeWait: () => {
       releases += 1;
       const parentTimer = setTimeout(() => {
         fs.writeFileSync(path.join(f.parentDir, 'status.json'), JSON.stringify({

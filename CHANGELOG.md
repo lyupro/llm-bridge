@@ -29,6 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   shared premise and returns a better option or a concrete strengthening. All trigger rules (parser, evidence check,
   prompt stance, refusal texts) now come from one table (OW-114 D1, slice S1).
 
+- A new `codex-arbiter` order is no longer treated as a repeat of an advisor run that shares its slug or task text.
+  Each agent in the order registry now declares how its earlier passes are found: the arbiter only by the same
+  agent and the exact, case-sensitive order id, and arbiter runs never join another agent's task chain
+  (OW-114 D1, slice S2a).
+
 - A pass stopped on its deadline whose complete stream ends with Codex reconnecting because the model is at
   capacity now says so: the FAIL reason ends with "Last transport report: model at capacity, then silence." and
   `meta.json` records `stop_fact`. The verdict and exit code stay FAIL and 1; a pass that recovers is unaffected

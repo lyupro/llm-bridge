@@ -51,7 +51,7 @@ test('a live run still answers when a pre-start folder leads the full chain', as
     'reply.txt': 'OK — the live work landed\nRun: somewhere\n',
     'meta.json': JSON.stringify({ status: 'OK' }),
   });
-  const chain = chainRuns(runsRoot, repo, 'async-start', 'hash-1', 'order-1');
+  const chain = chainRuns(runsRoot, repo, 'codex-build', 'async-start', 'hash-1', 'order-1');
 
   const { code, lines } = await attaching(order(runsRoot, repo, { chain }));
 

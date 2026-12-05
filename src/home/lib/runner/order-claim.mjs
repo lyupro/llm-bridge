@@ -78,8 +78,8 @@ export function orderClaimBusyText(orderId, holder) {
  * Plan_60 D4, 2026-09-24: macOS has no kernel claim, so re-read just before registration.
  * This shrinks the double-billing window to milliseconds and never waits on another launch.
  */
-export function unclaimedRaceRefusal({ projectRunsRoot, repoRoot, slug, taskHash, orderId, grantRun, chainBefore }) {
-  const chain = chainRuns(projectRunsRoot, repoRoot, slug, taskHash, orderId, grantRun);
+export function unclaimedRaceRefusal({ projectRunsRoot, repoRoot, agent, slug, taskHash, orderId, grantRun, chainBefore }) {
+  const chain = chainRuns(projectRunsRoot, repoRoot, agent, slug, taskHash, orderId, grantRun);
   const before = new Set(chainBefore);
   const appeared = chain.find((run) => !before.has(run)
     && readJson(path.join(projectRunsRoot, run, 'status.json'))?.order_id === orderId);

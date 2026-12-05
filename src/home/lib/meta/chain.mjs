@@ -1,20 +1,23 @@
 /**
  * Finds the earlier passes of the task a run belongs to.
  *
- * Runs are tied together by slug or by the task text itself, against the repository — all
- * read from the status.json each run writes before Codex is even probed. Nothing here judges
+ * Runs are tied together by the order agent's identity policy within the repository, using
+ * the status.json each run writes before Codex is even probed. Nothing here judges
  * a run; it only says which other runs were the same task, so a verdict can be graded against
  * the whole of it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { ORDER_AGENTS, passIdentityFor } from '../order-schema.mjs';
 import { startedRuns } from './pre-start.mjs';
 import { normalizePath, readJson } from './paths.mjs';
 
 // Plan_75 D5: 2 hashes the header-free body. Runs without this field used earlier schemes:
 // the whole task text, then the task without grant lines (Plan_75 P1).
 export const TASK_HASH_SCHEME = 2;
+
+const orderIdAgents = new Set(ORDER_AGENTS.filter((agent) => passIdentityFor(agent) === 'order-id'));
 
 /**
  * What makes two runs the same task when their names disagree.
@@ -34,26 +37,31 @@ export const taskFingerprint = (taskText) => {
 };
 
 /**
- * Every run of one task, oldest first — same slug against the same repository. A task is
+ * Every run of one task or arbitration order within a repository, oldest first. A task is
  * not a run: after a kill or a LIMIT the work is finished by a second pass, and grading
  * that pass against its own delta alone is what produced the false verdict of
  * 2026-07-31_121703, where Codex found its earlier edits already in place, listed them
  * honestly, changed nothing and was told it had done no work. Folder names rather than
  * full paths; the current run joins the list as soon as its status.json exists.
  */
-export function chainRuns(runsRoot, repo, slug, taskHash = '', orderId = '', grantRun = '') {
+export function chainRuns(runsRoot, repo, agent, slug, taskHash = '', orderId = '', grantRun = '') {
+  const byOrderId = passIdentityFor(agent) === 'order-id';
   const wantedRepo = normalizePath(repo);
   if (!wantedRepo) return [];
-  const namedStatus = typeof grantRun === 'string' && grantRun &&
+  if (byOrderId && (typeof orderId !== 'string' || !orderId)) return [];
+  // OW-114 D1: an arbiter order was refused as a repeat of an advisor run because the
+  // chain ignored the agent. Isolate arbitration even when a grant names the other run.
+  const namedStatus = !byOrderId && typeof grantRun === 'string' && grantRun &&
     !/[\\/]/.test(grantRun) && grantRun !== '.' && grantRun !== '..'
     ? readJson(path.join(runsRoot, grantRun, 'status.json')) : null;
-  const namedRun = namedStatus && normalizePath(namedStatus.repo) === wantedRepo ? namedStatus : null;
+  const namedRun = namedStatus && !orderIdAgents.has(namedStatus.agent) &&
+    normalizePath(namedStatus.repo) === wantedRepo ? namedStatus : null;
   const wantedSlugs = new Set([slug, namedRun?.slug].map((value) => String(value ?? '').trim().toLowerCase()).filter(Boolean));
   const wantedHashes = new Set([taskHash, namedRun?.task_hash].map((value) => String(value ?? '').trim().toLowerCase()).filter(Boolean));
   const wantedOrderIds = new Set([orderId, namedRun?.order_id].map((value) => String(value ?? '').trim()).filter(Boolean));
   // No handle on the task, or no repo, means nothing to chain — an empty context must find
   // nothing rather than fall back to "every run in this folder".
-  if (!wantedSlugs.size && !wantedHashes.size && !wantedOrderIds.size) return [];
+  if (!byOrderId && !wantedSlugs.size && !wantedHashes.size && !wantedOrderIds.size) return [];
   let entries;
   try {
     entries = fs.readdirSync(runsRoot, { withFileTypes: true });
@@ -65,12 +73,17 @@ export function chainRuns(runsRoot, repo, slug, taskHash = '', orderId = '', gra
     if (!entry.isDirectory()) continue;
     const status = readJson(path.join(runsRoot, entry.name, 'status.json'));
     if (!status) continue;
-    // Either handle identifies the task. The hash catches a repeat that renamed itself; the
-    // slug still catches the follow-up whose wording the orchestrator edited on purpose.
-    const sameSlug = wantedSlugs.has(String(status.slug ?? '').trim().toLowerCase());
-    const sameTask = wantedHashes.has(String(status.task_hash ?? '').trim().toLowerCase());
-    const sameOrder = wantedOrderIds.has(String(status.order_id ?? '').trim());
-    if (!sameSlug && !sameTask && !sameOrder) continue;
+    if (byOrderId) {
+      if (status.agent !== agent || status.order_id !== orderId) continue;
+    } else {
+      if (orderIdAgents.has(status.agent)) continue;
+      // The hash catches a repeat that renamed itself; the slug still catches the
+      // follow-up whose wording the orchestrator edited on purpose.
+      const sameSlug = wantedSlugs.has(String(status.slug ?? '').trim().toLowerCase());
+      const sameTask = wantedHashes.has(String(status.task_hash ?? '').trim().toLowerCase());
+      const sameOrder = wantedOrderIds.has(String(status.order_id ?? '').trim());
+      if (!sameSlug && !sameTask && !sameOrder) continue;
+    }
     if (normalizePath(status.repo) !== wantedRepo) continue;
     runs.push({ name: entry.name, at: String(status.started_at || '') });
   }
@@ -88,8 +101,8 @@ export function chainRuns(runsRoot, repo, slug, taskHash = '', orderId = '', gra
  * null when there is no started run or that first run never got a snapshot; an existing but
  * empty snapshot is a clean tree, which is data, not absence.
  */
-export function chainBaseline(runsRoot, repo, slug, taskHash = '', orderId = '') {
-  const chain = chainRuns(runsRoot, repo, slug, taskHash, orderId);
+export function chainBaseline(runsRoot, repo, agent, slug, taskHash = '', orderId = '') {
+  const chain = chainRuns(runsRoot, repo, agent, slug, taskHash, orderId);
   const [first] = startedRuns(runsRoot, chain);
   if (!first) return null;
   try {

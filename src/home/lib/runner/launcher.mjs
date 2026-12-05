@@ -185,7 +185,7 @@ export async function launcher(argv = process.argv.slice(2)) {
 
     if (claim.unsupported) {
       const text = unclaimedRaceRefusal({
-        projectRunsRoot, repoRoot, slug: opts.slug, taskHash, orderId: opts.orderId,
+        projectRunsRoot, repoRoot, agent: opts.agent, slug: opts.slug, taskHash, orderId: opts.orderId,
         grantRun: header.grant?.run, chainBefore: chain,
       });
       if (text) die(text, { action: 'run-in-progress', exit: EXIT.FAIL });

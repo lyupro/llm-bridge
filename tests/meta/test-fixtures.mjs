@@ -122,6 +122,7 @@ export function makeRun({
  * A runs root holding several passes of one task, which is what chainRuns() reads off disk.
  * Each entry is one pass: `at` decides the order, `repo`/`slug` override the task it belongs
  * to, `state` overrides how the pass ended (`abandoned` is what a killed runner leaves),
+ * `agent` overrides the build agent (`null` omits it for archived runs),
  * `status: null` is a folder from before status.json existed, and an absent `before` or
  * `after` is a pass that was killed before it could snapshot the tree.
  */
@@ -133,7 +134,7 @@ export function makeChainRoot(runs) {
     if (run.status !== null) {
       const status = {
         state: run.state ?? 'finished',
-        agent: 'codex-build',
+        ...(run.agent === null ? {} : { agent: run.agent ?? 'codex-build' }),
         repo: run.repo ?? CHAIN_REPO,
         slug: run.slug ?? CHAIN_SLUG,
         started_at: run.at ?? '',
