@@ -16,7 +16,7 @@ function diagnose(message) {
   }
 }
 
-function decideMarker(runDir) {
+export function decideAttemptMarker(runDir) {
   let marker = 'integrity';
   let diagnostic = null;
   let registrationResult;
@@ -45,7 +45,7 @@ export function recordOwnedCrashClose(runDir, options) {
   if (!ownsAttempt(runDir)) return Object.freeze({ recorded: false, marker: 'unowned' });
   let stage = 'marker';
   try {
-    const { marker, diagnostic } = decideMarker(runDir);
+    const { marker, diagnostic } = decideAttemptMarker(runDir);
     if (diagnostic !== null) diagnose(diagnostic);
     if (marker !== 'marked') return Object.freeze({ recorded: false, marker });
 
@@ -62,7 +62,7 @@ export function recordOwnedCrashClose(runDir, options) {
 }
 
 export function closeWorkerAttempt(runDir, { reply, observations }) {
-  let { marker, diagnostic, registrationResult } = decideMarker(runDir);
+  let { marker, diagnostic, registrationResult } = decideAttemptMarker(runDir);
   let stage = 'record';
   let replyResult = null;
   let settlement = marker === 'marked' ? 'blocked' : null;
@@ -97,7 +97,7 @@ export function closeWorkerAttempt(runDir, { reply, observations }) {
 }
 
 export function closeOwnedConsoleAttempt(runDir, { reply, observations }) {
-  const decision = ownsAttempt(runDir) ? decideMarker(runDir) : { marker: 'unowned', diagnostic: null };
+  const decision = ownsAttempt(runDir) ? decideAttemptMarker(runDir) : { marker: 'unowned', diagnostic: null };
   const { marker, registrationResult } = decision;
   let { diagnostic } = decision;
   let recorded = false;

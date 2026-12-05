@@ -67,7 +67,7 @@ test('adopting a continuation clears the parent mark before child admission', ()
   assert.equal(ownsAttempt(child), false);
 });
 
-test('launcher owns its registered attempt through both refusals until successful spawn', () => {
+test('launcher owns its registered attempt through pre-start refusals until successful spawn', () => {
   const source = fs.readFileSync(new URL('../../src/home/lib/runner/launcher.mjs', import.meta.url), 'utf8');
   const registration = source.indexOf('registerRunAttempt(');
   const registrationEnd = source.indexOf('\n    });', registration);
@@ -96,4 +96,12 @@ test('launcher owns its registered attempt through both refusals until successfu
     assert.match(branch, /\bcloseOwnedConsoleAttempt\(runDir,\s*\{\s*reply,\s*observations:/);
     assert.doesNotMatch(branch, /\bconsole\.log\(\s*reply\s*\)/);
   }
+
+  // OW-098 D22: reject unsafe arguments before claiming ownership under the attempt gate.
+  const handoff = source.indexOf('prepareLauncherHandoff(');
+  const handoffRefusal = source.indexOf('refuseLauncherHandoff(');
+  const handoffExit = source.indexOf('return EXIT.FAIL;', handoffRefusal);
+  const orderWrite = source.indexOf('writeWorkerOrder(');
+  assert.ok(unsafeExit < handoff && handoff < handoffRefusal);
+  assert.ok(handoffRefusal < handoffExit && handoffExit < orderWrite && orderWrite < spawnPromise);
 });

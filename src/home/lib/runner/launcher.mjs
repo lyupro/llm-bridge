@@ -44,6 +44,7 @@ import { resolveSilencePolicy } from '../silence-policy.mjs';
 import { resolveWatchdogArming } from '../silence-watchdog-arming.mjs';
 import { resolveRecoveryPolicy } from '../recovery-policy.mjs';
 import { codexArgs, runProfile } from './codex-args.mjs';
+import { prepareLauncherHandoff, refuseLauncherHandoff } from './launcher-handoff.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
 import { resumeSituationKind, writeResumeArtifacts, resumeWorkerFields } from './resume-launch.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
@@ -313,6 +314,11 @@ export async function launcher(argv = process.argv.slice(2)) {
       } });
       return EXIT.FAIL;
     }
+    const handoff = await prepareLauncherHandoff(runDir);
+    if (handoff.refused) {
+      refuseLauncherHandoff(runDir, opts.agent, handoff.reason);
+      return EXIT.FAIL;
+    }
     const silencePolicy = resolveSilencePolicy(opts.agent, opts.phase);
     writeWorkerOrder(runDir, {
       agent: opts.agent,
@@ -332,6 +338,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       scopeNew: opts.scopeNewPatterns,
       profile: resumedWorker ? resumedWorker.profile : runProfile({ ...opts, repo: repoRoot }),
       ...(resumedWorker ? { resume: resumedWorker.resume } : {}),
+      ...(handoff.marked ? { handoffToken: handoff.token } : {}),
       args: codexArgv,
     });
 

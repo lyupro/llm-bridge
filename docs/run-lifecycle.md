@@ -238,6 +238,10 @@ complete job before detaching from the launcher.
     The same unsafe-argument refusal applies. Its budget is the full phase budget, and its
     silence policy is resolved exactly as for an ordinary launch.
 17. `worker.json` is written — the complete job for the second half.
+
+    For a marked attempt, the launcher first records itself as owner with a pending worker handoff
+    under the attempt gate. If it cannot prepare the handoff, it refuses before writing `worker.json`
+    or spawning the worker.
 18. Detachment point: the launcher creates a detached worker with `stdio: ignore`, calls `unref()`, and
     updates `status.json`, replacing the active `pid` with the worker pid and adding `runner_pid`.
 19. The launcher prints a `STARTED` line with the mode, slug, job label, and worker pid, followed by
