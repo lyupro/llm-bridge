@@ -29,7 +29,7 @@ import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
 import { arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
-import { readReviewScope } from './review-scope.mjs';
+import { prepareGitRead } from './launch-git-read.mjs';
 import { renderConventions } from './conventions.mjs';
 import { buildLaunchSnapshot } from './launch-snapshot.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
@@ -151,6 +151,11 @@ export async function launcher(argv = process.argv.slice(2)) {
     // before the first pass could create any of the chain's own files.
     if (!continuationGrant && !retryOf && !resumedFrom) refuseScope(validateNewScope(repoRoot, opts.scopeNewPatterns));
 
+    const preparedGitRead = prepareGitRead({ opts, repoRoot, resumedFrom, advisorTask, arbiterInput });
+    if (preparedGitRead.refusal) die(preparedGitRead.refusal.text, { action: 'usage', exit: EXIT.USAGE });
+    // D32 pass 4 needs the grant frozen before the probe to publish the launch binding.
+    const { reviewScope, gitReadGrant } = preparedGitRead;
+
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
     // a PATH miss, after one retry, is the free readiness-unconfirmed refusal (exit 1, Plan_78 D5).
     const availability = await codexAvailabilityRefusal();
@@ -232,7 +237,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     console.log(runLine(runDir, opts.orderId));
 
     const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
-    const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;
     const conventions = resumedFrom ? '' : renderConventions(repoRoot);
     const snapshot = buildLaunchSnapshot({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,

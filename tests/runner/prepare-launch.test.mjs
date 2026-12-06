@@ -39,7 +39,7 @@ function fixture(dir, { agent = 'codex-scout', fields = [] } = {}) {
     opts: { agent, 'task-file': 'order.md' },
     document: result,
     cwd: repo,
-    runEnv: { budgets: { scout: { default: 10 }, build: { default: 10 } }, models: {} },
+    runEnv: { budgets: { scout: { default: 10 }, build: { default: 10 }, review: { default: 10 } }, models: {} },
     isolationFlags: [],
     resolution: { root, retired: [], staleOverride: null },
     now: new Date(2026, 1, 3, 4, 5, 6),
@@ -86,6 +86,7 @@ test('prepares the same fresh scout task bytes without creating run paths', () =
   assert.equal(result.continuationGrant, null);
   assert.equal(result.retryOf, null);
   assert.equal(result.resumedFrom, null);
+  assert.equal(result.gitReadGrant, null);
   assert.ok(Object.isFrozen(result));
   const opts = { ...input.opts, 'task-file': path.join(input.cwd, input.opts['task-file']) };
   const { task: taskText, settled } = settleTaskDocument({
@@ -147,6 +148,16 @@ test('returns the busy writer refusal before computing the run directory', () =>
   assertRefusal(await prepareLaunch(input), { text, action: 'run-in-progress', exit: EXIT.FAIL });
   assert.deepEqual(fs.readdirSync(projectRunsRoot), [run]);
   assert.deepEqual(fs.readdirSync(busyDir), ['status.json']);
+}));
+
+test('D32 refuses an unknown review base before run directory stamping', () => withTempTree('prepare-review-base-', async (dir) => {
+  const input = fixture(dir, { agent: 'codex-review', fields: ['changeset: base:unknown-base'] });
+  input.now = () => assert.fail('Review base refusal must precede directory stamping.');
+  const result = await prepareLaunch(input);
+  assert.match(result.refusal.text, /unknown-base/);
+  assert.equal(result.refusal.text.split('\n').at(-1), orderDiagnosticMessage('run-not-created'));
+  assertRefusal(result, { text: result.refusal.text, action: 'usage', exit: EXIT.USAGE });
+  assert.equal(fs.existsSync(input.resolution.root), false);
 }));
 
 test('returns the launcher stale override refusal before attachment', () => withTempTree('prepare-retired-', async (dir) => {

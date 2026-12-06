@@ -7,13 +7,13 @@ import { runProfile } from './codex-args.mjs';
 import { renderConventions } from './conventions.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { git } from './git-state.mjs';
+import { prepareGitRead } from './launch-git-read.mjs';
 import { buildLaunchSnapshot } from './launch-snapshot.mjs';
 import { runDirPath } from './launcher.mjs';
 import { passDecision } from './pass-gate.mjs';
 import { preflightRefusal, runPhaseDecision, taskPreflight } from './preflight.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
 import { resumeSituationKind } from './resume-launch.mjs';
-import { readReviewScope } from './review-scope.mjs';
 import { staleOverrideRefusal } from './runs-root.mjs';
 import { validateNewScope, validateScope } from './scope-check.mjs';
 import { settleTaskDocument } from './task-input.mjs';
@@ -97,6 +97,11 @@ export async function prepareLaunch({
     if (newScope) return refuseScope(newScope);
   }
 
+  // D32: the same place as the launcher, after the pass gate and before the preflight.
+  const preparedGitRead = prepareGitRead({ opts, repoRoot, resumedFrom, advisorTask, arbiterInput });
+  if (preparedGitRead.refusal) return freezeRefusal(preparedGitRead);
+  const { reviewScope, gitReadGrant } = preparedGitRead;
+
   const preflight = preflightRefusal({ agent: opts.agent, projectRunsRoot, repoRoot });
   if (preflight) return freezeRefusal({ refusal: { text: preflight, action: 'run-in-progress', exit: EXIT.FAIL } });
 
@@ -107,11 +112,10 @@ export async function prepareLaunch({
 
   const runDir = runDirPath(projectRunsRoot, opts.slug, stamp(now));
   const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
-  const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;
   const conventions = resumedFrom ? '' : renderConventions(repoRoot);
   const snapshot = buildLaunchSnapshot({
     opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
     isolationFlags, runEnv, recoveryBrake, platform, reviewScope, conventions,
   });
-  return Object.freeze({ snapshot, runDir, header, ...gate });
+  return Object.freeze({ snapshot, runDir, header, ...gate, gitReadGrant });
 }

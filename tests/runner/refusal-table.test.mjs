@@ -148,6 +148,12 @@ const REFUSALS = [
     why: 'Plan_23: a folder here sent the next identical order to the continuation gate',
   },
   {
+    name: 'a git-read grant that cannot be frozen',
+    side: 'before',
+    marker: "if (preparedGitRead.refusal) die(preparedGitRead.refusal.text, { action: 'usage', exit: EXIT.USAGE })",
+    why: 'Plan_85 D32: an unresolvable review target costs no probe and leaves no run folder',
+  },
+  {
     name: 'a dead host sandbox',
     side: 'before',
     marker: "die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' })",
