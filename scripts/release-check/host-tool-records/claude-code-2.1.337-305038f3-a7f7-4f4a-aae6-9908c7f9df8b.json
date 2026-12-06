@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "305038f3-a7f7-4f4a-aae6-9908c7f9df8b",
+  "recorded_at": "2026-12-06T13:43:50.862Z",
+  "host": "claude-code",
+  "host_version": "2.1.337",
+  "platform": "win32",
+  "probe_revision": "44f596de81f904af14f28ea932b9eb1c996af91f",
+  "bridge_version": "0.8.3",
+  "verdicts": {
+    "V": {
+      "outcome": "inconclusive",
+      "reason": "no-tool-event"
+    },
+    "R": {
+      "outcome": "inconclusive",
+      "reason": "no-tool-event"
+    },
+    "A": {
+      "outcome": "skipped",
+      "reason": "observation-skipped"
+    }
+  }
+}

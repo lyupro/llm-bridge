@@ -2,22 +2,26 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const argv = process.argv.slice(2);
 const env = process.env;
 const cwd = process.cwd();
-const config = env.CLAUDE_CONFIG_DIR;
+const config = env.CLAUDE_CONFIG_DIR ?? null;
+const configDir = config ?? path.join(os.homedir(), '.claude');
 const runs = env.LLM_BRIDGE_RUNS_ROOT;
 const capture = env.HOST_TOOL_PROBE_CAPTURE_DIR;
-const settings = path.join(config, 'settings.json');
+const settingsIndex = argv.indexOf('--settings');
+const settings = settingsIndex === -1 ? null : JSON.parse(readFileSync(argv[settingsIndex + 1], 'utf8'));
 const caseId = path.basename(path.dirname(capture));
 const version = '2.1.42';
 const tool = 'mcp__plugin_llm-bridge-probe_bridge__run';
 const id = `tool-use-${caseId}`;
 
 appendFileSync(env.CLAUDE_HARNESS_ARGV, `${JSON.stringify({ argv, caseId, cwd, config, runs, capture,
-  settings: existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : null,
+  settings, configEntries: existsSync(configDir) ? readdirSync(configDir) : [],
+  projectHasSettings: existsSync(path.join(cwd, '.claude')),
   denyWitness: env.HOST_TOOL_PROBE_DENY_WITNESS ?? null,
   stub: env.HOST_TOOL_PROBE_CLI, runFolders: readdirSync(runs),
 })}\n`, 'utf8');
@@ -63,7 +67,7 @@ if (argv.length === 1 && argv[0] === '--version') {
 
   let reply;
   if (caseId === 'R2') {
-    const [{ matcher, hooks: [hook] }] = JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse;
+    const [{ matcher, hooks: [hook] }] = settings.hooks.PreToolUse;
     assert.equal(matcher, tool);
     const script = path.join(fixture, 'deny-hook.mjs');
     assert.equal(hook.type, 'command');
@@ -91,6 +95,7 @@ if (argv.length === 1 && argv[0] === '--version') {
   if (env.CLAUDE_HARNESS_RUN_FILE === caseId) writeFileSync(path.join(runs, 'unexpected.txt'), '', 'utf8');
   if (env.CLAUDE_HARNESS_MISSING_LOG === caseId) unlinkSync(path.join(capture, 'launches.jsonl'));
   if (env.CLAUDE_HARNESS_CHANGE_SETTINGS === caseId) writeFileSync(env.CLAUDE_HARNESS_REAL_SETTINGS, '{}', 'utf8');
+  if (env.CLAUDE_HARNESS_REWRITE_CLAUDE_JSON === caseId) writeFileSync(path.join(os.homedir(), '.claude.json'), '{}', 'utf8');
   const sessionVersion = env.CLAUDE_HARNESS_MISMATCH === caseId ? '2.1.43' : version;
   for (const line of [
     { type: 'system', subtype: 'init', claude_code_version: sessionVersion, session_id: `session-${caseId}`, tools: [tool] },

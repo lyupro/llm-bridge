@@ -62,12 +62,12 @@ function hookSettings() {
   }] } };
 }
 
-function sessionEnv({ env, tree, config, capture, cli, denyWitness }) {
+function sessionEnv({ env, tree, capture, cli, denyWitness }) {
+  // Keep the Claude login in its original config directory, following Plan_84 D2's rules-load precedent.
   const isolated = isolatedEnv({ baseEnv: env, tree });
   for (const key of Object.keys(isolated)) {
-    if (/^(CLAUDE_CONFIG_DIR$|HOST_TOOL_(PROBE|STUB)_)/i.test(key)) delete isolated[key];
+    if (/^HOST_TOOL_(PROBE|STUB)_/i.test(key)) delete isolated[key];
   }
-  isolated.CLAUDE_CONFIG_DIR = config;
   isolated.HOST_TOOL_PROBE_CAPTURE_DIR = capture;
   if (cli === 'stub') {
     isolated.HOST_TOOL_PROBE_CLI = STUB_CLI;
@@ -145,18 +145,18 @@ export async function runClaudeSession({ caseId, attemptDir, executable, bridgeE
   const caseDir = path.join(attemptDir, caseId);
   const capture = path.join(caseDir, 'capture');
   try {
-    const config = path.join(tree.root, 'claude');
-    mkdirSync(config);
     mkdirSync(capture, { recursive: true });
     const denyWitness = caseId === 'R2' ? path.join(caseDir, 'deny.jsonl') : null;
-    if (denyWitness) writeFileSync(path.join(config, 'settings.json'), JSON.stringify(hookSettings()), 'utf8');
+    // Load the D6 deny hook explicitly so R2 can keep the same empty project settings source as V and R1.
+    const settingsFile = caseId === 'R2' ? path.join(caseDir, 'settings.json') : null;
+    if (settingsFile) writeFileSync(settingsFile, JSON.stringify(hookSettings()), 'utf8');
     writeFileSync(path.join(capture, 'launches.jsonl'), '', { encoding: 'utf8', flag: 'wx' });
     const taskFile = path.join(tree.project, 'probe order.md');
     const header = caseId === 'R1' ? '' : `order id: plan84-probe-${caseId.toLowerCase()}\n\n`;
     writeFileSync(taskFile, `${header}${ORDER_BODY}`, 'utf8');
     writeFileSync(path.join(tree.project, 'probe.txt'), 'Grüße, Plan_84.\n', 'utf8');
 
-    const options = { spawn, cwd: tree.project, env: sessionEnv({ env, tree, config, capture, cli, denyWitness }) };
+    const options = { spawn, cwd: tree.project, env: sessionEnv({ env, tree, capture, cli, denyWitness }) };
     const preflightVersion = caseId === 'V' ? await preflight(executable, options, parseHostVersion) : null;
     const bridgeVersion = caseId === 'V' && bridgeExecutable
       ? await preflight(bridgeExecutable, options, (stdout) => stdout?.trim()) : null;
@@ -164,7 +164,8 @@ export async function runClaudeSession({ caseId, attemptDir, executable, bridgeE
     const streamPath = path.join(caseDir, 'stream.jsonl');
     const prompt = `Call ${PROBE_TOOL} exactly once with role ${ROLE}, then stop. The exact task_file is ${taskFile}`;
     const args = ['-p', '--verbose', '--output-format', 'stream-json', '--plugin-dir', PLUGIN_DIR,
-      '--model', model, '--setting-sources', 'user', '--tools', '', '--allowedTools', PROBE_TOOL, '--', prompt];
+      '--model', model, '--setting-sources', 'project', ...(settingsFile ? ['--settings', settingsFile] : []),
+      '--tools', '', '--allowedTools', PROBE_TOOL, '--', prompt];
     let result;
     try {
       result = await invoke(executable, args, { ...options, timeout: 120_000 });

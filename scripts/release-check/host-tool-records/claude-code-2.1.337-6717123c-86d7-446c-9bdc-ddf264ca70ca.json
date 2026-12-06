@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "6717123c-86d7-446c-9bdc-ddf264ca70ca",
+  "recorded_at": "2026-12-06T13:52:02.189Z",
+  "host": "claude-code",
+  "host_version": "2.1.337",
+  "platform": "win32",
+  "probe_revision": "44f596de81f904af14f28ea932b9eb1c996af91f",
+  "bridge_version": "0.8.3",
+  "verdicts": {
+    "V": {
+      "outcome": "verified",
+      "reason": "verbatim-match"
+    },
+    "R": {
+      "outcome": "verified",
+      "reason": "refusal-returned"
+    },
+    "A": {
+      "outcome": "skipped",
+      "reason": "observation-skipped"
+    }
+  }
+}

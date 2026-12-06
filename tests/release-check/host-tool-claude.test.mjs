@@ -82,20 +82,26 @@ test('uses the exact Claude argv in three isolated sessions and verifies V and b
   const calls = readLines(fixture.argvFile);
   assert.deepEqual(calls.map(({ caseId }) => caseId), ['V', 'V', 'R1', 'R2']);
   assert.deepEqual(calls[0].argv, ['--version']);
+  assert.ok(calls.every(({ config }) => config === fixture.env.CLAUDE_CONFIG_DIR));
   const sessions = fixture.sessions();
   assert.equal(new Set(sessions.map(({ cwd }) => cwd)).size, 3);
-  for (const { argv, caseId, cwd, config, runs, capture, settings, denyWitness, stub, runFolders } of sessions) {
+  for (const session of sessions) {
+    const { argv, caseId, cwd, runs, capture, settings, configEntries, projectHasSettings, denyWitness, stub, runFolders } = session;
+    const caseDir = path.dirname(capture);
+    const settingsFile = path.join(caseDir, 'settings.json');
     const order = path.join(cwd, 'probe order.md');
+    // D2 uses only the disposable project's settings source, with the D6 deny hook supplied explicitly for R2.
     assert.deepEqual(argv, ['-p', '--verbose', '--output-format', 'stream-json', '--plugin-dir', plugin,
-      '--model', model, '--setting-sources', 'user', '--tools', '', '--allowedTools', tool, '--',
+      '--model', model, '--setting-sources', 'project', ...(caseId === 'R2' ? ['--settings', settingsFile] : []),
+      '--tools', '', '--allowedTools', tool, '--',
       `Call ${tool} exactly once with role codex-scout, then stop. The exact task_file is ${order}`]);
-    assert.equal(path.dirname(config), path.dirname(cwd));
+    assert.deepEqual(configEntries, ['settings.json']);
+    assert.equal(projectHasSettings, false);
     assert.equal(path.dirname(runs), path.dirname(cwd));
     assert.ok(path.dirname(cwd).startsWith(`${fixture.tmpRoot}${path.sep}`));
     assert.deepEqual(runFolders, []);
     assert.equal(stub, cli);
     assert.equal(existsSync(path.dirname(cwd)), false);
-    const caseDir = path.dirname(capture);
     assert.ok(readLines(path.join(caseDir, 'stream.jsonl')).length > 0);
     const observation = fixture.observation(caseId);
     assert.deepEqual(observation.runFoldersBefore, []);
@@ -105,13 +111,16 @@ test('uses the exact Claude argv in three isolated sessions and verifies V and b
     assert.equal(observation.handlerEntries, caseId === 'R2' ? 0 : 1);
     if (caseId === 'R2') {
       assert.equal(settings.hooks.PreToolUse[0].matcher, tool);
+      assert.deepEqual(readJson(settingsFile), settings);
       assert.equal(denyWitness, path.join(caseDir, 'deny.jsonl'));
       assert.deepEqual(readLines(denyWitness), [{ tool_name: tool, tool_use_id: 'tool-use-R2' }]);
     } else {
       assert.equal(settings, null);
+      assert.equal(existsSync(settingsFile), false);
       assert.equal(denyWitness, null);
     }
   }
+  assert.deepEqual(readdirSync(fixture.env.CLAUDE_CONFIG_DIR), ['settings.json']);
   assert.equal(readFileSync(fixture.realSettings, 'utf8'), fixture.realSettingsText);
   assert.equal(existsSync(fixture.env.HOST_TOOL_PROBE_DENY_WITNESS), false);
   assert.equal(fixture.record().host_version, '2.1.42');
@@ -120,6 +129,25 @@ test('uses the exact Claude argv in three isolated sessions and verifies V and b
     R: { outcome: 'verified', reason: 'refusal-returned' },
     A: { outcome: 'skipped', reason: 'observation-skipped' },
   });
+});
+
+test('leaves CLAUDE_CONFIG_DIR unset and ignores normal rewrites of .claude.json', async () => {
+  const fixture = setup({ CLAUDE_HARNESS_REWRITE_CLAUDE_JSON: 'R2' });
+  delete fixture.env.CLAUDE_CONFIG_DIR;
+  const claudeState = path.join(fixture.env.HOME, '.claude.json');
+  // Claude Code windows rewrite this state during normal use, so it cannot be part of the D2 sentinel.
+  writeFileSync(claudeState, '{"previous":true}', 'utf8');
+  assert.equal(await fixture.run(), 2, fixture.errors.join('\n'));
+  assert.deepEqual(fixture.errors, []);
+  const calls = readLines(fixture.argvFile);
+  assert.equal(calls.length, 4);
+  for (const { config, configEntries } of calls) {
+    assert.equal(config, null);
+    assert.deepEqual(configEntries, []);
+  }
+  assert.equal(existsSync(path.join(fixture.env.HOME, '.claude', 'settings.json')), false);
+  assert.equal(readFileSync(claudeState, 'utf8'), '{}');
+  assert.equal(fixture.record().verdicts.R.outcome, 'verified');
 });
 
 test('V fails on a one-byte difference from independently captured stdout', async () => {
