@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { startDetachedWriter } from './detached-writer.mjs';
 
 async function post(options, body, expectedStatus = 200) {
   const response = await fetch(`${options.baseURL}/chat/completions`, {
@@ -112,6 +113,7 @@ async function run(args) {
   if (mode === 'two-continuations') await post(options, body);
   emit('text', { text: continuation.map(({ delta }) => delta.content ?? '').join('') });
   emit('step_finish', { reason: 'stop' });
+  if (mode === 'detached-writer') startDetachedWriter(process.env.HOST_TOOL_PROBE_CAPTURE_DIR);
 }
 
 const args = process.argv.slice(2);

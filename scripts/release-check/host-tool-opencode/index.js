@@ -21,6 +21,9 @@ async function launch(argv, captureRoot) {
   const worker = spawn(node, [attemptScript, capture, ...argv], {
     detached: true, windowsHide: true, stdio: 'ignore',
   });
+  if (worker.pid !== undefined) {
+    appendFileSync(path.join(captureRoot, 'pids.jsonl'), `${JSON.stringify({ role: 'attempt', pid: worker.pid })}\n`, 'utf8');
+  }
   const [status, signal] = await once(worker, 'exit');
   if (status !== 0) throw new Error(`The attempt worker exited with ${signal ?? status}.`);
 

@@ -109,11 +109,20 @@ test('qualifies the provider, plugin worker, stub and final answer with a title 
   const capture = path.join(root, 'capture');
   assert.deepEqual(verdict, {
     versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
-    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false, qualified: true,
+    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false,
+    quiet: true, qualified: true,
   }, await readFile(path.join(capture, verdict.versionOk ? 'stdout.jsonl.stderr.txt' : 'version.txt.stderr.txt'), 'utf8'));
   const order = path.join(root, 'project', 'probe order.md');
   assert.deepEqual(JSON.parse(await readFile(path.join(capture, 'stub-argv.jsonl'), 'utf8')),
     ['run', '--agent', 'codex-scout', '--task-file', order]);
+  const processes = (await readFile(path.join(capture, 'pids.jsonl'), 'utf8')).trimEnd().split(/\r?\n/u)
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(processes.map(({ role }) => role).sort(), ['attempt', 'bridge']);
+  assert.equal(new Set(processes.map(({ pid }) => pid)).size, 2);
+  for (const { pid } of processes) {
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  }
   assert.match(await readFile(order, 'utf8'), /^order id: .+\n[\s\S]*\n## Questions\n- /u);
   const home = path.join(root, 'home');
   assert.deepEqual(await readdir(home), ['.claude']);
@@ -133,7 +142,7 @@ for (const [phase, text, label] of [
     assert.deepEqual(verdict, {
       versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
       continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [label],
-      timedOut: false, qualified: false,
+      timedOut: false, quiet: true, qualified: false,
     });
     const serialized = JSON.stringify(verdict).toLowerCase();
     for (const privateText of [sentinel, operatorClaudeHome, operatorClaudeHome.replaceAll('/', '\\'), 'CLAUDE.md']) {
@@ -153,7 +162,8 @@ test('refuses two title requests even when the tool call and continuation comple
   const { verdict } = await fake({ mode: 'two-titles' });
   assert.deepEqual(verdict, {
     versionOk: true, providerRequests: 4, titleRequests: 2, toolOffered: true, stubLaunches: 1, toolCompleted: true,
-    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false, qualified: false,
+    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false,
+    quiet: true, qualified: false,
   });
 });
 
@@ -164,7 +174,8 @@ for (const [mode, mismatches] of [
     const { verdict } = await fake({ mode });
     assert.deepEqual(verdict, {
       versionOk: true, providerRequests: 4, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
-      continuationSeen: true, finalText: true, mismatches, foreignInstructions: [], timedOut: false, qualified: false,
+      continuationSeen: true, finalText: true, mismatches, foreignInstructions: [], timedOut: false,
+      quiet: true, qualified: false,
     });
   });
 }
@@ -203,4 +214,13 @@ test('times out a hung run, stops its descendant and closes the provider', async
     await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1_000) }),
       (error) => error.cause?.code === 'ECONNREFUSED');
   }
+});
+
+test('refuses an otherwise successful run whose detached writer outlives the quiet deadline', async () => {
+  const { verdict } = await fake({ mode: 'detached-writer', timeoutMs: 2_500 });
+  assert.deepEqual(verdict, {
+    versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
+    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false,
+    quiet: false, qualified: false,
+  });
 });

@@ -40,6 +40,9 @@ async function launch(capture, argv) {
       const child = spawn(command, args, {
         ...options, cwd, detached: true, windowsHide: true, stdio: ['ignore', stdout, stderr],
       });
+      if (child.pid !== undefined) {
+        appendFileSync(path.join(capture, '..', 'pids.jsonl'), `${JSON.stringify({ role: 'bridge', pid: child.pid })}\n`, 'utf8');
+      }
       [exitCode] = await once(child, 'exit');
     } finally {
       appendFileSync(launches, `${JSON.stringify({ argv, cwd, exitCode })}\n`, 'utf8');
