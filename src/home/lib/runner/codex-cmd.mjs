@@ -14,6 +14,7 @@ import { createHeartbeat, HEARTBEAT_INTERVAL_MS } from '../heartbeat.mjs';
 import { MAX_LOG } from './git-state.mjs';
 import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
+import { createStopRequestPoller } from './stop-request-poll.mjs';
 import { codexEnv } from './codex-env.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
@@ -163,7 +164,7 @@ export function spawnCaptured(command, args, options) {
  * own bounded file because text outside the JSONL protocol must remain distinguishable from
  * protocol events, and a line cut in half cannot be parsed back safely.
  */
-export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog } = {}) {
+export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, stopRequest } = {}) {
   const onWindows = process.platform === 'win32';
   const deadlineMs =
     Number.isFinite(budgetMinutes) && budgetMinutes > 0
@@ -176,9 +177,10 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
   };
   const stderrLog = fs.createWriteStream(path.join(path.dirname(eventsPath), 'stderr.log'), { flags: 'a' });
   const eventsLog = fs.createWriteStream(eventsPath, { flags: 'a' });
-  const arrivals = createStdoutArrivals(path.dirname(eventsPath), (note) => {
+  const writeStderrNote = (note) => {
     if (stderrLog.writable && !stderrLog.destroyed && !stderrLog.errored) stderrLog.write(note);
-  });
+  };
+  const arrivals = createStdoutArrivals(path.dirname(eventsPath), writeStderrNote);
   const appendTo = (stream, label) => {
     let written = 0;
     let cut = false;
@@ -269,8 +271,17 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
     let settled = false;
     let elapsedMs = 0;
     const startedAt = Date.now();
+    const isChildActive = () => !exited && !settled;
+    const poller = stopRequest && createStopRequestPoller({
+      ...stopRequest, observation: stop, isChildActive,
+      onAccepted({ requestId }) {
+        if (!isChildActive()) return;
+        writeStderrNote(`\nrun-codex: accepted operator stop request ${requestId}\n`);
+        stop.kill(stopCodex(child, onWindows));
+      },
+    });
     stampHeartbeat();
-    heartbeatTimer = setInterval(stampHeartbeat, HEARTBEAT_INTERVAL_MS);
+    heartbeatTimer = setInterval(poller ? () => { stampHeartbeat(); poller.tick(); } : stampHeartbeat, HEARTBEAT_INTERVAL_MS);
     if (watchdog && typeof watchdog.intervalMs === 'number' && watchdog.intervalMs > 0) {
       // Plan_80 E25/E28: ignoring the diagnostic answer means no watchdog can stop Codex.
       watchdogPoll = setInterval(() => {
@@ -309,11 +320,11 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
     if (deadlineMs !== null) {
       deadlineTimer = setTimeout(() => {
         clearInterval(watchdogPoll);
-        const elapsed = Date.now() - startedAt;
-        // The tree is stopped either way — a grandchild still holding stdio is exactly what
-        // the budget exists to end — but only a process that was still alive was killed by
-        // the deadline, and only that run may say so.
-        if (!exited) {
+        // OW-098 7.4g7f5: the budget still bounds cleanup if the operator kill left Codex
+        // running or a grandchild holds stdio. Only an active run without an accepted
+        // operator stop records a deadline stop.
+        if (!exited && !stop.hasAcceptedOperatorStop()) {
+          const elapsed = Date.now() - startedAt;
           stop.observe('deadline');
           stoppedOnDeadline = true;
           elapsedMs = elapsed;
@@ -354,17 +365,24 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
         try { child.stdout.destroy(); } catch {}
         try { child.stderr.destroy(); } catch {}
       }
+      if (poller) {
+        poller.stop();
+        await poller.drain();
+        if (poller.lastError) writeStderrNote(`\nrun-codex: stop request poll failed: ${poller.lastError.message}\n`);
+      }
       await arrivals.close();
       await close(stderrLog);
       await close(eventsLog);
+      const operatorStop = stop.operatorStopFacts();
       resolve({ exit, stoppedOnDeadline, watchdog: watchdog ? watchdog.record() : null,
         elapsedMs, stdioDrained, arrivals: arrivals.summary,
-        stop: stop.snapshot(stdioDrained, elapsedMs) });
+        stop: stop.snapshot(stdioDrained, elapsedMs), ...(operatorStop && { operatorStop }) });
     };
 
     child.on('exit', (code, signal) => {
       stop.exit(code, signal);
       exited = true;
+      poller?.stop();
       clearInterval(watchdogPoll);
       exitCode = code;
       if (deadlineTimer) clearTimeout(deadlineTimer);

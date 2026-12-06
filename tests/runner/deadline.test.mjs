@@ -213,7 +213,7 @@ test('the worker spawns Codex in the run repository', () => {
   const start = source.indexOf('await deps.runCodex(');
   assert.notEqual(start, -1);
   const call = source.slice(start, source.indexOf(');', start));
-  assert.match(call, /\{\s*cwd:\s*cfg\.repo,\s*watchdog\s*\}/);
+  assert.match(call, /\{\s*cwd:\s*cfg\.repo,\s*watchdog,\s*\.\.\.\(credential === undefined \? \{\} : \{ stopRequest: \{ runDir, credential \} \}\)\s*\}/);
 });
 
 // A process can be gone while its stdio is not: a detached grandchild holds the pipes open, so

@@ -30,10 +30,13 @@ export function createStopObservation(onWindows = process.platform === 'win32') 
       operatorStop = { requestId, acceptedAt };
       return true;
     },
+    hasAcceptedOperatorStop() {
+      return operatorStop !== undefined;
+    },
     kill(result) {
       lastKill = result;
-      // D24 cannot use a kill recorded after the child already exited as proof of the stop.
-      if (operatorStop && !operatorExit) operatorKill = result;
+      // D24 uses the first kill after acceptance and before the observed child exit.
+      if (operatorStop && !operatorExit) operatorKill ??= result;
     },
     exit(code, signal) {
       claim('exit');

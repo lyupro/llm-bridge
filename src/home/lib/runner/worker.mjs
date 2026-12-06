@@ -119,7 +119,7 @@ async function runPass(runDir, cfg, credential, allowRecovery, deps) {
     fs.readFileSync(path.join(runDir, 'task.md'), 'utf8'),
     path.join(runDir, 'events.jsonl'),
     cfg.budget_minutes,
-    { cwd: cfg.repo, watchdog },
+    { cwd: cfg.repo, watchdog, ...(credential === undefined ? {} : { stopRequest: { runDir, credential } }) },
   );
   return finishWorkerPass({ runDir, cfg, run, credential, allowRecovery, writeReport }, deps);
 }
