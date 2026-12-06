@@ -111,7 +111,7 @@ test('launcher holds the claim from before abandonment until worker registration
     'const claim = await acquireOrderClaim(',
     "if (claim.busy) die(orderClaimBusyText(opts.orderId, claim.holder), { action: 'run-in-progress', exit: EXIT.FAIL })",
     'try {',
-    'markAbandoned(projectRunsRoot,',
+    'await sweepAbandonedRuns(projectRunsRoot,',
     'const drift = abandonedBranchDrift(',
     'const gate = await passGate(',
     'const availability = await codexAvailabilityRefusal(',

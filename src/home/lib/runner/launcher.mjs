@@ -11,7 +11,6 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   writeStatus,
-  markAbandoned,
   abandonedBranchDrift,
 } from '../write-meta.mjs';
 import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
@@ -22,6 +21,7 @@ import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
+import { sweepAbandonedRuns } from './abandoned-sweep.mjs';
 import { setRun, ownAttempt, releaseAttempt, recordAttemptCredential } from './run-context.mjs';
 import { writeOwnedRefusal } from './owned-refusal.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
@@ -96,17 +96,18 @@ export async function launcher(argv = process.argv.slice(2)) {
   const stale = staleOverrideRefusal(resolution);
   if (stale) die([stale, orderDiagnosticMessage('run-not-created')].join('\n'), { action: 'runs-root-retired', exit: EXIT.FAIL });
   const projectRunsRoot = resolveProjectRunsDir(resolution.root, repoRoot).dir;
-  // Plan_60 D4c, 2026-09-24: two launchers of one order both billed. The claim comes before markAbandoned, or a
+  // Plan_60 D4c, 2026-09-24: two launchers of one order both billed. The claim comes before the sweep, or a
   // contender could close a run whose worker is admitting itself and start a second paid one.
   const claim = await acquireOrderClaim({ projectRunsRoot, orderId: opts.orderId, role: 'launcher' });
   if (claim.busy) die(orderClaimBusyText(opts.orderId, claim.holder), { action: 'run-in-progress', exit: EXIT.FAIL });
   try {
-    // Folders left behind by a runner that was killed mid-run get an explicit state before
-    // anything else happens. One order produced four of them, and without this pass an
-    // abandoned folder is indistinguishable from a run still working: neither has meta.json.
+    // Dead unmarked runs get an explicit state before the branch and pass checks. One order
+    // produced four of them, and without this pass an abandoned folder is indistinguishable
+    // from a run still working: neither has meta.json. OW-098 D22 leaves marked attempts
+    // that the gated closer cannot close for attach to evaluate.
     // The snapshot is passed in because meta/ makes no git calls of its own: it is the only way an
     // abandoned run can be closed with the files it left behind rather than with a bare label.
-    markAbandoned(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
+    await sweepAbandonedRuns(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
 
     if (isGitRepo) {
       const drift = abandonedBranchDrift(projectRunsRoot, repoRoot, branchName(repoRoot));
@@ -169,7 +170,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     //
     // `pid` is the launcher's only until the worker exists, and the worker's from then on:
     // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
-    // death means this run is abandoned", and after the spawn that process is the worker.
+    // death means this unmarked run is abandoned", and after the spawn that process is the worker.
     registerRunAttempt({
       runDir, repoRoot, status: {
         state: 'running',

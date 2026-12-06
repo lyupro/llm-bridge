@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
+import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
+import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const realSpawnSync = childProcess.spawnSync;
@@ -49,6 +51,21 @@ function writeRun(dir, status, meta) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'status.json'), `${JSON.stringify(status, null, 2)}\n`);
   if (meta) fs.writeFileSync(path.join(dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+}
+
+function writeMarkedRun(dir, status) {
+  const runId = 'c0e8ab00-09df-4d97-a9fe-65d9782f9036';
+  writeRun(dir, { ...status, settlement_generation: 1 });
+  publishRunId(dir, runId);
+  fs.writeFileSync(path.join(dir, RUN_REGISTRATION_FILE), runRegistrationBytes({
+    version: 1, runId, settlementGeneration: 1, orderId: 'OW-098', phase: '7.4g6e', agent: 'codex-build',
+    registeredAt: '2026-12-05T19:35:00.000Z', requestedModel: 'test-model', requestedModelSource: 'family',
+    repositoryIdentity: { version: 1, gitCommonDir: '/registered/.git', rootCommits: [], reason: null },
+  }));
+}
+
+function snapshot(dir) {
+  return fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name))]);
 }
 
 const liveStatus = (repo, pid) => ({
@@ -96,6 +113,9 @@ test('stop kills a live process and closes the run with FAIL artifacts', async (
   assert.equal(await waitFor(() => Number.isInteger(child.pid) && alive(child.pid)), true);
   const runDir = path.join(projectRuns, '2026-08-04_090000_stop-test');
   writeRun(runDir, liveStatus(project, child.pid));
+  const sibling = path.join(projectRuns, '2026-08-04_090001.rid1_marked');
+  writeMarkedRun(sibling, liveStatus(project, 999999999));
+  const siblingBefore = snapshot(sibling);
 
   const result = await stop({ run: path.basename(runDir), cwd: project, runsRootPath: runsRoot });
 
@@ -107,6 +127,28 @@ test('stop kills a live process and closes the run with FAIL artifacts', async (
   assert.equal(status.state, 'abandoned');
   assert.equal(status.status, 'FAIL');
   assert.ok(status.abandoned_at);
+  assert.deepEqual(snapshot(sibling), siblingBefore);
+});
+
+test('stop refuses a marked attempt without signalling its process or writing files', async (t) => {
+  const { project, projectRuns, runsRoot } = fixture(t);
+  const child = liveProcess();
+  t.after(() => {
+    try {
+      child.kill('SIGKILL');
+    } catch {}
+  });
+  assert.equal(await waitFor(() => Number.isInteger(child.pid) && alive(child.pid)), true);
+  const runDir = path.join(projectRuns, '2026-08-04_090000.rid1_marked');
+  writeMarkedRun(runDir, liveStatus(project, child.pid));
+  const before = snapshot(runDir);
+
+  const result = await stop({ run: runDir, cwd: project, runsRootPath: runsRoot });
+
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.output, `Run ${runDir} is a marked attempt and is closed by attach or unlock.`);
+  assert.equal(alive(child.pid), true);
+  assert.deepEqual(snapshot(runDir), before);
 });
 
 test('stop does not probe while waiting for a confirmed process to die', async (t) => {

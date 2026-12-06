@@ -9,6 +9,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree } from '../temp-tree.mjs';
+import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
+
+// A dispatcher pid this OS will never hand out, so pidAlive() reads it as dead everywhere
+// these tests run (verified against the real implementation, not assumed).
+export const DEAD_PID = 999999999;
+
+export function setHeartbeatAge(runDir, age) {
+  const heartbeat = path.join(runDir, HEARTBEAT_FILE);
+  fs.writeFileSync(heartbeat, 'progress\n');
+  const at = new Date(Date.now() - age);
+  fs.utimesSync(heartbeat, at, at);
+}
 
 /** Diagnostic text retained as an input for archived-run compatibility cases. */
 export const OK_LOG = 'model: gpt-5.6-sol\nsandbox: workspace-write\ntokens used\n104 098\n';
