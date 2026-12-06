@@ -1,6 +1,6 @@
 /** Serves the scripted Chat Completions exchange for the Plan_84 D9 rehearsal. */
 import { once } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 
@@ -18,7 +18,7 @@ function writeChunk(response, delta, finishReason) {
 }
 
 export async function startScriptedProvider({
-  toolName = 'run', callId = 'call_1', toolArguments, finalText, mode,
+  toolName = 'run', callId = 'call_1', toolArguments, finalText, titleText = 'Plan84 rehearsal', mode,
 }) {
   const args = JSON.stringify(toolArguments);
   if (args === undefined) throw new TypeError('toolArguments must be JSON serializable');
@@ -38,6 +38,7 @@ export async function startScriptedProvider({
       path: request.url,
       authorizationPresent: request.headers.authorization !== undefined,
       body: null,
+      kind: 'mismatch',
     };
     requests.push(record);
 
@@ -70,11 +71,21 @@ export async function startScriptedProvider({
     const { messages, tools } = record.body ?? {};
     if (!Array.isArray(messages)) return mismatch('unexpected-request');
 
-    if (!messages.some((message) => message?.role === 'tool')) {
+    const hasToolResult = messages.some((message) => message?.role === 'tool');
+    const systemContent = messages.find((message) => message?.role === 'system')?.content;
+    // S4c1 observed OpenCode 2.4.5 asking for a session title without a tool catalog.
+    if (!hasToolResult && !Object.hasOwn(record.body, 'tools') &&
+        typeof systemContent === 'string' && systemContent.startsWith('You name conversations')) {
+      record.kind = 'title';
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      writeChunk(response, { content: titleText });
+      writeChunk(response, {}, 'stop');
+    } else if (!hasToolResult) {
       if (!Array.isArray(tools) || !tools.some((tool) =>
         tool?.type === 'function' && tool.function?.name === toolName)) {
         return mismatch('missing-tool');
       }
+      record.kind = 'tool-call';
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       // D9 Q4 uses separate name and arguments chunks so the adapter can assemble the call.
       writeChunk(response, { tool_calls: [{
@@ -89,6 +100,7 @@ export async function startScriptedProvider({
       const toolResult = messages.find((message) =>
         message?.role === 'tool' && message.tool_call_id === callId);
       if (!assistantCall || !toolResult) return mismatch('unexpected-request');
+      record.kind = 'continuation';
       record.toolContent = toolResult.content;
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       if (mode === 'hang') {
@@ -122,7 +134,7 @@ export async function startScriptedProvider({
   };
 }
 
-export async function writeRehearsalConfig(dir, { baseURL, providerId, modelId }) {
+export async function writeRehearsalConfig(dir, { baseURL, providerId, modelId, plugins }) {
   const validId = /^[a-z0-9][a-z0-9-]*$/u;
   if (typeof providerId !== 'string' || !validId.test(providerId)) {
     throw new TypeError('Invalid providerId');
@@ -133,6 +145,19 @@ export async function writeRehearsalConfig(dir, { baseURL, providerId, modelId }
   // D9 keeps every rehearsal request on numeric loopback, so the config cannot name another host.
   if (typeof baseURL !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/v1$/u.test(baseURL)) {
     throw new TypeError('baseURL must be http://127.0.0.1:<port>/v1');
+  }
+  if (plugins !== undefined) {
+    if (!Array.isArray(plugins)) throw new TypeError('plugins must be an array');
+    plugins = [...plugins];
+    for (const directory of plugins) {
+      const message = 'Each plugin must be an absolute path to an existing directory';
+      if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new TypeError(message);
+      const info = await stat(directory).catch((error) => {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+        return null;
+      });
+      if (!info?.isDirectory()) throw new TypeError(message);
+    }
   }
 
   const configPath = path.join(dir, 'opencode.json');
@@ -147,6 +172,7 @@ export async function writeRehearsalConfig(dir, { baseURL, providerId, modelId }
     },
     share: 'disabled',
     autoupdate: false,
+    ...(plugins === undefined ? {} : { plugins }),
   };
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
   return { configPath, model: `${providerId}/${modelId}` };

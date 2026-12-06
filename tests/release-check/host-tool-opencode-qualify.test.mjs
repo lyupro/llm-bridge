@@ -1,0 +1,170 @@
+/** Exercises the Plan_84 D9 qualification without starting a real OpenCode executable. */
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { REHEARSAL_ENV_KEYS, rehearsalEnv } from '../../scripts/release-check/host-tool-opencode-env.mjs';
+import { qualifyOpenCode } from '../../scripts/release-check/host-tool-opencode-qualify.mjs';
+import { makeTempTree } from '../temp-tree.mjs';
+
+const stub = fileURLToPath(new URL('./fixtures/host-tool-opencode/fake-opencode.mjs', import.meta.url));
+const inheritedKeys = [
+  'PATH', 'PATHEXT', 'SystemRoot', 'windir', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE',
+  'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE', 'OS',
+];
+const discarded = {
+  ANTHROPIC_API_KEY: 'never-forward',
+  OPENAI_API_KEY: 'never-forward',
+  OPENCODE_CONFIG_DIR: 'real-config',
+  OPENCODE_CONFIG_CONTENT: 'real-content',
+  OPENCODE_CONFIG: 'real-config.json',
+  OPENCODE_DISABLE_MODELS_FETCH: '0',
+  XDG_DATA_HOME: 'real-data',
+  OTEL_EXPORTER_OTLP_ENDPOINT: 'real-telemetry',
+  OTEL_SDK_DISABLED: 'false',
+  HTTPS_PROXY: 'real-proxy',
+  OPENAI_BASE_URL: 'real-endpoint',
+  HOST_TOOL_STUB_RELEASE: 'real-release',
+  HOST_TOOL_PROBE_CLI: 'real-cli',
+};
+
+function fake(overrides = {}) {
+  const tree = makeTempTree('host-tool-opencode-');
+  return qualifyOpenCode({
+    baseEnv: { ...process.env, ...discarded },
+    test: { stub, tree, version: '2.4.5', ...overrides },
+  });
+}
+
+test('builds the exact isolated child environment without mutating its input', () => {
+  const root = makeTempTree('host-tool-opencode-env-');
+  const roots = {
+    configHome: path.join(root, 'config'), dataHome: path.join(root, 'data'),
+    cacheHome: path.join(root, 'cache'), stateHome: path.join(root, 'state'),
+    configPath: path.join(root, 'opencode.json'), captureDir: path.join(root, 'capture'),
+    stubCli: path.join(root, 'stub.mjs'),
+  };
+  const inherited = Object.fromEntries(inheritedKeys.map((key) => [key, `value-for-${key}`]));
+  const base = Object.freeze({ ...discarded, ...Object.fromEntries(
+    Object.entries(inherited).map(([key, value]) => [key.toLowerCase(), value]),
+  ) });
+  const expected = {
+    ...inherited,
+    XDG_CONFIG_HOME: roots.configHome,
+    XDG_DATA_HOME: roots.dataHome,
+    XDG_CACHE_HOME: roots.cacheHome,
+    XDG_STATE_HOME: roots.stateHome,
+    OPENCODE_CONFIG: roots.configPath,
+    OPENCODE_DISABLE_MODELS_FETCH: '1',
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+    OPENCODE_DISABLE_FREE_MODELS: '1',
+    OTEL_SDK_DISABLED: 'true',
+    HOST_TOOL_PROBE_CAPTURE_DIR: roots.captureDir,
+    HOST_TOOL_PROBE_CLI: roots.stubCli,
+    HOST_TOOL_PROBE_NODE: process.execPath,
+  };
+  const env = rehearsalEnv(base, roots);
+  assert.deepEqual(env, expected);
+  assert.deepEqual([...REHEARSAL_ENV_KEYS].sort(), Object.keys(expected).sort());
+  assert.ok(!Object.hasOwn(env, 'ANTHROPIC_API_KEY'));
+  assert.ok(!Object.hasOwn(env, 'OPENCODE_CONFIG_DIR'));
+  assert.throws(() => rehearsalEnv(base, { ...roots, dataHome: undefined }), /dataHome/);
+});
+
+test('refuses relative paths, missing files and directories', async () => {
+  const tree = makeTempTree('host-tool-opencode-refuse-');
+  await assert.rejects(qualifyOpenCode({ opencodeExecutable: 'opencode.exe' }), /absolute path/);
+  await assert.rejects(qualifyOpenCode({ opencodeExecutable: path.join(tree, 'opencode.exe') }), /existing file/);
+  await assert.rejects(qualifyOpenCode({ opencodeExecutable: tree }), /existing file/);
+});
+
+test('refuses 2.4.4 and a version line with trailing text before starting a turn', async () => {
+  for (const version of ['2.4.4', '2.4.5 unexpected']) {
+    const { root, verdict } = await fake({ version });
+    assert.equal(verdict.versionOk, false);
+    assert.equal(verdict.qualified, false);
+    assert.equal(verdict.providerRequests, 0);
+    assert.equal(verdict.titleRequests, 0);
+    assert.match(verdict.error, /must report version 2\.4\.5/);
+    assert.deepEqual(await readdir(path.join(root, 'project')), []);
+    assert.equal(await readFile(path.join(root, 'capture', 'version.txt'), 'utf8'), `${version}\n`);
+  }
+});
+
+test('qualifies the provider, plugin worker, stub and final answer with a title request first', async () => {
+  const { root, verdict } = await fake({ version: 'opencode v2.4.5' });
+  const capture = path.join(root, 'capture');
+  assert.deepEqual(verdict, {
+    versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
+    continuationSeen: true, finalText: true, mismatches: [], timedOut: false, qualified: true,
+  }, await readFile(path.join(capture, 'stdout.jsonl.stderr.txt'), 'utf8'));
+  const order = path.join(root, 'project', 'probe order.md');
+  assert.deepEqual(JSON.parse(await readFile(path.join(capture, 'stub-argv.jsonl'), 'utf8')),
+    ['run', '--agent', 'codex-scout', '--task-file', order]);
+  assert.match(await readFile(order, 'utf8'), /^order id: .+\n[\s\S]*\n## Questions\n- /u);
+});
+
+test('qualifies a run without a title request', async () => {
+  const { verdict } = await fake({ mode: 'no-title' });
+  assert.equal(verdict.providerRequests, 2);
+  assert.equal(verdict.titleRequests, 0);
+  assert.equal(verdict.qualified, true);
+});
+
+test('refuses two title requests even when the tool call and continuation complete', async () => {
+  const { verdict } = await fake({ mode: 'two-titles' });
+  assert.deepEqual(verdict, {
+    versionOk: true, providerRequests: 4, titleRequests: 2, toolOffered: true, stubLaunches: 1, toolCompleted: true,
+    continuationSeen: true, finalText: true, mismatches: [], timedOut: false, qualified: false,
+  });
+});
+
+for (const [mode, mismatches] of [
+  ['two-tool-calls', []], ['two-continuations', []], ['extra-mismatch', ['missing-tool']],
+]) {
+  test(`refuses ${mode} even when the tool call and continuation complete`, async () => {
+    const { verdict } = await fake({ mode });
+    assert.deepEqual(verdict, {
+      versionOk: true, providerRequests: 4, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
+      continuationSeen: true, finalText: true, mismatches, timedOut: false, qualified: false,
+    });
+  });
+}
+
+test('refuses a completed tool call when the fake omits the continuation', async () => {
+  const { verdict } = await fake({ mode: 'no-continuation' });
+  assert.equal(verdict.versionOk, true);
+  assert.equal(verdict.providerRequests, 2);
+  assert.equal(verdict.stubLaunches, 1);
+  assert.equal(verdict.toolCompleted, true);
+  assert.equal(verdict.continuationSeen, false);
+  assert.equal(verdict.finalText, false);
+  assert.equal(verdict.qualified, false);
+});
+
+test('refuses an empty continuation even when the provider supplies the final marker', async () => {
+  const { verdict } = await fake({ mode: 'empty-continuation' });
+  assert.equal(verdict.providerRequests, 3);
+  assert.equal(verdict.toolCompleted, true);
+  assert.equal(verdict.finalText, true);
+  assert.equal(verdict.continuationSeen, false);
+  assert.equal(verdict.qualified, false);
+});
+
+test('times out a hung run, stops its descendant and closes the provider', async () => {
+  const { root, verdict } = await fake({ mode: 'hang', timeoutMs: 2_500 });
+  assert.equal(verdict.versionOk, true);
+  assert.equal(verdict.providerRequests, 2);
+  assert.equal(verdict.timedOut, true);
+  assert.equal(verdict.qualified, false);
+  assert.equal(verdict.stubLaunches, 0);
+  assert.equal(verdict.error, 'OpenCode run timed out after 2500 ms.');
+  const port = await readFile(path.join(root, 'capture', 'descendant-port.txt'), 'utf8');
+  const config = JSON.parse(await readFile(path.join(root, 'project', 'opencode.json'), 'utf8'));
+  for (const url of [`http://127.0.0.1:${port}`, config.provider.plan84.options.baseURL]) {
+    await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1_000) }),
+      (error) => error.cause?.code === 'ECONNREFUSED');
+  }
+});
