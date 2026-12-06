@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
-import { authDigestsMatch, snapshotDataRoot } from '../../scripts/release-check/host-tool-opencode-data-snapshot.mjs';
+import { authDigestsMatch, isDataRootSnapshot, snapshotDataRoot } from '../../scripts/release-check/host-tool-opencode-data-snapshot.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const writer = fileURLToPath(new URL('./fixtures/host-tool-opencode/wal-writer.mjs', import.meta.url));
@@ -149,6 +149,29 @@ test('uses an unshadowed rowid and retains every row when a declared key contain
     { key: [null, 'same'], rows: [{ a: null, b: 'same' }, { a: null, b: 'same' }] },
   ]);
   assert.deepEqual(captured.toSafeSummary().rowsPerTable, [1, 2]);
+});
+
+test('exposes immutable table definitions and recognizes only original snapshot handles', async () => {
+  const { database, snapshot } = fixture();
+  setupDatabase(database, `
+    CREATE TABLE declared (id TEXT PRIMARY KEY, source TEXT,
+      echoed TEXT GENERATED ALWAYS AS (source));
+    CREATE TABLE implicit (note TEXT);
+  `);
+  const captured = await snapshot();
+  assert.equal(isDataRootSnapshot(captured), true);
+  assert.equal(isDataRootSnapshot(Object.create(Object.getPrototypeOf(captured))), false);
+  assert.deepEqual(captured.getTableDefinition('declared'), {
+    columns: ['id', 'source', 'echoed'], primaryKeyColumns: ['id'], hasDeclaredPrimaryKey: true,
+  });
+  const implicit = captured.getTableDefinition('implicit');
+  assert.deepEqual(implicit, {
+    columns: ['note'], primaryKeyColumns: ['rowid'], hasDeclaredPrimaryKey: false,
+  });
+  assert.ok(Object.isFrozen(implicit));
+  assert.ok(Object.isFrozen(implicit.columns));
+  assert.ok(Object.isFrozen(implicit.primaryKeyColumns));
+  assert.equal(captured.getTableDefinition('missing'), undefined);
 });
 
 test('inventories nested paths in lexical order and treats a nested WAL name as an ordinary file', async () => {

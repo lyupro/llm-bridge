@@ -30,9 +30,17 @@ class DataRootSnapshot {
   get integrityText() { return snapshots.get(this).integrityText; }
   get authPresent() { return snapshots.get(this).authDigest !== null; }
 
+  // S4c2b validates policy columns even when the table has no rows.
+  getTableDefinition(name) {
+    return snapshots.get(this).tables.get(name)?.definition;
+  }
+
   // Maps and BLOBs are mutable in JavaScript. Give callers detached copies.
   getTable(name) {
-    return structuredClone(snapshots.get(this).tables.get(name));
+    const table = snapshots.get(this).tables.get(name);
+    if (!table) return undefined;
+    const { definition, keyedRows, rowCount } = table;
+    return structuredClone({ primaryKeyColumns: definition.primaryKeyColumns, keyedRows, rowCount });
   }
 
   toSafeSummary() {
@@ -45,6 +53,10 @@ class DataRootSnapshot {
       authPresent: this.authPresent,
     };
   }
+}
+
+export function isDataRootSnapshot(value) {
+  return snapshots.has(value);
 }
 
 // S4c2b needs equality, including two absent credentials, without exporting either digest.
@@ -223,7 +235,12 @@ function readTable(db, name) {
     // SQLite permits duplicate declared keys containing NULL in ordinary tables.
     keyedRows.get(token).rows.push(row);
   }
-  return { primaryKeyColumns, keyedRows, rowCount: rows.length };
+  const definition = Object.freeze({
+    columns: Object.freeze(columns),
+    primaryKeyColumns: Object.freeze(primaryKeyColumns),
+    hasDeclaredPrimaryKey: rowId === undefined,
+  });
+  return { definition, keyedRows, rowCount: rows.length };
 }
 
 function readDatabase(db) {
