@@ -45,6 +45,8 @@ import { MIN_SUBSTANCE_CHARS, MIN_SINGLE_SUBSTANCE_CHARS } from '../answer-rules
 
 const buildReason = (key, values = {}) => answerRuleMessage('codex-build', key, values);
 
+export const OPERATOR_STOP_REASON = 'run stopped by an operator request; descendant termination not verified';
+
 /**
  * Which touched paths the task never authorised. The scope exists because prose does not
  * bind: one build run was told in words to keep away from `!Plans/*.md` and edited them
@@ -243,8 +245,12 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     if (branched) return { status: RECORDED_STATUS.FAIL, reason: branched };
   }
   // OW-098 D22 prepares the verdict before the worker publishes the final stop fields.
-  const stopStatus = stopFields === undefined
-    ? undefined : { ...readJson(path.join(runDir, 'status.json')), ...stopFields };
+  const savedStatus = readJson(path.join(runDir, 'status.json'));
+  const stopStatus = stopFields === undefined ? savedStatus : { ...savedStatus, ...stopFields };
+  // OW-098 D24: accepting a stop overrides run outcomes, while build contract breaches still win.
+  if (stopStatus?.stop?.trigger === 'operator-request') {
+    return { status: RECORDED_STATUS.FAIL, reason: OPERATOR_STOP_REASON };
+  }
   const deadlineStopReason = deadlineReason(runDir, stopStatus);
   if (deadlineStopReason) return { status: RECORDED_STATUS.FAIL, reason: deadlineStopReason };
   // Damaged transport evidence is not archived transport evidence. Checked before LIMIT, since

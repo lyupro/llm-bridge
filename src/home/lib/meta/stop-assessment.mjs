@@ -57,7 +57,9 @@ export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWri
   const silence = silenceAgeMs(stop?.session?.at_reference, stop?.stopped_at);
   const threshold = typeof silencePolicy?.threshold_ms === 'number' ? silencePolicy.threshold_ms : null;
   let kind;
-  if (resultOk) kind = 'result-present';
+  // OW-098 D24: a filled result cannot hide an accepted operator stop.
+  if (cause === 'operator-request') kind = cause;
+  else if (resultOk) kind = 'result-present';
   else if (stopBlocker !== null) kind = stopBlocker;
   else if (!stop) kind = 'evidence-unknown';
   else if (cause === 'spawn-error' || cause === 'stream-error') kind = 'runner-error';
@@ -95,6 +97,7 @@ export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWri
   if (typeof resumedFrom === 'string' && resumedFrom.length > 0) automatic.push('recovery-attempt-spent');
   const grant = collectGrantBlockers({ resultOk, turnFailed, agentWrites, threadId, stop, emptyResumes }, stopBlocker);
   const factual = [];
+  if (cause === 'operator-request') factual.push('operator-stop-accepted');
   if (resultOk) factual.push('result-present');
   if (stopBlocker !== null) factual.push(stopBlocker);
   if (turnFailed && !resultOk) factual.push('codex-turn-failed');
@@ -115,6 +118,7 @@ export function assessStop({ status, resultOk, turnFailed, outputLimit, agentWri
   if (kind !== 'silent-stall-candidate' && automatic.length === 0) automatic.push('stall-not-established');
 
   const actions = {
+    'operator-request': 'retain-stop-facts',
     'result-present': 'retain-stop-facts',
     limit: 'retain-stop-facts',
     unavailable: 'retain-stop-facts',
