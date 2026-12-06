@@ -75,6 +75,7 @@ test('the guard rejects calls that could open a window', () => {
   for (const source of [
     "import { spawnSync } from 'node:child_process'; spawnSync('git', ['status']);",
     "import { spawnSync } from 'node:child_process'; spawnSync('git', ['status'], { encoding: 'utf8' });",
+    "import { spawnSync } from 'node:child_process'; spawnSync(executable, gitArgs(repo, args), { encoding: 'utf8' });",
     "import { spawn } from 'node:child_process'; spawn('git', [], { windowsHide: false });",
     "import { spawn } from 'node:child_process'; const hide = true; spawn('git', [], { windowsHide: hide });",
     "import { spawn } from 'node:child_process'; function go(options) { spawn('git', [], { ...options }); }",
@@ -89,6 +90,7 @@ test('the guard rejects calls that could open a window', () => {
 test('the guard accepts a literal flag, a followed binding and a followed spread', () => {
   for (const source of [
     "import { spawnSync } from 'node:child_process'; spawnSync('git', ['status'], { encoding: 'utf8', windowsHide: true });",
+    "import { spawnSync } from 'node:child_process'; spawnSync(executable, gitArgs(repo, args), { encoding: 'utf8', windowsHide: true });",
     "import { spawn } from 'node:child_process'; const options = { windowsHide: true }; spawn('git', [], options);",
     "import { spawn } from 'node:child_process'; const base = { windowsHide: true }; spawn('git', [], { ...base, cwd: '.' });",
     "import { spawn } from 'node:child_process'; function go(rest) { spawn('git', [], { ...rest, windowsHide: true }); }",

@@ -150,8 +150,22 @@ function canonicalProfile(profile) {
   return `{${entries.join(',')}}`;
 }
 
+function validatedRequestBinding({ requestAgent, requestTaskFile, activationGeneration }) {
+  if (typeof requestAgent !== 'string' || !/^codex-[a-z]+(?![\s\S])/.test(requestAgent)) {
+    throw new TypeError('Invalid launch admission request agent');
+  }
+  if (typeof requestTaskFile !== 'string' || !/^(?:\/|[A-Za-z]:[\\/])/.test(requestTaskFile)) {
+    throw new TypeError('Invalid launch admission request task file');
+  }
+  if (typeof activationGeneration !== 'string' || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(activationGeneration)) {
+    throw new TypeError('Invalid launch admission activation generation');
+  }
+  return { requestAgent, requestTaskFile, activationGeneration };
+}
+
 // V1 uses big-endian integers, counted lists and uint32 lengths for bytes and UTF-8 text.
 // A2b2 authenticates the worker argv and one canonical JSON spelling of its resolved profile.
+// Plan_85 A2c1c2 authenticates the original request and the bridge activation generation.
 export function encodeLaunchAdmissionRecord({ issuer, homeIdentity, issuedAt, expiresAt, binding }, key) {
   requireKey(key);
   const out = recordEncoder();
@@ -177,6 +191,10 @@ export function encodeLaunchAdmissionRecord({ issuer, homeIdentity, issuedAt, ex
   out.text(binding.runDir);
   out.list(binding.workerArgv, out.text);
   out.text(canonicalProfile(binding.profile));
+  const { requestAgent, requestTaskFile, activationGeneration } = validatedRequestBinding(binding);
+  out.text(requestAgent);
+  out.text(requestTaskFile);
+  out.text(activationGeneration);
   return out.finish(key);
 }
 
@@ -231,6 +249,11 @@ function decodeBinding(input) {
   const profileText = input.text();
   const profile = parseJsonText('launch admission profile', profileText);
   if (canonicalProfile(profile) !== profileText) throw corruptRecord();
+  const request = validatedRequestBinding({
+    requestAgent: input.text(),
+    requestTaskFile: input.text(),
+    activationGeneration: input.text(),
+  });
   // Node's nonempty byte views cannot be frozen. Copies keep the authenticated backing bytes private.
   return Object.freeze({
     executableIdentity, argv, cwd, repository, role, access, orderId,
@@ -238,6 +261,7 @@ function decodeBinding(input) {
     get promptBytes() { return Buffer.from(promptBytes); },
     get schemaBytes() { return Buffer.from(schemaBytes); },
     carriedInputs, runDir, workerArgv, profile: Object.freeze(profile),
+    ...request,
   });
 }
 

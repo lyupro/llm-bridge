@@ -2,10 +2,10 @@
  * Resolves existing git-ignored files matched by ordinary scope patterns.
  * Unnamed ignored files stay unmeasured on purpose until full coverage is costed (OW-102 D1).
  */
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { globToRegExp, SERVICE_RE } from '../meta/paths.mjs';
+import { runGit } from './git-exec.mjs';
 import { runsPrefixInside } from './git-state.mjs';
 
 function readIfPresent(read) {
@@ -85,10 +85,9 @@ export function resolveIgnoredScope(repoRoot, patterns, { readDirectory = fs.rea
   // Use the index so tracked paths with matching ignore rules stay out of the result.
   // Prefix the input paths so Git cannot read a leading colon as pathspec syntax.
   const input = [...candidates].map((candidate) => `./${candidate}\0`).join('');
-  const result = spawnSync('git', ['-C', repoRoot, 'check-ignore', '-z', '--stdin'], {
+  const result = runGit(repoRoot, ['check-ignore', '-z', '--stdin'], {
     input,
     encoding: 'utf8',
-    windowsHide: true,
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, LC_ALL: 'C' },
   });

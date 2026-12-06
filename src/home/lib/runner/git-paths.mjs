@@ -3,14 +3,10 @@
  * On 2026-09-30, quoted octal escapes for areas/tickets-и-notifier.md made scope preflight
  * refuse both its literal path and an ASCII glob, blocking a vault with Cyrillic file names.
  */
-import { spawnSync } from 'node:child_process';
+import { runGit } from './git-exec.mjs';
 
 function pathRecords(repoRoot, args) {
-  const result = spawnSync(
-    'git',
-    ['-C', repoRoot, ...args],
-    { windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
-  );
+  const result = runGit(repoRoot, args, { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
   if (result.error || result.status !== 0) return null;
 
   let output;
@@ -33,6 +29,20 @@ export function listRepositoryPaths(repoRoot) {
 
 export function listUntrackedPaths(repoRoot) {
   return pathRecords(repoRoot, ['ls-files', '-z', '-o', '--exclude-standard']);
+}
+
+// Pin child listings to their own worktree so a broken .git directory cannot fall back to the parent.
+const childWorktree = ['--git-dir=.git', '--work-tree=.'];
+
+export function listIndexedGitlinks(repoRoot, { child = false } = {}) {
+  const records = pathRecords(repoRoot, [...(child ? childWorktree : []), 'ls-files', '--stage', '-z']);
+  if (records === null) return null;
+  return [...new Set(records.filter((record) => record.startsWith('160000 '))
+    .map((record) => record.slice(record.indexOf('\t') + 1)))];
+}
+
+export function listChildRepositoryPaths(repoRoot) {
+  return pathRecords(repoRoot, [...childWorktree, 'ls-files', '-z', '-c', '-o', '--exclude-standard']);
 }
 
 export function numstatRows(repoRoot) {

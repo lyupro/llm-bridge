@@ -9,16 +9,17 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { runGit } from './git-exec.mjs';
 import { runsRoot } from './runs-root.mjs';
-import { commitNames, diffNames, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
+import { commitNames, diffNames, listIndexedGitlinks, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
+import { submoduleContentRows } from './submodule-content.mjs';
 import { encodeSnapshot } from '../meta/snapshot-format.mjs';
 
 export const MAX_LOG = 256 * 1024 * 1024;
 
 export const git = (repo, args, env) =>
-  spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: MAX_LOG, windowsHide: true, env });
+  runGit(repo, args, { maxBuffer: MAX_LOG, env: { ...process.env, ...env } });
 
 /**
  * Prefix of the run folders as seen from inside the repository, or null when they live
@@ -56,7 +57,11 @@ export function worktreeSnapshot(repo, ignoredPaths = []) {
     .map((file) => ({ path: file, state: untrackedState(path.join(repo, file), { followSymlinks: true }) }));
   // OW-102 D1: a frozen path keeps its content state even if Git reclassifies it during the run.
   const scoped = [...ignored].map((file) => ({ path: file, state: untrackedState(path.join(repo, file), { repoRoot: repo }) }));
-  return encodeSnapshot([...tracked, ...untracked, ...scoped]);
+  const submodules = submoduleContentRows(repo, { skip, ignored });
+  const submodulePaths = new Set(submodules.map((row) => row.path));
+  // An unreadable child may also have an indexed gitlink diff. Keep one row with the read failure.
+  const ordinary = [...tracked, ...untracked].filter((row) => !submodulePaths.has(row.path));
+  return encodeSnapshot([...ordinary, ...scoped, ...submodules]);
 }
 
 /**
@@ -121,6 +126,8 @@ export function reviewScope(repo, changeset) {
       label: `branch changes against base ${base}`,
       diffCommand: `git diff ${base}...HEAD`,
       files: diffNames(repo, `${base}...HEAD`) ?? [],
+      unmeasuredSubmodules: [],
+      submoduleCoverage: 'complete',
     };
   }
   if (changeset.startsWith('commit:')) {
@@ -129,11 +136,18 @@ export function reviewScope(repo, changeset) {
       label: `commit ${sha}`,
       diffCommand: `git show ${sha}`,
       files: commitNames(repo, sha) ?? [],
+      unmeasuredSubmodules: [],
+      submoduleCoverage: 'complete',
     };
   }
+  // D28: parent porcelain ignores dirty child contents. List the indexed gitlinks without opening them.
+  const files = porcelainPaths(repo) ?? [];
+  const gitlinks = listIndexedGitlinks(repo);
   return {
     label: 'uncommitted changes (staged, unstaged, untracked)',
     diffCommand: 'git status --porcelain && git diff HEAD',
-    files: porcelainPaths(repo) ?? [],
+    files,
+    unmeasuredSubmodules: gitlinks ?? [],
+    submoduleCoverage: gitlinks === null ? 'incomplete' : 'complete',
   };
 }

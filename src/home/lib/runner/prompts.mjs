@@ -244,12 +244,29 @@ Working rules:
 - report_markdown is a full markdown report with sections: “What was done”, “Changes”
   (file / what changed / why table), “Verification” (command and its actual output),
   “Remaining work / risks”.`,
-  'codex-review': (opts, scope) => `Review the changes as an independent second opinion. The author is another AI model.
+  'codex-review': (opts, scope) => {
+    const hasSubmodules = scope.unmeasuredSubmodules?.length > 0;
+    const incomplete = scope.submoduleCoverage === 'incomplete';
+    const affectedFiles = scope.files.map((file) => `- ${file}`);
+    if (affectedFiles.length === 0) {
+      affectedFiles.push(hasSubmodules || incomplete
+        ? '- (no confirmed affected paths)'
+        : '- (empty: git showed no changes in this scope)');
+    }
+    if (hasSubmodules) {
+      affectedFiles.push('', 'Submodules (internal changes unmeasured):',
+        'The bridge did not measure changes inside these submodules. Inspect them directly.',
+        scope.unmeasuredSubmodules.map((submodule) => `- ${submodule}`).join('\n'));
+    }
+    if (incomplete) {
+      affectedFiles.push('', 'Submodule coverage is incomplete. The bridge could not list indexed submodules.');
+    }
+    return `Review the changes as an independent second opinion. The author is another AI model.
 
 Review scope: ${scope.label}
 Get the exact diff with: ${scope.diffCommand}
 Affected files:
-${scope.files.length ? scope.files.map((f) => `- ${f}`).join('\n') : '- (empty: git showed no changes in this scope)'}
+${affectedFiles.join('\n')}
 
 Priorities, in order: correctness bugs, security holes, data loss, broken error handling,
 race conditions, silently swallowed failures, unimplemented branches left as stubs.
@@ -259,7 +276,8 @@ Rules:
 - Report only defects you can point at with file and line numbers.
 - Do not report style preferences, formatting, or naming unless they change meaning.
 - Do not invent problems to look useful. An empty findings list is a valid answer.
-- Set confidence honestly: "low" when you are guessing about intent or missing context.`,
+- Set confidence honestly: "low" when you are guessing about intent or missing context.`;
+  },
 };
 
 /**

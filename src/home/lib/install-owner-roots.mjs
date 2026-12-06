@@ -15,26 +15,34 @@ export function isFormat2(parsed) {
   return isObject(parsed) && parsed.format === 2;
 }
 
-export function readOwnerRoots({ brandRoot }) {
+export function loadInstallRecord({ brandRoot }) {
   const file = path.join(brandRoot, homeArtifact('install-record').primary[0]);
-  const detail = (problem) => orderDiagnosticMessage('install-record-owners-readable', { file, problem, cli: CLI_NAMES[0] });
   let raw;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch (error) {
     return error.code === 'ENOENT'
-      ? { problem: 'missing', detail: detail('missing') }
-      : { problem: 'unreadable', detail: detail('unreadable') };
+      ? { file, problem: 'missing' }
+      : { file, problem: 'unreadable' };
   }
 
   let parsed;
   try {
     parsed = parseJsonText(file, raw);
   } catch {
-    return { problem: 'unreadable', detail: detail('invalid-json') };
+    return { file, problem: 'unreadable', invalidJson: true };
   }
   if (!isFormat2(parsed)) {
-    return { problem: 'not-format-2', detail: detail('not-format-2') };
+    return { file, problem: 'not-format-2' };
+  }
+  return { file, parsed };
+}
+
+export function readOwnerRoots({ brandRoot }) {
+  const { file, parsed, problem, invalidJson } = loadInstallRecord({ brandRoot });
+  const detail = (problem) => orderDiagnosticMessage('install-record-owners-readable', { file, problem, cli: CLI_NAMES[0] });
+  if (problem) {
+    return { problem, detail: detail(invalidJson ? 'invalid-json' : problem) };
   }
   // Plan_67 R2: confirmation refuses ownerless records; enrollment must come first.
   if (!isObject(parsed.owners) || Object.keys(parsed.owners).length === 0) {

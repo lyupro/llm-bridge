@@ -2,28 +2,14 @@
 import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
 import { arbiterInputSection } from './arbiter-launch.mjs';
 import { codexArgs, runProfile } from './codex-args.mjs';
-import { renderConventions } from './conventions.mjs';
-import { reviewScope } from './git-state.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
 import { questionsFromTexts, questionListLines } from './question-kind.mjs';
 import { resumeLaunchBytes, resumeWorkerFields } from './resume-launch.mjs';
 import { schemaFor } from './schemas.mjs';
 
-function readReviewScope(repoRoot, changeset) {
-  // Git status can refresh the index. Suppress optional locks for the synchronous lookup so
-  // Plan_85 can compute the consent payload before any launch writes.
-  const optionalLocks = process.env.GIT_OPTIONAL_LOCKS;
-  process.env.GIT_OPTIONAL_LOCKS = '0';
-  try {
-    return reviewScope(repoRoot, changeset);
-  } finally {
-    if (optionalLocks === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
-    else process.env.GIT_OPTIONAL_LOCKS = optionalLocks;
-  }
-}
-
 export function buildLaunchPayload({
   opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,
+  reviewScope, conventions,
 }) {
   // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
   if (resumedFrom) {
@@ -41,7 +27,10 @@ export function buildLaunchPayload({
     };
   }
 
-  const scope = opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;
+  if (isolationFlags === undefined) throw new TypeError('Fresh launch payload requires isolation flags.');
+  if (reviewScope === undefined) throw new TypeError('Fresh launch payload requires a review scope or null.');
+  if (typeof conventions !== 'string') throw new TypeError('Fresh launch payload requires rendered conventions.');
+
   const questions = opts.agent === 'codex-scout' ? questionsFromTexts(opts.questions) : [];
   // The extra sections carry the two things prose could not enforce: what has to be answered,
   // and what may be edited. Both also go to disk as questions.json / scope.txt, so the verdict
@@ -78,19 +67,18 @@ export function buildLaunchPayload({
       ].join('\n'),
     );
   }
-  const conventions = renderConventions(repoRoot);
   if (conventions) sections.push(conventions);
-  sections.push(`## Instructions for Codex\n\n${INSTRUCTIONS[opts.agent](opts, scope, questions)}`);
+  sections.push(`## Instructions for Codex\n\n${INSTRUCTIONS[opts.agent](opts, reviewScope, questions)}`);
 
   const launchOpts = { ...opts, repo: repoRoot };
   const profile = runProfile(launchOpts);
   // Plan_85 / OW-074 C3b: one resolved profile feeds argv and worker.json, so they cannot disagree.
   return {
-    reviewScope: scope,
+    reviewScope,
     questions,
     taskMarkdown: `${sections.join('\n\n')}\n`,
     schemaText: `${JSON.stringify(schemaFor(opts.agent, opts.phase), null, 2)}\n`,
     profile,
-    codexArgv: codexArgs(launchOpts, runDir, isGitRepo, profile),
+    codexArgv: codexArgs(launchOpts, runDir, isGitRepo, profile, isolationFlags),
   };
 }

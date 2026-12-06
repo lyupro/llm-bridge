@@ -294,10 +294,9 @@ test('a non-file and a read failure are explicit unknown start contents', (t) =>
 });
 
 test('a failed git listing is never treated as a successful empty baseline', (t) => {
-  const { capture } = fixture(t);
-  environment(t, {
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.algorithm', GIT_CONFIG_VALUE_0: 'invalid-algorithm',
-  });
+  const { repoRoot, capture } = fixture(t);
+  // Plan_85 D25: git ignores inherited GIT_* variables, so the failure comes from the repository's own config.
+  fs.appendFileSync(path.join(repoRoot, '.git', 'config'), '[diff]\n\talgorithm = invalid-algorithm\n', 'utf8');
   const manifest = capture();
   assert.equal(manifest.complete, false);
   assert.equal(manifest.reason, 'git listing failed');

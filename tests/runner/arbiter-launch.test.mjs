@@ -174,6 +174,8 @@ test('a fresh operator request passes the validated stance, doubt and agreeing e
   const { taskMarkdown } = buildLaunchPayload({
     opts: { agent: 'codex-arbiter', models: {} }, taskText, repoRoot, arbiterInput,
     isGitRepo: false, runDir: path.join(projectRunsRoot, 'arbiter'),
+    // A2c0b: a fresh payload takes its isolation flags, review scope and conventions explicitly.
+    isolationFlags: [], reviewScope: null, conventions: '',
   });
   assert.ok(taskMarkdown.includes(arbiterInputSection(arbiterInput.input)));
   assert.match(taskMarkdown, /^> Does the current boundary own retries\?\n> Check timeouts\.$/m);
@@ -242,21 +244,28 @@ test('the OW-097 D4 launch saves the source and input before the prompt reaches 
   // Plan_85 S2 order 2 moved prompt assembly into the pure builder, computed in memory from the same
   // input object; the frozen input must still be on disk before task.md is.
   assert.match(read('launch-payload'), /arbiterInputSection\(arbiterInput\.input\)/);
-  const steps = [
+  const assertInOrder = (source, steps) => {
+    let previous = -1;
+    for (const step of steps) {
+      const next = source.indexOf(step);
+      assert.ok(next > previous, `Missing or out of order: ${step}`);
+      previous = next;
+    }
+  };
+  assertInOrder(launcher, [
     'await passGate(',
     'await probeSandbox(',
     'writeStatus(runDir,',
-    'buildLaunchPayload(',
-    "writeRunJsonAtomic(path.join(runDir, 'arbiter-input.json'), arbiterInput.input)",
-    "path.join(runDir, 'task.md')",
-    "path.join(runDir, 'schema.json')",
+    'buildLaunchSnapshot(',
+    'for (const { name, bytes, atomicBytes } of snapshot.files)',
+    'writeRunBytesAtomic(file, bytes)',
+    'fs.writeFileSync(file, bytes)',
     'writeWorkerOrder(runDir,',
     'spawn(process.execPath,',
-  ];
-  let previous = -1;
-  for (const step of steps) {
-    const next = launcher.indexOf(step);
-    assert.ok(next > previous, `Missing or out of order: ${step}`);
-    previous = next;
-  }
+  ]);
+  assertInOrder(read('launch-snapshot'), [
+    "files.push(snapshotFile('arbiter-input.json',",
+    "files.push(snapshotFile('task.md', taskMarkdown)",
+    "snapshotFile('schema.json', schemaText)",
+  ]);
 });

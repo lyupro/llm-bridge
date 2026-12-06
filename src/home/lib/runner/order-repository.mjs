@@ -1,7 +1,7 @@
 /** Owns the choice of an order's target repository under OW-073 after shell cwd chose the target in the incident. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { runGit } from './git-exec.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 
@@ -57,17 +57,9 @@ function parseDubiousOwnership(stderr) {
 }
 
 export function discoverGitRoot(dir) {
-  // OW-073: inherited Git overrides must not redirect discovery into another tree.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')),
-  );
   let result;
   try {
-    result = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      env,
-    });
+    result = runGit(dir, ['rev-parse', '--show-toplevel']);
   } catch (error) {
     return { error: firstLine(error.message) };
   }

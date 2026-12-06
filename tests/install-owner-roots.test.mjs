@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { withOwner } from '../cli/install-owners.mjs';
 import { homeArtifact } from '../src/home/lib/home-registry.mjs';
-import { isFormat2, readOwnerRoots } from '../src/home/lib/install-owner-roots.mjs';
+import { isFormat2, loadInstallRecord, readOwnerRoots } from '../src/home/lib/install-owner-roots.mjs';
 import { withTempTree } from './temp-tree.mjs';
 
 const recordPath = (brandRoot) => path.join(brandRoot, homeArtifact('install-record').primary[0]);
@@ -31,6 +31,15 @@ test('isFormat2 retains its object and exact numeric format contract', () => {
     assert.equal(isFormat2(parsed), false);
   }
   assert.equal(isFormat2(Object.assign([], { format: 2 })), false);
+});
+
+test('loadInstallRecord returns the path and parsed format-2 record', async () => {
+  await withTempTree('owner-roots-', async (brandRoot) => {
+    const file = recordPath(brandRoot);
+    const parsed = { format: 2, inventory: 'incomplete', owners: {} };
+    fs.writeFileSync(file, JSON.stringify(parsed), 'utf8');
+    assert.deepEqual(loadInstallRecord({ brandRoot }), { file, parsed });
+  });
 });
 
 test('missing record is reported without creating it', async () => {

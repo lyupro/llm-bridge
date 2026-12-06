@@ -2,9 +2,11 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HOOK_DEFINITIONS } from './hook-definitions.mjs';
+import { CODEX_HOOK_DEFINITIONS } from './codex-host/hook-definitions.mjs';
 
 export async function runHook(name, io = console) {
-  const definition = HOOK_DEFINITIONS.find(({ name: candidate }) => candidate === name);
+  const definition = HOOK_DEFINITIONS.find(({ name: candidate }) => candidate === name)
+    ?? CODEX_HOOK_DEFINITIONS.find(({ name: candidate }) => candidate === name);
   try {
     if (!definition) throw new Error(`unknown hook name "${name}"`);
     // Plan_25 replaces absolute paths in foreign settings.json with this command. Importing the

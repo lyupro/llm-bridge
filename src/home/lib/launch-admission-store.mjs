@@ -16,7 +16,6 @@ import {
 const ARTIFACT = 'launch-admission';
 const { dir: RECORD_DIRECTORY } = homeArtifact(ARTIFACT).primary;
 const CREATE_RECORD = constants.O_RDWR | constants.O_CREAT | constants.O_EXCL;
-const DEFAULT_TTL_MS = 300_000;
 
 const missing = () => launchAdmissionError('MISSING', 'Launch admission record is missing');
 const corrupt = () => launchAdmissionError('CORRUPT', 'Corrupt launch admission record');
@@ -119,7 +118,7 @@ async function writeAndConfirm(handle, bytes, position, checkLength = bytes.leng
 }
 
 export async function issueLaunchAdmission(home, binding, {
-  now = Date.now, ttlMs = DEFAULT_TTL_MS, randomBytes = systemRandomBytes,
+  now = Date.now, ttlMs, randomBytes = systemRandomBytes,
 } = {}) {
   if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new RangeError('Invalid launch admission lifetime');
   const key = randomBytes(LAUNCH_ADMISSION_KEY_BYTES);
@@ -153,6 +152,9 @@ function validateAdmission(record, homeIdentity, expected, now) {
   if (record.receipt === 'spent') throw launchAdmissionError('REPLAY', 'Launch admission has already been spent');
   if (clockTime(now) >= record.expiresAt) throw launchAdmissionError('EXPIRED', 'Launch admission has expired');
   const { binding } = record;
+  if (expected != null && binding.activationGeneration !== expected.activationGeneration) {
+    throw launchAdmissionError('GENERATION', 'Launch admission belongs to a different bridge activation');
+  }
   if (binding.executableIdentity !== expected?.executableIdentity || binding.cwd !== expected.cwd
     || !isDeepStrictEqual(binding.argv, expected.argv)) {
     throw launchAdmissionError('BINDING', 'Launch admission does not match the invocation');

@@ -29,6 +29,8 @@ const BASELINE = {
   // +1 (OW-081): `--scope user|project` of `settings export` is the install scope, not the order scope.
   'tests/cli/settings-export.test.mjs': 1,
   'tests/cli/uninstall-purge.test.mjs': 1,
+  // +1 (Plan_85 A2c1a): `--slug` in a Codex shell string is the classifier input under test, not an order.
+  'tests/codex-host/shell-call.test.mjs': 1,
   'tests/dispatcher-call.test.mjs': 4,
   'tests/dispatcher-command.test.mjs': 2,
   'tests/dispatcher-gate.test.mjs': 0,

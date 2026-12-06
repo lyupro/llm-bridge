@@ -20,7 +20,7 @@ import { orderInputName } from '../order-schema.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
-import { writeRunJsonAtomic } from '../atomic-json.mjs';
+import { writeRunBytesAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
 import { setRun } from './run-context.mjs';
@@ -29,15 +29,12 @@ import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
 import { arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
-import { buildLaunchPayload } from './launch-payload.mjs';
+import { readReviewScope } from './review-scope.mjs';
+import { renderConventions } from './conventions.mjs';
+import { buildLaunchSnapshot } from './launch-snapshot.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
-import { agentRole } from '../agents.mjs';
-import { resolveSilencePolicy } from '../silence-policy.mjs';
-import { resolveWatchdogArming } from '../silence-watchdog-arming.mjs';
-import { resolveRecoveryPolicy } from '../recovery-policy.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
-import { resumeSituationKind, writeResumeBytes } from './resume-launch.mjs';
-import { unsafeForCmd } from './codex-cmd.mjs';
+import { resumeSituationKind } from './resume-launch.mjs';
 import { codexHomeRootRefusal } from './codex-home-root-guard.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
@@ -235,51 +232,26 @@ export async function launcher(argv = process.argv.slice(2)) {
     console.log(runLine(runDir, opts.orderId));
 
     const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
-    const { reviewScope: scope, questions, taskMarkdown, schemaText, codexArgv, profile, resumedWorker, resumeBytes } = buildLaunchPayload({
+    const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;
+    const conventions = resumedFrom ? '' : renderConventions(repoRoot);
+    const snapshot = buildLaunchSnapshot({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-      isolationFlags: CLEAN_ENV,
+      isolationFlags: CLEAN_ENV, runEnv: RUN_ENV, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
+      reviewScope, conventions,
     });
-    if (!resumedFrom) {
-      if (scope) {
-        fs.writeFileSync(
-          path.join(runDir, 'scope.txt'),
-          `${scope.label}\n${scope.diffCommand}\n${scope.files.join('\n')}\n`,
-        );
-      }
-
-      // The prompt and verdict use the same ordered list from the task's `Questions` section,
-      // including a valid one-question order.
-      if (opts.agent === 'codex-scout') {
-        fs.writeFileSync(path.join(runDir, 'questions.json'), `${JSON.stringify(questions, null, 2)}\n`);
-      }
-      if (advisorTask) {
-        fs.writeFileSync(path.join(runDir, 'advisor-task.json'), `${JSON.stringify(advisorTask, null, 2)}\n`);
-      }
-      if (arbiterInput) writeRunJsonAtomic(path.join(runDir, 'arbiter-input.json'), arbiterInput.input);
-
-      if (opts.agent === 'codex-build') {
-        fs.writeFileSync(path.join(runDir, 'scope.txt'), `${opts.scopePatterns.join('\n')}\n`);
-      }
+    for (const { name, bytes, atomicBytes } of snapshot.files) {
+      const file = path.join(runDir, name);
+      if (atomicBytes) writeRunBytesAtomic(file, bytes);
+      else fs.writeFileSync(file, bytes);
     }
-
-    // Which environment this run actually got. Without it a replay months later cannot tell
-    // whether the operator's hooks were in play, and that is the first question a run that
-    // wandered off task raises.
-    fs.writeFileSync(path.join(runDir, 'env.json'), `${JSON.stringify(RUN_ENV, null, 2)}\n`);
-
-    if (resumedFrom) {
-      writeResumeBytes(runDir, resumeBytes);
-    } else {
-      fs.writeFileSync(path.join(runDir, 'task.md'), taskMarkdown);
-      fs.writeFileSync(path.join(runDir, 'schema.json'), schemaText);
-
-      if (opts.agent === 'codex-build') writeBuildBefore({ runDir, repoRoot, isGitRepo, scopePatterns: opts.scopePatterns });
+    if (!resumedFrom && opts.agent === 'codex-build') {
+      writeBuildBefore({ runDir, repoRoot, isGitRepo, scopePatterns: opts.scopePatterns });
     }
 
     // The worker's entire order, on disk. Not passed as arguments: the launcher may be gone
     // when the worker needs to know what it is doing, and a folder that explains itself is
     // also the only way to read a run back months later.
-    const unsafe = process.platform === 'win32' ? unsafeForCmd(codexArgv) : undefined;
+    const unsafe = snapshot.unsafeArgument;
     if (unsafe) {
       const { reply } = writeFailure(
         runDir,
@@ -290,27 +262,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       console.log(reply);
       return EXIT.FAIL;
     }
-    const silencePolicy = resolveSilencePolicy(opts.agent, opts.phase);
-    writeWorkerOrder(runDir, {
-      agent: opts.agent,
-      slug: opts.slug,
-      orderId: opts.orderId,
-      repo: repoRoot,
-      isGitRepo,
-      launcherPid: process.pid,
-      phase: opts.phase,
-      budgetMinutes: RUN_ENV.budgets[agentRole(opts.agent)][opts.phase],
-      silencePolicy,
-      recoveryPolicy: {
-        ...resolveRecoveryPolicy(opts.agent, opts.phase),
-        brake: RECOVERY_BRAKE,
-        watchdog: resolveWatchdogArming({ silencePolicy, brake: RECOVERY_BRAKE }),
-      },
-      scopeNew: opts.scopeNewPatterns,
-      profile,
-      ...(resumedWorker ? { resume: resumedWorker.resume } : {}),
-      args: codexArgv,
-    });
+    writeWorkerOrder(runDir, { ...snapshot.workerOrder, launcherPid: process.pid });
 
     // detached + unref + no stdio: the worker leaves the caller's process group, so a Ctrl+C
     // or a timeout kill aimed at the dispatcher's shell does not reach it, and it holds no

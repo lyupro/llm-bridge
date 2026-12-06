@@ -142,7 +142,7 @@ export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags, r
   ];
 }
 
-export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts)) {
+export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts), isolationFlags = CLEAN_ENV) {
   const sandboxMode = sandboxModeFor(opts.agent);
   const schema = path.join(runDir, 'schema.json');
   const effort = `model_reasoning_effort=${profile.effort}`;
@@ -156,7 +156,7 @@ export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts)) {
     return [
       'exec',
       '--json',
-      ...CLEAN_ENV,
+      ...isolationFlags,
       '--ignore-user-config',
       '-c',
       effort,
@@ -183,7 +183,7 @@ export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts)) {
     return [
       'exec',
       '--json',
-      ...CLEAN_ENV,
+      ...isolationFlags,
       '-c',
       effort,
       ...speedArgs,
@@ -217,7 +217,7 @@ export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts)) {
   return [
     'exec',
     '--json',
-    ...CLEAN_ENV,
+    ...isolationFlags,
     '--ignore-user-config',
     '-c',
     effort,

@@ -2,7 +2,7 @@
  * Plan_73 B6: path-listing git arguments belong only in runner/git-paths.mjs.
  * On 2026-09-30 git's quoted/octal-escaped Cyrillic names broke scope and verdict
  * checks. Centralized -z decoding prevents that incident from recurring; only
- * the exact human-readable artifact calls and reviewer labels are exempt.
+ * exact human-readable artifact calls, reviewer labels and config queries are exempt.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,8 +18,15 @@ const listingArguments = new Set([
   '--numstat', '--porcelain', '--raw', '--stat',
 ]);
 
+const configLookup = {
+  file: 'src/home/lib/runner/git-exec.mjs', literal: '--name-only',
+  line: String.raw`const config = invoke([...leading, 'config', '--name-only', '-z', '--get-regexp', '^filter\\.'],`,
+  reason: 'Plan_85 D25: git config --name-only lists filter keys.',
+};
+
 // File + literal + complete line, not a file-wide or core.quotepath exception.
 const allowedSites = [
+  configLookup,
   {
     file: 'src/home/lib/runner/build-evidence.mjs', literal: '--porcelain',
     line: "fs.writeFileSync(path.join(runDir, 'git-before.txt'), git(repoRoot, ['-c', 'core.quotepath=false', 'status', '--porcelain']).stdout || '');",
@@ -115,6 +122,7 @@ test('the guard reports direct, helper, bound-array and unconfigured display pla
     { file: 'src/direct.mjs', source: "// ignored header\nspawnSync('git', ['ls-files']);" },
     { file: 'cli/helper.mjs', source: "/* ignored\ncomment */\ngit(repo, ['diff', '--name-only', x]);" },
     { file: 'bin/bound.mjs', source: "const args = ['status', '--porcelain'];\nspawnSync('git', args);" },
+    { file: 'src/shared.mjs', source: "runGit(repo, ['diff', '--name-status']);" },
     {
       file: 'src/home/lib/runner/build-evidence.mjs',
       source: "\nfs.writeFileSync(path.join(runDir, 'diff.stat'), git(repoRoot, ['diff', '--stat']).stdout || '');",
@@ -125,6 +133,7 @@ test('the guard reports direct, helper, bound-array and unconfigured display pla
     { file: 'cli/helper.mjs', line: 3, literal: '--name-only' },
     { file: 'src/direct.mjs', line: 2, literal: 'ls-files' },
     { file: 'src/home/lib/runner/build-evidence.mjs', line: 2, literal: '--stat' },
+    { file: 'src/shared.mjs', line: 1, literal: '--name-status' },
   ];
   assert.deepEqual(offenders(tree), expected);
   assert.throws(() => assertCentralized(tree), (error) => {
@@ -157,18 +166,23 @@ test('the owner, comments and exact display sites are permitted', () => {
   }
 });
 
-test('display exceptions do not permit neighboring, moved or altered calls', () => {
+test('exact exceptions do not permit neighboring, moved or altered calls', () => {
   for (const site of allowedSites.filter(({ literal }) => listingArguments.has(literal))) {
     const neighbor = `git(repoRoot, ['${site.literal}']);`;
     assert.deepEqual(offenders([{ file: site.file, source: `${site.line}\n${neighbor}` }]),
       [{ file: site.file, line: 2, literal: site.literal }]);
     assert.deepEqual(offenders([{ file: site.file, source: `${site.line}\n${site.line}` }]),
       [{ file: site.file, line: 2, literal: site.literal }]);
-    for (const source of [
+    const altered = site === configLookup ? [
+      site.line.replace("'config'", "'diff'"),
+      site.line.replace("'--get-regexp', ", ''),
+      site.line.replace('...leading, ', ''),
+    ] : [
       site.line.replace("'-c', 'core.quotepath=false', ", ''),
       site.line.replace('core.quotepath=false', 'core.quotepath=true'),
       site.line.replace('runDir', 'otherDir'),
-    ]) {
+    ];
+    for (const source of altered) {
       assert.deepEqual(offenders([{ file: site.file, source }]),
         [{ file: site.file, line: 1, literal: site.literal }]);
     }
