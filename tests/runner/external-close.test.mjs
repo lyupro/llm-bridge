@@ -1,5 +1,6 @@
 /** OW-098 D22 requires a recoverable closer takeover that preserves existing terminal evidence byte for byte. */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +14,7 @@ import { SETTLEMENT_CLOSE_FILE, settlementCloseBytes } from '../../src/home/lib/
 import {
   SETTLEMENT_INTENT_FILE, readSettlementIntent, settlementIntentBytes,
 } from '../../src/home/lib/meta/run-settlement-intent.mjs';
+import { SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE } from '../../src/home/lib/meta/run-settlement.mjs';
 import { writeFailure } from '../../src/home/lib/meta/run-state.mjs';
 import { tryAttemptGate } from '../../src/home/lib/runner/attempt-gate.mjs';
 import { acceptAttemptHandoff, issueAttemptHandoff } from '../../src/home/lib/runner/attempt-handoff.mjs';
@@ -42,6 +44,7 @@ const priorIntent = {
   statusPatch: { state: 'failed', status: 'FAIL', finished_at: finishedAt },
   close: priorClose,
 };
+const terminalFiles = ['meta.json', 'status.json', SETTLEMENT_CLOSE_FILE, 'reply.txt', SETTLEMENT_SEAL_FILE, SETTLEMENT_FILE];
 
 const write = (dir, name, data) => fs.writeFileSync(path.join(dir, name), data, 'utf8');
 const read = (dir, name) => fs.readFileSync(path.join(dir, name));
@@ -137,10 +140,10 @@ test('a modern run with a recorded ID and no settlement marker stays untouched',
 }, { marked: false }));
 
 for (const [label, prepare, expected] of [
-  ['intent present', (dir) => {
+  ['intent with a conflicting verdict', (dir) => {
     write(dir, SETTLEMENT_INTENT_FILE, settlementIntentBytes(priorIntent));
     write(dir, 'meta.json', '{"status":"FAIL"}\n');
-  }, { outcome: 'intent-present', intent: priorIntent }],
+  }, unresolved('apply-verdict')],
   ['intent unreadable', (dir) => unreadable(dir, SETTLEMENT_INTENT_FILE), unresolved('intent-unreadable')],
   ['intent invalid', (dir) => write(dir, SETTLEMENT_INTENT_FILE, '{'), unresolved('intent-invalid')],
   ['intent for another run', (dir) => write(dir, SETTLEMENT_INTENT_FILE,
@@ -206,13 +209,14 @@ for (const [identity, identityOptions] of Object.entries({ dead, foreign })) {
       const expectedDir = path.join(root, 'expected', 'project', path.basename(runDir));
       fs.cpSync(runDir, expectedDir, { recursive: true });
       const kill = t.mock.fn(identityOptions.kill);
-      const result = await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: { ...identityOptions, kill } });
+      const deliverReply = t.mock.fn(async () => {
+        assert.deepEqual(await tryAttemptGate({ ...attempt, role: 'worker' }), { gated: false, busy: true });
+        if (identity === 'foreign') throw new Error('delivery failed');
+      });
+      const result = await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: { ...identityOptions, kill }, deliverReply });
       assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), [[launcher.pid, 0]]);
-      assert.equal(result.outcome, 'intent-published');
       assert.ok(Object.isFrozen(result));
-      assert.equal(result.generation, generation + 1);
       assertCloser(runDir, generation + 1);
-
       t.mock.timers.enable({ apis: ['Date'], now: Date.parse(finishedAt) });
       const { meta, reply } = writeFailure(expectedDir, options.agent, options.reason, options);
       const expected = {
@@ -223,16 +227,17 @@ for (const [identity, identityOptions] of Object.entries({ dead, foreign })) {
         close: { ...priorClose, reply: reply.replace(`Run: ${expectedDir}`, `Run: ${runDir}`) },
       };
       assert.match(reply, /Retention: freed/);
-      assert.deepEqual(result.intent, expected);
+      const closed = { outcome: 'closed', intent: expected, reply: expected.close.reply,
+        ...(identity === 'foreign' && { delivery: 'failed' }) };
+      assert.deepEqual(result, { ...closed, replayed: false });
       const saved = readSettlementIntent(runDir);
-      assert.equal(saved.kind, 'present');
-      assert.deepEqual(saved.value, expected);
-      assert.deepEqual(saved.bytes, settlementIntentBytes(expected));
-      const published = snapshot(runDir);
-      assert.deepEqual(published, {
+      assert.deepEqual(saved, { kind: 'present', value: expected, bytes: settlementIntentBytes(expected) });
+      const published = {
         ...before, [ATTEMPT_OWNER_FILE]: read(runDir, ATTEMPT_OWNER_FILE), [SETTLEMENT_INTENT_FILE]: saved.bytes,
-      });
-      assert.deepEqual(await closeMarkedAttemptExternally(runDir, options), { outcome: 'intent-present', intent: expected });
+        ...Object.fromEntries(terminalFiles.map((file) => [file, read(runDir, file)])),
+      };
+      assert.deepEqual(await closeMarkedAttemptExternally(runDir, { deliverReply }), { ...closed, replayed: true });
+      assert.deepEqual(deliverReply.mock.calls.map(({ arguments: args }) => args), [[closed.reply], [closed.reply]]);
       assert.deepEqual(snapshot(runDir), published);
       await assertGateReleased(attempt);
     }));
@@ -346,8 +351,7 @@ test('a dead closer fenced before intent publication can be replaced while stale
 
     const kill = t.mock.fn(dead.kill);
     const successor = await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: { kill } });
-    assert.equal(successor.outcome, 'intent-published');
-    assert.equal(successor.generation, generation + 2);
+    assert.deepEqual(successor, { outcome: 'closed', intent: successor.intent, reply: successor.intent.close.reply, replayed: false });
     assert.equal(successor.intent.ownerGeneration, generation + 2);
     assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), [[first.pid, 0]]);
     assert.deepEqual(successor.intent.proof, {
@@ -360,3 +364,36 @@ test('a dead closer fenced before intent publication can be replaced while stale
     assert.deepEqual(snapshot(runDir), recovered);
     await assertGateReleased(attempt);
   }));
+
+// D22's pre-mortem covers each published artifact before the receipt is complete.
+for (const [index, stage] of ['verdict', 'status', 'close', 'reply', 'seal'].entries()) {
+  test(`a successor replays the frozen intent after the ${stage} write`, kernelTests, (t) =>
+    withAttempt(async ({ runDir, runId }, root) => {
+      await seedOwner({ runDir, runId });
+      const departedPid = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+      const reference = path.join(root, 'reference', path.basename(runDir));
+      fs.cpSync(runDir, reference, { recursive: true });
+      const operation = index < 2 ? 'renameSync' : 'linkSync';
+      const publish = fs[operation];
+      const interrupt = t.mock.method(fs, operation, (from, to) => {
+        publish(from, to);
+        if (to === path.join(runDir, terminalFiles[index])) throw new Error(`interrupted after ${stage}`);
+      });
+      const deliverReply = t.mock.fn();
+      assert.deepEqual(await closeMarkedAttemptExternally(runDir, {
+        ...options, pid: departedPid, identityOptions: dead, deliverReply,
+      }), unresolved(`apply-${stage}`));
+      interrupt.mock.restore();
+      assert.equal(deliverReply.mock.callCount(), 0);
+      const partial = snapshot(runDir);
+      const { value: intent, bytes } = readSettlementIntent(runDir);
+      write(reference, SETTLEMENT_INTENT_FILE, bytes);
+      write(reference, ATTEMPT_OWNER_FILE, partial[ATTEMPT_OWNER_FILE]);
+      assert.equal((await closeMarkedAttemptExternally(reference, {})).outcome, 'closed');
+      const successor = await closeMarkedAttemptExternally(runDir, { deliverReply });
+      assert.deepEqual(successor, { outcome: 'closed', intent, reply: intent.close.reply, replayed: true });
+      assert.deepEqual(deliverReply.mock.calls.map(({ arguments: args }) => args), [[intent.close.reply]]);
+      for (const file of terminalFiles.slice(0, index + 1)) assert.deepEqual(read(runDir, file), partial[file], file);
+      assert.deepEqual(snapshot(runDir), snapshot(reference));
+    }));
+}

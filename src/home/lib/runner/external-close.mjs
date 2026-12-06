@@ -1,4 +1,4 @@
-/** OW-098 D22 fences a proven-gone owner before publishing the frozen close intent. */
+/** OW-098 D22 fences a proven-gone owner and settles the frozen close under the attempt gate. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { readAttemptOwner } from '../meta/run-attempt-owner.mjs';
@@ -18,6 +18,7 @@ import { tryAttemptGate } from './attempt-gate.mjs';
 import { replaceAttemptOwner } from './attempt-owner.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
+import { applySettlementIntent } from './settlement-intent-apply.mjs';
 import { publishSettlementIntent } from './settlement-intent.mjs';
 
 function unresolved(reason) {
@@ -28,8 +29,25 @@ function hasEntry(runDir, file) {
   return fs.lstatSync(path.join(runDir, file), { throwIfNoEntry: false }) !== undefined;
 }
 
+async function applyAndDeliver(runDir, gate, intent, replayed, deliverReply) {
+  let reply;
+  try {
+    ({ reply } = applySettlementIntent(runDir, gate, intent));
+  } catch (error) {
+    return unresolved(`apply-${error.stage}`);
+  }
+
+  const result = { outcome: 'closed', intent, reply, replayed };
+  try {
+    await deliverReply?.(reply);
+  } catch {
+    result.delivery = 'failed';
+  }
+  return Object.freeze(result);
+}
+
 export async function closeMarkedAttemptExternally(runDir, {
-  agent, reason, action, extraLines, now = () => new Date(),
+  agent, reason, action, extraLines, deliverReply, now = () => new Date(),
   pid = process.pid, processStartedAt = performance.timeOrigin, identityOptions, gateOptions,
 }) {
   let runId;
@@ -56,25 +74,23 @@ export async function closeMarkedAttemptExternally(runDir, {
       return unresolved('registration-unverified');
     }
 
-    const current = readAttemptOwner(runDir);
     const savedIntent = readSettlementIntent(runDir);
-    const close = readSettlementClose(runDir);
-    const hasVerdict = hasEntry(runDir, 'meta.json');
-
     if (savedIntent.kind === 'present') {
       if (savedIntent.value.runId !== runId) return unresolved('intent-run-id-mismatch');
-      return Object.freeze({ outcome: 'intent-present', intent: savedIntent.value });
+      return await applyAndDeliver(runDir, gate, savedIntent.value, true, deliverReply);
     }
     if (savedIntent.kind !== 'absent') return unresolved(`intent-${savedIntent.kind}`);
     // D22 requires proof of absence even when a dangling link made a record read return ENOENT.
     if (hasEntry(runDir, SETTLEMENT_INTENT_FILE)) return unresolved('intent-unreadable');
+    const close = readSettlementClose(runDir);
     if (close.kind !== 'absent' && close.kind !== 'present') return unresolved(`close-${close.kind}`);
     if (close.kind === 'absent' && hasEntry(runDir, SETTLEMENT_CLOSE_FILE)) return unresolved('close-unreadable');
     if (close.kind === 'present' && close.value.runId !== runId) return unresolved('close-run-id-mismatch');
+    const current = readAttemptOwner(runDir);
     if (current.kind !== 'present') return unresolved(`owner-${current.kind}`);
     if (current.value.runId !== runId) return unresolved('owner-run-id-mismatch');
     if (close.kind === 'present') return Object.freeze({ outcome: 'repair', reason: 'close-present' });
-    if (hasVerdict) return Object.freeze({ outcome: 'repair', reason: 'verdict-present' });
+    if (hasEntry(runDir, 'meta.json')) return Object.freeze({ outcome: 'repair', reason: 'verdict-present' });
 
     const { owner, generation: ownerGeneration } = current.value;
     const identity = attemptOwnerDeparture(owner, identityOptions);
@@ -117,7 +133,7 @@ export async function closeMarkedAttemptExternally(runDir, {
       if (error?.code === PUBLISH_CONFLICT) return unresolved('intent-conflict');
       throw error;
     }
-    return Object.freeze({ outcome: 'intent-published', intent, generation });
+    return await applyAndDeliver(runDir, gate, intent, false, deliverReply);
   } finally {
     await gate.release();
   }
