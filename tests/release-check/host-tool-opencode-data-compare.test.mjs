@@ -10,8 +10,8 @@ import { compareDataRoot, DATA_ROOT_COMPARE_REASONS } from '../../scripts/releas
 import { snapshotDataRoot } from '../../scripts/release-check/host-tool-opencode-data-snapshot.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
-const authBefore = 'synthetic auth canary A';
-const authAfter = 'synthetic auth canary B';
+const [authBefore, authAfter] = ['synthetic auth canary A', 'synthetic auth canary B'];
+const [tokenA, tokenB] = ['synthetic credential canary A', 'synthetic credential canary B'];
 const sessionId = 'case-session-key';
 const caseInserts = `
   INSERT INTO session VALUES ('${sessionId}');
@@ -47,13 +47,13 @@ function policy(ids = [sessionId]) {
   };
 }
 
-function dataRoot() {
+function dataRoot(privateTables = []) {
   const root = makeTempTree('opencode-compare-data-');
   const scratchParent = makeTempTree('opencode-compare-scratch-');
   const database = path.join(root, 'opencode.db');
   return {
     root, database, auth: path.join(root, 'auth.json'),
-    capture: () => snapshotDataRoot(root, { scratchParent }),
+    capture: (names = privateTables) => snapshotDataRoot(root, { scratchParent, privateTables: names }),
     sql(statement) {
       const db = new DatabaseSync(database);
       try {
@@ -82,17 +82,19 @@ function checkPrivate(result) {
     'old-session-key', 'old-message-key', 'old-part-key', 'old-private-message',
     sessionId, 'case-message-key', 'case-part-key', 'case-private-message',
     'edited-private-message', 'private-migration-record', '9007199254740993',
-    authBefore, authAfter,
-    ...[authBefore, authAfter].map((value) => createHash('sha256').update(value, 'utf8').digest('hex')),
+    authBefore, authAfter, tokenA, tokenB,
+    ...[authBefore, authAfter, tokenA, tokenB].map((value) => createHash('sha256').update(value, 'utf8').digest('hex')),
   ];
   for (const text of [JSON.stringify(result), inspect(result, { showHidden: true, depth: null })]) {
     for (const value of privateValues) assert.ok(!text.includes(value), 'verdict leaked fixture data');
   }
 }
 
-async function passingBase() {
-  const fixture = dataRoot();
+async function passingBase(privateTables = []) {
+  const fixture = dataRoot(privateTables);
   fixture.sql(seed);
+  if (privateTables.length) fixture.sql(`CREATE TABLE account (id TEXT PRIMARY KEY, token);
+    INSERT INTO account VALUES (NULL, '${tokenA}'), (NULL, '${tokenB}'), (NULL, '${tokenA}')`);
   await fs.writeFile(fixture.auth, authBefore, 'utf8');
   const before = await fixture.capture();
   fixture.sql(caseInserts);
@@ -101,6 +103,38 @@ async function passingBase() {
   checkVerdict(result, 'pass');
   return { ...fixture, before, after, result };
 }
+
+for (const [label, statement, ...extra] of [
+  ['equal-length edit', `UPDATE account SET token = '${tokenB}' WHERE rowid = 1`],
+  ['type change', 'UPDATE account SET token = CAST(token AS BLOB) WHERE rowid = 1'],
+  ['insert', `INSERT INTO account VALUES (NULL, '${tokenB}')`],
+  ['delete', 'DELETE FROM account WHERE rowid = 1'],
+  ['drop', 'DROP TABLE account', 'schema-changed'],
+]) {
+  test(`D10 detects a private table ${label} without exposing private data`, async () => {
+    const { before, capture, sql, result: base } = await passingBase(['account']);
+    sql(statement);
+    const result = compareDataRoot(before, await capture(), policy());
+    const reasons = ['credential-changed', 'inventory-changed', ...extra];
+    assert.deepEqual(result, { verdict: 'fail', reasons, counts: base.counts });
+    checkPrivate(result);
+  });
+}
+
+test('D10 preserves private row multiplicity and rejects incompatible classification or policy', async () => {
+  const { before, after, capture, sql } = await passingBase(['account', 'missing']);
+  sql(`DELETE FROM account; INSERT INTO account VALUES (NULL, '${tokenB}'), (NULL, '${tokenA}'), (NULL, '${tokenA}')`);
+  checkVerdict(compareDataRoot(before, await capture(['missing', 'ACCOUNT']), policy()), 'pass');
+  const mismatch = compareDataRoot(before, await capture([]), policy());
+  assert.deepEqual(mismatch.reasons, ['snapshot-invalid']);
+  assert.ok(Object.values(mismatch.counts).every((count) => count === 0));
+  for (const bad of [{ sessions: { table: 'account', ids: [] }, children: [] },
+    { children: [{ table: 'account', column: 'token', parent: 'session' }] }, { migrationTables: ['account'] }]) {
+    const result = compareDataRoot(before, after, { ...policy(), ...bad });
+    checkVerdict(result, 'inconclusive', 'policy-invalid');
+    checkPrivate(result);
+  }
+});
 
 test('allows only case-owned inserts and keeps the passing verdict private', async () => {
   const { result, before, after } = await passingBase();
@@ -210,6 +244,7 @@ test('fails when a capturable database returns a non-ok integrity check', async 
   }
   const after = await capture();
   assert.match(after.integrityText, /missing from index message_lookup/);
+  assert.equal((await capture(['message'])).integrityText, 'failed');
   checkVerdict(compareDataRoot(before, after, policy()), 'fail', 'integrity-failed', 'schema-changed');
 });
 

@@ -2,6 +2,8 @@
  * Captures one quiet Plan_84 D8/D9 data root. Advisor run
  * 2026-12-06_221022_plan84-s4c2-comparator-20261206 (r1, r4, r5) requires reading
  * original bytes only and staging the SQLite family before opening it.
+ * Plan_84 D10 and advisor run 2026-12-06_230354_plan84-s4c3a-policy-20261206
+ * (r1) keep credential rows and SQLite file digests private from capture.
  */
 import { createHash } from 'node:crypto';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
@@ -15,6 +17,8 @@ const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
 const snapshots = new WeakMap();
 const windows = process.platform === 'win32';
 const rootName = (name) => windows ? name.toLowerCase() : name;
+// SQLite folds ASCII letters in identifiers, including quoted names.
+const tableName = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 class SnapshotError extends Error {
   constructor(code) {
@@ -65,6 +69,27 @@ export function authDigestsMatch(before, after) {
   const right = snapshots.get(after);
   if (!left || !right) throw new SnapshotError('invalid-snapshot');
   return left.authDigest === right.authDigest;
+}
+
+export function hasPrivateTable(snapshot, name) {
+  return snapshots.get(snapshot).privateTables.has(tableName(name));
+}
+
+export function privateTableNamesMatch(before, after) {
+  const left = snapshots.get(before).privateTables;
+  const right = snapshots.get(after).privateTables;
+  return left.size === right.size && [...left.keys()].every((name) => right.has(name));
+}
+
+export function privateTableStateMatches(before, after) {
+  const left = snapshots.get(before).privateTables;
+  const right = snapshots.get(after).privateTables;
+  return left.size === right.size && [...left].every(([name, digest]) => right.get(name) === digest);
+}
+
+export function databaseDigestsMatch(before, after, path) {
+  const name = rootName(path);
+  return snapshots.get(before).databaseDigests.get(name) === snapshots.get(after).databaseDigests.get(name);
 }
 
 async function hashFile(file) {
@@ -142,15 +167,18 @@ async function inventory(root) {
       } else {
         const type = entryType(stat);
         const entry = { path: relative, type, size: Number(stat.size) };
+        const isDatabase = databaseNames.includes(name);
+        let digest;
         if (type === 'directory') {
           await walk(file, relative + '/');
         } else if (type === 'file') {
-          entry.sha256 = await hashFile(file);
+          digest = await hashFile(file);
+          if (!isDatabase) entry.sha256 = digest;
         }
         entries.push(Object.freeze(entry));
-        if (databaseNames.includes(name)) {
+        if (isDatabase) {
           if (database.has(name)) throw new SnapshotError('unstable-source');
-          database.set(name, { file, stat, digest: entry.sha256 });
+          database.set(name, { file, stat, digest });
         }
       }
       await assertUnchanged(file, stat);
@@ -197,17 +225,27 @@ function readRows(db, sql) {
   return statement.all();
 }
 
-function keyToken(key) {
+function keyToken(key, preserveSignedZero = false) {
   // JSON encodes the tuple boundaries. Tag each value so e.g. TEXT "1" and
   // INTEGER 1 remain distinct in databases that use flexible typing.
   return JSON.stringify(key.map((value) => {
     if (value instanceof Uint8Array) return ['blob', Buffer.from(value).toString('hex')];
     if (value === null) return ['null'];
-    return [typeof value, String(value)];
+    return [typeof value, preserveSignedZero && Object.is(value, -0) ? '-0' : String(value)];
   }));
 }
 
-function readTable(db, name) {
+function fingerprintRows(rows, primaryKeyColumns, columns) {
+  const orderedColumns = [...primaryKeyColumns, ...columns];
+  const tokens = rows.map((row) => keyToken(orderedColumns.map((column) => row[column]), true));
+  // The key prefixes order the rows. Full tuples break ties between nullable
+  // keys, and every duplicate is hashed. JSON escapes the newline separator.
+  const hash = createHash('sha256');
+  for (const token of tokens.sort()) hash.update(token + '\n');
+  return hash.digest('hex');
+}
+
+function readTable(db, name, isPrivate) {
   const table = quoteIdentifier(name);
   const primaryKeyColumns = readRows(db, `PRAGMA main.table_info(${table})`)
     .filter(({ pk }) => pk > 0n)
@@ -222,10 +260,17 @@ function readTable(db, name) {
     if (!rowId) throw new SnapshotError('sqlite-rowid-unavailable');
     primaryKeyColumns.push(rowId);
   }
-  const projection = columns.map(quoteIdentifier);
+  const projection = columns.map((column) => {
+    const identifier = quoteIdentifier(column);
+    if (!isPrivate) return identifier;
+    // Keep distinct SQLite TEXT bytes distinct even if UTF decoding would
+    // replace them with the same character. BLOBs retain their own type tag.
+    return `CASE typeof(${identifier}) WHEN 'text' THEN hex(CAST(${identifier} AS BLOB)) ELSE ${identifier} END AS ${identifier}`;
+  });
   // SQLite can report the rowid's canonical name even when read through an alias.
   if (rowId) projection.unshift(`${quoteIdentifier(rowId)} AS ${quoteIdentifier(rowId)}`);
   const rows = readRows(db, `SELECT ${projection.join(', ')} FROM main.${table}`);
+  if (isPrivate) return fingerprintRows(rows, primaryKeyColumns, columns);
   const keyedRows = new Map();
   for (const row of rows) {
     const key = primaryKeyColumns.map((column) => row[column]);
@@ -243,17 +288,22 @@ function readTable(db, name) {
   return { definition, keyedRows, rowCount: rows.length };
 }
 
-function readDatabase(db) {
+function readDatabase(db, privateTables) {
   const schemaEntries = readRows(db, 'SELECT type, name, tbl_name, sql FROM main.sqlite_schema ORDER BY type, name');
   const tables = new Map();
   for (const entry of schemaEntries) {
-    if (entry.type === 'table' && !entry.name.toLowerCase().startsWith('sqlite_')) {
-      tables.set(entry.name, readTable(db, entry.name));
+    if (entry.type === 'table') {
+      const name = tableName(entry.name);
+      if (privateTables.has(name)) privateTables.set(name, readTable(db, entry.name, true));
+      else if (!name.startsWith('sqlite_')) tables.set(entry.name, readTable(db, entry.name, false));
     }
     Object.freeze(entry);
   }
   const integrityText = readRows(db, 'PRAGMA main.integrity_check').map(({ integrity_check }) => integrity_check).join('\n');
-  return { schemaEntries: Object.freeze(schemaEntries), tables, integrityText };
+  // SQLite integrity diagnostics can identify individual private rowids.
+  const hasPrivateRows = [...privateTables.values()].some((digest) => digest !== null);
+  const safeIntegrity = hasPrivateRows && integrityText !== 'ok' ? 'failed' : integrityText;
+  return { schemaEntries: Object.freeze(schemaEntries), tables, integrityText: safeIntegrity };
 }
 
 /**
@@ -263,8 +313,17 @@ function readDatabase(db) {
 export async function snapshotDataRoot(root, options) {
   let db;
   let scratch;
-  let phase = 'inventory-failed';
+  let phase = 'invalid-private-tables';
   try {
+    const names = options?.privateTables;
+    if (!Array.isArray(names)) throw new SnapshotError(phase);
+    const privateTables = new Map();
+    for (let index = 0; index < names.length; index++) {
+      const name = Object.getOwnPropertyDescriptor(names, index)?.value;
+      if (typeof name !== 'string' || name.length === 0 || name.includes('\0')) throw new SnapshotError(phase);
+      privateTables.set(tableName(name), null);
+    }
+    phase = 'inventory-failed';
     const scratchParent = options?.scratchParent;
     if (typeof root !== 'string' || !root || typeof scratchParent !== 'string' || !scratchParent) {
       throw new SnapshotError('invalid-arguments');
@@ -286,7 +345,7 @@ export async function snapshotDataRoot(root, options) {
       phase = 'sqlite-open-failed';
       db = new DatabaseSync(path.join(scratch, databaseNames[0]), { readOnly: true });
       phase = 'sqlite-read-failed';
-      data = readDatabase(db);
+      data = readDatabase(db, privateTables);
     }
 
     const snapshot = Object.freeze(new DataRootSnapshot());
@@ -295,6 +354,8 @@ export async function snapshotDataRoot(root, options) {
       inventoryEntries: entries,
       tableNames: Object.freeze([...data.tables.keys()]),
       authDigest,
+      privateTables,
+      databaseDigests: new Map([...database].map(([name, { digest }]) => [name, digest])),
     });
     return snapshot;
   } catch (error) {

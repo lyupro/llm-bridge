@@ -3,12 +3,18 @@
  * probe. Advisor run 2026-12-06_221022_plan84-s4c2-comparator-20261206 (r2–r5)
  * calls for full-row and parent checks, independent auth and migration checks,
  * and a churn exception scoped to the root SQLite files.
+ * Plan_84 D10 and advisor run 2026-12-06_230354_plan84-s4c3a-policy-20261206
+ * (r1) require matching classifications and a separate credential check.
  */
 import { isDeepStrictEqual, types } from 'node:util';
-import { authDigestsMatch, isDataRootSnapshot } from './host-tool-opencode-data-snapshot.mjs';
+import {
+  authDigestsMatch, databaseDigestsMatch, hasPrivateTable, isDataRootSnapshot,
+  privateTableNamesMatch, privateTableStateMatches,
+} from './host-tool-opencode-data-snapshot.mjs';
 
 export const DATA_ROOT_COMPARE_REASONS = Object.freeze([
   'auth-changed',
+  'credential-changed',
   'insert-unauthorized',
   'integrity-failed',
   'inventory-changed',
@@ -200,7 +206,7 @@ function checkInventory(before, after, policy, reasons, counts) {
   for (const path of paths) {
     const oldEntry = left.get(path);
     const newEntry = right.get(path);
-    if (equal(oldEntry, newEntry)) continue;
+    if (equal(oldEntry, newEntry) && databaseDigestsMatch(before, after, path)) continue;
     const fileChurn = oldEntry?.type === 'file' && newEntry?.type === 'file';
     const companionPresence = (!oldEntry && newEntry?.type === 'file') ||
       (!newEntry && oldEntry?.type === 'file');
@@ -228,10 +234,16 @@ export function compareDataRoot(before, after, casePolicy) {
   }
   if (!policy) reasons.add('policy-invalid');
 
-  if (!isDataRootSnapshot(before) || !isDataRootSnapshot(after)) {
+  const validSnapshots = isDataRootSnapshot(before) && isDataRootSnapshot(after);
+  if (policy && validSnapshots && [...policy.tables].some((name) =>
+    hasPrivateTable(before, name) || hasPrivateTable(after, name))) reasons.add('policy-invalid');
+
+  // A mismatch can leave one side's private rows in the other's public map.
+  if (!validSnapshots || !privateTableNamesMatch(before, after)) {
     reasons.add('snapshot-invalid');
   } else {
     if (!authDigestsMatch(before, after)) reasons.add('auth-changed');
+    if (!privateTableStateMatches(before, after)) reasons.add('credential-changed');
     const noDatabase = before.integrityText === null && after.integrityText === null;
     const integrityFailed = noDatabase
       ? policy?.ids.length > 0

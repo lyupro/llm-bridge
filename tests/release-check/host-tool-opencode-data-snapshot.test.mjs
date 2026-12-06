@@ -20,7 +20,7 @@ function fixture() {
   const scratchParent = makeTempTree('opencode-scratch-');
   return {
     root, scratchParent, database: path.join(root, dbName),
-    snapshot: () => snapshotDataRoot(root, { scratchParent }),
+    snapshot: (privateTables = []) => snapshotDataRoot(root, { scratchParent, privateTables }),
   };
 }
 
@@ -81,6 +81,7 @@ for (const withShm of [true, false]) {
       [[1n], 'seed one'], [[2n], 'seed two'], [[3n], 'committed in WAL'],
     ]);
     assert.equal(captured.integrityText, 'ok');
+    assert.ok(captured.inventoryEntries.every((entry) => !Object.hasOwn(entry, 'sha256')));
     assert.deepEqual(await sourceFiles(root), before);
     assert.deepEqual(await fs.readdir(scratchParent), []);
   });
@@ -184,14 +185,14 @@ test('inventories nested paths in lexical order and treats a nested WAL name as 
   const captured = await snapshot();
   const expectedFiles = [
     ['nested/opencode.db-wal', 'ordinary fixture'],
-    [dbName, await fs.readFile(database)],
     ['z.txt', 'last'],
   ];
+  const [nested, ordinary] = expectedFiles.map(([file, bytes]) => ({
+    path: file, type: 'file', size: Buffer.byteLength(bytes), sha256: digest(bytes),
+  }));
   assert.deepEqual(captured.inventoryEntries, [
     { path: 'nested', type: 'directory', size: (await fs.lstat(folder)).size },
-    ...expectedFiles.map(([file, bytes]) => ({
-      path: file, type: 'file', size: Buffer.byteLength(bytes), sha256: digest(bytes),
-    })),
+    nested, { path: dbName, type: 'file', size: (await fs.lstat(database)).size }, ordinary,
   ]);
   assert.ok(Object.isFrozen(captured.inventoryEntries));
   assert.ok(Object.isFrozen(captured.inventoryEntries[0]));
@@ -305,7 +306,7 @@ test('refuses a scratch parent under the data root before creating scratch', asy
   const { root, database } = fixture();
   setupDatabase(database, 'CREATE TABLE sample (n INTEGER)');
   const before = await sourceFiles(root);
-  await assert.rejects(snapshotDataRoot(root, { scratchParent: root }), fixedReason('scratch-inside-source'));
+  await assert.rejects(snapshotDataRoot(root, { scratchParent: root, privateTables: [] }), fixedReason('scratch-inside-source'));
   assert.deepEqual(await sourceFiles(root), before);
 });
 
@@ -319,6 +320,47 @@ test('rejects observed source instability and still cleans scratch', async (t) =
   });
   await assert.rejects(snapshot(), fixedReason('unstable-source'));
   assert.deepEqual(await fs.readdir(scratchParent), []);
+});
+
+test('D10 keeps classified rows and SQLite digests private in capture and errors', async (t) => {
+  const { database, snapshot } = fixture();
+  const canary = 'synthetic account token A';
+  setupDatabase(database, `
+    CREATE TABLE account (id INTEGER PRIMARY KEY, token TEXT);
+    INSERT INTO account VALUES (1, '${canary}');
+    CREATE TABLE visible (id INTEGER PRIMARY KEY);
+  `);
+  const captured = await snapshot(['ACCOUNT']);
+  assert.deepEqual(captured.tableNames, ['visible']);
+  assert.equal(captured.getTable('account'), undefined);
+  assert.ok(captured.schemaEntries.some(({ name }) => name === 'account'));
+  assert.deepEqual(captured.toSafeSummary(), { files: 1, tables: 1, rowsPerTable: [0], authPresent: false });
+  const checkPrivate = (value) => {
+    for (const text of [JSON.stringify(value), inspect(value, { showHidden: true, depth: null })]) {
+      assert.doesNotMatch(text ?? '', /[a-f0-9]{64}/i);
+      assert.ok(!text?.includes(canary), 'account token leaked into diagnostics');
+    }
+  };
+  for (const value of [captured, captured.getTable('account'), captured.tableNames,
+    captured.toSafeSummary(), captured.inventoryEntries, captured.schemaEntries]) checkPrivate(value);
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    if (sql.endsWith('FROM main."account"')) throw new Error(canary);
+    return prepare.call(this, sql);
+  });
+  await assert.rejects(snapshot(['account']), (error) => {
+    checkPrivate(error);
+    return fixedReason('sqlite-read-failed')(error);
+  });
+});
+
+test('rejects invalid private table classifications before inspecting the root', async (t) => {
+  const { root, scratchParent } = fixture();
+  const stat = t.mock.method(fs, 'lstat', () => { throw new Error('unexpected filesystem access'); });
+  for (const privateTables of [undefined, null, 'account', [null], [''], ['bad\0name'], Array(1)]) {
+    await assert.rejects(snapshotDataRoot(root, { scratchParent, privateTables }), fixedReason('invalid-private-tables'));
+  }
+  assert.equal(stat.mock.callCount(), 0);
 });
 
 test('rejects a staged copy that hashes differently from the inventory', async (t) => {
