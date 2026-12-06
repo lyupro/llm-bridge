@@ -45,6 +45,63 @@ function fixtureGit(repo, args, env) {
   return stdout(spawnFixtureGit(repo, args, env));
 }
 
+function commitFixture(repo, message) {
+  fixtureGit(repo, ['-c', 'user.name=Git policy test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', message]);
+}
+
+function prepareSubmodule(tree, attributesFile) {
+  const source = path.join(tree, 'source');
+  const parent = path.join(tree, 'parent');
+  fs.mkdirSync(source);
+  fs.mkdirSync(parent);
+  prepareRepo(source);
+  if (attributesFile === '.gitattributes') {
+    fs.writeFileSync(path.join(source, attributesFile), 'tracked.txt filter=child-marker\n', 'utf8');
+    fixtureGit(source, ['add', '--', attributesFile]);
+    commitFixture(source, 'Track child attributes');
+  }
+  const first = fixtureGit(source, ['rev-parse', 'HEAD']);
+  fixtureGit(source, ['add', '--', 'tracked.txt']);
+  commitFixture(source, 'Update child content');
+  const second = fixtureGit(source, ['rev-parse', 'HEAD']);
+
+  fixtureGit(parent, ['init', '--quiet']);
+  fixtureGit(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet', '--', source, 'child']);
+  const child = path.join(parent, 'child');
+  fixtureGit(child, ['checkout', '--quiet', '--detach', first]);
+  fixtureGit(parent, ['add', '--', 'child']);
+  commitFixture(parent, 'Record initial gitlink');
+  return { parent, child, first, second };
+}
+
+function activateChildFilter(tree, child, filter, attributesFile) {
+  if (attributesFile === 'info/attributes') {
+    const attributes = path.resolve(child, fixtureGit(child, ['rev-parse', '--git-path', attributesFile]));
+    fs.mkdirSync(path.dirname(attributes), { recursive: true });
+    fs.writeFileSync(attributes, 'tracked.txt filter=child-marker\n', 'utf8');
+  }
+  const counter = path.join(tree, 'child-filter-counter');
+  const script = path.join(tree, 'count-filter.cjs');
+  const shellQuote = (value) => `'${value.replaceAll(path.sep, '/').replaceAll("'", "'\\''")}'`;
+  fs.writeFileSync(script, `require('node:fs').appendFileSync(${JSON.stringify(counter)}, '1', 'utf8');\n` +
+    // The process witness records startup and exits without a handshake, as in the superproject test.
+    (filter === 'clean' ? 'process.stdin.pipe(process.stdout);\n' : ''), 'utf8');
+  fixtureGit(child, ['config', '--local', `filter.child-marker.${filter}`,
+    `${shellQuote(process.execPath)} ${shellQuote(script)}`]);
+  fixtureGit(child, ['config', '--local', 'filter.child-marker.required', 'true']);
+  const blob = fixtureGit(child, ['rev-parse', 'HEAD:tracked.txt']);
+  // Clear the cached stat without changing the indexed blob so a size mismatch still requires a read.
+  fixtureGit(child, ['update-index', '--cacheinfo', `100644,${blob},tracked.txt`]);
+  fs.writeFileSync(path.join(child, 'tracked.txt'), 'a longer uncommitted child edit\n', 'utf8');
+  fs.writeFileSync(counter, '', 'utf8');
+  const witness = spawnFixtureGit(child, ['status', '--porcelain']);
+  assert.ifError(witness.error);
+  assert.ok(fs.statSync(counter).size > 0, `plain child status must start the configured filter: ${witness.stderr}`);
+  fs.writeFileSync(counter, '', 'utf8');
+  return counter;
+}
+
 test('gitArgs applies the exact Plan_85 D25 Git flags', () => {
   assert.deepEqual(gitArgs('test repo', ['status', '--porcelain']), [
     '--no-pager',
@@ -162,6 +219,78 @@ for (const filter of ['clean', 'process']) {
       }
     }));
 }
+
+for (const filter of ['clean', 'process']) {
+  for (const attributesFile of ['.gitattributes', 'info/attributes']) {
+    test(`status and diff leave the child ${filter} filter from ${attributesFile} unexecuted`, () =>
+      withTempTree(`git-exec-child-${filter}-`, (tree) => {
+        const { parent, child } = prepareSubmodule(tree, attributesFile);
+        const counter = activateChildFilter(tree, child, filter, attributesFile);
+        for (const args of [['status', '--porcelain'], ['diff', '--numstat']]) {
+          assert.equal(stdout(runGit(parent, args)), '');
+          assert.equal(fs.statSync(counter).size, 0, args.join(' '));
+        }
+      }));
+  }
+}
+
+test('status and diff report staged and unstaged gitlink moves and ignore dirty-only edits', () =>
+  withTempTree('git-exec-gitlinks-', (tree) => {
+    const { parent, child, second } = prepareSubmodule(tree, '.gitattributes');
+    const status = () => stdout(runGit(parent, ['status', '--porcelain']));
+    const numstat = (...args) => stdout(runGit(parent, ['diff', '--numstat', ...args]));
+    fs.writeFileSync(path.join(child, 'tracked.txt'), 'dirty at the recorded HEAD\n', 'utf8');
+    assert.equal(status(), '');
+    assert.equal(numstat(), '');
+    fixtureGit(child, ['restore', '--', 'tracked.txt']);
+    fixtureGit(child, ['checkout', '--quiet', '--detach', second]);
+
+    assert.equal(status(), 'M child');
+    assert.equal(numstat(), '1\t1\tchild');
+    assert.equal(numstat('child'), '1\t1\tchild');
+    fixtureGit(parent, ['add', '--', 'child']);
+    assert.equal(status(), 'M  child');
+    assert.equal(numstat('--cached'), '1\t1\tchild');
+    assert.equal(numstat(), '');
+  }));
+
+test('submodule policy wins over config and caller options while preserving pathspecs', () =>
+  withTempTree('git-exec-submodule-conflicts-', (tree) => {
+    const { parent, child, first, second } = prepareSubmodule(tree, '.gitattributes');
+    fixtureGit(child, ['checkout', '--quiet', '--detach', second]);
+    fixtureGit(parent, ['add', '--', 'child']);
+    commitFixture(parent, 'Record new gitlink');
+    fixtureGit(child, ['checkout', '--quiet', '--detach', first]);
+    const counter = activateChildFilter(tree, child, 'clean', '.gitattributes');
+    fixtureGit(parent, ['config', '--local', 'status.submoduleSummary', 'true']);
+    fixtureGit(parent, ['config', '--local', 'diff.submodule', 'diff']);
+    fs.writeFileSync(path.join(parent, '-v'), 'this is a pathspec\n', 'utf8');
+
+    const checkedGit = (...args) => {
+      const output = stdout(runGit(parent, ['-c', 'diff.submodule=diff', '-c', 'status.submoduleSummary=true', ...args]));
+      assert.equal(fs.statSync(counter).size, 0, args.join(' '));
+      return output;
+    };
+    assert.equal(checkedGit('status', '-sv', '--ignore-submodules=none', '--', '-v'), '?? -v');
+    fixtureGit(parent, ['add', '--', '-v']);
+    for (const verbosity of ['-v', '-vv', '--verbose', '--verb']) {
+      const status = checkedGit('status', '--ignore-submodules=none', verbosity, '--', 'child', '-v');
+      assert.match(status, /modified:\s+child/);
+      assert.match(status, /new file:\s+-v/);
+      assert.doesNotMatch(status, /Submodules changed|^diff --git |^@@/m);
+    }
+    const overrides = ['--ignore-submodules=none', '--submodule=diff'];
+    assert.equal(checkedGit('diff', '--numstat', ...overrides, '--', 'child'), '1\t1\tchild');
+    for (const args of [['show', '--format=', 'HEAD'], ['log', '-1', '-p', '--format=']]) {
+      for (const options of [[], overrides]) {
+        const patch = checkedGit(...args, ...options, '--', 'child');
+        assert.match(patch, /^diff --git a\/child b\/child$/m);
+        assert.ok(patch.includes(`-Subproject commit ${first}`));
+        assert.ok(patch.includes(`+Subproject commit ${second}`));
+        assert.doesNotMatch(patch, /tracked\.txt|^[+-](original|modified)$/m);
+      }
+    }
+  }));
 
 test('git diff, show and log leave the configured textconv unexecuted', () =>
   withTempTree('git-exec-textconv-', (repo) => {

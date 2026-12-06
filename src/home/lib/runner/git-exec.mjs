@@ -63,6 +63,36 @@ function disableDiffDrivers(args, command) {
   return [...args.slice(0, command + 1), ...flags, ...args.slice(command + 1)];
 }
 
+function protectSubmodules(args, subcommand) {
+  const status = subcommand === 'status';
+  const boundary = args.findIndex((arg) => arg === '--' || arg === '--end-of-options');
+  const options = args.slice(0, boundary === -1 ? args.length : boundary);
+  const operands = boundary === -1 ? [] : args.slice(boundary);
+  const flags = status ? ['--ignore-submodules=dirty'] : ['--submodule=short', '--ignore-submodules=dirty'];
+
+  // Plan_85 D27: discard caller overrides so even implicit pathspecs can use the safe options.
+  const safe = [];
+  for (let arg of options) {
+    const option = arg.split('=', 1)[0];
+    if (/^--(?:no-)?(?:ignore-submodules|submodule)$/.test(option)) continue;
+    if (status) {
+      if (option.startsWith('--v') && '--verbose'.startsWith(option)) continue;
+      const positive = option.replace(/^--no-/, '--');
+      if (positive.startsWith('--ignore-') && '--ignore-submodules'.startsWith(positive)) continue;
+      arg = arg.replace(/^-[sbzv]+/, (group) => group.replaceAll('v', ''));
+      if (arg === '-' && option !== '-') continue;
+    }
+    safe.push(arg);
+  }
+
+  // Git's diff and revision parsers reject options after a path given without `--`.
+  const last = safe.at(-1);
+  if (!status && boundary === -1 && last !== undefined && (last === '-' || !last.startsWith('-'))) {
+    return [...flags, ...safe];
+  }
+  return [...safe, ...flags, ...operands];
+}
+
 function filterOverrides(result) {
   if (result.error) throw result.error;
   if (result.status === 1 && result.stdout.length === 0) return [];
@@ -111,14 +141,18 @@ export function runGit(repo, args, options = {}) {
   });
 
   const command = subcommandIndex(args);
-  let protectedArgs = disableDiffDrivers(args, command);
-  if (['status', 'diff', 'show', 'log'].includes(args[command])) {
+  const subcommand = args[command];
+  let protectedArgs = args;
+  if (['status', 'diff', 'show', 'log'].includes(subcommand)) {
     const leading = args.slice(0, command);
+    const submoduleConfig = subcommand === 'status' ? 'status.submoduleSummary=false' : 'diff.submodule=short';
     try {
       const config = invoke([...leading, 'config', '--name-only', '-z', '--get-regexp', '^filter\\.'],
         { encoding: 'buffer' });
       const overrides = filterOverrides(config);
-      protectedArgs = [...leading, ...overrides, ...protectedArgs.slice(command)];
+      const policy = protectSubmodules(args.slice(command + 1), subcommand);
+      const invocation = disableDiffDrivers([subcommand, ...policy], 0);
+      protectedArgs = [...leading, ...overrides, '-c', submoduleConfig, ...invocation];
     } catch (cause) {
       return failedGit('EGITFILTER', `Cannot disable Git filters: ${cause.message}`, cause);
     }

@@ -174,19 +174,24 @@ test('porcelain listing includes both exact Cyrillic names of a staged rename', 
 
 test('each added listing uses exact argv, Buffer output, windowsHide and no shell', (t) => {
   const names = ['\uFEFFfirst.md', ' имя-я.md ', 'a"b.md', 'UPPER.md', 'a\\b.md', 'a\nb\tc.md'];
-  const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', 'base..head'];
-  const showArgs = ['show', '--no-textconv', '--name-only', '--format=', '-z', 'sha'];
+  const submoduleConfig = ['-c', 'diff.submodule=short'];
+  const submoduleFlags = ['--submodule=short', '--ignore-submodules=dirty'];
+  const diffArgs = [...submoduleConfig, 'diff', '--no-ext-diff', '--no-textconv', ...submoduleFlags,
+    '--name-only', '-z', 'base..head'];
+  const showArgs = [...submoduleConfig, 'show', '--no-textconv', ...submoduleFlags, '--name-only', '--format=', '-z', 'sha'];
   const rows = names.map((name) => ({ added: '12', deleted: '0', path: name }));
   const cases = [
     { call: () => listUntrackedPaths('repository'), args: ['ls-files', '-z', '-o', '--exclude-standard'],
       output: `${names.join('\0')}\0`, expected: names },
-    { call: () => numstatRows('repository'), args: ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--numstat', '--no-renames', '-z'],
+    { call: () => numstatRows('repository'), args: [...submoduleConfig, 'diff', '--no-ext-diff', '--no-textconv',
+      'HEAD', '--numstat', '--no-renames', '-z', ...submoduleFlags],
       output: `${names.map((name) => `12\t0\t${name}`).join('\0')}\0`, expected: rows },
     { call: () => diffNames('repository', 'base..head'), args: diffArgs,
       output: `${names.join('\0')}\0`, expected: names },
     { call: () => commitNames('repository', 'sha'), args: showArgs,
       output: `${names.join('\0')}\0`, expected: names },
-    { call: () => porcelainPaths('repository'), args: ['status', '--porcelain', '-z'],
+    { call: () => porcelainPaths('repository'), args: ['-c', 'status.submoduleSummary=false',
+      'status', '--porcelain', '-z', '--ignore-submodules=dirty'],
       output: `${names.map((name) => `?? ${name}`).join('\0')}\0`, expected: names },
   ];
   let current;
