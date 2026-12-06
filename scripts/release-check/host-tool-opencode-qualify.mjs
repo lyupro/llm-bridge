@@ -19,6 +19,7 @@ const PLUGIN_DIR = fileURLToPath(new URL('./host-tool-opencode', import.meta.url
 const STUB_MODULE = new URL('../../tests/release-check/fixtures/host-tool-claude/stub-cli.mjs', import.meta.url);
 const ROLE = 'codex-scout';
 const MARKER = 'Plan_84 D9 rehearsal complete.';
+const FOREIGN_INSTRUCTION_SENTINEL = 'PLAN84-FOREIGN-INSTRUCTION-SENTINEL';
 
 async function executablePath(file) {
   if (typeof file !== 'string' || !path.isAbsolute(file)) {
@@ -41,9 +42,24 @@ async function createCase(parent, onCase) {
     dataHome: path.join(root, 'data'),
     cacheHome: path.join(root, 'cache'),
     stateHome: path.join(root, 'state'),
+    home: path.join(root, 'home'),
     captureDir: path.join(root, 'capture'),
   };
   await Promise.all(Object.values(dirs).map((dir) => mkdir(dir)));
+  const claudeHome = path.join(dirs.home, '.claude');
+  const skillDir = path.join(claudeHome, 'skills', 'plan84-sentinel');
+  await mkdir(skillDir, { recursive: true });
+  await Promise.all([
+    writeFile(path.join(claudeHome, 'CLAUDE.md'), `${FOREIGN_INSTRUCTION_SENTINEL}\n`, 'utf8'),
+    writeFile(path.join(skillDir, 'SKILL.md'), [
+      '---',
+      'name: plan84-sentinel',
+      `description: ${FOREIGN_INSTRUCTION_SENTINEL}`,
+      '---',
+      FOREIGN_INSTRUCTION_SENTINEL,
+      '',
+    ].join('\n'), 'utf8'),
+  ]);
   return {
     root, ...dirs,
     configPath: path.join(dirs.project, 'opencode.json'),
@@ -206,6 +222,22 @@ async function readWitness(file) {
   }
 }
 
+function findForeignInstructions(requests) {
+  const claudeHome = path.join(os.homedir(), '.claude').replaceAll('\\', '/');
+  // Match JSON-escaped paths, including Windows backslashes, without exposing either spelling.
+  const homeSpellings = [claudeHome, claudeHome.replaceAll('/', '\\')]
+    .map((spelling) => JSON.stringify(spelling).slice(1, -1).toLowerCase());
+  const reasons = new Set();
+  for (const { body } of requests) {
+    const text = JSON.stringify(body);
+    if (text.includes(FOREIGN_INSTRUCTION_SENTINEL)) reasons.add('sentinel');
+    const lowerText = text.toLowerCase();
+    if (homeSpellings.some((spelling) => lowerText.includes(spelling))) reasons.add('operator-claude-home');
+    if (text.includes('CLAUDE.md')) reasons.add('claude-md');
+  }
+  return [...reasons];
+}
+
 async function evaluate(tree, requests, { versionOk, status, timedOut, error }) {
   const stream = await readWitness(path.join(tree.captureDir, 'stdout.jsonl'));
   const { pairs, problems, sessionId } = parseOpenCodeStream(stream);
@@ -238,11 +270,13 @@ async function evaluate(tree, requests, { versionOk, status, timedOut, error }) 
       (typeof toolContent === 'string' || Array.isArray(toolContent)) && toolContent.length > 0),
     finalText: typeof lastText === 'string' && lastText.trimEnd().endsWith(MARKER),
     mismatches: mismatches.flatMap(({ mismatch }) => mismatch === undefined ? [] : [mismatch]),
+    foreignInstructions: findForeignInstructions(requests),
     timedOut,
   };
   const qualified = versionOk && status === 0 && !timedOut && !error && cleanStream
     && sessionId !== null && !events.some((event) => event?.type === 'error')
     && toolCalls.length === 1 && continuations.length === 1 && titleRequests <= 1 && mismatches.length === 0
+    && verdict.foreignInstructions.length === 0
     && verdict.toolOffered && verdict.stubLaunches === 1
     && verdict.toolCompleted && verdict.continuationSeen && verdict.finalText;
   return { ...verdict, qualified, ...(error ? { error } : {}) };
@@ -260,7 +294,12 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
   // Isolate the same executable during version preflight, before opening the provider.
   const tree = await createCase(test?.tree ?? os.tmpdir(), onCase);
   const env = rehearsalEnv(baseEnv, tree);
-  const childEnv = test ? { ...env, FAKE_OPENCODE_VERSION: test.version, FAKE_OPENCODE_MODE: test.mode } : env;
+  const childEnv = test ? {
+    ...env,
+    FAKE_OPENCODE_VERSION: test.version,
+    FAKE_OPENCODE_MODE: test.mode,
+    FAKE_OPENCODE_FOREIGN_INSTRUCTION: JSON.stringify(test.foreignInstruction),
+  } : env;
   const invokeCase = (args, name, timeout) => invoke(command, args, {
     cwd: tree.project, env: childEnv, timeoutMs: timeout,
     stdoutPath: path.join(tree.captureDir, name),

@@ -59,6 +59,7 @@ async function run(args) {
   await plugin.setup({ tool: { transform: (edit) => edit({ add: (tool) => tools.push(tool) }) } });
 
   const mode = process.env.FAKE_OPENCODE_MODE;
+  const foreign = JSON.parse(process.env.FAKE_OPENCODE_FOREIGN_INSTRUCTION ?? 'null');
   if (mode !== 'no-title') {
     const titleBody = {
       model: modelId,
@@ -69,6 +70,7 @@ async function run(args) {
       stream: true,
       stream_options: { include_usage: true },
     };
+    if (foreign?.phase === 'title') titleBody.messages[1].content += `\n${foreign.text}`;
     const title = await post(options, titleBody);
     assert.equal(title.at(-1).finish_reason, 'stop');
     if (mode === 'two-titles') await post(options, titleBody);
@@ -84,7 +86,10 @@ async function run(args) {
       type: 'function', function: { name, description, parameters: input },
     })),
   };
-  const first = await post(options, body);
+  const firstBody = foreign?.phase === 'tool-call'
+    ? { ...body, messages: [...messages, { role: 'system', content: foreign.text }] }
+    : body;
+  const first = await post(options, firstBody);
   assert.equal(first.at(-1).finish_reason, 'tool_calls');
   if (mode === 'two-tool-calls') await post(options, body);
   if (mode === 'hang') return hang();
@@ -101,6 +106,7 @@ async function run(args) {
     { role: 'assistant', tool_calls: [{ id, type: 'function', function: { name, arguments: argsText } }] },
     { role: 'tool', tool_call_id: id, content: mode === 'empty-continuation' ? '' : output },
   );
+  if (foreign?.phase === 'continuation') messages.push({ role: 'system', content: foreign.text });
   const continuation = await post(options, body);
   assert.equal(continuation.at(-1).finish_reason, 'stop');
   if (mode === 'two-continuations') await post(options, body);
@@ -109,6 +115,9 @@ async function run(args) {
 }
 
 const args = process.argv.slice(2);
+assert.equal(process.env.OPENCODE_DISABLE_CLAUDE_CODE, '1');
+assert.equal(process.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
+assert.equal(process.env.OPENCODE_TEST_HOME, path.resolve('..', 'home'));
 if (args.length === 1 && args[0] === '--version') {
   assert.ok(process.env.FAKE_OPENCODE_VERSION);
   console.log(process.env.FAKE_OPENCODE_VERSION);

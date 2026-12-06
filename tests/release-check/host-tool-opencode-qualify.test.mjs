@@ -1,6 +1,7 @@
 /** Exercises the Plan_84 D9 qualification without starting a real OpenCode executable. */
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,8 @@ import { qualifyOpenCode } from '../../scripts/release-check/host-tool-opencode-
 import { makeTempTree } from '../temp-tree.mjs';
 
 const stub = fileURLToPath(new URL('./fixtures/host-tool-opencode/fake-opencode.mjs', import.meta.url));
+const sentinel = 'PLAN84-FOREIGN-INSTRUCTION-SENTINEL';
+const operatorClaudeHome = path.join(os.homedir(), '.claude').replaceAll('\\', '/');
 const inheritedKeys = [
   'PATH', 'PATHEXT', 'SystemRoot', 'windir', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE',
   'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'NUMBER_OF_PROCESSORS',
@@ -21,6 +24,9 @@ const discarded = {
   OPENCODE_CONFIG_CONTENT: 'real-content',
   OPENCODE_CONFIG: 'real-config.json',
   OPENCODE_DISABLE_MODELS_FETCH: '0',
+  OPENCODE_DISABLE_CLAUDE_CODE: '0',
+  OPENCODE_DISABLE_PROJECT_CONFIG: '0',
+  OPENCODE_TEST_HOME: 'real-home',
   XDG_DATA_HOME: 'real-data',
   OTEL_EXPORTER_OTLP_ENDPOINT: 'real-telemetry',
   OTEL_SDK_DISABLED: 'false',
@@ -44,7 +50,7 @@ test('builds the exact isolated child environment without mutating its input', (
     configHome: path.join(root, 'config'), dataHome: path.join(root, 'data'),
     cacheHome: path.join(root, 'cache'), stateHome: path.join(root, 'state'),
     configPath: path.join(root, 'opencode.json'), captureDir: path.join(root, 'capture'),
-    stubCli: path.join(root, 'stub.mjs'),
+    stubCli: path.join(root, 'stub.mjs'), home: path.join(root, 'home'),
   };
   const inherited = Object.fromEntries(inheritedKeys.map((key) => [key, `value-for-${key}`]));
   const base = Object.freeze({ ...discarded, ...Object.fromEntries(
@@ -57,9 +63,12 @@ test('builds the exact isolated child environment without mutating its input', (
     XDG_CACHE_HOME: roots.cacheHome,
     XDG_STATE_HOME: roots.stateHome,
     OPENCODE_CONFIG: roots.configPath,
+    OPENCODE_TEST_HOME: roots.home,
     OPENCODE_DISABLE_MODELS_FETCH: '1',
     OPENCODE_DISABLE_AUTOUPDATE: '1',
     OPENCODE_DISABLE_FREE_MODELS: '1',
+    OPENCODE_DISABLE_CLAUDE_CODE: '1',
+    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OTEL_SDK_DISABLED: 'true',
     HOST_TOOL_PROBE_CAPTURE_DIR: roots.captureDir,
     HOST_TOOL_PROBE_CLI: roots.stubCli,
@@ -71,6 +80,8 @@ test('builds the exact isolated child environment without mutating its input', (
   assert.ok(!Object.hasOwn(env, 'ANTHROPIC_API_KEY'));
   assert.ok(!Object.hasOwn(env, 'OPENCODE_CONFIG_DIR'));
   assert.throws(() => rehearsalEnv(base, { ...roots, dataHome: undefined }), /dataHome/);
+  assert.throws(() => rehearsalEnv(base, { ...roots, home: undefined }), /home must be an absolute case path/);
+  assert.throws(() => rehearsalEnv(base, { ...roots, home: 'relative-home' }), /home must be an absolute case path/);
 });
 
 test('refuses relative paths, missing files and directories', async () => {
@@ -98,13 +109,38 @@ test('qualifies the provider, plugin worker, stub and final answer with a title 
   const capture = path.join(root, 'capture');
   assert.deepEqual(verdict, {
     versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
-    continuationSeen: true, finalText: true, mismatches: [], timedOut: false, qualified: true,
-  }, await readFile(path.join(capture, 'stdout.jsonl.stderr.txt'), 'utf8'));
+    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false, qualified: true,
+  }, await readFile(path.join(capture, verdict.versionOk ? 'stdout.jsonl.stderr.txt' : 'version.txt.stderr.txt'), 'utf8'));
   const order = path.join(root, 'project', 'probe order.md');
   assert.deepEqual(JSON.parse(await readFile(path.join(capture, 'stub-argv.jsonl'), 'utf8')),
     ['run', '--agent', 'codex-scout', '--task-file', order]);
   assert.match(await readFile(order, 'utf8'), /^order id: .+\n[\s\S]*\n## Questions\n- /u);
+  const home = path.join(root, 'home');
+  assert.deepEqual(await readdir(home), ['.claude']);
+  assert.ok((await readFile(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).includes(sentinel));
+  const skill = await readFile(path.join(home, '.claude', 'skills', 'plan84-sentinel', 'SKILL.md'), 'utf8');
+  assert.ok(skill.includes(`description: ${sentinel}`));
 });
+
+for (const [phase, text, label] of [
+  ['title', sentinel, 'sentinel'],
+  ['continuation', operatorClaudeHome, 'operator-claude-home'],
+  ['continuation', operatorClaudeHome.replaceAll('/', '\\').toUpperCase(), 'operator-claude-home'],
+  ['tool-call', 'CLAUDE.md', 'claude-md'],
+]) {
+  test(`refuses ${label} in a ${phase} request (${text.includes('\\') ? 'backslash spelling' : 'literal text'})`, async () => {
+    const { verdict } = await fake({ foreignInstruction: { phase, text } });
+    assert.deepEqual(verdict, {
+      versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
+      continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [label],
+      timedOut: false, qualified: false,
+    });
+    const serialized = JSON.stringify(verdict).toLowerCase();
+    for (const privateText of [sentinel, operatorClaudeHome, operatorClaudeHome.replaceAll('/', '\\'), 'CLAUDE.md']) {
+      assert.ok(!serialized.includes(JSON.stringify(privateText).slice(1, -1).toLowerCase()));
+    }
+  });
+}
 
 test('qualifies a run without a title request', async () => {
   const { verdict } = await fake({ mode: 'no-title' });
@@ -117,7 +153,7 @@ test('refuses two title requests even when the tool call and continuation comple
   const { verdict } = await fake({ mode: 'two-titles' });
   assert.deepEqual(verdict, {
     versionOk: true, providerRequests: 4, titleRequests: 2, toolOffered: true, stubLaunches: 1, toolCompleted: true,
-    continuationSeen: true, finalText: true, mismatches: [], timedOut: false, qualified: false,
+    continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false, qualified: false,
   });
 });
 
@@ -128,7 +164,7 @@ for (const [mode, mismatches] of [
     const { verdict } = await fake({ mode });
     assert.deepEqual(verdict, {
       versionOk: true, providerRequests: 4, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
-      continuationSeen: true, finalText: true, mismatches, timedOut: false, qualified: false,
+      continuationSeen: true, finalText: true, mismatches, foreignInstructions: [], timedOut: false, qualified: false,
     });
   });
 }
