@@ -62,6 +62,10 @@ function listedPath(value) {
   return !segments.includes('..') && segments.some((segment) => segment !== '' && segment !== '.');
 }
 
+export function validateListedPaths(paths) {
+  return requireList(paths, 'grant.paths.list', listedPath);
+}
+
 function isoTime(value) {
   if (typeof value !== 'string') return NaN;
   const date = ISO_TIME.exec(value)?.[1];
@@ -78,7 +82,7 @@ function requireProtocolVersion(value) {
 function canonicalPaths(paths) {
   if (paths?.kind === 'listed') {
     requireKeys(paths, 'grant.paths', ['kind', 'list']);
-    return { kind: 'listed', list: requireList(paths.list, 'grant.paths.list', listedPath) };
+    return { kind: 'listed', list: validateListedPaths(paths.list) };
   }
   requireKeys(paths, 'grant.paths', ['kind']);
   requireField(paths.kind === 'whole', 'grant.paths.kind');
