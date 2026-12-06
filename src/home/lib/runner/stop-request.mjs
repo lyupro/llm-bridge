@@ -1,9 +1,11 @@
-/** OW-098 D24 preserves the first stop request so repeated stops identify the same request to the owner. */
+/** OW-098 D24 preserves the first stop request for the active worker to accept under its attempt gate. */
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   buildStopRequest, readStopRequest, STOP_REQUEST_VERSION, stopRequestBytes, stopRequestFile,
 } from '../meta/run-stop-request.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../publish-once.mjs';
+import { evidenceDenial } from './attempt-authority.mjs';
 import { requireHeldAttemptGate } from './attempt-gate.mjs';
 
 export function publishStopRequest(runDir, gate, { ownerGeneration, requestId, requestedAt }) {
@@ -25,4 +27,31 @@ export function publishStopRequest(runDir, gate, { ownerGeneration, requestId, r
     return { outcome: 'existing', record: existing.value };
   }
   throw Object.assign(new Error(`Stop request conflict for ${file}`), { code: 'ESTOPREQUEST' });
+}
+
+export function acceptStopRequest(runDir, gate, { credential, observation, isChildActive }) {
+  const runId = requireHeldAttemptGate(runDir, gate);
+  const request = readStopRequest(runDir, credential.generation);
+  if (request.kind === 'absent') return { accepted: false, reason: 'absent' };
+  if (request.kind !== 'present') return { accepted: false, reason: `request-${request.kind}` };
+  if (request.value.runId !== runId) return { accepted: false, reason: 'request-run-id-mismatch' };
+
+  const denial = evidenceDenial(runDir, credential);
+  if (denial !== null) return { accepted: false, reason: denial };
+  try {
+    if (fs.lstatSync(path.join(runDir, 'meta.json'), { throwIfNoEntry: false })) {
+      return { accepted: false, reason: 'verdict-present' };
+    }
+  } catch {
+    return { accepted: false, reason: 'verdict-unreadable' };
+  }
+  if (credential.role !== 'worker') return { accepted: false, reason: 'not-worker' };
+  if (!isChildActive()) return { accepted: false, reason: 'child-inactive' };
+
+  const requestId = request.value.requestId;
+  const acceptedAt = new Date().toISOString();
+  if (!observation.acceptOperatorStop({ requestId, acceptedAt })) {
+    return { accepted: false, reason: 'trigger-already-observed' };
+  }
+  return { accepted: true, requestId, acceptedAt };
 }

@@ -1,8 +1,4 @@
-/**
- * The runner-owned record of how a run's Codex process stopped.
- * Plan_80 A2/A4: stop cause, activity and evidence availability are independent recorded
- * facts, written by the runner because Codex can write events.jsonl.
- */
+/** The runner owns Plan_80 A2/A4 and OW-098 D24 stop evidence because Codex can write events.jsonl. */
 import path from 'node:path';
 import { readJsonFileSync } from '../json-file.mjs';
 import { AGENTS } from '../write-meta.mjs';
@@ -17,24 +13,42 @@ export function createStopObservation(onWindows = process.platform === 'win32') 
   let childExitObserved = false;
   let exitedBeforeKill = false;
   let lastKill;
-  const observe = (trigger, error) => {
-    if (!first) {
-      first = { trigger, stopped_at: new Date().toISOString(), process_error: error?.message ?? null };
-    }
+  let operatorStop;
+  let operatorKill;
+  let operatorExit;
+  const claim = (trigger, error, observedAt) => {
+    if (first) return false;
+    first = { trigger, stopped_at: observedAt ?? new Date().toISOString(), process_error: error?.message ?? null };
+    return true;
   };
   return {
-    observe,
+    observe(trigger, error) {
+      return claim(trigger, error);
+    },
+    acceptOperatorStop({ requestId, acceptedAt }) {
+      if (!claim('operator-request', undefined, acceptedAt)) return false;
+      operatorStop = { requestId, acceptedAt };
+      return true;
+    },
     kill(result) {
       lastKill = result;
+      // D24 cannot use a kill recorded after the child already exited as proof of the stop.
+      if (operatorStop && !operatorExit) operatorKill = result;
     },
     exit(code, signal) {
-      observe('exit');
+      claim('exit');
+      if (operatorStop) operatorExit ??= { code, signal, observedAt: new Date().toISOString() };
       childExitObserved = true;
       // A kill sent after Codex already left (a stream error during the drain) finds no process:
       // taskkill then reports failure for a tree that is gone, which must not read as unverified.
       if (!lastKill) exitedBeforeKill = true;
       exitCode = code;
       exitSignal = signal;
+    },
+    operatorStopFacts() {
+      if (!operatorStop || !operatorKill || !operatorExit) return null;
+      const { method, status, error } = operatorKill;
+      return { ...operatorStop, kill: { method, status, error }, childExit: { ...operatorExit } };
     },
     snapshot(stdioDrained, elapsedMs) {
       // A settlement no trigger preceded still names its fields: absent keys would read as an
