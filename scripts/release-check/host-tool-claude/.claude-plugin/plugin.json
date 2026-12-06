@@ -1,0 +1,5 @@
+{
+  "name": "llm-bridge-probe",
+  "version": "0.1.0",
+  "description": "Exposes the llm-bridge run tool for the Claude Code release probe."
+}
