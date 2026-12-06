@@ -35,10 +35,14 @@ function configureMarker(repo, key) {
   return command;
 }
 
-function fixtureGit(repo, args, env = gitEnv()) {
+function spawnFixtureGit(repo, args, env = gitEnv()) {
   const executable = gitExecutable();
   assert.ok(executable, 'Git is required for the marker witness');
-  return stdout(spawnSync(executable, ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, env }));
+  return spawnSync(executable, ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, env });
+}
+
+function fixtureGit(repo, args, env) {
+  return stdout(spawnFixtureGit(repo, args, env));
 }
 
 test('gitArgs applies the exact Plan_85 D25 Git flags', () => {
@@ -129,6 +133,71 @@ test('git diff uses its built-in diff instead of the configured external diff', 
     assert.equal(fs.readFileSync(marker, 'utf8'), 'ran');
   }));
 
+for (const filter of ['clean', 'process']) {
+  test(`git status and diff leave the configured ${filter} filter unexecuted`, () =>
+    withTempTree(`git-exec-filter-${filter}-`, (repo) => {
+      prepareRepo(repo);
+      fs.writeFileSync(path.join(repo, '.gitattributes'), '* filter=mark\n', 'utf8');
+      configureMarker(repo, `filter.mark.${filter}`);
+      stdout(runGit(repo, ['config', '--local', 'filter.mark.required', 'true']));
+      stdout(runGit(repo, ['config', '--local', 'core.excludesFile', path.join(repo, 'fixture-excludes')]));
+      const marker = path.join(repo, markerName);
+
+      const status = runGit(repo, ['status', '--porcelain']);
+      assert.ifError(status.error);
+      assert.equal(status.status, 0, status.stderr);
+      assert.match(status.stdout, /^ M tracked\.txt$/m);
+      assert.equal(status.stderr, '');
+      const diff = runGit(repo, ['diff', 'HEAD', '--numstat']);
+      assert.equal(stdout(diff), '1\t1\ttracked.txt');
+      assert.equal(diff.stderr, '');
+      assert.equal(fs.existsSync(marker), false);
+
+      for (const args of [['status', '--porcelain'], ['diff', 'HEAD', '--numstat']]) {
+        fs.writeFileSync(marker, '', 'utf8');
+        // The raw process witness writes the marker and then exits without a filter handshake.
+        const witness = spawnFixtureGit(repo, args);
+        assert.ifError(witness.error);
+        assert.equal(fs.readFileSync(marker, 'utf8'), 'ran', args.join(' '));
+      }
+    }));
+}
+
+test('git diff, show and log leave the configured textconv unexecuted', () =>
+  withTempTree('git-exec-textconv-', (repo) => {
+    prepareRepo(repo);
+    fs.writeFileSync(path.join(repo, '.gitattributes'), '* diff=mark\n', 'utf8');
+    configureMarker(repo, 'diff.mark.textconv');
+    const marker = path.join(repo, markerName);
+    const commands = [
+      { args: ['diff', 'HEAD'], line: 'modified' },
+      { args: ['show', 'HEAD'], line: 'original' },
+      { args: ['log', '-1', '-p'], line: 'original' },
+    ];
+    for (const { args, line } of commands) {
+      assert.ok(stdout(runGit(repo, ['-c', 'core.quotepath=false', ...args])).includes(`+${line}`));
+      assert.equal(fs.existsSync(marker), false, args.join(' '));
+    }
+    for (const { args } of commands) {
+      fs.writeFileSync(marker, '', 'utf8');
+      fixtureGit(repo, args);
+      assert.equal(fs.readFileSync(marker, 'utf8'), 'ran', args.join(' '));
+    }
+  }));
+
+test('runGit refuses a filter driver that cannot be expressed with -c', () =>
+  withTempTree('git-exec-filter-name-', (repo) => {
+    prepareRepo(repo);
+    configureMarker(repo, 'filter.bad=name.clean');
+    fs.writeFileSync(path.join(repo, '.gitattributes'), '* filter=bad=name\n', 'utf8');
+
+    const result = runGit(repo, ['status', '--porcelain']);
+    assert.equal(result.status, null);
+    assert.equal(result.error?.code, 'EGITFILTER');
+    assert.match(result.error.message, /bad=name/);
+    assert.equal(fs.existsSync(path.join(repo, markerName)), false);
+  }));
+
 test('git ignores the repository pager and leaves no execution marker', () =>
   withTempTree('git-exec-pager-', (repo) => {
     prepareRepo(repo);
@@ -174,5 +243,10 @@ test('runGit forwards caller input and maxBuffer', () =>
     const args = ['hash-object', '--stdin'];
     const expected = stdout(runGit(repo, ['hash-object', 'input.txt']));
     assert.equal(stdout(runGit(repo, args, { input, maxBuffer: 1024 })), expected);
+    const raw = runGit(repo, args, { encoding: 'buffer', input: Buffer.from(input), maxBuffer: 1024 });
+    assert.ifError(raw.error);
+    assert.equal(raw.status, 0);
+    assert.deepEqual(raw.stdout, Buffer.from(`${expected}\n`));
+    assert.ok(Buffer.isBuffer(raw.stderr));
     assert.equal(runGit(repo, args, { input, maxBuffer: 1 }).error?.code, 'ENOBUFS');
   }));

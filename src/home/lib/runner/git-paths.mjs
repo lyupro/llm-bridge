@@ -3,14 +3,10 @@
  * On 2026-09-30, quoted octal escapes for areas/tickets-и-notifier.md made scope preflight
  * refuse both its literal path and an ASCII glob, blocking a vault with Cyrillic file names.
  */
-import { spawnSync } from 'node:child_process';
+import { runGit } from './git-exec.mjs';
 
 function pathRecords(repoRoot, args) {
-  const result = spawnSync(
-    'git',
-    ['-C', repoRoot, ...args],
-    { windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
-  );
+  const result = runGit(repoRoot, args, { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
   if (result.error || result.status !== 0) return null;
 
   let output;

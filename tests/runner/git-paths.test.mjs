@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { gitArgs, gitExecutable } from '../../src/home/lib/runner/git-exec.mjs';
 import { listRepositoryPaths, listUntrackedPaths, numstatRows, diffNames, commitNames, porcelainPaths } from '../../src/home/lib/runner/git-paths.mjs';
 import { validateScope } from '../../src/home/lib/runner/scope-check.mjs';
 
@@ -16,7 +17,13 @@ function fixture(t, suffix) {
 }
 
 function mockGit(t, implementation) {
-  t.mock.method(childProcess, 'spawnSync', implementation);
+  const configArgs = ['config', '--name-only', '-z', '--get-regexp', '^filter\\.'];
+  t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    if (args.slice(-configArgs.length).join('\0') === configArgs.join('\0')) {
+      return { status: 1, stdout: Buffer.alloc(0) };
+    }
+    return implementation(command, args, options);
+  });
   syncBuiltinESMExports();
   t.after(() => {
     t.mock.restoreAll();
@@ -42,11 +49,11 @@ test('NUL parsing preserves quotes, edge spaces, separators, case, line breaks a
   // Windows cannot create quote or trailing-space names normally; feed the exact git bytes instead.
   const names = ['\uFEFFfirst.md', 'areas/tickets-и-notifier.md', ' edge.md ', 'a"b.md', 'UPPER.md', 'a\\b.md', 'a\nb.md'];
   mockGit(t, (command, args, options) => {
-    assert.equal(command, 'git');
-    assert.deepEqual(args, ['-C', 'repository', 'ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+    assert.equal(command, gitExecutable());
+    assert.deepEqual(args, gitArgs('repository', ['ls-files', '-z', '--cached', '--others', '--exclude-standard']));
     assert.equal(options.windowsHide, true);
     assert.equal(Object.hasOwn(options, 'shell'), false);
-    assert.equal(Object.hasOwn(options, 'encoding'), false);
+    assert.equal(options.encoding, 'buffer');
     return { status: 0, stdout: Buffer.from(`${names.join('\0')}\0`) };
   });
   assert.deepEqual(listRepositoryPaths('repository'), names);
@@ -167,13 +174,13 @@ test('porcelain listing includes both exact Cyrillic names of a staged rename', 
 
 test('each added listing uses exact argv, Buffer output, windowsHide and no shell', (t) => {
   const names = ['\uFEFFfirst.md', ' имя-я.md ', 'a"b.md', 'UPPER.md', 'a\\b.md', 'a\nb\tc.md'];
-  const diffArgs = ['diff', '--name-only', '-z', 'base..head'];
-  const showArgs = ['show', '--name-only', '--format=', '-z', 'sha'];
+  const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', 'base..head'];
+  const showArgs = ['show', '--no-textconv', '--name-only', '--format=', '-z', 'sha'];
   const rows = names.map((name) => ({ added: '12', deleted: '0', path: name }));
   const cases = [
     { call: () => listUntrackedPaths('repository'), args: ['ls-files', '-z', '-o', '--exclude-standard'],
       output: `${names.join('\0')}\0`, expected: names },
-    { call: () => numstatRows('repository'), args: ['diff', 'HEAD', '--numstat', '--no-renames', '-z'],
+    { call: () => numstatRows('repository'), args: ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--numstat', '--no-renames', '-z'],
       output: `${names.map((name) => `12\t0\t${name}`).join('\0')}\0`, expected: rows },
     { call: () => diffNames('repository', 'base..head'), args: diffArgs,
       output: `${names.join('\0')}\0`, expected: names },
@@ -186,11 +193,11 @@ test('each added listing uses exact argv, Buffer output, windowsHide and no shel
   let calls = 0;
   mockGit(t, (command, args, options) => {
     calls += 1;
-    assert.equal(command, 'git');
-    assert.deepEqual(args, ['-C', 'repository', ...current.args]);
+    assert.equal(command, gitExecutable());
+    assert.deepEqual(args, gitArgs('repository', current.args));
     assert.equal(options.windowsHide, true);
     assert.equal(Object.hasOwn(options, 'shell'), false);
-    assert.equal(Object.hasOwn(options, 'encoding'), false);
+    assert.equal(options.encoding, 'buffer');
     return { status: 0, stdout: Buffer.from(current.output) };
   });
   for (current of cases) assert.deepEqual(current.call(), current.expected);

@@ -44,38 +44,84 @@ export function gitArgs(repo, args) {
   ];
 }
 
-function disableExternalDiff(args) {
+function subcommandIndex(args) {
   let command = 0;
   const optionsWithValue = ['-c', '-C', '--config-env', '--git-dir', '--work-tree',
     '--namespace', '--super-prefix', '--attr-source'];
   while (args[command]?.startsWith('-')) {
     command += optionsWithValue.includes(args[command]) ? 2 : 1;
   }
-  if (args[command] !== 'diff') return args;
+  return command;
+}
+
+function disableDiffDrivers(args, command) {
+  const subcommand = args[command];
+  if (!['diff', 'show', 'log'].includes(subcommand)) return args;
 
   // Plan_85 D25: Git treats an empty diff.external as an executable name.
-  return [...args.slice(0, command + 1), '--no-ext-diff', ...args.slice(command + 1)];
+  const flags = subcommand === 'diff' ? ['--no-ext-diff', '--no-textconv'] : ['--no-textconv'];
+  return [...args.slice(0, command + 1), ...flags, ...args.slice(command + 1)];
+}
+
+function filterOverrides(result) {
+  if (result.error) throw result.error;
+  if (result.status === 1 && result.stdout.length === 0) return [];
+  if (result.status !== 0) {
+    throw new Error(`git config could not list filter drivers: ${result.stderr.toString('utf8').trim()}`);
+  }
+
+  // Plan_85 D25: preserve subsection names byte for byte and leave filter commands empty.
+  const keys = new TextDecoder('utf-8', { fatal: true }).decode(result.stdout).split('\0');
+  const drivers = new Set();
+  for (const key of keys) {
+    const lastDot = key.lastIndexOf('.');
+    if (lastDot < 'filter.'.length) continue;
+    const name = key.slice('filter.'.length, lastDot);
+    if (name.includes('=')) throw new Error(`Filter driver ${JSON.stringify(name)} cannot be expressed with -c`);
+    drivers.add(`filter.${name}`);
+  }
+  return [...drivers].flatMap((key) => [
+    '-c', `${key}.clean=`, '-c', `${key}.smudge=`,
+    '-c', `${key}.process=`, '-c', `${key}.required=false`,
+  ]);
+}
+
+function failedGit(code, message, cause) {
+  return {
+    pid: 0,
+    output: null,
+    stdout: null,
+    stderr: null,
+    status: null,
+    signal: null,
+    error: Object.assign(new Error(message, { cause }), { code }),
+  };
 }
 
 export function runGit(repo, args, options = {}) {
-  const { env = process.env, maxBuffer, input } = options;
+  const { env = process.env, encoding = 'utf8', maxBuffer, input } = options;
   const executable = gitExecutable(env);
-  if (!executable) {
-    return {
-      pid: 0,
-      output: null,
-      stdout: null,
-      stderr: null,
-      status: null,
-      signal: null,
-      error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }),
-    };
-  }
-  return spawnSync(executable, gitArgs(repo, disableExternalDiff(args)), {
-    encoding: 'utf8',
+  if (!executable) return failedGit('ENOENT', 'spawnSync git ENOENT');
+
+  const safeEnv = gitEnv(env);
+  const invoke = (gitCommand, spawnOptions) => spawnSync(executable, gitArgs(repo, gitCommand), {
+    ...spawnOptions,
     windowsHide: true,
-    env: gitEnv(env),
-    maxBuffer,
-    input,
+    env: safeEnv,
   });
+
+  const command = subcommandIndex(args);
+  let protectedArgs = disableDiffDrivers(args, command);
+  if (['status', 'diff', 'show', 'log'].includes(args[command])) {
+    const leading = args.slice(0, command);
+    try {
+      const config = invoke([...leading, 'config', '--name-only', '-z', '--get-regexp', '^filter\\.'],
+        { encoding: 'buffer' });
+      const overrides = filterOverrides(config);
+      protectedArgs = [...leading, ...overrides, ...protectedArgs.slice(command)];
+    } catch (cause) {
+      return failedGit('EGITFILTER', `Cannot disable Git filters: ${cause.message}`, cause);
+    }
+  }
+  return invoke(protectedArgs, { encoding, maxBuffer, input });
 }

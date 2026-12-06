@@ -6,7 +6,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVICE_FOLDERS } from '../src/home/lib/meta/paths.mjs';
@@ -72,8 +74,20 @@ function missingBlocks(counts) {
   });
 }
 
-test('every marked repository enumeration matches the service-folder policy', () => {
-  const paths = listRepositoryPaths(root);
+test('every marked repository enumeration matches the service-folder policy', (t) => {
+  // The sandbox account may differ from the owner of the checkout this test inspects.
+  const safeDirectory = `safe.directory=${path.resolve(root).split(path.sep).join('/')}`;
+  const { spawnSync } = childProcess;
+  const mock = t.mock.method(childProcess, 'spawnSync', (file, args, options) =>
+    spawnSync(file, ['-c', safeDirectory, ...args], options));
+  syncBuiltinESMExports();
+  let paths;
+  try {
+    paths = listRepositoryPaths(root);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
   requirePaths(paths);
   const counts = new Map();
   const errors = [];
