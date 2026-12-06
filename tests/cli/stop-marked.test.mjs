@@ -13,6 +13,7 @@ import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/
 import { SETTLEMENT_CLOSE_FILE, settlementCloseBytes } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import { SETTLEMENT_INTENT_FILE, readSettlementIntent, settlementIntentBytes } from '../../src/home/lib/meta/run-settlement-intent.mjs';
 import { SETTLEMENT_FILE } from '../../src/home/lib/meta/run-settlement.mjs';
+import { readStopRequest, stopRequestFile } from '../../src/home/lib/meta/run-stop-request.mjs';
 import { tryAttemptGate } from '../../src/home/lib/runner/attempt-gate.mjs';
 import { issueAttemptHandoff } from '../../src/home/lib/runner/attempt-handoff.mjs';
 import { worktreeSnapshot } from '../../src/home/lib/runner/git-state.mjs';
@@ -157,17 +158,22 @@ test('stop replays a saved close intent before probing the recorded owner', (t) 
     assert.ok(fs.existsSync(path.join(runDir, SETTLEMENT_FILE)));
   }));
 
-test('stop refuses a live marked owner without writing files or sending a signal', (t) =>
-  withRun(async ({ runDir, stopRun }) => {
+test('stop requests a live marked owner to stop without sending a signal', (t) =>
+  withRun(async ({ runDir }) => {
     await seedOwner(runDir);
     const before = snapshot(runDir);
     const kill = spyOnSignals(t, { processStart: startedAt });
-    assert.deepEqual(await stopRun(), {
+    const onRequested = t.mock.fn();
+    assert.deepEqual(await stopMarkedAttempt(runDir, { waitMs: 0, onRequested }), {
       exitCode: 1,
-      output: `Run ${runDir} is a live marked attempt; stopping a live marked run is not available yet. It ends at its deadline, or use attach to wait for it.`,
+      output: 'Stop requested; the worker has not answered yet. Wait with attach, or repeat stop.',
     });
+    const request = readStopRequest(runDir, 1);
+    assert.equal(request.kind, 'present');
+    assert.deepEqual(calls(onRequested), [[`Stop requested for run ${runDir} (request ${request.value.requestId}).`]]);
     assert.deepEqual(calls(kill), [[launcher.pid, 0]]);
-    assert.deepEqual(snapshot(runDir), before);
+    const file = stopRequestFile(1);
+    assert.deepEqual(snapshot(runDir), { ...before, [file]: read(runDir, file) });
     await assertGateReleased(runDir);
   }));
 

@@ -9,7 +9,7 @@ import { closeMarkedAttemptExternally } from './external-close.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
 
-function hasPendingIntent(runDir) {
+export function hasPendingIntent(runDir) {
   const intent = readSettlementIntent(runDir);
   if (intent.kind === 'absent') {
     // D22 requires proof of absence because a dangling entry can also return ENOENT.

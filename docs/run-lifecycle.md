@@ -459,12 +459,19 @@ a third pass. A scout run followed by failed and successful resumes still has it
 
 ## Manual stop
 
-`llm-bridge stop <run>` closes a hung run: it kills the recorded pid with its entire process tree and
+`llm-bridge stop <run>` closes a hung unmarked run: it kills the recorded pid with its entire process tree and
 closes the directory as abandoned — `meta.json` with status `FAIL` and a list of what the run left in
 the tree. A run with a completed verdict is untouched, and a nonexistent directory produces a clear
 error. Killing reuses the same function as the deadline: knowledge of `cmd.exe` and its grandchild on
 Windows must not live in two places.
 Stopping a parent with a recorded verdict names its valid automatic child and sends no signal.
+
+For a marked run, stop never signals a live owner by process number. It leaves a request for the
+owning worker to accept on its next heartbeat. The worker kills Codex through the same path as the
+deadline and records a `FAIL` verdict after observing the child exit. Descendant termination is
+unverified. No automatic recovery follows. If the owner has already left, stop closes the run
+without sending a signal. If the worker has not answered within 90 seconds, stop reports that the
+request is still unanswered.
 
 The indication that “the run has not responded yet” is the absence of `reply.txt`, not `meta.json`.
 Artifact ordering writes `meta.json` before `reply.txt`, leaving a window where the verdict exists but

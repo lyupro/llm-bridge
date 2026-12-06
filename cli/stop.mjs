@@ -1,6 +1,6 @@
 /**
  * Stops unmarked runs through the legacy signal and abandonment path.
- * OW-098 7.4g7c (D24) closes only the named marked attempt after its owner has departed.
+ * OW-098 D24 handles a marked run through the named attempt's stop protocol.
  */
 import path from 'node:path';
 import { stopCodex } from '../src/home/lib/runner/codex-cmd.mjs';
@@ -53,13 +53,14 @@ export async function stop({
   cwd = process.cwd(),
   runsRootPath,
   commandRunner,
+  markedOptions,
 } = {}) {
   const lookup = resolveRunFolder({ command: 'stop', run, cwd, runsRootPath });
   if (lookup.error) return result(1, lookup.error);
   const { runDir } = lookup;
 
   const { marker } = decideAttemptMarker(runDir);
-  if (marker === 'marked') return stopMarkedAttempt(runDir);
+  if (marker === 'marked') return stopMarkedAttempt(runDir, markedOptions);
 
   const status = readJson(path.join(runDir, 'status.json'));
   const existing = existingStopResult(runDir, status);
