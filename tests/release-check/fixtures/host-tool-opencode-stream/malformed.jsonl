@@ -1,0 +1,7 @@
+{"type":"tool_use","timestamp":1796572800000,"sessionID":"ses_malformed","part":{"id":"prt_open","type":"tool","tool":"run","state":{"status":"running","input":{"role":"executor","task_file":"/probe/valid.md"}}}}
+truncated {
+{"type":"tool_use","timestamp":1796572800001,"sessionID":"ses_malformed","part":{"id":"prt_duplicate","type":"tool","tool":"run","state":{"status":"completed","input":{"role":"executor","task_file":"/probe/valid.md"},"output":"first result"}}}
+{"type":"tool_use","timestamp":1796572800002,"sessionID":"ses_malformed","part":{"id":"prt_duplicate","type":"tool","tool":"run","state":{"status":"error","input":{"role":"executor","task_file":"/probe/valid.md"},"error":"second result"}}}
+{"type":"tool_use","timestamp":1796572800003,"sessionID":"ses_malformed","part":{"type":"tool","tool":"run","state":{"status":"completed","input":{},"output":"missing ID"}}}
+{"type":"tool_use","timestamp":1796572800004,"sessionID":"ses_malformed","part":{"id":"prt_bad_content","type":"tool","tool":"run","state":{"status":"error","input":{},"error":{"message":"not text"}}}}
+{"type":"tool_use","timestamp":1796572800005,"sessionID":"ses_malformed","part":{"id":"prt_valid","type":"tool","tool":"run","state":{"status":"completed","input":{},"output":"valid after malformed evidence"}}}

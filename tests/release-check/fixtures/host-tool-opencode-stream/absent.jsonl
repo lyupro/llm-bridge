@@ -1,0 +1,1 @@
+{"type":"tool_use","timestamp":1796572800000,"sessionID":"ses_absent","part":{"id":"prt_read","sessionID":"ses_absent","messageID":"msg_absent","type":"tool","callID":"call_read","tool":"read","state":{"status":"completed","input":{"filePath":"/probe/valid.md"},"output":"order contents","title":"read","metadata":{},"time":{"start":1796572799999,"end":1796572800000}}}}
