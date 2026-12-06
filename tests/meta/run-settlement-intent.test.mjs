@@ -36,7 +36,7 @@ test('builds a frozen deep copy in v1 field order and round-trips UTF-8 bytes', 
   const record = buildSettlementIntentV1(facts);
   assert.equal(SETTLEMENT_INTENT_FILE, 'settlement-intent.json');
   assert.equal(SETTLEMENT_INTENT_VERSION, 1);
-  assert.deepEqual(INTENT_PROOF_KIND, { owner_gone: 'owner_gone' });
+  assert.deepEqual(INTENT_PROOF_KIND, { owner_gone: 'owner_gone', owner_stop_observed: 'owner_stop_observed' });
   assert.ok(Object.isFrozen(INTENT_PROOF_KIND));
   assert.equal(validateSettlementIntentV1(facts), true);
   assert.deepEqual(record, facts);
