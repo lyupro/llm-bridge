@@ -9,7 +9,7 @@ import { ORDER_AGENTS } from '../../../src/home/lib/order-schema.mjs';
 import { unsafeForCmd } from '../../../src/home/lib/runner/codex-cmd.mjs';
 
 const { name, version } = JSON.parse(readFileSync(new URL('./.claude-plugin/plugin.json', import.meta.url), 'utf8'));
-const attemptScript = fileURLToPath(new URL('./run-attempt.mjs', import.meta.url));
+const attemptScript = fileURLToPath(new URL('../host-tool-attempt.mjs', import.meta.url));
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const tools = [{
   name: 'run',

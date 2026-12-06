@@ -1,11 +1,11 @@
-/** Validates the Plan_84 D6 order and records the CLI attempt independently of MCP stdio. */
+/** Validates the Plan_84 D6 order and records the CLI attempt independently of the host process. */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, closeSync, openSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { parseArgs } from '../../../src/home/lib/runner/args.mjs';
-import { codexSpawnSpec } from '../../../src/home/lib/runner/codex-cmd.mjs';
-import { settleTaskInput } from '../../../src/home/lib/runner/task-input.mjs';
+import { parseArgs } from '../../src/home/lib/runner/args.mjs';
+import { codexSpawnSpec } from '../../src/home/lib/runner/codex-cmd.mjs';
+import { settleTaskInput } from '../../src/home/lib/runner/task-input.mjs';
 
 function cliSpec(argv) {
   const stub = process.env.HOST_TOOL_PROBE_CLI;
@@ -23,7 +23,7 @@ function cliSpec(argv) {
 }
 
 async function launch(capture, argv) {
-  // The runner reads fd 0 even with --task-file. This worker gets empty stdin from the server.
+  // The runner reads fd 0 even with --task-file, so the host gives this worker empty stdin.
   settleTaskInput(parseArgs(argv.slice(1)));
   const { command, args, options } = cliSpec(argv);
   const cwd = process.cwd();
