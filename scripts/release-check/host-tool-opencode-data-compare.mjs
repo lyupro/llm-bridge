@@ -6,9 +6,12 @@
  * Plan_84 D10 and advisor run 2026-12-06_230354_plan84-s4c3a-policy-20261206
  * (r1) require matching classifications and a separate credential check.
  */
-import { isDeepStrictEqual, types } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
 import {
-  authDigestsMatch, databaseDigestsMatch, hasPrivateTable, isDataRootSnapshot,
+  hasDeclaredScalarKey, hasKey, matchesPolicySchema, policyUsesPrivateTable, readPolicy, REFERENCE_SELECTORS,
+} from './host-tool-opencode-data-policy.mjs';
+import {
+  authDigestsMatch, databaseDigestsMatch, isDataRootSnapshot,
   privateTableNamesMatch, privateTableStateMatches,
 } from './host-tool-opencode-data-snapshot.mjs';
 
@@ -33,95 +36,6 @@ export const DATA_ROOT_COMPARE_REASONS = Object.freeze([
 const database = 'opencode.db';
 const companions = new Set([database + '-wal', database + '-shm']);
 const equal = isDeepStrictEqual;
-const isName = (value) => typeof value === 'string' && value.length > 0 && !value.includes('\0');
-const isKey = (value) => typeof value === 'string' || typeof value === 'bigint' ||
-  (typeof value === 'number' && !Number.isNaN(value)) || types.isUint8Array(value);
-const hasKey = (keys, value) => keys.some((key) => equal(key, value));
-
-function dataProperty(object, name) {
-  const descriptor = Object.getOwnPropertyDescriptor(object, name);
-  return descriptor?.value;
-}
-
-function record(input, fields) {
-  if (input === null || typeof input !== 'object') return undefined;
-  const prototype = Object.getPrototypeOf(input);
-  if (prototype !== Object.prototype && prototype !== null) return undefined;
-  if (Reflect.ownKeys(input).length !== fields.length) return undefined;
-  const values = fields.map((field) => dataProperty(input, field));
-  if (values.includes(undefined)) return undefined;
-  return Object.fromEntries(fields.map((field, index) => [field, values[index]]));
-}
-
-function list(input) {
-  if (!Array.isArray(input)) return undefined;
-  const length = dataProperty(input, 'length');
-  if (Reflect.ownKeys(input).length !== length + 1) return undefined;
-  const values = Array.from({ length }, (_, index) => dataProperty(input, index));
-  return values.includes(undefined) ? undefined : values;
-}
-
-function readPolicy(input) {
-  const fields = record(input, ['sessions', 'children', 'migrationTables', 'allowDatabaseChurn']);
-  if (!fields || typeof fields.allowDatabaseChurn !== 'boolean') return undefined;
-  const sessions = record(fields.sessions, ['table', 'ids']);
-  if (!sessions || !isName(sessions.table)) return undefined;
-  const suppliedIds = list(sessions.ids);
-  const children = list(fields.children);
-  const migrations = list(fields.migrationTables);
-  if (!suppliedIds || !children || !migrations) return undefined;
-
-  const ids = [];
-  for (const id of suppliedIds) {
-    if (!isKey(id)) return undefined;
-    const key = types.isUint8Array(id) ? new Uint8Array(id) : id;
-    if (hasKey(ids, key)) return undefined;
-    ids.push(key);
-  }
-
-  const tables = new Set([sessions.table]);
-  for (const name of migrations) {
-    if (!isName(name) || tables.has(name)) return undefined;
-    tables.add(name);
-  }
-  const byParent = new Map();
-  for (const inputRule of children) {
-    const rule = record(inputRule, ['table', 'column', 'parent']);
-    if (!rule || !Object.values(rule).every(isName) || tables.has(rule.table)) return undefined;
-    tables.add(rule.table);
-    if (!byParent.has(rule.parent)) byParent.set(rule.parent, []);
-    byParent.get(rule.parent).push(rule);
-  }
-  // Only rules reachable from the session can authorize rows. This also
-  // rejects cycles and parents lacking a rule, regardless of input order.
-  const order = [sessions.table];
-  const rules = new Map();
-  for (const parent of order) {
-    for (const rule of byParent.get(parent) ?? []) {
-      rules.set(rule.table, rule);
-      order.push(rule.table);
-    }
-  }
-  if (rules.size !== children.length) return undefined;
-  return {
-    sessionTable: sessions.table, ids, migrationTables: new Set(migrations),
-    order, rules, tables, allowDatabaseChurn: fields.allowDatabaseChurn,
-  };
-}
-
-const hasScalarKey = (definition) => definition.primaryKeyColumns.length === 1;
-const hasSessionKey = (definition) => definition.hasDeclaredPrimaryKey && hasScalarKey(definition);
-
-function matchesSchema(policy, before, after) {
-  const definitions = (name) => [before.getTableDefinition(name), after.getTableDefinition(name)].filter(Boolean);
-  // A dropped table must still be a known policy target so the drop is a
-  // regression. Both endpoints can lack a schema when no database exists.
-  if ([...policy.tables].some((name) => definitions(name).length === 0)) return false;
-  if (!definitions(policy.sessionTable).some(hasSessionKey)) return false;
-  return [...policy.rules.values()].every(({ table, column, parent }) =>
-    definitions(table).some((definition) => definition.columns.includes(column)) &&
-    definitions(parent).some(hasScalarKey));
-}
 
 function compareRows(left, right, counts) {
   const inserts = [];
@@ -151,15 +65,59 @@ function compareRows(left, right, counts) {
   return { changed, deleted, inserts };
 }
 
+function authorizeInserts(rule, inserts, definition, authorized, reasons, counts) {
+  let matches;
+  let counter;
+  let rejection = 'insert-unauthorized';
+  switch (rule.kind) {
+    case 'session':
+      matches = ({ key }) => definition && hasDeclaredScalarKey(definition) && rule.allows(key[0]);
+      counter = 'authorizedSessionRows';
+      break;
+    case 'value':
+      matches = ({ row }) => hasKey(rule.tuples, rule.columns.map((column) => row[column]));
+      counter = 'authorizedValueRows';
+      break;
+    case 'child': {
+      const keys = authorized.get(rule.from)
+        .filter(({ key }) => key.length === 1 && key[0] !== null)
+        .map(({ key }) => key[0]);
+      matches = ({ row }) => hasKey(keys, row[rule.column]);
+      counter = 'authorizedChildRows';
+      rejection = 'parent-unauthorized';
+      break;
+    }
+    case 'reference': {
+      const select = REFERENCE_SELECTORS[rule.selector];
+      const keys = authorized.get(rule.from).flatMap(({ row }) =>
+        Object.hasOwn(row, rule.column) ? select(row[rule.column]) : []);
+      matches = ({ key }) => definition && hasDeclaredScalarKey(definition) && hasKey(keys, key[0]);
+      counter = 'authorizedReferenceRows';
+      rejection = 'parent-unauthorized';
+      break;
+    }
+  }
+  const accepted = inserts.filter(matches);
+  if (accepted.length !== inserts.length) reasons.add(rejection);
+  if (rule.kind === 'session' && rule.hasMissingWitness(accepted.map(({ key }) => key[0]))) {
+    reasons.add('session-missing');
+  }
+  counts[counter] += accepted.length;
+  authorized.set(rule.table, accepted);
+}
+
 function checkTables(before, after, tableNames, policy, reasons, counts) {
+  // Plan_84 D10 and advisor r3 restrict authority to accepted inserts. The
+  // graph visits each source first, so old or rejected rows cannot carry keys.
   const authorized = new Map();
-  const order = new Set([...policy.order, ...tableNames]);
+  const rules = new Map(policy.orderedRules.map((rule) => [rule.table, rule]));
+  const order = new Set([...rules.keys(), ...tableNames]);
   counts.tablesCompared = tableNames.size;
   for (const name of order) {
     const left = before.getTable(name);
     const right = after.getTable(name);
     const { changed, deleted, inserts } = compareRows(left, right, counts);
-    if (policy.migrationTables.has(name)) {
+    if (policy.migrationTables.includes(name)) {
       const migrationSchema = (snapshot) => snapshot.schemaEntries.filter(({ tbl_name }) => tbl_name === name);
       if (!left || !right || changed || deleted || inserts.length ||
           !equal(migrationSchema(before), migrationSchema(after))) reasons.add('migration-changed');
@@ -168,32 +126,9 @@ function checkTables(before, after, tableNames, policy, reasons, counts) {
     if (changed) reasons.add('row-changed');
     if (deleted) reasons.add('row-deleted');
 
-    if (name === policy.sessionTable) {
-      const keys = [];
-      const definition = after.getTableDefinition(name);
-      for (const { key } of inserts) {
-        if (definition && hasSessionKey(definition) && hasKey(policy.ids, key[0])) keys.push(key[0]);
-        else reasons.add('insert-unauthorized');
-      }
-      if (policy.ids.some((id) => !hasKey(keys, id))) reasons.add('session-missing');
-      counts.authorizedSessionRows += keys.length;
-      authorized.set(name, keys);
-    } else if (policy.rules.has(name)) {
-      const { column, parent } = policy.rules.get(name);
-      const parents = authorized.get(parent);
-      const keys = [];
-      for (const { key, row } of inserts) {
-        if (!hasKey(parents, row[column])) {
-          reasons.add('parent-unauthorized');
-          continue;
-        }
-        counts.authorizedChildRows++;
-        if (key.length === 1 && key[0] !== null) keys.push(key[0]);
-      }
-      authorized.set(name, keys);
-    } else if (inserts.length) {
-      reasons.add('insert-unauthorized');
-    }
+    const rule = rules.get(name);
+    if (rule) authorizeInserts(rule, inserts, after.getTableDefinition(name), authorized, reasons, counts);
+    else if (inserts.length) reasons.add('insert-unauthorized');
   }
 }
 
@@ -222,21 +157,20 @@ function checkInventory(before, after, policy, reasons, counts) {
 
 export function compareDataRoot(before, after, casePolicy) {
   const reasons = new Set();
+  const policy = readPolicy(casePolicy);
   const counts = {
     tablesCompared: 0, rowsCompared: 0, rowsInserted: 0,
     authorizedSessionRows: 0, authorizedChildRows: 0, inventoryEntriesCompared: 0,
   };
-  let policy;
-  try {
-    policy = readPolicy(casePolicy);
-  } catch {
-    // A malformed object can throw during validation. Its error stays private.
+  // Preserve the established counts shape for callers using the legacy policy.
+  if (policy?.hasEvidenceRules) {
+    counts.authorizedValueRows = 0;
+    counts.authorizedReferenceRows = 0;
   }
   if (!policy) reasons.add('policy-invalid');
 
   const validSnapshots = isDataRootSnapshot(before) && isDataRootSnapshot(after);
-  if (policy && validSnapshots && [...policy.tables].some((name) =>
-    hasPrivateTable(before, name) || hasPrivateTable(after, name))) reasons.add('policy-invalid');
+  if (policy && validSnapshots && policyUsesPrivateTable(policy, before, after)) reasons.add('policy-invalid');
 
   // A mismatch can leave one side's private rows in the other's public map.
   if (!validSnapshots || !privateTableNamesMatch(before, after)) {
@@ -246,7 +180,7 @@ export function compareDataRoot(before, after, casePolicy) {
     if (!privateTableStateMatches(before, after)) reasons.add('credential-changed');
     const noDatabase = before.integrityText === null && after.integrityText === null;
     const integrityFailed = noDatabase
-      ? policy?.ids.length > 0
+      ? policy?.session.hasWitnesses
       : before.integrityText !== 'ok' || after.integrityText !== 'ok';
     if (integrityFailed) reasons.add('integrity-failed');
     if (!equal(before.schemaEntries, after.schemaEntries)) reasons.add('schema-changed');
@@ -254,10 +188,10 @@ export function compareDataRoot(before, after, casePolicy) {
     const rightTables = new Set(after.tableNames);
     if ([...leftTables].some((name) => !rightTables.has(name))) reasons.add('table-removed');
     if ([...rightTables].some((name) => !leftTables.has(name))) reasons.add('table-added');
-    if (policy && !noDatabase && !matchesSchema(policy, before, after)) reasons.add('policy-invalid');
+    if (policy && !noDatabase && !matchesPolicySchema(policy, before, after)) reasons.add('policy-invalid');
     if (!reasons.has('policy-invalid')) {
       if (noDatabase) {
-        if (policy.ids.length) reasons.add('session-missing');
+        if (policy.session.hasWitnesses) reasons.add('session-missing');
       } else {
         checkTables(before, after, new Set([...leftTables, ...rightTables]), policy, reasons, counts);
       }
