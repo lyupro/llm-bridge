@@ -16,6 +16,7 @@ import {
   abandonedBranchDrift,
   writeFailure,
   failureRecord,
+  failureReply,
 } from '../../src/home/lib/meta/run-state.mjs';
 import { HEARTBEAT_FILE, HEARTBEAT_STALE_MS } from '../../src/home/lib/heartbeat.mjs';
 import { makeChainRoot } from './test-fixtures.mjs';
@@ -51,16 +52,15 @@ test('writeFailure() leaves status.json in the failed state with unchanged bytes
   const shortened = `${reason.slice(0, 297)}...`;
   const built = failureRecord(dir, 'codex-build', reason);
   assert.deepEqual(built, expectedFailure(dir, shortened, built.finished_at));
-  assert.equal(fs.existsSync(path.join(dir, 'meta.json')), false);
-  assert.equal(fs.existsSync(path.join(dir, 'status.json')), false);
-  const { meta, reply } = writeFailure(dir, 'codex-build', reason, { action: 'fail-no-result' });
+  const action = 'fail-no-result';
+  const actionRow = orderDiagnosticMessage('next-action', { variant: action });
+  const builtReply = failureReply(dir, built, actionRow);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  const { meta, reply } = writeFailure(dir, 'codex-build', reason, { action });
   assert.equal(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'),
     recordBytes(expectedFailure(dir, shortened, meta.finished_at)));
-  assert.equal(reply, `FAIL — ${shortened}\n${orderDiagnosticMessage('next-action', { variant: 'fail-no-result' })}\nRun: ${dir}`);
-  assert.equal(meta.status, 'FAIL');
-  const status = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
-  assert.equal(status.state, 'failed');
-  assert.equal(status.status, 'FAIL');
+  assert.equal(reply, `FAIL — ${shortened}\n${actionRow}\nRun: ${dir}`);
+  assert.equal(builtReply, reply);
   assert.equal(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'),
     recordBytes({ state: 'failed', status: 'FAIL', finished_at: meta.finished_at }));
 });

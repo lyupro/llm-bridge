@@ -243,6 +243,14 @@ export function noRecountLine(runDir) {
   return `No recount: the runner cannot finish this verdict later. Inspect ${path.resolve(runDir)} and git status by hand before deciding.`;
 }
 
+// OW-098 D22 freezes the same failure reply in a close intent before any terminal write.
+export function failureReply(runDir, meta, actionRow, extraLines = []) {
+  return withLaunchRows(
+    [`FAIL — ${meta.reason}`, actionRow, ...extraLines, `Run: ${runDir}`],
+    runDir,
+  ).join('\n');
+}
+
 /**
  * A failure that happens before Codex could produce anything — missing CLI, a crash of
  * the runner itself. It still goes through meta.json, so there is no second path by
@@ -263,9 +271,6 @@ export function writeFailure(runDir, agent, reason, options) {
     status: RECORDED_STATUS.FAIL,
     finished_at: meta.finished_at,
   });
-  const reply = withLaunchRows(
-    [`FAIL — ${meta.reason}`, actionRow, ...extraLines, `Run: ${runDir}`],
-    runDir,
-  ).join('\n');
+  const reply = failureReply(runDir, meta, actionRow, extraLines);
   return { meta, reply };
 }
