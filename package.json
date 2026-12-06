@@ -1,7 +1,7 @@
 {
   "name": "@lyupro/llm-bridge",
   "version": "0.8.3",
-  "description": "Claude Code-to-Codex delegation with 8 guards, 8400 tests, zero runtime dependencies, and zero build steps.",
+  "description": "Claude Code-to-Codex delegation with 8 guards, 8437 tests, zero runtime dependencies, and zero build steps.",
   "keywords": [
     "claude-code",
     "codex",
@@ -42,6 +42,7 @@
     "dev:install": "node bin/llm-bridge.mjs update --force",
     "test": "node scripts/run-tests.mjs",
     "release-check:rules-load-claude": "node scripts/release-check/rules-load-claude.mjs",
+    "release-check:host-tool-claude": "node scripts/release-check/host-tool-claude.mjs",
     "release-check:host-tool-versions": "node scripts/release-check/host-tool-versions.mjs",
     "release-check:codex-home-root-refusal": "node scripts/release-check/codex-home-root-refusal-check.mjs",
     "release-check:codex-home-root-refusal-releases": "node scripts/release-check/codex-home-root-refusal-releases.mjs",
