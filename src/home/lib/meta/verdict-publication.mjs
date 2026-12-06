@@ -1,4 +1,7 @@
-/** Prepares a run's verdict without writing anything and later publishes it in the order the verdict contract requires. */
+/**
+ * Prepares a run's verdict without writing anything and later publishes it in the order the verdict contract requires.
+ * OW-098 D24 shares write-free verdict composition with accepted operator stops.
+ */
 import path from 'node:path';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { readJsonFileSync } from '../json-file.mjs';
@@ -156,25 +159,8 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   });
 }
 
-export function publishVerdict(prepared, { gate } = {}) {
-  const { runDir, agent, result, exit, leadingMeta, trailingMeta } = prepared;
-  // OW-098 D22 covers the report as well as both verdict records with one gate.
-  if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
-
-  let { status, reason, rule } = prepared;
-  let reportSha256;
-  // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
-  if (agent === 'codex-arbiter' && status === RECORDED_STATUS.OK) {
-    const publication = publishArbiterReport({ runDir, result });
-    if (publication.ok) {
-      reportSha256 = publication.sha256;
-    } else {
-      status = RECORDED_STATUS.FAIL;
-      reason = publication.reason;
-      rule = null;
-    }
-  }
-
+export function composeVerdict(prepared, reportSha256) {
+  const { runDir, exit, leadingMeta, trailingMeta, status, reason, rule } = prepared;
   const meta = {
     ...leadingMeta,
     finished_at: new Date().toISOString(),
@@ -197,6 +183,29 @@ export function publishVerdict(prepared, { gate } = {}) {
 
   // OW-098 D9: an invented status throws here, before any verdict reaches disk.
   recordedStatus(status);
+  return meta;
+}
+
+export function publishVerdict(prepared, { gate } = {}) {
+  const { runDir, agent, result } = prepared;
+  // OW-098 D22 covers the report as well as both verdict records with one gate.
+  if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
+
+  let { status, reason, rule } = prepared;
+  let reportSha256;
+  // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
+  if (agent === 'codex-arbiter' && status === RECORDED_STATUS.OK) {
+    const publication = publishArbiterReport({ runDir, result });
+    if (publication.ok) {
+      reportSha256 = publication.sha256;
+    } else {
+      status = RECORDED_STATUS.FAIL;
+      reason = publication.reason;
+      rule = null;
+    }
+  }
+
+  const meta = composeVerdict({ ...prepared, status, reason, rule }, reportSha256);
   // OW-067 / Plan_81 D2: publish the whole verdict before closing status.json.
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   writeStatus(runDir, { state: 'finished', status, finished_at: meta.finished_at });

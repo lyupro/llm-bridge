@@ -19,6 +19,8 @@ import { measureWriteRefusal } from '../meta/write-refusal-measurement.mjs';
 import { setRun, adoptRun, ownAttempt, recordAttemptCredential } from './run-context.mjs';
 import { closeWorkerAttempt } from './run-attempt-close.mjs';
 import { acquireTerminalAuthority } from './attempt-authority.mjs';
+import { publishSettlementIntent } from './settlement-intent.mjs';
+import { applySettlementIntent } from './settlement-intent-apply.mjs';
 import { runCodex } from './codex-cmd.mjs';
 import { createSilenceWatchdog } from './silence-watchdog.mjs';
 import { admitWorker, isHandoffAdmissionRefusal } from './worker-admission.mjs';
@@ -33,7 +35,7 @@ import { writeOwnedRefusal } from './owned-refusal.mjs';
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
   admitWorker, runCodex, collect, reserveRecoveryChild, closeWorkerAttempt, commitRunRecord,
-  acquireTerminalAuthority, publishVerdict,
+  acquireTerminalAuthority, publishVerdict, publishSettlementIntent, applySettlementIntent,
   prepareVerdict: (runDir, agent, exit, { stopFields }) =>
     prepareVerdict(runDir, agent, exit, { stopFields, measureWriteRefusal }),
   prepareChildHandoff: prepareLauncherHandoff,

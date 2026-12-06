@@ -275,15 +275,22 @@ test('every worker reply precedes autocommit and process exit (Plan_77 B6 orderi
 
   const replies = [...terminal.matchAll(closeCalls)];
   assert.equal(replies.length, 1);
+  const intentApplies = [...terminal.matchAll(/await deps\.applySettlementIntent\(runDir, authority\.gate, intent\);/g)];
+  assert.equal(intentApplies.length, 1);
   assert.equal([...terminal.matchAll(/deps\.commitRunRecord\(/g)].length, 1);
   const [reply] = replies;
+  const [intentApply] = intentApplies;
+  assert.ok(intentApply.index < reply.index);
   const beforeClose = terminal.slice(0, reply.index);
   assert.match(beforeClose, /const authority = marked \? await deps\.acquireTerminalAuthority\(/);
   assert.match(beforeClose, /const gateInput = authority \? \{ gate: authority\.gate \} : \{\};[^]*\btry \{/);
+  assert.match(terminal.slice(intentApply.index + intentApply[0].length),
+    /^\s*verdict = \{ meta: intent\.verdict \};\s*\} else \{/);
   assert.match(reply[0], /\}, \.\.\.gateInput \}\);$/);
   const afterClose = terminal.slice(reply.index + reply[0].length);
   assert.match(afterClose, new RegExp(
-    String.raw`^\s*\} finally \{\s*if \(authority\) await authority\.release\(\);\s*\}\s*(?:${comments.source})?` +
+    String.raw`^\s*\}\s*\} catch \(error\) \{[^}]*\} finally \{\s*if \(authority\) await authority\.release\(\);\s*\}\s*` +
+    String.raw`if \(refusal !== undefined\) return terminalRefusal\(refusal\);\s*(?:${comments.source})?` +
     String.raw`deps\.commitRunRecord\(\{ runDir \}\);\s*return \{ meta: verdict\.meta, child \};`,
   ));
   assert.doesNotMatch(terminal, /\b(?:deps|process)\.exit\(/);
