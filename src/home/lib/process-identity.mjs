@@ -5,6 +5,7 @@
  * that it is this run's process, so a stale or missing heartbeat falls through to the OS start
  * time probe. `foreign` is a known-dead diagnostic for callers that need to explain pid reuse;
  * readers treat it like `dead`, while `unverified` remains fail-open.
+ * The OS start-time probe is bounded because callers hold the attempt gate (OW-098 7.4g7).
  */
 import { spawnSync } from 'node:child_process';
 import { heartbeatAge, HEARTBEAT_STALE_MS } from './heartbeat.mjs';
@@ -14,12 +15,17 @@ export const IDENTITY_DEAD = 'dead';
 export const IDENTITY_FOREIGN = 'foreign';
 export const IDENTITY_UNVERIFIED = 'unverified';
 export const PROCESS_START_TOLERANCE_MS = 1_000;
+export const PROCESS_START_PROBE_TIMEOUT_MS = 10_000;
 export const LEGACY_START_GRACE_MS = 30_000;
 
 const signalZero = (pid) => process.kill(pid, 0);
 
 function defaultCommandRunner(command, args) {
-  return spawnSync(command, args, { encoding: 'utf8', windowsHide: true });
+  return spawnSync(command, args, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: PROCESS_START_PROBE_TIMEOUT_MS,
+  });
 }
 
 function timestamp(value) {

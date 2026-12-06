@@ -1,6 +1,7 @@
 /** Guards the run-process identity decision and the single signal-0 implementation boundary. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -16,6 +17,7 @@ import {
   IDENTITY_UNVERIFIED,
   ownerDeparture,
   processIdentity,
+  PROCESS_START_PROBE_TIMEOUT_MS,
   PROCESS_START_TOLERANCE_MS,
 } from '../src/home/lib/process-identity.mjs';
 import { makeTempTree, withTempTree } from './temp-tree.mjs';
@@ -143,6 +145,55 @@ test('EACCES with a later process start time is foreign', () => {
     probe: () => recordedStart + 60_000,
   });
   assert.equal(identity, IDENTITY_FOREIGN);
+});
+
+test('the default command runner bounds the OS start-time probe to ten seconds', async () => {
+  assert.equal(PROCESS_START_PROBE_TIMEOUT_MS, 10_000);
+  const source = await fsp.readFile(new URL('../src/home/lib/process-identity.mjs', import.meta.url), 'utf8');
+  assert.match(source, /function defaultCommandRunner\(command, args\)\s*\{\s*return spawnSync\(command, args, \{[^}]*\btimeout:\s*PROCESS_START_PROBE_TIMEOUT_MS\b/);
+});
+
+test('timed-out or signaled probes leave both identity checks unverified without retrying', () =>
+  withTempTree('codex-process-identity-', (dir) => {
+    heartbeat(dir, HEARTBEAT_STALE_MS + 1_000);
+    const failures = [
+      { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }), status: null },
+      { signal: 'SIGTERM', status: null, stdout: new Date(recordedStart).toISOString() },
+    ];
+    for (const failure of failures) {
+      let calls = 0;
+      const options = {
+        kill: permissionDenied,
+        commandRunner: () => {
+          calls += 1;
+          return failure;
+        },
+      };
+      assert.equal(ownerDeparture({ ...options, pid: 42, processStartedAt: recordedStart }), IDENTITY_UNVERIFIED);
+      assert.equal(calls, 1);
+      assert.equal(processIdentity({ ...options, runDir: dir, status: status(), now }), IDENTITY_UNVERIFIED);
+      assert.equal(calls, 2);
+    }
+  }));
+
+test('a bounded probe of a real child times out and leaves owner departure unverified', () => {
+  const timeout = 100;
+  let probeResult;
+  const started = performance.now();
+  const identity = ownerDeparture({
+    pid: 42,
+    processStartedAt: recordedStart,
+    kill: permissionDenied,
+    commandRunner: () => {
+      probeResult = spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 5_000)'], { timeout });
+      return probeResult;
+    },
+  });
+  const elapsed = performance.now() - started;
+  assert.equal(probeResult?.error?.code, 'ETIMEDOUT');
+  assert.equal(identity, IDENTITY_UNVERIFIED);
+  // The timeout can be followed by process teardown and scheduler delays.
+  assert.ok(elapsed < timeout + 1_000, `probe returned after ${elapsed.toFixed(0)} ms`);
 });
 
 test('the Windows probe falls back to CIM for a SYSTEM-owned pid', { skip: process.platform !== 'win32' }, () => {
