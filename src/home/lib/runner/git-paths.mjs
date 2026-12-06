@@ -31,6 +31,20 @@ export function listUntrackedPaths(repoRoot) {
   return pathRecords(repoRoot, ['ls-files', '-z', '-o', '--exclude-standard']);
 }
 
+// Pin child listings to their own worktree so a broken .git directory cannot fall back to the parent.
+const childWorktree = ['--git-dir=.git', '--work-tree=.'];
+
+export function listIndexedGitlinks(repoRoot, { child = false } = {}) {
+  const records = pathRecords(repoRoot, [...(child ? childWorktree : []), 'ls-files', '--stage', '-z']);
+  if (records === null) return null;
+  return [...new Set(records.filter((record) => record.startsWith('160000 '))
+    .map((record) => record.slice(record.indexOf('\t') + 1)))];
+}
+
+export function listChildRepositoryPaths(repoRoot) {
+  return pathRecords(repoRoot, [...childWorktree, 'ls-files', '-z', '-c', '-o', '--exclude-standard']);
+}
+
 export function numstatRows(repoRoot) {
   const records = pathRecords(repoRoot, ['diff', 'HEAD', '--numstat', '--no-renames', '-z']);
   if (records === null) return null;

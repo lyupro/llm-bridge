@@ -7,7 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { gitArgs, gitExecutable } from '../../src/home/lib/runner/git-exec.mjs';
-import { listRepositoryPaths, listUntrackedPaths, numstatRows, diffNames, commitNames, porcelainPaths } from '../../src/home/lib/runner/git-paths.mjs';
+import {
+  listRepositoryPaths, listUntrackedPaths, listChildRepositoryPaths, listIndexedGitlinks,
+  numstatRows, diffNames, commitNames, porcelainPaths,
+} from '../../src/home/lib/runner/git-paths.mjs';
 import { validateScope } from '../../src/home/lib/runner/scope-check.mjs';
 
 function fixture(t, suffix) {
@@ -174,6 +177,7 @@ test('porcelain listing includes both exact Cyrillic names of a staged rename', 
 
 test('each added listing uses exact argv, Buffer output, windowsHide and no shell', (t) => {
   const names = ['\uFEFFfirst.md', ' имя-я.md ', 'a"b.md', 'UPPER.md', 'a\\b.md', 'a\nb\tc.md'];
+  const childWorktree = ['--git-dir=.git', '--work-tree=.'];
   const submoduleConfig = ['-c', 'diff.submodule=short'];
   const submoduleFlags = ['--submodule=short', '--ignore-submodules=dirty'];
   const diffArgs = [...submoduleConfig, 'diff', '--no-ext-diff', '--no-textconv', ...submoduleFlags,
@@ -183,6 +187,16 @@ test('each added listing uses exact argv, Buffer output, windowsHide and no shel
   const cases = [
     { call: () => listUntrackedPaths('repository'), args: ['ls-files', '-z', '-o', '--exclude-standard'],
       output: `${names.join('\0')}\0`, expected: names },
+    { call: () => listChildRepositoryPaths('repository'),
+      args: [...childWorktree, 'ls-files', '-z', '-c', '-o', '--exclude-standard'],
+      output: `${names.join('\0')}\0`, expected: names },
+    ...[false, true].map((child) => ({
+      call: () => listIndexedGitlinks('repository', { child }),
+      args: [...(child ? childWorktree : []), 'ls-files', '--stage', '-z'],
+      output: `100644 oid 0\tordinary\0${names.map((name) => `160000 oid 0\t${name}\0`).join('')}`
+        + `160000 oid 2\t${names[0]}\0`,
+      expected: names,
+    })),
     { call: () => numstatRows('repository'), args: [...submoduleConfig, 'diff', '--no-ext-diff', '--no-textconv',
       'HEAD', '--numstat', '--no-renames', '-z', ...submoduleFlags],
       output: `${names.map((name) => `12\t0\t${name}`).join('\0')}\0`, expected: rows },
@@ -224,6 +238,7 @@ test('each added listing returns null when git fails or is absent, and [] for em
   mockGit(t, () => result);
   const calls = [
     () => listUntrackedPaths('repository'), () => numstatRows('repository'),
+    () => listChildRepositoryPaths('repository'), () => listIndexedGitlinks('repository'),
     () => diffNames('repository', 'HEAD'),
     () => porcelainPaths('repository'),
   ];
@@ -241,6 +256,7 @@ test('each listing rejects invalid UTF-8 with the shared error code', (t) => {
   mockGit(t, () => ({ status: 0, stdout: Buffer.from([0x66, 0x80, 0]) }));
   const calls = [
     () => listRepositoryPaths('repository'), () => listUntrackedPaths('repository'),
+    () => listChildRepositoryPaths('repository'), () => listIndexedGitlinks('repository'),
     () => numstatRows('repository'),
     () => diffNames('repository', 'HEAD'),
     () => porcelainPaths('repository'),
