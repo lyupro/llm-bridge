@@ -1,9 +1,35 @@
-/** OW-098 D22 routes registered attempts through the gated closer during abandonment sweeps. */
+/** OW-098 D22 and D24 route marked abandonment and interrupted intent replay through the gated closer. */
+import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from '../meta/paths.mjs';
+import { readSettlementIntent, SETTLEMENT_INTENT_FILE } from '../meta/run-settlement-intent.mjs';
+import { parseSettlementBytes, SETTLEMENT_SEAL_FILE } from '../meta/run-settlement.mjs';
 import { abandonedReason, markAbandoned } from '../meta/run-state.mjs';
 import { closeMarkedAttemptExternally } from './external-close.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
+import { recordedRunId } from './run-settlement-seal.mjs';
+
+function hasPendingIntent(runDir) {
+  const intent = readSettlementIntent(runDir);
+  if (intent.kind === 'absent') {
+    // D22 requires proof of absence because a dangling entry can also return ENOENT.
+    if (fs.lstatSync(path.join(runDir, SETTLEMENT_INTENT_FILE), { throwIfNoEntry: false })) {
+      throw new Error('intent-unreadable');
+    }
+    return false;
+  }
+  if (intent.kind !== 'present') throw new Error(`intent-${intent.kind}`);
+
+  const sealFile = path.join(runDir, SETTLEMENT_SEAL_FILE);
+  try {
+    if (!fs.lstatSync(sealFile, { throwIfNoEntry: false })) return true;
+    const { runId } = parseSettlementBytes(fs.readFileSync(sealFile));
+    if (runId !== recordedRunId(runDir)) throw new Error('runId does not match the recorded run ID');
+    return false;
+  } catch (error) {
+    throw new Error(`seal-unreadable: ${error.message}`, { cause: error });
+  }
+}
 
 export async function sweepAbandonedRuns(runsRoot, currentTree, { gateOptions, identityOptions, now } = {}) {
   const candidates = [];
@@ -21,7 +47,7 @@ export async function sweepAbandonedRuns(runsRoot, currentTree, { gateOptions, i
     const run = path.basename(runDir);
     try {
       const status = readJson(path.join(runDir, 'status.json'));
-      if (status?.state !== 'running') continue;
+      if (status?.state !== 'running' && (marker !== 'marked' || !hasPendingIntent(runDir))) continue;
       if (marker === 'integrity') {
         unresolved.push({ run, outcome: 'unresolved', reason: diagnostic });
         continue;
@@ -29,8 +55,8 @@ export async function sweepAbandonedRuns(runsRoot, currentTree, { gateOptions, i
 
       // D22 trusts the attempt owner under the gate, even when status records a dead pid.
       const result = await closeMarkedAttemptExternally(runDir, {
-        agent: status.agent,
-        reason: abandonedReason(runDir, currentTree, status.repo),
+        agent: status?.agent,
+        reason: abandonedReason(runDir, currentTree, status?.repo),
         action: 'fail-no-result',
         extraLines: [],
         gateOptions,
