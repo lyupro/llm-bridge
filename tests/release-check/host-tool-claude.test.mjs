@@ -16,10 +16,11 @@ const plugin = fileURLToPath(new URL('../../scripts/release-check/host-tool-clau
 const model = 'offline-test-model';
 const tool = 'mcp__plugin_llm-bridge-probe_bridge__run';
 const args = ['--model', model, '--cli', 'stub', '--claude-executable', claude];
+const probeRevision = '1234567890abcdef1234567890abcdef12345678';
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const readLines = (file) => readFileSync(file, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
 
-function setup(overrides = {}) {
+function setup(overrides = {}, gitStatus = () => ({ status: 0, stdout: '' })) {
   const tmpRoot = makeTempTree('claude-harness-');
   const recordsDir = path.join(tmpRoot, 'records');
   const argvFile = path.join(tmpRoot, 'argv.jsonl');
@@ -46,7 +47,21 @@ function setup(overrides = {}) {
     assert.equal(executable, claude);
     return spawnCaptured(process.execPath, [claude, ...argv], options);
   };
-  const deps = { tmpRoot, recordsDir, env, spawn, stderr: (line) => errors.push(line), stdout: (line) => output.push(line) };
+  const gitCalls = [];
+  const spawnGit = (executable, argv, options) => {
+    gitCalls.push(argv);
+    assert.equal(executable, 'git');
+    assert.equal(options.shell, false);
+    assert.equal(path.resolve(options.cwd), path.resolve(path.dirname(harness), '../..'));
+    if (argv[0] === 'rev-parse') {
+      assert.deepEqual(argv, ['rev-parse', 'HEAD']);
+      return { status: 0, stdout: `${probeRevision}\n` };
+    }
+    assert.deepEqual(argv.slice(0, 3), ['--no-optional-locks', 'status', '--porcelain=v1']);
+    return gitStatus(argv);
+  };
+  const deps = { tmpRoot, recordsDir, env, spawn, spawnGit,
+    stderr: (line) => errors.push(line), stdout: (line) => output.push(line) };
   const run = () => main(args, deps);
   const recordFiles = () => readdirSync(recordsDir).map((file) => path.join(recordsDir, file));
   const record = () => readJson(recordFiles()[0]);
@@ -55,7 +70,7 @@ function setup(overrides = {}) {
     const session = sessions().find((entry) => entry.caseId === caseId);
     return readJson(path.join(path.dirname(session.capture), 'observation.json'));
   };
-  return { tmpRoot, realSettings, realSettingsText, argvFile, recordsDir, env, run, errors, output, observed, deps,
+  return { tmpRoot, realSettings, realSettingsText, argvFile, recordsDir, env, run, errors, output, observed, gitCalls, deps,
     recordFiles, record, sessions, observation };
 }
 
@@ -67,6 +82,7 @@ test('invalid arguments exit 2 before creating any probe or preflight', async ()
     assert.equal(await main(invalid, fixture.deps), 2);
     assert.match(fixture.errors.at(-1), /^Usage:/);
   }
+  assert.deepEqual(fixture.gitCalls, []);
   assert.deepEqual(fixture.observed, []);
   assert.equal(existsSync(fixture.argvFile), false);
   assert.equal(existsSync(fixture.recordsDir), false);
@@ -75,7 +91,39 @@ test('invalid arguments exit 2 before creating any probe or preflight', async ()
   assert.match(command.stderr, /^Usage:/);
 });
 
-test('uses the exact Claude argv in three isolated sessions and verifies V and both refusals', async () => {
+for (const [label, statusLine] of [['staged', 'M '], ['unstaged', ' M']]) {
+  test(`refuses ${label} tracked changes before starting Claude`, async () => {
+    const fixture = setup({}, () => ({ status: 0, stdout: `${statusLine} tracked.txt\n` }));
+    assert.equal(await fixture.run(), 2);
+    assert.deepEqual(fixture.errors, [
+      'Claude host-tool probe: Tracked files have uncommitted changes. Commit or revert them before running the probe.',
+    ]);
+    assert.deepEqual(fixture.observed, []);
+    assert.equal(existsSync(fixture.recordsDir), false);
+  });
+}
+
+test('allows an untracked attempt file and runs all three Claude sessions', async () => {
+  const fixture = setup({}, (argv) => ({
+    status: 0, stdout: argv.includes('--untracked-files=no') ? '' : '?? attempt.json\n',
+  }));
+  assert.equal(await fixture.run(), 2, fixture.errors.join('\n'));
+  assert.deepEqual(fixture.errors, []);
+  assert.deepEqual(fixture.sessions().map(({ caseId }) => caseId), ['V', 'R1', 'R2']);
+  assert.equal(fixture.record().probe_revision, probeRevision);
+});
+
+test('refuses to start Claude when git status fails', async () => {
+  const fixture = setup({}, () => ({ status: 128, stdout: '', stderr: 'fatal: cannot read the index\n' }));
+  assert.equal(await fixture.run(), 2);
+  assert.deepEqual(fixture.errors, [
+    'Claude host-tool probe: Cannot verify that tracked files are clean: fatal: cannot read the index',
+  ]);
+  assert.deepEqual(fixture.observed, []);
+  assert.equal(existsSync(fixture.recordsDir), false);
+});
+
+test('uses the exact Claude argv in three isolated sessions and verifies V and both refusals on a clean tree', async () => {
   const fixture = setup();
   assert.equal(await fixture.run(), 2, fixture.errors.join('\n'));
   assert.deepEqual(fixture.errors, []);
@@ -124,6 +172,7 @@ test('uses the exact Claude argv in three isolated sessions and verifies V and b
   assert.equal(readFileSync(fixture.realSettings, 'utf8'), fixture.realSettingsText);
   assert.equal(existsSync(fixture.env.HOST_TOOL_PROBE_DENY_WITNESS), false);
   assert.equal(fixture.record().host_version, '2.1.42');
+  assert.equal(fixture.record().probe_revision, probeRevision);
   assert.deepEqual(fixture.record().verdicts, {
     V: { outcome: 'verified', reason: 'verbatim-match' },
     R: { outcome: 'verified', reason: 'refusal-returned' },

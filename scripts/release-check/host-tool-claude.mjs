@@ -97,12 +97,25 @@ export async function main(argv, deps = {}) {
     const cli = options['--cli'];
     const bridgeExecutable = cli === 'installed' ? resolveCommandOnPath('llm-bridge', env) : null;
     if (cli === 'installed' && !bridgeExecutable) throw new Error('llm-bridge was not found on PATH.');
-    const revision = spawnSync('git', ['rev-parse', 'HEAD'], {
+    const spawnGit = deps.spawnGit ?? spawnSync;
+    const gitOptions = {
       cwd: REPO, shell: false, windowsHide: true, timeout: 10_000, encoding: 'utf8',
-    });
+    };
+    const revision = spawnGit('git', ['rev-parse', 'HEAD'], gitOptions);
     const probeRevision = revision.stdout?.trim();
     if (revision.error || revision.status !== 0 || !isGitCommitId(probeRevision)) {
       throw new Error(`Cannot identify the probe revision: ${revision.error?.message ?? revision.stderr}`);
+    }
+    // The Plan_84 S3b3 attempt ran uncommitted code, so HEAD alone did not identify its source.
+    const status = spawnGit('git', [
+      '--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=no', '--ignore-submodules=untracked',
+    ], gitOptions);
+    if (status.error || status.status !== 0) {
+      const reason = status.error?.message || status.stderr?.trim() || `git status exited with status ${status.status}`;
+      throw new Error(`Cannot verify that tracked files are clean: ${reason}`);
+    }
+    if (status.stdout.trim()) {
+      throw new Error('Tracked files have uncommitted changes. Commit or revert them before running the probe.');
     }
     const tmpRoot = deps.tmpRoot ?? os.tmpdir();
     const attemptDir = mkdtempSync(path.join(tmpRoot, 'llm-bridge-host-tool-claude-'));
