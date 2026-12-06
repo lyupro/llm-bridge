@@ -134,7 +134,7 @@ function readSocketHolder(address, timeoutMs, parseAnswer) {
 
 export async function acquireKernelLock({
   address, holder, waitMs, retryMs, answerTimeoutMs, parseAnswer, label,
-  createServer = net.createServer,
+  createServer = net.createServer, queryHolder = true, retry = true,
 }) {
   const accepted = new Set();
   const onConnection = (socket) => {
@@ -161,11 +161,12 @@ export async function acquireKernelLock({
     } catch (error) {
       await closeQuietly(server);
       if (!error || error.code !== 'EADDRINUSE') throw error;
+      if (!retry) break;
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       await wait(Math.min(retryMs, remaining));
     }
   }
 
-  return { held: false, holder: await readSocketHolder(address, answerTimeoutMs, parseAnswer) };
+  return { held: false, holder: queryHolder ? await readSocketHolder(address, answerTimeoutMs, parseAnswer) : null };
 }

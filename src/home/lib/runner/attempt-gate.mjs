@@ -44,18 +44,29 @@ export function attemptGateAddress(runDir, runId, platform = process.platform) {
   return kernelLockAddress('attempt', digest, platform);
 }
 
-export async function acquireAttemptGate({
+async function requestAttemptGate({
   runDir, runId, role, platform = process.platform, timing = ATTEMPT_GATE_TIMING, createServer,
-}) {
+}, tryOnce) {
   if (!ATTEMPT_GATE_ROLES.includes(role)) throw new TypeError('unknown attempt gate role');
   const address = attemptGateAddress(runDir, runId, platform);
   if (address === null) return { gated: false, unsupported: true, release: async () => {} };
   const holder = { pid: process.pid, role, runId, token: randomUUID() };
   const result = await acquireKernelLock({
     address, holder, ...timing, parseAnswer: parseAttemptGateHolder, label: 'attempt gate', createServer,
+    queryHolder: !tryOnce, retry: !tryOnce,
   });
   if (result.held) return { gated: true, runDir, runId, release: result.release };
-  return { gated: false, busy: true, holder: result.holder };
+  const busy = { gated: false, busy: true };
+  return tryOnce ? busy : { ...busy, holder: result.holder };
+}
+
+export async function acquireAttemptGate(options) {
+  return requestAttemptGate(options, false);
+}
+
+// D22 external closers defer on contention, so they make one acquisition attempt without a holder query.
+export function tryAttemptGate(options) {
+  return requestAttemptGate(options, true);
 }
 
 // A holder answer diagnoses contention and grants no authority under D22.

@@ -1,8 +1,9 @@
 /** Guards OW-098 D22's exclusive per-attempt gate and release on holder death. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -10,7 +11,7 @@ import {
 } from '../../src/home/lib/kernel-lock.mjs';
 import {
   acquireAttemptGate, ATTEMPT_GATE_ROLES, ATTEMPT_GATE_TIMING, attemptGateAddress, parseAttemptGateHolder,
-  requireHeldAttemptGate,
+  requireHeldAttemptGate, tryAttemptGate,
 } from '../../src/home/lib/runner/attempt-gate.mjs';
 import { isRunId, publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { withTempTree } from '../temp-tree.mjs';
@@ -97,18 +98,21 @@ test('addresses reject legacy and invalid run ids and name a missing directory',
 
 test('acquisition rejects an unknown role', async () => {
   await withTempTree('attempt-role-', async (tree) => {
-    await assert.rejects(acquireAttemptGate({ ...options(tree, 'other'), platform: 'darwin' }), TypeError);
+    for (const acquire of [acquireAttemptGate, tryAttemptGate]) {
+      await assert.rejects(acquire({ ...options(tree, 'other'), platform: 'darwin' }), TypeError);
+    }
   });
 });
 
 test('an unsupported platform returns a no-op release without creating a listener', async () => {
   await withTempTree('attempt-unsupported-', async (tree) => {
-    const result = await acquireAttemptGate({
-      ...options(tree, 'stop'), platform: 'darwin', createServer: () => assert.fail('listener created'),
-    });
-    const { release, ...status } = result;
-    assert.deepEqual(status, { gated: false, unsupported: true });
-    assert.equal(await release(), undefined);
+    for (const acquire of [acquireAttemptGate, tryAttemptGate]) {
+      const { release, ...status } = await acquire({
+        ...options(tree, 'stop'), platform: 'darwin', createServer: () => assert.fail('listener created'),
+      });
+      assert.deepEqual(status, { gated: false, unsupported: true });
+      assert.equal(await release(), undefined);
+    }
   });
 });
 
@@ -176,6 +180,58 @@ test('a silent holder refuses with a null diagnosis', socketTests, async () => {
       await waiter?.release?.();
       await release();
     }
+  });
+});
+
+test('tryAttemptGate probes exclusivity, defers without querying the holder, and can reacquire after release', socketTests, async () => {
+  await withTempTree('attempt-try-', async (tree) => {
+    let listeners = 0;
+    let connections = 0;
+    const createServer = (handler) => {
+      listeners += 1;
+      return net.createServer(handler).on('connection', () => { connections += 1; });
+    };
+    const first = await tryAttemptGate({ runDir: tree, runId, role: 'worker', createServer });
+    let busy;
+    let next;
+    try {
+      const { release, ...status } = first;
+      assert.deepEqual(status, { gated: true, runDir: tree, runId });
+      assert.equal(listeners, 2);
+
+      const started = performance.now();
+      busy = await tryAttemptGate({ runDir: tree, runId, role: 'closer', createServer });
+      const elapsedMs = performance.now() - started;
+      assert.ok(elapsedMs < 2_000, `busy attempt took ${elapsedMs} ms`);
+      assert.deepEqual(busy, { gated: false, busy: true });
+      assert.equal(listeners, 3);
+      assert.equal(connections, 0);
+
+      await release();
+      next = await tryAttemptGate({ runDir: tree, runId, role: 'closer', createServer });
+      assert.equal(next.gated, true);
+      assert.equal(listeners, 5);
+    } finally {
+      await first.release?.();
+      await busy?.release?.();
+      await next?.release?.();
+    }
+  });
+});
+
+test('tryAttemptGate refuses when a second listener succeeds', async () => {
+  await withTempTree('attempt-try-self-check-', async (tree) => {
+    const createServer = () => {
+      const server = new EventEmitter();
+      server.listen = () => queueMicrotask(() => server.emit('listening'));
+      server.close = (callback) => callback();
+      server.unref = () => {};
+      return server;
+    };
+    await assert.rejects(
+      tryAttemptGate({ ...options(tree, 'closer'), platform: 'win32', createServer }),
+      { message: 'attempt gate self-check failed: a second listener succeeded' },
+    );
   });
 });
 

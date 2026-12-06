@@ -14,9 +14,11 @@ import {
   IDENTITY_DEAD,
   IDENTITY_FOREIGN,
   IDENTITY_UNVERIFIED,
+  ownerDeparture,
   processIdentity,
+  PROCESS_START_TOLERANCE_MS,
 } from '../src/home/lib/process-identity.mjs';
-import { makeTempTree } from './temp-tree.mjs';
+import { makeTempTree, withTempTree } from './temp-tree.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const now = Date.now();
@@ -165,6 +167,78 @@ test('the Windows probe falls back to CIM for a SYSTEM-owned pid', { skip: proce
   assert.equal(identity, IDENTITY_ALIVE);
   assert.equal(calls.length, 1);
 });
+
+test('owner departure requires a valid pid and numeric owner start time before checking the process', () => {
+  let signals = 0;
+  const kill = () => {
+    signals += 1;
+    throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+  };
+  for (const pid of [undefined, null, 0, -1, 1.5, '42', 0x8000_0000, Infinity]) {
+    assert.equal(ownerDeparture({ pid, processStartedAt: recordedStart, kill }), IDENTITY_UNVERIFIED);
+  }
+  for (const processStartedAt of [undefined, null, 0, -1, NaN, Infinity, new Date(recordedStart).toISOString()]) {
+    assert.equal(ownerDeparture({ pid: 42, processStartedAt, kill }), IDENTITY_UNVERIFIED);
+  }
+  assert.equal(signals, 0);
+});
+
+test('owner departure distinguishes missing processes from signal errors and permission failures', () => {
+  for (const [code, expected, probesExpected] of [
+    ['ESRCH', IDENTITY_DEAD, 0],
+    ['EINVAL', IDENTITY_UNVERIFIED, 0],
+    ['EIO', IDENTITY_UNVERIFIED, 0],
+    [undefined, IDENTITY_UNVERIFIED, 0],
+    ['EACCES', IDENTITY_ALIVE, 1],
+    ['EPERM', IDENTITY_ALIVE, 1],
+  ]) {
+    const signals = [];
+    const probes = [];
+    const result = ownerDeparture({
+      pid: 42,
+      processStartedAt: recordedStart,
+      kill: (...args) => { signals.push(args); throw Object.assign(new Error('signal failed'), { code }); },
+      probe: (pid) => { probes.push(pid); return recordedStart; },
+    });
+    assert.equal(result, expected, code);
+    assert.deepEqual(signals, [[42, 0]]);
+    assert.deepEqual(probes, probesExpected ? [42] : []);
+  }
+});
+
+test('legacy process identity still treats EINVAL as dead', () => {
+  const kill = () => { throw Object.assign(new Error('invalid signal'), { code: 'EINVAL' }); };
+  assert.equal(processIdentity({ status: status(), kill }), IDENTITY_DEAD);
+});
+
+test('owner departure compares numeric owner times to the OS start time within the shared tolerance', () => {
+  const owner = { pid: 42, processStartedAt: recordedStart, kill: () => {} };
+  for (const direction of [-1, 1]) {
+    const edge = recordedStart + direction * PROCESS_START_TOLERANCE_MS;
+    assert.equal(ownerDeparture({ ...owner, probe: () => new Date(edge) }), IDENTITY_ALIVE);
+    assert.equal(ownerDeparture({ ...owner, probe: () => edge + direction }), IDENTITY_FOREIGN);
+  }
+  const commandRunner = () => ({ status: 0, stdout: new Date(recordedStart).toISOString() });
+  assert.equal(ownerDeparture({ ...owner, commandRunner }), IDENTITY_ALIVE);
+});
+
+test('owner departure is unverified when the start time probe fails or cannot be parsed', () => {
+  const owner = { pid: 42, processStartedAt: recordedStart, kill: () => {} };
+  for (const value of [undefined, null, NaN, Infinity, 'not a timestamp', new Date(NaN)]) {
+    assert.equal(ownerDeparture({ ...owner, probe: () => value }), IDENTITY_UNVERIFIED);
+  }
+  const probe = () => { throw new Error('probe failed'); };
+  assert.equal(ownerDeparture({ ...owner, probe }), IDENTITY_UNVERIFIED);
+  assert.equal(ownerDeparture({ ...owner, commandRunner: () => ({ status: 1 }) }), IDENTITY_UNVERIFIED);
+});
+
+test('owner departure uses the OS start time even when the run has a fresh heartbeat', () =>
+  withTempTree('codex-owner-departure-', (dir) => {
+    heartbeat(dir, 1);
+    const options = { runDir: dir, now, kill: () => {}, probe: () => recordedStart + 60_000 };
+    assert.equal(processIdentity({ ...options, status: status() }), IDENTITY_ALIVE);
+    assert.equal(ownerDeparture({ ...options, pid: 42, processStartedAt: recordedStart }), IDENTITY_FOREIGN);
+  }));
 
 test('signal zero appears only in the process identity module', async () => {
   const excludedFiles = new Set(['src/home/lib/process-identity.mjs']);
