@@ -18,6 +18,7 @@ const RECIPIENT_RULES_DIRECTORIES = new RegExp(`^${RECIPIENT_GENERATION_PATH}(?:
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const LAUNCH_ADMISSIONS_DIR = 'state/admissions';
+const GIT_READ_BINDINGS_DIR = 'state/git-read-bindings';
 
 // Plan_62 D22 requires side files to be as explicit as their owning artifacts.
 const SIDE_SPELLINGS = Object.freeze({
@@ -71,6 +72,16 @@ const entries = [
     removal: 'purge-only',
     consequence: 'Dispatcher contract measurements are lost and collecting them again costs a paid probe of about two minutes of Claude quota.',
     primary: ['state/dispatcher-contract.json'],
+    sides: ['atomic-temporary'],
+  },
+  {
+    id: 'git-read-bindings',
+    removal: 'purge-only',
+    consequence: 'Git-read registrations and launch retirement records are lost.',
+    primary: {
+      dir: GIT_READ_BINDINGS_DIR,
+      pattern: /^(?:launch-)?[0-9a-f]{64}\.json(?![\s\S])/,
+    },
     sides: ['atomic-temporary'],
   },
   {
@@ -184,6 +195,7 @@ export const HOME_DIRECTORIES = Object.freeze([
   'state/dispatchers',
   'state/diagnostics',
   LAUNCH_ADMISSIONS_DIR,
+  GIT_READ_BINDINGS_DIR,
 ]);
 
 const artifactsById = new Map(HOME_ARTIFACTS.map((entry) => [entry.id, entry]));

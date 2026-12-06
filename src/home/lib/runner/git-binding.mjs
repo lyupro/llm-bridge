@@ -1,14 +1,17 @@
-/** Publishes and resolves the verified launch binding for git-read under Plan_85 D31. */
+/** Publishes, retires and resolves verified Git-read launch bindings under Plan_85 D31–D33. */
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGENTS } from '../agents.mjs';
-import { writeRunJsonAtomic } from '../atomic-json.mjs';
+import { writeHomeJsonAtomic } from '../atomic-json.mjs';
+import { stateDirWriter } from '../home-write.mjs';
 import { parseJsonText } from '../json-file.mjs';
+import { acquireKernelLock, directoryDigest, kernelLockAddress } from '../kernel-lock.mjs';
 import { runLiveness } from '../meta/run-liveness.mjs';
 
 export const GIT_READ_PROTOCOL = 1;
 
+const REGISTRY = 'git-read-bindings';
 const ROLES = new Set(Object.keys(AGENTS).filter((name) => AGENTS[name].writes === false));
 const OPERATIONS = new Set(['status', 'diff-head', 'diff-base', 'show', 'log']);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
@@ -177,9 +180,55 @@ export function tokenKey(token) {
   return sha256(token);
 }
 
-function registrationPath(registryDir, token) {
-  requireField(absolutePath(registryDir), 'registryDir');
-  return path.join(registryDir, `${tokenKey(token)}.json`);
+export function gitReadRegistryDir(stateDir) {
+  requireField(absolutePath(stateDir) && path.basename(path.resolve(stateDir)) === 'state', 'stateDir');
+  return path.join(stateDir, REGISTRY);
+}
+
+function bindingDirectory(stateDir, registryDir) {
+  const directory = gitReadRegistryDir(stateDir);
+  requireField(registryDir === undefined || registryDir === directory, 'registryDir');
+  return directory;
+}
+
+function launchPath(directory, launchId) {
+  requireField(nonemptyText(launchId), 'launchId');
+  return path.join(directory, `launch-${sha256(launchId)}.json`);
+}
+
+function readLaunch(file, launchId) {
+  try {
+    requireField(fs.lstatSync(file).isFile(), 'launch record');
+    const launch = parseBindingJson(file, fs.readFileSync(file));
+    requireKeys(launch, 'launch record', ['launchId', 'tokenKey', 'retiredAt']);
+    requireField(launch.launchId === launchId, 'launchId');
+    requireField(launch.tokenKey === null ? launch.retiredAt !== null : (
+      typeof launch.tokenKey === 'string' && launch.tokenKey.length === 64 && DIGEST.test(launch.tokenKey)
+    ), 'tokenKey');
+    requireField(launch.retiredAt === null || Number.isFinite(isoTime(launch.retiredAt)), 'retiredAt');
+    return launch;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function withLaunchLock(stateDir, launchId, update) {
+  // D32 serializes the launch record's read and replacement across worker, stop and sweep.
+  const digest = directoryDigest(path.dirname(path.resolve(stateDir)), { suffix: launchId });
+  requireField(digest !== null, 'stateDir');
+  const address = kernelLockAddress(REGISTRY, digest);
+  if (!address) throw new Error('Git-read launch locking is unsupported on this platform');
+  const lock = await acquireKernelLock({
+    address, holder: {}, waitMs: 2000, retryMs: 20, answerTimeoutMs: 20,
+    parseAnswer: () => null, label: 'Git-read launch lock',
+  });
+  if (!lock.held) throw new Error('Git-read launch lock is busy');
+  try {
+    return update();
+  } finally {
+    await lock.release();
+  }
 }
 
 function validateRegistration(registration) {
@@ -193,21 +242,57 @@ function validateRegistration(registration) {
   requireField(Number.isFinite(isoTime(registration.expiresAt)), 'expiresAt');
 }
 
-export function registerBinding({ registryDir, token, runDir, recordFile, digest, launchId, expiresAt }) {
-  // D31 keeps the bearer token out of both the frozen record and the run-store index.
-  const file = registrationPath(registryDir, token);
+export async function activateBinding({
+  stateDir, registryDir, token, runDir, recordFile, digest, launchId, expiresAt,
+}, { afterLaunchPublished } = {}) {
+  const directory = bindingDirectory(stateDir, registryDir);
+  const key = tokenKey(token);
+  const launch = launchPath(directory, launchId);
+  const file = path.join(directory, `${key}.json`);
   const registration = { protocolVersion: GIT_READ_PROTOCOL, launchId, runDir, recordFile, digest, expiresAt };
   validateRegistration(registration);
-  writeRunJsonAtomic(file, registration);
+  const writer = stateDirWriter(stateDir);
+  const published = await withLaunchLock(stateDir, launchId, () => {
+    if (readLaunch(launch, launchId)?.retiredAt) return false;
+    // D32 gives stop and sweep a locator before the bearer can resolve.
+    writeHomeJsonAtomic(writer, REGISTRY, launch, { launchId, tokenKey: key, retiredAt: null });
+    return true;
+  });
+  if (!published) return { ok: false, reason: 'retired-binding' };
+
+  await afterLaunchPublished?.();
+  writeHomeJsonAtomic(writer, REGISTRY, file, registration);
+  // D33 relies on retirement winning even if stop ran before the registration was visible.
+  if (readLaunch(launch, launchId)?.retiredAt) {
+    removeRegistration(writer, file);
+    return { ok: false, reason: 'retired-binding' };
+  }
+  return { ok: true };
 }
 
-export function revokeBinding({ registryDir, token }) {
-  const file = registrationPath(registryDir, token);
+function removeRegistration(writer, file) {
   try {
-    fs.unlinkSync(file);
+    writer.unlinkSync(REGISTRY, file);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+}
+
+export async function retireLaunch({ stateDir, registryDir, launchId, now }) {
+  const directory = bindingDirectory(stateDir, registryDir);
+  const file = launchPath(directory, launchId);
+  const instant = new Date(bindingInstant(now));
+  const retiredAt = Number.isFinite(instant.getTime()) ? instant.toISOString() : '';
+  requireField(Number.isFinite(isoTime(retiredAt)), 'now');
+  const writer = stateDirWriter(stateDir);
+  await withLaunchLock(stateDir, launchId, () => {
+    const current = readLaunch(file, launchId);
+    const key = current?.tokenKey ?? null;
+    if (!current?.retiredAt) {
+      writeHomeJsonAtomic(writer, REGISTRY, file, { launchId, tokenKey: key, retiredAt });
+    }
+    if (key !== null) removeRegistration(writer, path.join(directory, `${key}.json`));
+  });
 }
 
 function refuse(reason) {
@@ -234,9 +319,13 @@ function readRunRecord(runDir, recordFile) {
   return fs.readFileSync(physicalFile);
 }
 
+function bindingInstant(now) {
+  return now instanceof Date ? now.getTime() : typeof now === 'number' ? now : isoTime(now);
+}
+
 /** Verifies a trusted lookup result before granting access to a live D31 launch. */
 export function resolveRegisteredBinding({ registration, expectedHomeId, now, liveness = runLiveness }) {
-  const instant = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : isoTime(now);
+  const instant = bindingInstant(now);
   requireField(Number.isFinite(instant), 'now');
 
   let record;
@@ -261,9 +350,19 @@ export function resolveRegisteredBinding({ registration, expectedHomeId, now, li
   return { ok: true, record, digest, launchId, runDir };
 }
 
-export function resolveBinding({ registryDir, token, expectedHomeId, now, liveness }) {
+export function resolveBinding({ stateDir, registryDir, token, expectedHomeId, now, liveness }) {
   if (!validToken(token)) return refuse('bad-binding');
-  const { registration, reason } = readRegistration(registrationPath(registryDir, token));
+  const directory = bindingDirectory(stateDir, registryDir);
+  const key = tokenKey(token);
+  const { registration, reason } = readRegistration(path.join(directory, `${key}.json`));
   if (reason) return refuse(reason);
+  try {
+    const launchId = registration?.launchId;
+    const launch = readLaunch(launchPath(directory, launchId), launchId);
+    if (launch?.retiredAt) return refuse('retired-binding');
+    if (launch?.tokenKey !== key) return refuse('corrupt-binding');
+  } catch {
+    return refuse('corrupt-binding');
+  }
   return resolveRegisteredBinding({ registration, expectedHomeId, now, liveness });
 }

@@ -15,10 +15,10 @@ function cwdBelongsToSuperproject(cwd, superproject) {
 }
 
 export function gitRead({
-  registryDir, token, expectedHomeId, now, cwd, operation, operands = {}, limits,
+  stateDir, token, expectedHomeId, now, cwd, operation, operands = {}, limits,
   resolve = resolveBinding, evidence = gitEvidence,
 }) {
-  const binding = resolve({ registryDir, token, expectedHomeId, now });
+  const binding = resolve({ stateDir, token, expectedHomeId, now });
   if (!binding.ok) return { ok: false, outcome: 'git-evidence-unavailable', operation, reason: binding.reason };
 
   const { record, launchId, digest } = binding;

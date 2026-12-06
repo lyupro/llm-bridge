@@ -7,6 +7,7 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const UUID = '12345678-1234-4123-8123-123456789abc';
 const DISPATCHER = '0123456789abcdef0123456789abcdef';
+const BINDING_HASH = DISPATCHER.repeat(2);
 
 function tree(t) {
   const root = makeTempTree('home-inspection-');
@@ -85,6 +86,9 @@ test('registry files and image copy temporaries carry exact roles and removal cl
     { relative: 'state/diagnostics/order-gate.last.json', id: 'diagnostics', role: 'primary', removal: 'purge-only' },
     { relative: `state/dispatchers/${DISPATCHER}.json`, id: 'dispatcher-state', role: 'primary', removal: 'purge-only' },
     { relative: `state/dispatchers/${DISPATCHER}.json.lock`, id: 'dispatcher-state', role: 'lock', removal: 'purge-only' },
+    { relative: `state/git-read-bindings/${BINDING_HASH}.json`, id: 'git-read-bindings', role: 'primary', removal: 'purge-only' },
+    { relative: `state/git-read-bindings/launch-${BINDING_HASH}.json`, id: 'git-read-bindings', role: 'primary', removal: 'purge-only' },
+    { relative: `state/git-read-bindings/launch-${BINDING_HASH}.json.${UUID}.tmp`, id: 'git-read-bindings', role: 'atomic-temporary', removal: 'purge-only' },
   ];
   for (const entry of [...expected].reverse()) write(root, entry.relative);
   const result = inspectHome(root, { imageMembers: ['lib/a.mjs'] });
@@ -97,6 +101,7 @@ test('registry files and image copy temporaries carry exact roles and removal cl
   assert.deepEqual(result.directories, [
     { relative: 'state/diagnostics' },
     { relative: 'state/dispatchers' },
+    { relative: 'state/git-read-bindings' },
     { relative: 'lib' },
     { relative: 'state' },
   ]);

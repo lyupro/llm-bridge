@@ -21,6 +21,10 @@ const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', '
 function samples(entry) {
   if (entry.id === 'install-image') return ['image/hooks/guard.mjs'];
   if (entry.id === 'launch-admission') return [`${entry.primary.dir}/${launchAdmissionRecordName(Buffer.alloc(32))}`];
+  if (entry.id === 'git-read-bindings') {
+    const hash = 'a'.repeat(64);
+    return [`${entry.primary.dir}/${hash}.json`, `${entry.primary.dir}/launch-${hash}.json`];
+  }
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
   }
@@ -198,8 +202,23 @@ test('home inspection walks only the rules chain of recipient generations', () =
   ]);
 });
 
+test('git-read bindings accept only the two flat hash-based file names', () => {
+  const directory = 'state/git-read-bindings';
+  const hash = 'a'.repeat(64);
+  for (const name of [
+    `nested/${hash}.json`, `run-${hash}.json`, `${hash.slice(1)}.json`, `${hash.toUpperCase()}.json`,
+    `${hash}.json\n`, `launch-${hash}.json\n`, `${hash}.json.lock`, `launch-${hash}.json.bak`,
+  ]) {
+    assert.equal(classifyHomePath(`${directory}/${name}`), null, name);
+  }
+  assert.equal(classifyHomePath(`git-read-bindings/${hash}.json`), null);
+  assert.equal(directoryArtifact(directory), 'git-read-bindings');
+});
+
 test('registry metadata is complete and no declared paths overlap', () => {
-  assert.deepEqual(HOME_DIRECTORIES, ['state', 'state/dispatchers', 'state/diagnostics', 'state/admissions']);
+  assert.deepEqual(HOME_DIRECTORIES, [
+    'state', 'state/dispatchers', 'state/diagnostics', 'state/admissions', 'state/git-read-bindings',
+  ]);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
   assert.equal(Object.isFrozen(HOME_DIRECTORIES), true);
   const removalClasses = new Set(['install-owned', 'purge-only', 'protected']);

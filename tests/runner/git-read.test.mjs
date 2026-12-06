@@ -6,9 +6,9 @@ import { before, test } from 'node:test';
 import { makeTempTree } from '../temp-tree.mjs';
 import {
   GIT_READ_PROTOCOL,
+  activateBinding,
   encodeBindingRecord,
   newBindingToken,
-  registerBinding,
   resolveBinding,
 } from '../../src/home/lib/runner/git-binding.mjs';
 import { gitRead } from '../../src/home/lib/runner/git-read.mjs';
@@ -54,8 +54,8 @@ before(() => {
   write('outside.txt', 'outside working change');
 });
 
-function register(grant = {}, state = 'running') {
-  const registryDir = path.join(root, 'registry');
+async function activate(grant = {}, state = 'running') {
+  const stateDir = path.join(root, 'state');
   const runDir = makeTempTree('git-read-run-');
   const recordFile = path.join(runDir, 'git-binding.json');
   const token = newBindingToken();
@@ -79,12 +79,12 @@ function register(grant = {}, state = 'running') {
   const { bytes, digest } = encodeBindingRecord(record);
   fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify({ state, pid: process.pid }), 'utf8');
   fs.writeFileSync(recordFile, bytes);
-  registerBinding({ registryDir, token, runDir, recordFile, digest, launchId, expiresAt: EXPIRES });
-  return { registryDir, token, receipt: { launchId, digest, protocolVersion: GIT_READ_PROTOCOL } };
+  await activateBinding({ stateDir, token, runDir, recordFile, digest, launchId, expiresAt: EXPIRES });
+  return { stateDir, token, receipt: { launchId, digest, protocolVersion: GIT_READ_PROTOCOL } };
 }
 
-function read({ registryDir, token }, operation, options = {}) {
-  return gitRead({ registryDir, token, expectedHomeId: HOME_ID, now: NOW, cwd: repo, operation, ...options });
+function read({ stateDir, token }, operation, options = {}) {
+  return gitRead({ stateDir, token, expectedHomeId: HOME_ID, now: NOW, cwd: repo, operation, ...options });
 }
 
 function assertEvidence(binding, operation, options, pattern) {
@@ -106,28 +106,28 @@ function assertRefusal(binding, operation, reason, options = {}) {
   assert.deepEqual(read(binding, operation, { ...options, evidence }), refusal(binding, operation, reason));
 }
 
-test('returns Git evidence and the launch receipt for each admitted operation', () => {
-  const uncommitted = register();
+test('returns Git evidence and the launch receipt for each admitted operation', async () => {
+  const uncommitted = await activate();
   const status = assertEvidence(uncommitted, 'status', {}, / M src\/feature\.txt\0/);
   assert.doesNotMatch(status, /outside\.txt/);
   assertEvidence(uncommitted, 'diff-head', {}, /^\+working change$/m);
-  const diff = assertEvidence(register({ target: { kind: 'base', commit: base } }), 'diff-base', {}, /^\+committed change$/m);
+  const diff = assertEvidence(await activate({ target: { kind: 'base', commit: base } }), 'diff-base', {}, /^\+committed change$/m);
   assert.doesNotMatch(diff, /working change/);
-  assertEvidence(register({ target: { kind: 'commit', commit: head } }), 'show', { operands: { commit: head } },
+  assertEvidence(await activate({ target: { kind: 'commit', commit: head } }), 'show', { operands: { commit: head } },
     new RegExp(`^commit ${head}$`, 'm'));
   const log = assertEvidence(uncommitted, 'log', { operands: { count: 1 } }, /^.+ Feature commit\r?$/m);
   assert.equal(log.trim(), `${head} Feature commit`);
 });
 
-test('allows an unpinned show only under a none target and delegates commit validation', () => {
-  const binding = register({ target: { kind: 'none' } });
+test('allows an unpinned show only under a none target and delegates commit validation', async () => {
+  const binding = await activate({ target: { kind: 'none' } });
   assertEvidence(binding, 'show', { operands: { commit: 'HEAD' } }, /Feature commit/);
   assert.deepEqual(read(binding, 'show', { operands: { commit: 'missing-revision' } }),
     refusal(binding, 'show', 'unknown-commit'));
 });
 
-test('allows a subdirectory cwd and rejects sibling prefixes, escaping directory links and missing directories', () => {
-  const binding = register();
+test('allows a subdirectory cwd and rejects sibling prefixes, escaping directory links and missing directories', async () => {
+  const binding = await activate();
   const sibling = `${repo}-sibling`;
   const link = path.join(repo, 'outside-link');
   fs.mkdirSync(sibling);
@@ -138,16 +138,16 @@ test('allows a subdirectory cwd and rejects sibling prefixes, escaping directory
   }
 });
 
-test('checks cwd and operation before authorizing a target or invoking Git', () => {
-  const binding = register({ operations: ['status'] });
+test('checks cwd and operation before authorizing a target or invoking Git', async () => {
+  const binding = await activate({ operations: ['status'] });
   assertRefusal(binding, 'diff-base', 'cwd-outside-binding', { cwd: root });
   assertRefusal(binding, 'diff-base', 'operation-not-granted');
 });
 
-test('refuses each operation when its target or history falls outside the grant', () => {
-  const uncommitted = register();
-  const withoutTargetOrHistory = register({ target: { kind: 'none' }, history: null });
-  const pinnedCommit = register({ target: { kind: 'commit', commit: head } });
+test('refuses each operation when its target or history falls outside the grant', async () => {
+  const uncommitted = await activate();
+  const withoutTargetOrHistory = await activate({ target: { kind: 'none' }, history: null });
+  const pinnedCommit = await activate({ target: { kind: 'commit', commit: head } });
   assertRefusal(uncommitted, 'diff-base', 'target-not-granted');
   assertRefusal(withoutTargetOrHistory, 'status', 'target-not-granted');
   assertRefusal(withoutTargetOrHistory, 'diff-head', 'target-not-granted');
@@ -158,31 +158,31 @@ test('refuses each operation when its target or history falls outside the grant'
   assertRefusal(uncommitted, 'log', 'target-not-granted', { operands: { count: 1.5 } });
 });
 
-test('refuses a caller-supplied diff base even when it matches the frozen base', () => {
-  const binding = register({ target: { kind: 'base', commit: base } });
+test('refuses a caller-supplied diff base even when it matches the frozen base', async () => {
+  const binding = await activate({ target: { kind: 'base', commit: base } });
   assertRefusal(binding, 'diff-base', 'bad-operand', { operands: { base } });
 });
 
-test('refuses a stale binding before cwd validation and without a receipt', () => {
-  const binding = register({}, 'finished');
+test('refuses a stale binding before cwd validation and without a receipt', async () => {
+  const binding = await activate({}, 'finished');
   const evidence = () => assert.fail('A stale binding must not reach Git evidence');
   assert.deepEqual(read(binding, 'status', { cwd: root, evidence }), refusal(null, 'status', 'stale-binding'));
 });
 
-test('lets the evidence handler narrow path scope and refuse widening with a receipt', () => {
-  const binding = register();
+test('lets the evidence handler narrow path scope and refuse widening with a receipt', async () => {
+  const binding = await activate();
   const narrowed = assertEvidence(binding, 'status', { operands: { paths: ['src/feature.txt'] } }, /src\/feature\.txt/);
   assert.doesNotMatch(narrowed, /second\.txt|outside\.txt/);
   assert.deepEqual(read(binding, 'status', { operands: { paths: ['outside.txt'] } }),
     refusal(binding, 'status', 'path-outside-scope'));
 });
 
-test('passes the frozen base and path grant to injected evidence after injected resolution', () => {
-  const binding = register({ target: { kind: 'base', commit: base } });
+test('passes the frozen base and path grant to injected evidence after injected resolution', async () => {
+  const binding = await activate({ target: { kind: 'base', commit: base } });
   const limits = { maxBytes: 512, timeoutMs: 2000 };
   const operands = { paths: ['src/feature.txt'] };
   const resolve = (args) => {
-    assert.deepEqual(args, { registryDir: binding.registryDir, token: binding.token, expectedHomeId: HOME_ID, now: NOW });
+    assert.deepEqual(args, { stateDir: binding.stateDir, token: binding.token, expectedHomeId: HOME_ID, now: NOW });
     return resolveBinding(args);
   };
   const evidence = (args) => {

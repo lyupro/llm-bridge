@@ -4,15 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { makeTempTree } from '../temp-tree.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import {
   GIT_READ_PROTOCOL,
+  activateBinding,
   decodeBindingRecord,
   encodeBindingRecord,
+  gitReadRegistryDir,
   newBindingToken,
-  registerBinding,
   resolveBinding,
   resolveRegisteredBinding,
-  revokeBinding,
+  retireLaunch,
   tokenKey,
 } from '../../src/home/lib/runner/git-binding.mjs';
 
@@ -43,9 +45,10 @@ function hash(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function fixture(overrides) {
+async function fixture(overrides) {
   const root = makeTempTree('git-binding-');
-  const registryDir = path.join(root, 'registry');
+  const stateDir = path.join(root, 'state');
+  const registryDir = gitReadRegistryDir(stateDir);
   const runDir = path.join(root, 'run');
   const recordFile = path.join(runDir, 'git-binding.json');
   const token = newBindingToken();
@@ -56,12 +59,12 @@ function fixture(overrides) {
   fs.mkdirSync(runDir);
   fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify({ state: 'running', pid: process.pid }), 'utf8');
   fs.writeFileSync(recordFile, bytes);
-  registerBinding({ registryDir, token, runDir, recordFile, digest, launchId: record.launchId, expiresAt: record.expiresAt });
-  return { root, registryDir, token, runDir, recordFile, registrationFile, record, digest };
+  await activateBinding({ stateDir, token, runDir, recordFile, digest, launchId: record.launchId, expiresAt: record.expiresAt });
+  return { root, stateDir, registryDir, token, runDir, recordFile, registrationFile, record, digest };
 }
 
 function readIndex(f) {
-  return JSON.parse(fs.readFileSync(f.registrationFile, 'utf8'));
+  return readJsonFileSync(f.registrationFile);
 }
 
 function changeIndex(f, changes) {
@@ -69,7 +72,7 @@ function changeIndex(f, changes) {
 }
 
 function resolve(f, overrides = {}) {
-  return resolveBinding({ registryDir: f.registryDir, token: f.token, expectedHomeId: 'home-1', now: NOW, ...overrides });
+  return resolveBinding({ stateDir: f.stateDir, token: f.token, expectedHomeId: 'home-1', now: NOW, ...overrides });
 }
 
 function refused(reason) {
@@ -175,8 +178,8 @@ test('decoder refuses malformed or noncanonical bytes even with their matching d
   assert.equal(decodeBindingRecord(bytes, digest).launchId, 'launch-1');
 });
 
-test('register publishes the hashed index and both resolver entry points verify the binding', () => {
-  const f = fixture();
+test('activation publishes the hashed index and both resolver entry points verify the binding', async () => {
+  const f = await fixture();
   assert.deepEqual(readIndex(f), {
     protocolVersion: GIT_READ_PROTOCOL,
     launchId: f.record.launchId,
@@ -190,8 +193,8 @@ test('register publishes the hashed index and both resolver entry points verify 
   assert.deepEqual(resolveRegisteredBinding({ registration: readIndex(f), expectedHomeId: 'home-1', now: NOW }), expected);
 });
 
-test('D31 accepts live and possibly live runs and refuses stale runs', () => {
-  const f = fixture();
+test('D31 accepts live and possibly live runs and refuses stale runs', async () => {
+  const f = await fixture();
   const registration = readIndex(f);
   const expected = { ok: true, record: f.record, digest: f.digest, launchId: f.record.launchId, runDir: f.runDir };
   for (const [state, processMayBeAlive, result] of [
@@ -211,15 +214,15 @@ test('D31 accepts live and possibly live runs and refuses stale runs', () => {
   }
 });
 
-test('D31 checks liveness after verifying the binding', () => {
-  const f = fixture();
+test('D31 checks liveness after verifying the binding', async () => {
+  const f = await fixture();
   const liveness = () => assert.fail('Liveness must follow binding verification');
   assert.deepEqual(resolve(f, { expectedHomeId: 'other-home', liveness }), refused('home-mismatch'));
   assert.deepEqual(resolve(f, { now: EXPIRES, liveness }), refused('expired-binding'));
 });
 
-test('resolver distinguishes malformed tokens and missing registrations', () => {
-  const f = fixture();
+test('resolver distinguishes malformed tokens and missing registrations', async () => {
+  const f = await fixture();
   for (const token of [null, '../../outside', 'A'.repeat(42), `${'A'.repeat(42)}B`, `${f.token}\n`]) {
     assert.deepEqual(resolve(f, { token }), refused('bad-binding'));
   }
@@ -227,8 +230,8 @@ test('resolver distinguishes malformed tokens and missing registrations', () => 
   assert.deepEqual(resolve(f), refused('unknown-binding'));
 });
 
-test('resolver refuses corrupt registrations, record bytes and digests', () => {
-  const invalidJson = fixture({ launchId: 'launch-\uFFFD' });
+test('resolver refuses corrupt registrations, record bytes and digests', async () => {
+  const invalidJson = await fixture({ launchId: 'launch-\uFFFD' });
   const registration = fs.readFileSync(invalidJson.registrationFile, 'utf8');
   const [beforeInvalidByte, afterInvalidByte] = registration.split('launch-\uFFFD');
   const invalidRegistrations = [
@@ -242,13 +245,13 @@ test('resolver refuses corrupt registrations, record bytes and digests', () => {
     assert.deepEqual(resolve(invalidJson), refused('corrupt-binding'));
   }
 
-  const invalidShape = fixture();
+  const invalidShape = await fixture();
   changeIndex(invalidShape, { extra: true });
   assert.deepEqual(resolve(invalidShape), refused('corrupt-binding'));
   fs.writeFileSync(invalidShape.registrationFile, '"unknown-binding"', 'utf8');
   assert.deepEqual(resolve(invalidShape), refused('corrupt-binding'));
 
-  const invalidRecord = fixture();
+  const invalidRecord = await fixture();
   const bytes = fs.readFileSync(invalidRecord.recordFile);
   bytes[bytes.length - 1] = ' '.charCodeAt(0);
   fs.writeFileSync(invalidRecord.recordFile, bytes);
@@ -256,13 +259,13 @@ test('resolver refuses corrupt registrations, record bytes and digests', () => {
   fs.unlinkSync(invalidRecord.recordFile);
   assert.deepEqual(resolve(invalidRecord), refused('corrupt-binding'));
 
-  const invalidDigest = fixture();
+  const invalidDigest = await fixture();
   changeIndex(invalidDigest, { digest: '0'.repeat(64) });
   assert.deepEqual(resolve(invalidDigest), refused('corrupt-binding'));
 });
 
-test('resolver refuses a record physically outside the run through traversal or a directory link', () => {
-  const f = fixture();
+test('resolver refuses a record physically outside the run through traversal or a directory link', async () => {
+  const f = await fixture();
   const sibling = path.join(f.root, 'run-sibling');
   fs.mkdirSync(sibling);
   fs.copyFileSync(f.recordFile, path.join(sibling, 'git-binding.json'));
@@ -275,21 +278,21 @@ test('resolver refuses a record physically outside the run through traversal or 
   assert.deepEqual(resolve(f), refused('corrupt-binding'));
 });
 
-test('resolver distinguishes protocol and installed-home mismatches', () => {
-  const f = fixture({ homeId: 'home-2' });
+test('resolver distinguishes protocol and installed-home mismatches', async () => {
+  const f = await fixture({ homeId: 'home-2' });
   assert.deepEqual(resolve(f), refused('home-mismatch'));
   changeIndex(f, { protocolVersion: 2 });
   assert.deepEqual(resolve(f, { expectedHomeId: 'home-2' }), refused('protocol-mismatch'));
 
-  const record = fixture();
+  const record = await fixture();
   const bytes = Buffer.from(JSON.stringify({ ...record.record, protocolVersion: 2 }), 'utf8');
   fs.writeFileSync(record.recordFile, bytes);
   changeIndex(record, { digest: hash(bytes) });
   assert.deepEqual(resolve(record), refused('protocol-mismatch'));
 });
 
-test('resolver refuses inconsistent launch IDs and expiries, and expires at the deadline', () => {
-  const f = fixture();
+test('resolver refuses inconsistent launch IDs and expiries, and expires at the deadline', async () => {
+  const f = await fixture();
   assert.deepEqual(resolve(f, { now: Date.parse(EXPIRES) }), refused('expired-binding'));
   assert.deepEqual(resolve(f, { now: '2026-12-06T21:00:00.001Z' }), refused('expired-binding'));
   changeIndex(f, { expiresAt: '2026-12-06T22:00:00.000Z' });
@@ -298,17 +301,17 @@ test('resolver refuses inconsistent launch IDs and expiries, and expires at the 
   assert.deepEqual(resolve(f), refused('corrupt-binding'));
 });
 
-test('revocation removes only its registration and is idempotent', () => {
-  const f = fixture();
-  const args = { registryDir: f.registryDir, token: f.token };
-  revokeBinding(args);
-  revokeBinding(args);
+test('retirement removes its registration and is idempotent', async () => {
+  const f = await fixture();
+  const args = { stateDir: f.stateDir, launchId: f.record.launchId, now: NOW };
+  await retireLaunch(args);
+  await retireLaunch(args);
   assert.deepEqual(resolve(f), refused('unknown-binding'));
   assert.ok(fs.existsSync(f.recordFile));
 });
 
-test('the 32-byte token is hashed and absent from all registry and run files', () => {
-  const f = fixture();
+test('the 32-byte token is hashed and absent from all registry and run files', async () => {
+  const f = await fixture();
   assert.equal(Buffer.from(f.token, 'base64url').length, 32);
   assert.equal(tokenKey(f.token), hash(f.token));
   assert.ok(tokenKey(newBindingToken()) !== tokenKey(f.token));
