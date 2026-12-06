@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","claude_code_version":"2.1.15","session_id":"cdd072c2-b5ec-48c7-8cb1-c45101fe6662","tools":["Read","mcp__plugin_other_storage__run","mcp__bridge__check"]}
+{"type":"assistant","session_id":"cdd072c2-b5ec-48c7-8cb1-c45101fe6662","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__bridge__run","id":"toolu_missing","input":{}},{"type":"tool_use","name":"mcp__bridge__run","id":"toolu_duplicate","input":{}}]}}
+{"type":"user","session_id":"cdd072c2-b5ec-48c7-8cb1-c45101fe6662","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_orphan","content":"An orphan"},{"type":"tool_result","tool_use_id":"toolu_duplicate","content":"First"}]}}
+{"type":"user","session_id":"cdd072c2-b5ec-48c7-8cb1-c45101fe6662","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_duplicate","content":"Second"}]}}
+{"type":"result","subtype":"success","session_id":"cdd072c2-b5ec-48c7-8cb1-c45101fe6662","is_error":false,"result":"Finished."}

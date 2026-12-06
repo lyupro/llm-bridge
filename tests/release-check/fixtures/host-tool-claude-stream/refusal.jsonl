@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","claude_code_version":"2.1.15","session_id":"c41432ca-5acf-43ec-9d2d-13c173c24844","tools":["mcp__bridge__run"]}
+{"type":"assistant","session_id":"c41432ca-5acf-43ec-9d2d-13c173c24844","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__bridge__run","id":"toolu_refusal","input":{"role":"executor","task_file":"/probe/invalid.md"}}]}}
+{"type":"user","session_id":"c41432ca-5acf-43ec-9d2d-13c173c24844","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_refusal","content":"REFUSED: invalid order\r\n","is_error":true}]}}
+{"type":"result","subtype":"success","session_id":"c41432ca-5acf-43ec-9d2d-13c173c24844","is_error":false,"result":"The probe refused the order."}
