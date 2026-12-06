@@ -1,10 +1,12 @@
-/** Stops a live run and records the same abandoned FAIL artifacts as the normal unlock. */
+/**
+ * Stops unmarked runs through the legacy signal and abandonment path.
+ * OW-098 7.4g7c (D24) closes only the named marked attempt after its owner has departed.
+ */
 import path from 'node:path';
 import { stopCodex } from '../src/home/lib/runner/codex-cmd.mjs';
 import { decideAttemptMarker } from '../src/home/lib/runner/run-attempt-close.mjs';
-import { git, worktreeSnapshot } from '../src/home/lib/runner/git-state.mjs';
+import { existingStopResult, stopMarkedAttempt, treeOf } from '../src/home/lib/runner/marked-stop.mjs';
 import { runLiveness } from '../src/home/lib/meta/run-liveness.mjs';
-import { recoverySuccessor } from '../src/home/lib/meta/recovery-successor.mjs';
 import {
   IDENTITY_ALIVE,
   IDENTITY_FOREIGN,
@@ -18,14 +20,6 @@ const EXIT_POLL_MS = 25;
 const EXIT_WAIT_MS = 2000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The stopped run's worktree as it stands now, or undefined when the repo is not a git one. */
-function treeOf(repo) {
-  const root = String(repo ?? '').trim();
-  if (!root) return undefined;
-  if (git(root, ['rev-parse', '--show-toplevel']).status !== 0) return undefined;
-  return worktreeSnapshot(root);
-}
 
 function processHandle(pid) {
   return {
@@ -64,26 +58,12 @@ export async function stop({
   if (lookup.error) return result(1, lookup.error);
   const { runDir } = lookup;
 
-  // OW-098 D22 leaves marked signalling to 7.4g7.
   const { marker } = decideAttemptMarker(runDir);
-  if (marker === 'marked') {
-    return result(1, `Run ${runDir} is a marked attempt and is closed by attach or unlock.`);
-  }
+  if (marker === 'marked') return stopMarkedAttempt(runDir);
+
   const status = readJson(path.join(runDir, 'status.json'));
-  const meta = readJson(path.join(runDir, 'meta.json'));
-  if (meta && typeof meta.status === 'string') {
-    let output = `Run ${runDir} already has a verdict (${meta.status}); no changes made.`;
-    const successor = recoverySuccessor(path.dirname(runDir), path.basename(runDir));
-    if (successor.state === 'valid') {
-      const childStatus = readJson(path.join(successor.childDir, 'status.json'));
-      output += ` It was continued automatically in ${successor.childDir} (state: ${childStatus?.state || 'unknown'}); to stop that run, use llm-bridge stop ${successor.child}.`;
-    }
-    return result(0, output);
-  }
-  if (!status) return result(1, `Run ${runDir} has no readable status.json; it was not changed.`);
-  if (status.state !== 'running') {
-    return result(0, `Run ${runDir} is not marked running (state: ${status.state || 'unknown'}); no changes made.`);
-  }
+  const existing = existingStopResult(runDir, status);
+  if (existing) return existing;
   if (marker === 'integrity') {
     return result(1, `Run ${runDir} has an unverifiable attempt marker; use attach or unlock.`);
   }

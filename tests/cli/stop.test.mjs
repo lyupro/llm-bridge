@@ -130,27 +130,6 @@ test('stop kills a live process and closes the run with FAIL artifacts', async (
   assert.deepEqual(snapshot(sibling), siblingBefore);
 });
 
-test('stop refuses a marked attempt without signalling its process or writing files', async (t) => {
-  const { project, projectRuns, runsRoot } = fixture(t);
-  const child = liveProcess();
-  t.after(() => {
-    try {
-      child.kill('SIGKILL');
-    } catch {}
-  });
-  assert.equal(await waitFor(() => Number.isInteger(child.pid) && alive(child.pid)), true);
-  const runDir = path.join(projectRuns, '2026-08-04_090000.rid1_marked');
-  writeMarkedRun(runDir, liveStatus(project, child.pid));
-  const before = snapshot(runDir);
-
-  const result = await stop({ run: runDir, cwd: project, runsRootPath: runsRoot });
-
-  assert.equal(result.exitCode, 1);
-  assert.equal(result.output, `Run ${runDir} is a marked attempt and is closed by attach or unlock.`);
-  assert.equal(alive(child.pid), true);
-  assert.deepEqual(snapshot(runDir), before);
-});
-
 test('stop does not probe while waiting for a confirmed process to die', async (t) => {
   const { project, projectRuns, runsRoot } = fixture(t);
   const child = liveProcess();
