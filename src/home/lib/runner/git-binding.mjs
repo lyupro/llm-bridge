@@ -2,11 +2,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { AGENTS } from '../agents.mjs';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
+import { parseJsonText } from '../json-file.mjs';
+import { runLiveness } from '../meta/run-liveness.mjs';
 
 export const GIT_READ_PROTOCOL = 1;
 
-const ROLES = new Set(['codex-review', 'codex-advisor', 'codex-arbiter', 'codex-scout']);
+const ROLES = new Set(Object.keys(AGENTS).filter((name) => AGENTS[name].writes === false));
 const OPERATIONS = new Set(['status', 'diff-head', 'diff-base', 'show', 'log']);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -16,6 +19,13 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function requireField(valid, field) {
   if (!valid) throw new TypeError(`Invalid git binding field: ${field}`);
+}
+
+function parseBindingJson(file, bytes) {
+  const text = utf8.decode(bytes);
+  // D31 rejects BOM-prefixed input before protocol checks, even though the shared parser strips a BOM.
+  requireField(text.charCodeAt(0) !== 0xfeff, 'UTF-8 BOM');
+  return parseJsonText(file, text);
 }
 
 function requireKeys(value, field, keys) {
@@ -139,7 +149,7 @@ export function encodeBindingRecord(fields) {
 export function decodeBindingRecord(bytes, expectedDigest) {
   try {
     if (!(bytes instanceof Uint8Array) || sha256(bytes) !== expectedDigest) return 'corrupt-binding';
-    const fields = JSON.parse(utf8.decode(bytes));
+    const fields = parseBindingJson('git binding record', bytes);
     requireProtocolVersion(fields?.protocolVersion);
     if (fields.protocolVersion !== GIT_READ_PROTOCOL) return 'protocol-mismatch';
     const record = canonicalRecord(fields);
@@ -203,7 +213,7 @@ function refuse(reason) {
 function readRegistration(file) {
   try {
     if (!fs.lstatSync(file).isFile()) return { reason: 'corrupt-binding' };
-    return { registration: JSON.parse(utf8.decode(fs.readFileSync(file))) };
+    return { registration: parseBindingJson(file, fs.readFileSync(file)) };
   } catch (error) {
     return { reason: error.code === 'ENOENT' ? 'unknown-binding' : 'corrupt-binding' };
   }
@@ -220,8 +230,8 @@ function readRunRecord(runDir, recordFile) {
   return fs.readFileSync(physicalFile);
 }
 
-/** Verifies a trusted lookup result, where D31's later liveness check can gate success. */
-export function resolveRegisteredBinding({ registration, expectedHomeId, now }) {
+/** Verifies a trusted lookup result before granting access to a live D31 launch. */
+export function resolveRegisteredBinding({ registration, expectedHomeId, now, liveness = runLiveness }) {
   const instant = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : isoTime(now);
   requireField(Number.isFinite(instant), 'now');
 
@@ -239,12 +249,17 @@ export function resolveRegisteredBinding({ registration, expectedHomeId, now }) 
   if (record.launchId !== launchId || record.expiresAt !== expiresAt) return refuse('corrupt-binding');
   if (record.homeId !== expectedHomeId) return refuse('home-mismatch');
   if (isoTime(expiresAt) <= instant) return refuse('expired-binding');
+  // D31 rejects stale launches while preserving the liveness helper's fail-open sandbox behavior.
+  const { state, processMayBeAlive } = liveness({ runDir });
+  if (state !== 'running' && !(state === 'unverified' && processMayBeAlive === true)) {
+    return refuse('stale-binding');
+  }
   return { ok: true, record, digest, launchId, runDir };
 }
 
-export function resolveBinding({ registryDir, token, expectedHomeId, now }) {
+export function resolveBinding({ registryDir, token, expectedHomeId, now, liveness }) {
   if (!validToken(token)) return refuse('bad-binding');
   const { registration, reason } = readRegistration(registrationPath(registryDir, token));
   if (reason) return refuse(reason);
-  return resolveRegisteredBinding({ registration, expectedHomeId, now });
+  return resolveRegisteredBinding({ registration, expectedHomeId, now, liveness });
 }

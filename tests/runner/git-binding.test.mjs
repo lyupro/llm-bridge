@@ -54,6 +54,7 @@ function fixture(overrides) {
   const { bytes, digest } = encodeBindingRecord(record);
 
   fs.mkdirSync(runDir);
+  fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify({ state: 'running', pid: process.pid }), 'utf8');
   fs.writeFileSync(recordFile, bytes);
   registerBinding({ registryDir, token, runDir, recordFile, digest, launchId: record.launchId, expiresAt: record.expiresAt });
   return { root, registryDir, token, runDir, recordFile, registrationFile, record, digest };
@@ -161,6 +162,7 @@ test('decoder refuses malformed or noncanonical bytes even with their matching d
   const text = bytes.toString('utf8');
   const invalidRecords = [
     Buffer.from(`\uFEFF${text}`, 'utf8'),
+    Buffer.from('\uFEFF{"protocolVersion":2}', 'utf8'),
     Buffer.concat([bytes, Buffer.from([0xff])]),
     Buffer.from(`${text}\n`, 'utf8'),
     Buffer.from(text.replace('"launchId":', '"launchId":"shadowed","launchId":'), 'utf8'),
@@ -188,6 +190,34 @@ test('register publishes the hashed index and both resolver entry points verify 
   assert.deepEqual(resolveRegisteredBinding({ registration: readIndex(f), expectedHomeId: 'home-1', now: NOW }), expected);
 });
 
+test('D31 accepts live and possibly live runs and refuses stale runs', () => {
+  const f = fixture();
+  const registration = readIndex(f);
+  const expected = { ok: true, record: f.record, digest: f.digest, launchId: f.record.launchId, runDir: f.runDir };
+  for (const [state, processMayBeAlive, result] of [
+    ['running', true, expected],
+    ['unverified', true, expected],
+    ['unverified', false, refused('stale-binding')],
+    ['finished', true, refused('stale-binding')],
+    ['abandoned', false, refused('stale-binding')],
+    [null, null, refused('stale-binding')],
+  ]) {
+    const liveness = (input) => {
+      assert.deepEqual(input, { runDir: f.runDir });
+      return { state, processMayBeAlive };
+    };
+    assert.deepEqual(resolveRegisteredBinding({ registration, expectedHomeId: 'home-1', now: NOW, liveness }), result);
+    assert.deepEqual(resolve(f, { liveness }), result);
+  }
+});
+
+test('D31 checks liveness after verifying the binding', () => {
+  const f = fixture();
+  const liveness = () => assert.fail('Liveness must follow binding verification');
+  assert.deepEqual(resolve(f, { expectedHomeId: 'other-home', liveness }), refused('home-mismatch'));
+  assert.deepEqual(resolve(f, { now: EXPIRES, liveness }), refused('expired-binding'));
+});
+
 test('resolver distinguishes malformed tokens and missing registrations', () => {
   const f = fixture();
   for (const token of [null, '../../outside', 'A'.repeat(42), `${'A'.repeat(42)}B`, `${f.token}\n`]) {
@@ -198,9 +228,19 @@ test('resolver distinguishes malformed tokens and missing registrations', () => 
 });
 
 test('resolver refuses corrupt registrations, record bytes and digests', () => {
-  const invalidJson = fixture();
-  fs.writeFileSync(invalidJson.registrationFile, '{', 'utf8');
-  assert.deepEqual(resolve(invalidJson), refused('corrupt-binding'));
+  const invalidJson = fixture({ launchId: 'launch-\uFFFD' });
+  const registration = fs.readFileSync(invalidJson.registrationFile, 'utf8');
+  const [beforeInvalidByte, afterInvalidByte] = registration.split('launch-\uFFFD');
+  const invalidRegistrations = [
+    Buffer.from('{', 'utf8'),
+    Buffer.from(`\uFEFF${registration}`, 'utf8'),
+    Buffer.concat([Buffer.from(`${beforeInvalidByte}launch-`, 'utf8'), Buffer.from([0xff]),
+      Buffer.from(afterInvalidByte, 'utf8')]),
+  ];
+  for (const invalid of invalidRegistrations) {
+    fs.writeFileSync(invalidJson.registrationFile, invalid);
+    assert.deepEqual(resolve(invalidJson), refused('corrupt-binding'));
+  }
 
   const invalidShape = fixture();
   changeIndex(invalidShape, { extra: true });
