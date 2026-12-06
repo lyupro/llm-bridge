@@ -12,7 +12,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { runGit } from './git-exec.mjs';
 import { runsRoot } from './runs-root.mjs';
-import { commitNames, diffNames, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
+import { commitNames, diffNames, listIndexedGitlinks, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
 import { submoduleContentRows } from './submodule-content.mjs';
 import { encodeSnapshot } from '../meta/snapshot-format.mjs';
 
@@ -126,6 +126,8 @@ export function reviewScope(repo, changeset) {
       label: `branch changes against base ${base}`,
       diffCommand: `git diff ${base}...HEAD`,
       files: diffNames(repo, `${base}...HEAD`) ?? [],
+      unmeasuredSubmodules: [],
+      submoduleCoverage: 'complete',
     };
   }
   if (changeset.startsWith('commit:')) {
@@ -134,11 +136,18 @@ export function reviewScope(repo, changeset) {
       label: `commit ${sha}`,
       diffCommand: `git show ${sha}`,
       files: commitNames(repo, sha) ?? [],
+      unmeasuredSubmodules: [],
+      submoduleCoverage: 'complete',
     };
   }
+  // D28: parent porcelain ignores dirty child contents. List the indexed gitlinks without opening them.
+  const files = porcelainPaths(repo) ?? [];
+  const gitlinks = listIndexedGitlinks(repo);
   return {
     label: 'uncommitted changes (staged, unstaged, untracked)',
     diffCommand: 'git status --porcelain && git diff HEAD',
-    files: porcelainPaths(repo) ?? [],
+    files,
+    unmeasuredSubmodules: gitlinks ?? [],
+    submoduleCoverage: gitlinks === null ? 'incomplete' : 'complete',
   };
 }

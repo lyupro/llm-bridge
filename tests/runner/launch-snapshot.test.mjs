@@ -149,8 +149,10 @@ for (const [name, agent, fields, names] of [
   ['scout', 'codex-scout', { opts: { questions: ['Where is it stored?'] } }, ['questions.json', ...baseFiles]],
   ['build', 'codex-build', { opts: { scopePatterns: ['src/a.mjs', 'src/b.mjs'], scopeNewPatterns: ['src/b.mjs'] } },
     ['scope.txt', ...baseFiles]],
-  ['review', 'codex-review', { reviewScope: { label: 'uncommitted changes', diffCommand: 'git diff HEAD', files: ['src/a.mjs'] } },
-    ['scope.txt', ...baseFiles]],
+  ['review', 'codex-review', { reviewScope: {
+    label: 'uncommitted changes', diffCommand: 'git diff HEAD', files: ['src/a.mjs'],
+    unmeasuredSubmodules: ['modules/child'], submoduleCoverage: 'complete',
+  } }, ['scope.txt', ...baseFiles]],
   ['advisor', 'codex-advisor', { opts: { phase: 'advise' }, advisorTask: { decisions: 'Keep the résumé.' } },
     ['advisor-task.json', ...baseFiles]],
   // OW-114: the arbiter input section now renders the trigger policy and the operator doubt.
@@ -173,6 +175,13 @@ for (const [name, agent, fields, names] of [
     assert.deepEqual(snapshot.files.map(({ name }) => name), names);
     assert.deepEqual(snapshot.files.filter(({ atomicBytes }) => atomicBytes).map(({ name }) => name),
       name === 'arbiter' ? ['arbiter-input.json'] : []);
+    if (name === 'review') {
+      const { label, diffCommand, files } = input.reviewScope;
+      const scopeText = snapshot.files.find((file) => file.name === 'scope.txt').bytes.toString('utf8');
+      const taskMarkdown = snapshot.files.find((file) => file.name === 'task.md').bytes.toString('utf8');
+      assert.equal(scopeText, [label, diffCommand, ...files, ''].join('\n'));
+      assert.match(taskMarkdown, /Submodules \(internal changes unmeasured\):\n[^\n]+\n- modules\/child\n/);
+    }
 
     const legacy = makeTempTree('launch-snapshot-legacy-');
     const payload = buildLaunchPayload(input);

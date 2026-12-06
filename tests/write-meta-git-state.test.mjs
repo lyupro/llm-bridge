@@ -253,6 +253,8 @@ test('reviewScope lists both exact names of a staged Cyrillic rename', (t) => {
     label: 'uncommitted changes (staged, unstaged, untracked)',
     diffCommand: 'git status --porcelain && git diff HEAD',
     files: [newName, oldName],
+    unmeasuredSubmodules: [],
+    submoduleCoverage: 'complete',
   });
   const changes = compareSnapshots(`${SNAPSHOT_V2_HEADER}\n`, worktreeSnapshot(repo));
   assert.equal(changes.ok, true);
@@ -269,9 +271,11 @@ test('reviewScope keeps commit and base labels while decoding exact names', (t) 
   const sha = run('rev-parse', 'HEAD').trim();
   assert.deepEqual(reviewScope(repo, `base:${base}`), {
     label: `branch changes against base ${base}`, diffCommand: `git diff ${base}...HEAD`, files: [file],
+    unmeasuredSubmodules: [], submoduleCoverage: 'complete',
   });
   assert.deepEqual(reviewScope(repo, `commit:${sha}`), {
     label: `commit ${sha}`, diffCommand: `git show ${sha}`, files: [file],
+    unmeasuredSubmodules: [], submoduleCoverage: 'complete',
   });
 });
 

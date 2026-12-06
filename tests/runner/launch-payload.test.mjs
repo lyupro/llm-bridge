@@ -25,6 +25,8 @@ const reviewScope = {
   label: 'uncommitted changes (staged, unstaged, untracked)',
   diffCommand: 'git status --porcelain && git diff HEAD',
   files: ['source.mjs', '.codex-conventions.md'],
+  unmeasuredSubmodules: [],
+  submoduleCoverage: 'complete',
 };
 
 function fixtureGit(repoRoot, ...args) {
