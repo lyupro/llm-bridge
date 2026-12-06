@@ -28,6 +28,21 @@ const intent = {
   },
 };
 
+const ownerStopIntent = {
+  ...intent,
+  version: 2,
+  proof: {
+    kind: 'owner_stop_observed', requestId: 'e3c2a8c1-f14e-4be6-b805-1fa290b82453',
+    ownerRole: 'worker', ownerPid: 123, ownerProcessStartedAt: Date.parse('2026-12-05T18:00:00.000Z'),
+    ownerGeneration: 2, acceptedAt: '2026-12-05T18:19:59.000Z',
+    kill: { method: 'signal', status: 0, error: null },
+    childExit: { code: null, signal: 'SIGTERM', observedAt: finishedAt },
+  },
+  verdict: { status: 'FAIL', finished_at: finishedAt },
+  statusPatch: { ...intent.statusPatch, state: 'failed' },
+  close: { ...intent.close, endCause: null, endCauseReason: 'not_proven', reply: null },
+};
+
 function withAttempt(work) {
   return withTempTree('settlement-intent-writer-', (root) => {
     const runDir = path.join(root, 'project', '2026-12-05_182000.rid1_slug');
@@ -68,3 +83,25 @@ test('publishes the first intent, accepts identical bytes and preserves them aft
     assert.throws(() => publishSettlementIntent(runDir, gate, second), { code: PUBLISH_CONFLICT });
     assert.deepEqual(fs.readFileSync(file), firstBytes);
   }));
+
+test('publishes a v2 intent once and reads back the original bytes', () => withAttempt((runDir, gate) => {
+  const bytes = settlementIntentBytes(ownerStopIntent);
+  assert.deepEqual(publishSettlementIntent(runDir, gate, ownerStopIntent), { outcome: 'published' });
+  assert.deepEqual(readSettlementIntent(runDir), { kind: 'present', value: ownerStopIntent, bytes });
+  assert.deepEqual(publishSettlementIntent(runDir, gate, structuredClone(ownerStopIntent)), { outcome: 'existing' });
+}));
+
+test('a foreign v2 run ID cannot publish an intent', () => withAttempt((runDir, gate) => {
+  assert.throws(() => publishSettlementIntent(runDir, gate, { ...ownerStopIntent, runId: otherRunId }), /intent\.runId/);
+  assert.deepEqual(fs.readdirSync(runDir), [RUN_ID_FILE]);
+}));
+
+test('a different v2 intent conflicts and preserves the first bytes', () => withAttempt((runDir, gate) => {
+  const file = path.join(runDir, SETTLEMENT_INTENT_FILE);
+  const firstBytes = settlementIntentBytes(ownerStopIntent);
+  assert.deepEqual(publishSettlementIntent(runDir, gate, ownerStopIntent), { outcome: 'published' });
+
+  const second = { ...ownerStopIntent, close: { ...ownerStopIntent.close, reply: 'different reply' } };
+  assert.throws(() => publishSettlementIntent(runDir, gate, second), { code: PUBLISH_CONFLICT });
+  assert.deepEqual(fs.readFileSync(file), firstBytes);
+}));
