@@ -55,7 +55,7 @@ test('a marked attempt issues with the recorded run ID and returns the token and
     assert.deepEqual(issue.mock.calls.map((call) => call.arguments), [[{ runDir, runId }]]);
   }));
 
-for (const reason of ['gate-timeout', 'gate-unsupported']) {
+for (const reason of ['gate-timeout', 'gate-unsupported', 'fenced']) {
   test(`a marked attempt refuses when issuance reports ${reason}`, () =>
     withAttempt('marked', async (runDir) => {
       const issue = async () => ({ issued: false, reason });

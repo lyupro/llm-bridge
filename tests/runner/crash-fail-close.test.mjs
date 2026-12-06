@@ -45,7 +45,7 @@ function withAttempt(marker, work) {
   });
 }
 
-function crash(dir, { launcher = false, owned = true, checkOrder = false, saveCredential = false } = {}) {
+function crash(dir, { launcher = false, owned = true, checkOrder = false, saveCredential = false, closeBytes } = {}) {
   const code = `
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
@@ -66,6 +66,11 @@ function crash(dir, { launcher = false, owned = true, checkOrder = false, saveCr
       const authority = repliesToFile ? await acceptAttemptHandoff({ ...attempt, token: issued.token }) : issued;
       if (repliesToFile) assert.equal(authority.accepted, true);
       recordAttemptCredential(dir, authority.credential);
+      // OW-098 7.4g6b rejects admission once a close exists, so model the owner's close after admission.
+      const close = ${JSON.stringify(closeBytes?.toString('base64'))};
+      if (close !== undefined) {
+        fs.writeFileSync(path.join(dir, ${JSON.stringify(SETTLEMENT_CLOSE_FILE)}), Buffer.from(close, 'base64'));
+      }
     }
     if (${checkOrder}) {
       const assertCloseExists = () => assert.ok(fs.existsSync(path.join(dir, ${JSON.stringify(SETTLEMENT_CLOSE_FILE)})));
@@ -168,9 +173,7 @@ test('an existing close denies a marked fresh FAIL and stays byte-identical', ke
       version: 1, runId, finishedAt: '2026-12-04T20:05:00.000Z', endCause: 'completed',
       endCauseReason: null, recoveryDecision, reply: 'Earlier reply',
     });
-    fs.writeFileSync(path.join(dir, SETTLEMENT_CLOSE_FILE), before);
-
-    const child = crash(dir, { saveCredential: true });
+    const child = crash(dir, { saveCredential: true, closeBytes: before });
 
     assertDiagnosticOnly(dir, child, 'close-present');
     assert.deepEqual(read(dir, SETTLEMENT_CLOSE_FILE), before);

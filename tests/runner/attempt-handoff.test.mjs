@@ -6,6 +6,12 @@ import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import {
   ATTEMPT_OWNER_FILE, attemptOwnerBytes, readAttemptOwner,
 } from '../../src/home/lib/meta/run-attempt-owner.mjs';
+import {
+  SETTLEMENT_CLOSE_FILE, readSettlementClose, settlementCloseBytes,
+} from '../../src/home/lib/meta/run-settlement-close.mjs';
+import {
+  SETTLEMENT_INTENT_FILE, readSettlementIntent, settlementIntentBytes,
+} from '../../src/home/lib/meta/run-settlement-intent.mjs';
 import { acquireAttemptGate } from '../../src/home/lib/runner/attempt-gate.mjs';
 import {
   ATTEMPT_HANDOFF_REASONS, acceptAttemptHandoff, issueAttemptHandoff,
@@ -83,6 +89,11 @@ test('issue records a pending token that the worker can consume only once', kern
     assert.deepEqual(await acceptAttemptHandoff(accept), { accepted: false, reason: 'fenced', state: 'worker' });
     assert.deepEqual(fs.readFileSync(file), bytes);
     await assertGateReleased(attempt);
+    assert.deepEqual(await issueAttemptHandoff({ ...attempt, ...launcher }), {
+      issued: false, reason: 'fenced', state: 'worker',
+    });
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    await assertGateReleased(attempt);
   }));
 
 test('defaults take this process identity and the current clock on both sides', kernelTests, () =>
@@ -120,9 +131,9 @@ test('accepting without an owner record fences the worker without creating a fil
     await assertGateReleased(attempt);
   }));
 
-test('a closer that replaces the launcher under the gate fences the pending worker', kernelTests, () =>
+test('a closer that takes ownership before publishing intent fences the stale launcher and worker', kernelTests, () =>
   withAttempt(async (attempt, file) => {
-    const { token } = await issueAttemptHandoff(attempt);
+    const { token, generation } = await issueAttemptHandoff({ ...attempt, ...launcher });
     const gate = await acquireAttemptGate({ ...attempt, role: 'closer', timing: immediate });
     assert.equal(gate.gated, true);
     try {
@@ -134,10 +145,20 @@ test('a closer that replaces the launcher under the gate fences the pending work
     }
 
     const bytes = fs.readFileSync(file);
+    assert.equal(readSettlementIntent(attempt.runDir).kind, 'absent');
+    assert.deepEqual(await issueAttemptHandoff({ ...attempt, ...launcher }), {
+      issued: false, reason: 'fenced', state: 'closer',
+    });
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    await assertGateReleased(attempt);
     assert.deepEqual(await acceptAttemptHandoff({ ...attempt, token }), {
       accepted: false, reason: 'fenced', state: 'closer',
     });
     assert.deepEqual(fs.readFileSync(file), bytes);
+    assert.deepEqual(readAttemptOwner(attempt.runDir).value, {
+      version: 1, runId, generation: generation + 1, owner: { role: 'closer', ...worker },
+      handoff: null, updatedAt: acceptedAt,
+    });
     await assertGateReleased(attempt);
   }));
 
@@ -157,11 +178,17 @@ test('accept fences invalid and handoff-free launcher records without rewriting 
     }
   }));
 
-test('accept fences an unreadable owner path and preserves its contents', kernelTests, () =>
+test('both operations fence an unreadable owner path and preserve its contents', kernelTests, () =>
   withAttempt(async (attempt, file) => {
     fs.mkdirSync(file);
     const witness = path.join(file, 'witness');
     fs.writeFileSync(witness, 'preserve', 'utf8');
+    assert.deepEqual(await issueAttemptHandoff(attempt), {
+      issued: false, reason: 'fenced', state: 'unreadable',
+    });
+    assert.deepEqual(fs.readdirSync(file), ['witness']);
+    assert.equal(fs.readFileSync(witness, 'utf8'), 'preserve');
+    await assertGateReleased(attempt);
     assert.deepEqual(await acceptAttemptHandoff({ ...attempt, token: otherRunId }), {
       accepted: false, reason: 'fenced', state: 'unreadable',
     });
@@ -191,21 +218,93 @@ test('issuing again replaces the pending token and fences the older token', kern
     await assertGateReleased(attempt);
   }));
 
-test('issue propagates owner replacement refusals and releases the gate', kernelTests, () =>
+for (const [field, value] of Object.entries(worker)) {
+  test(`issue fences a launcher with a different ${field}`, kernelTests, () =>
+    withAttempt(async (attempt, file) => {
+      assert.equal((await issueAttemptHandoff({ ...attempt, ...launcher })).issued, true);
+      const bytes = fs.readFileSync(file);
+      assert.deepEqual(await issueAttemptHandoff({ ...attempt, ...launcher, [field]: value }), {
+        issued: false, reason: 'fenced', state: 'foreign-launcher',
+      });
+      assert.deepEqual(fs.readFileSync(file), bytes);
+      await assertGateReleased(attempt);
+    }));
+}
+
+test('issue fences an invalid owner record and releases the gate', kernelTests, () =>
+  withAttempt(async (attempt, file) => {
+    const bytes = Buffer.from('{', 'utf8');
+    fs.writeFileSync(file, bytes);
+    assert.deepEqual(await issueAttemptHandoff(attempt), { issued: false, reason: 'fenced', state: 'invalid' });
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    await assertGateReleased(attempt);
+  }));
+
+test('issue propagates an owner replacement refusal for a mismatched run ID and releases the gate', kernelTests, () =>
   withAttempt(async (attempt, file) => {
     const foreign = attemptOwnerBytes({
       version: 1, runId: otherRunId, generation: 1, owner: { role: 'launcher', ...launcher },
       handoff: null, updatedAt: issuedAt,
     });
-    for (const [bytes, reason] of [
-      [Buffer.from('{', 'utf8'), /owner record is invalid/],
-      [foreign, /owner record run ID does not match/],
-    ]) {
-      fs.writeFileSync(file, bytes);
-      await assert.rejects(issueAttemptHandoff(attempt), { code: 'EATTEMPTOWNER', message: reason });
-      assert.deepEqual(fs.readFileSync(file), bytes);
-      await assertGateReleased(attempt);
-    }
+    fs.writeFileSync(file, foreign);
+    await assert.rejects(issueAttemptHandoff({ ...attempt, ...launcher }), {
+      code: 'EATTEMPTOWNER', message: /owner record run ID does not match/,
+    });
+    assert.deepEqual(fs.readFileSync(file), foreign);
+    await assertGateReleased(attempt);
+  }));
+
+const close = {
+  finishedAt: acceptedAt, endCause: 'abandoned', endCauseReason: null,
+  recoveryDecision: { disposition: 'not_applicable', childRunId: null, reason: null },
+  reply: 'FAIL - owner gone',
+};
+const closeBytes = settlementCloseBytes({ version: 1, runId, ...close });
+const intentBytes = settlementIntentBytes({
+  version: 1, runId, ownerGeneration: 2,
+  proof: { kind: 'owner_gone', ownerRole: 'launcher', ownerPid: launcher.pid, ownerGeneration: 1, identity: 'dead' },
+  verdict: { status: 'FAIL', finished_at: acceptedAt },
+  statusPatch: { state: 'abandoned', status: 'FAIL', finished_at: acceptedAt }, close,
+});
+
+for (const [name, read, presentBytes] of [
+  [SETTLEMENT_INTENT_FILE, readSettlementIntent, intentBytes],
+  [SETTLEMENT_CLOSE_FILE, readSettlementClose, closeBytes],
+]) {
+  for (const kind of ['present', 'invalid', 'unreadable']) {
+    test(`both operations fence a matching handoff when ${name} is ${kind}`, kernelTests, () =>
+      withAttempt(async (attempt, file) => {
+        const { runDir } = attempt;
+        const { issued, token } = await issueAttemptHandoff({ ...attempt, ...launcher });
+        assert.equal(issued, true);
+        const evidence = path.join(runDir, name);
+        if (kind === 'unreadable') fs.mkdirSync(evidence);
+        else fs.writeFileSync(evidence, kind === 'present' ? presentBytes : Buffer.from('{', 'utf8'));
+        assert.equal(read(runDir).kind, kind);
+
+        const bytes = fs.readFileSync(file);
+        assert.deepEqual(await issueAttemptHandoff({ ...attempt, ...launcher }), {
+          issued: false, reason: 'fenced', state: 'terminal-evidence',
+        });
+        assert.deepEqual(fs.readFileSync(file), bytes);
+        await assertGateReleased(attempt);
+        assert.deepEqual(await acceptAttemptHandoff({ ...attempt, ...worker, token }), {
+          accepted: false, reason: 'fenced', state: 'terminal-evidence',
+        });
+        assert.deepEqual(fs.readFileSync(file), bytes);
+        await assertGateReleased(attempt);
+      }));
+  }
+}
+
+test('terminal evidence prevents first issuance when there is no owner record', kernelTests, () =>
+  withAttempt(async (attempt, file) => {
+    fs.writeFileSync(path.join(attempt.runDir, SETTLEMENT_CLOSE_FILE), closeBytes);
+    assert.deepEqual(await issueAttemptHandoff(attempt), {
+      issued: false, reason: 'fenced', state: 'terminal-evidence',
+    });
+    assert.equal(fs.existsSync(file), false);
+    await assertGateReleased(attempt);
   }));
 
 test('both operations time out with the current holder when a closer holds the gate', kernelTests, () =>

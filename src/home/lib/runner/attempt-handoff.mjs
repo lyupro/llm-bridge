@@ -1,6 +1,8 @@
-/** OW-098 D22 shares the attempt gate with external closers so a worker detached from a dead launcher cannot enter after the closer fences the attempt. */
+/** OW-098 D22 shares the attempt gate with external closers so a stale launcher or worker cannot reopen a fenced attempt. */
 import { randomUUID } from 'node:crypto';
 import { readAttemptOwner } from '../meta/run-attempt-owner.mjs';
+import { readSettlementClose } from '../meta/run-settlement-close.mjs';
+import { readSettlementIntent } from '../meta/run-settlement-intent.mjs';
 import { acquireAttemptGate, requireHeldAttemptGate } from './attempt-gate.mjs';
 import { replaceAttemptOwner } from './attempt-owner.mjs';
 
@@ -14,6 +16,23 @@ function ownerCredential({ runId, generation, owner: { role, pid, processStarted
   return Object.freeze({ runId, generation, role, pid, processStartedAt, handoffToken: handoff?.token ?? null });
 }
 
+function hasTerminalEvidence(runDir) {
+  return readSettlementIntent(runDir).kind !== 'absent' || readSettlementClose(runDir).kind !== 'absent';
+}
+
+function issuanceFenceState(runDir, pid, processStartedAt) {
+  const current = readAttemptOwner(runDir);
+  if (current.kind === 'present') {
+    // D22: a closer can die after taking ownership but before publishing its intent.
+    const { owner } = current.value;
+    if (owner.role !== 'launcher') return owner.role;
+    if (owner.pid !== pid || owner.processStartedAt !== processStartedAt) return 'foreign-launcher';
+  } else if (current.kind !== 'absent') {
+    return current.kind;
+  }
+  return hasTerminalEvidence(runDir) ? 'terminal-evidence' : null;
+}
+
 export async function issueAttemptHandoff({
   runDir, runId, pid = process.pid, processStartedAt = performance.timeOrigin,
   now = () => new Date(), gateOptions = {},
@@ -23,6 +42,9 @@ export async function issueAttemptHandoff({
   if (gate.busy) return { issued: false, reason: ATTEMPT_HANDOFF_REASONS.gateTimeout, holder: gate.holder };
 
   try {
+    const state = issuanceFenceState(runDir, pid, processStartedAt);
+    if (state !== null) return { issued: false, reason: ATTEMPT_HANDOFF_REASONS.fenced, state };
+
     const token = randomUUID();
     const updatedAt = now().toISOString();
     const record = replaceAttemptOwner(runDir, gate, {
@@ -73,6 +95,7 @@ export async function acceptAttemptHandoff({
     if (owner.role !== 'launcher') return fenced(owner.role);
     if (handoff === null) return fenced('no-handoff');
     if (handoff.token !== token) return fenced('token-mismatch');
+    if (hasTerminalEvidence(runDir)) return fenced('terminal-evidence');
 
     const record = replaceAttemptOwner(runDir, gate, {
       owner: { role: 'worker', pid, processStartedAt },
