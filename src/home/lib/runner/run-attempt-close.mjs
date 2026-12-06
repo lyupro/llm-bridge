@@ -43,7 +43,8 @@ export function decideAttemptMarker(runDir) {
 
 // OW-098 7.4f3: freeze the fresh FAIL's observations for repair to seal later.
 export function recordOwnedCrashClose(runDir, options) {
-  if (!ownsAttempt(runDir)) return Object.freeze({ recorded: false, marker: 'unowned' });
+  const gate = options?.gate;
+  if (gate === undefined && !ownsAttempt(runDir)) return Object.freeze({ recorded: false, marker: 'unowned' });
   let stage = 'marker';
   try {
     const { marker, diagnostic } = decideAttemptMarker(runDir);
@@ -51,6 +52,7 @@ export function recordOwnedCrashClose(runDir, options) {
     if (marker !== 'marked') return Object.freeze({ recorded: false, marker });
 
     stage = 'record';
+    if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
     const { reply, observations, repliesToFile } = options;
     if (typeof repliesToFile !== 'boolean') throw new TypeError('Crash reply route is required');
     const { outcome } = recordSettlementClose(runDir, { ...observations, reply: repliesToFile ? reply : null });

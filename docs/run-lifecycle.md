@@ -635,6 +635,12 @@ and does not change verdict or reply logic.
 
 ## Crashes and abandoned runs
 
+For a marked attempt, the crash handler publishes terminal artifacts only with terminal authority.
+It borrows and rechecks the gate its process already holds or takes the gate once using the
+credential the process recorded. It never waits on its own gate. If authority is denied, it
+logs a diagnostic and leaves the verdict, close, and reply to repair or the attempt's closer.
+The crash path accepts its own close record so it can replay the frozen reply.
+
 The crash handler lives in `run-codex.mjs` and applies to both halves. If the directory is already known,
 it appends the error to `stderr.log` — the file specifically for events outside the CLI protocol —
 and, when no verdict is recorded, creates `meta.json`, closes `status.json` as `failed`, and forms the

@@ -16,7 +16,7 @@ import path from 'node:path';
 import { readJsonFileSync } from '../json-file.mjs';
 import { collect, prepareVerdict, publishVerdict, exitCodeFor, AGENTS } from '../write-meta.mjs';
 import { measureWriteRefusal } from '../meta/write-refusal-measurement.mjs';
-import { setRun, adoptRun, ownAttempt } from './run-context.mjs';
+import { setRun, adoptRun, ownAttempt, recordAttemptCredential } from './run-context.mjs';
 import { closeWorkerAttempt } from './run-attempt-close.mjs';
 import { acquireTerminalAuthority } from './attempt-authority.mjs';
 import { runCodex } from './codex-cmd.mjs';
@@ -69,6 +69,7 @@ export async function worker(runDir, deps = WORKER_DEPS) {
     return;
   }
   ownAttempt(runDir);
+  if (admission.credential !== undefined) recordAttemptCredential(runDir, admission.credential);
 
   const parent = await runPass(runDir, cfg, admission.credential, true, deps);
   if (!parent?.child) {
@@ -99,6 +100,7 @@ export async function worker(runDir, deps = WORKER_DEPS) {
     return;
   }
   ownAttempt(childDir);
+  if (childAdmission.credential !== undefined) recordAttemptCredential(childDir, childAdmission.credential);
   // E17/O5e: the child spends the recovery attempt; there is deliberately no loop.
   const child = await runPass(childDir, order, childAdmission.credential, false, deps);
   deps.exit(child === null ? EXIT.FAIL : exitCodeFor(child.meta.status));

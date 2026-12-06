@@ -23,6 +23,15 @@ let currentRun = null;
 let currentAgent = null;
 // OW-098 7.4f1: the current folder can be known before registration or admission succeeds.
 let ownedAttemptDir = null;
+const attemptCredentials = new Map();
+
+export function recordAttemptCredential(dir, credential) {
+  attemptCredentials.set(path.resolve(dir), credential);
+}
+
+export function attemptCredentialFor(dir) {
+  return attemptCredentials.get(path.resolve(dir)) ?? null;
+}
 
 /**
  * Points the worker at its run folder at CLI entry and when it adopts a child, so emitReply()

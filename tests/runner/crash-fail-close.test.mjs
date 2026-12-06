@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import {
   SETTLEMENT_CLOSE_FILE, parseSettlementCloseBytes, settlementCloseBytes,
@@ -16,11 +17,13 @@ import { withTempTree } from '../temp-tree.mjs';
 
 const runnerUrl = new URL('../../src/home/lib/run-codex.mjs', import.meta.url).href;
 const contextUrl = new URL('../../src/home/lib/runner/run-context.mjs', import.meta.url).href;
+const handoffUrl = new URL('../../src/home/lib/runner/attempt-handoff.mjs', import.meta.url).href;
 const agent = 'codex-build';
 const runId = '12345678-9abc-4def-8abc-123456789abc';
 const crashMessage = 'crash before a verdict';
 const recoveryDecision = { disposition: 'not_applicable', childRunId: null, reason: null };
 const read = (dir, name) => fs.readFileSync(path.join(dir, name));
+const kernelTests = { skip: kernelLockStrategy() === null ? 'no kernel lock strategy on this platform' : false };
 
 function withAttempt(marker, work) {
   return withTempTree('crash-fail-close-', (root) => {
@@ -42,19 +45,28 @@ function withAttempt(marker, work) {
   });
 }
 
-function crash(dir, { launcher = false, owned = true, checkOrder = false } = {}) {
+function crash(dir, { launcher = false, owned = true, checkOrder = false, saveCredential = false } = {}) {
   const code = `
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
     import { installRunnerCrashBoundary } from ${JSON.stringify(runnerUrl)};
-    import { ownAttempt, setRun, setWorkerDir } from ${JSON.stringify(contextUrl)};
+    import { ownAttempt, recordAttemptCredential, setRun, setWorkerDir } from ${JSON.stringify(contextUrl)};
+    import { issueAttemptHandoff, acceptAttemptHandoff } from ${JSON.stringify(handoffUrl)};
     const dir = ${JSON.stringify(dir)};
     const repliesToFile = ${!launcher};
     installRunnerCrashBoundary(repliesToFile);
     if (repliesToFile) setWorkerDir(dir);
     setRun(dir, ${JSON.stringify(agent)});
     if (${owned}) ownAttempt(dir);
+    if (${saveCredential}) {
+      const attempt = { runDir: dir, runId: ${JSON.stringify(runId)} };
+      const issued = await issueAttemptHandoff(attempt);
+      assert.equal(issued.issued, true);
+      const authority = repliesToFile ? await acceptAttemptHandoff({ ...attempt, token: issued.token }) : issued;
+      if (repliesToFile) assert.equal(authority.accepted, true);
+      recordAttemptCredential(dir, authority.credential);
+    }
     if (${checkOrder}) {
       const assertCloseExists = () => assert.ok(fs.existsSync(path.join(dir, ${JSON.stringify(SETTLEMENT_CLOSE_FILE)})));
       if (repliesToFile) {
@@ -107,9 +119,9 @@ function assertFreshFail(dir, child, launcher = false) {
 }
 
 for (const launcher of [false, true]) {
-  test(`an owned marked ${launcher ? 'launcher' : 'worker'} crash records the close before answering`, () =>
+  test(`an owned marked ${launcher ? 'launcher' : 'worker'} crash records the close before answering`, kernelTests, () =>
     withAttempt('marked', (dir) => {
-      const child = crash(dir, { launcher, checkOrder: true });
+      const child = crash(dir, { launcher, checkOrder: true, saveCredential: true });
       const meta = assertFreshFail(dir, child, launcher);
       assert.equal(child.stderr, '');
       assert.deepEqual(parseSettlementCloseBytes(read(dir, SETTLEMENT_CLOSE_FILE)), {
@@ -120,18 +132,37 @@ for (const launcher of [false, true]) {
     }));
 }
 
-for (const [marker, owned] of [['absent', true], ['marked', false], ['unusable', true]]) {
-  const label = marker === 'absent' ? 'an owned unmarked attempt'
-    : owned ? 'an owned attempt with an unusable marker' : 'an unowned marked attempt';
-  test(`${label} answers a fresh FAIL without recording a close`, () => withAttempt(marker, (dir) => {
-    const child = crash(dir, { owned });
+test('an owned unmarked attempt answers a fresh FAIL without recording a close', () =>
+  withAttempt('absent', (dir) => {
+    const child = crash(dir);
     assertFreshFail(dir, child);
     assert.equal(fs.existsSync(path.join(dir, SETTLEMENT_CLOSE_FILE)), false);
-    assert.equal(child.stderr, marker === 'unusable' ? 'run-codex: settlement close marker: conflict\n' : '');
+    assert.equal(child.stderr, '');
+  }));
+
+function assertDiagnosticOnly(dir, child, reason) {
+  const line = `run-codex: crash terminal authority denied: ${reason}`;
+  assert.equal(child.stdout, '');
+  assert.equal(child.stderr, `${line}\n`);
+  assert.equal(read(dir, 'stderr.log').toString('utf8'), `\n${line}\n`);
+  for (const file of ['meta.json', 'reply.txt']) {
+    assert.equal(fs.existsSync(path.join(dir, file)), false, file);
+  }
+  assert.equal(JSON.parse(read(dir, 'status.json').toString('utf8')).state, 'running');
+}
+
+for (const [marker, owned, reason] of [
+  ['marked', false, 'missing-credential'],
+  ['unusable', true, 'marker-integrity'],
+]) {
+  test(`a fresh crash with ${reason} only logs the denial`, () => withAttempt(marker, (dir) => {
+    const child = crash(dir, { owned });
+    assertDiagnosticOnly(dir, child, reason);
+    assert.equal(fs.existsSync(path.join(dir, SETTLEMENT_CLOSE_FILE)), false);
   }));
 }
 
-test('a different existing close stays byte-identical while the handler answers the fresh FAIL', () =>
+test('an existing close denies a marked fresh FAIL and stays byte-identical', kernelTests, () =>
   withAttempt('marked', (dir) => {
     const before = settlementCloseBytes({
       version: 1, runId, finishedAt: '2026-12-04T20:05:00.000Z', endCause: 'completed',
@@ -139,11 +170,10 @@ test('a different existing close stays byte-identical while the handler answers 
     });
     fs.writeFileSync(path.join(dir, SETTLEMENT_CLOSE_FILE), before);
 
-    const child = crash(dir);
+    const child = crash(dir, { saveCredential: true });
 
-    assertFreshFail(dir, child);
+    assertDiagnosticOnly(dir, child, 'close-present');
     assert.deepEqual(read(dir, SETTLEMENT_CLOSE_FILE), before);
-    assert.match(child.stderr, /^run-codex: settlement close record: Publication conflict[^\r\n]*\n$/);
   }));
 
 // The subprocess cases install the handler with an explicit route; this pins the production

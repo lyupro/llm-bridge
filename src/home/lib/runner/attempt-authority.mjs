@@ -43,7 +43,7 @@ function checkedCredential(credential) {
   });
 }
 
-function evidenceDenial(runDir, credential) {
+export function evidenceDenial(runDir, credential) {
   let runId;
   try {
     runId = recordedRunId(runDir);
@@ -113,4 +113,8 @@ export async function acquireTerminalAuthority({ runDir, credential, gateOptions
 
 export function liveTerminalAuthority(runDir) {
   return authorities.get(path.resolve(runDir)) ?? null;
+}
+
+export function terminalAuthorityInProgress(runDir) {
+  return authorities.get(path.resolve(runDir)) === null;
 }

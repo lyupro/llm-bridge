@@ -22,7 +22,7 @@ import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
-import { setRun, ownAttempt, releaseAttempt } from './run-context.mjs';
+import { setRun, ownAttempt, releaseAttempt, recordAttemptCredential } from './run-context.mjs';
 import { writeOwnedRefusal } from './owned-refusal.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
@@ -312,6 +312,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       await refuseLauncherHandoff(runDir, opts.agent, handoff.reason);
       return EXIT.FAIL;
     }
+    if (handoff.marked) recordAttemptCredential(runDir, handoff.credential);
     const silencePolicy = resolveSilencePolicy(opts.agent, opts.phase);
     writeWorkerOrder(runDir, {
       agent: opts.agent,
