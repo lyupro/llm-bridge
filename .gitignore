@@ -54,3 +54,6 @@ docs/audits/
 # migration write-up on 2026-08-24). Incoming working material, not documentation of this package —
 # a reader of the storefront would take a neighbour's diagnosis for ours.
 docs/prompts/
+# OW-123 D1 (2026-12-06): second versions of workroom files copied from worktrees wt2/wt3 that differ
+# from the main copy; kept side by side for reconciliation, same nature as the workroom above.
+docs/_worktree-sync/
