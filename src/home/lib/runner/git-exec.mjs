@@ -129,16 +129,22 @@ function failedGit(code, message, cause) {
 }
 
 export function runGit(repo, args, options = {}) {
-  const { env = process.env, encoding = 'utf8', maxBuffer, input } = options;
+  const { env = process.env, encoding = 'utf8', maxBuffer, input, timeout } = options;
   const executable = gitExecutable(env);
   if (!executable) return failedGit('ENOENT', 'spawnSync git ENOENT');
 
   const safeEnv = gitEnv(env);
-  const invoke = (gitCommand, spawnOptions) => spawnSync(executable, gitArgs(repo, gitCommand), {
-    ...spawnOptions,
-    windowsHide: true,
-    env: safeEnv,
-  });
+  const deadline = timeout > 0 ? performance.now() + timeout : null;
+  const invoke = (gitCommand, spawnOptions) => {
+    const remaining = deadline === null ? timeout : Math.ceil(deadline - performance.now());
+    if (deadline !== null && remaining <= 0) return failedGit('ETIMEDOUT', 'Git execution timed out');
+    return spawnSync(executable, gitArgs(repo, gitCommand), {
+      ...spawnOptions,
+      ...(remaining === undefined ? {} : { timeout: remaining, killSignal: 'SIGKILL' }),
+      windowsHide: true,
+      env: safeEnv,
+    });
+  };
 
   const command = subcommandIndex(args);
   const subcommand = args[command];

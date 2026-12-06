@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { withTempTree } from '../temp-tree.mjs';
@@ -379,3 +380,19 @@ test('runGit forwards caller input and maxBuffer', () =>
     assert.ok(Buffer.isBuffer(raw.stderr));
     assert.equal(runGit(repo, args, { input, maxBuffer: 1 }).error?.code, 'ENOBUFS');
   }));
+
+test('runGit passes the timeout and kill signal to both Git spawns', (t) => {
+  const spawn = t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: Buffer.alloc(0) }));
+  syncBuiltinESMExports();
+  try {
+    assert.equal(runGit('test repo', ['status'], { timeout: 2_000 }).status, 0);
+    assert.equal(spawn.mock.callCount(), 2);
+    for (const { arguments: [, , options] } of spawn.mock.calls) {
+      assert.ok(options.timeout > 0 && options.timeout <= 2_000);
+      assert.equal(options.killSignal, 'SIGKILL');
+    }
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
