@@ -1,4 +1,4 @@
-/** Finds a live run for an order and waits for its verdict when a repeated launcher call attaches. */
+/** Finds the run for an order and answers a repeated launcher call. */
 import { EXIT } from './exit-codes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +18,7 @@ import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
+import { answerMarkedAttempt, hasPendingExternalClose, isMarkedAttempt } from './attach-marked.mjs';
 import { RECORDED_STATUS } from './recorded-statuses.mjs';
 import {
   attachLine, savedReplyNotice, liveAttachNotice, pendingNotice, noRunNotice, continuedLine, continuationNotice,
@@ -27,6 +28,15 @@ import {
 // wait here leaves the launcher free to return before a caller's time ceiling kills it.
 const POLL_MS = 500;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const WORKER_DEATH_REASON = 'run worker process died without recording a verdict';
+
+function workerDeathExtraLines(runDir) {
+  return [
+    `Log: llm-bridge read ${runDir}`,
+    'Any Codex changes remain in the tree — check them with git status',
+    noRecountLine(runDir),
+  ];
+}
 
 // The 2026-08-10_220535_plan25-2-install-table-two-roots incident showed that ATTACH alone
 // can be mistaken for this pass. Distinguish a saved answer from a live run whose verdict is
@@ -101,8 +111,8 @@ export async function waitForReply(runDir, workerPid, status) {
  * where the verdict exists and the run is not closed — judged by meta.json, a repeat arriving in
  * that window would be refused and sent to the continuation gate instead of being answered. The
  * promise being kept here is that repeating the command is always safe, and a promise with a
- * window in it is not one. markAbandoned() closes dead runs with FAIL before the gate, so this
- * path only covers a live run that has not recorded a verdict yet.
+ * window in it is not one. markAbandoned() closes dead unmarked runs before the pass gate.
+ * OW-098 D22 sends dead marked runs and unfinished external closes through the attempt gate.
  *
  * A repeat that arrives after the verdict is answered from disk rather than refused, for the same
  * reason. A `continue:` grant may attach to a run created from it: the 2026-09-23 dispatcher
@@ -147,7 +157,7 @@ export async function attach({
       candidate = entry;
       break;
     }
-    if (workerMayBeAlive({ runDir: dir, status: entry.status })) {
+    if (workerMayBeAlive({ runDir: dir, status: entry.status }) || isMarkedAttempt(dir)) {
       candidate = entry;
       break;
     }
@@ -176,17 +186,27 @@ export async function attach({
   let releasedBeforeWait = false;
   return answerRun(candidate, true);
 
+  async function startWaiting(entry, runDir) {
+    if (!releasedBeforeWait) {
+      releasedBeforeWait = true;
+      await beforeWait?.();
+    }
+    announceLiveAttach(runDir, orderId, entry.status.started_at);
+  }
+
   async function answerRun(entry, followSuccessor) {
     const runDir = path.join(runsRoot, entry.run);
     const replyPath = path.join(runDir, 'reply.txt');
-    if (fs.existsSync(replyPath)) {
+    const hasReply = fs.existsSync(replyPath);
+    if (hasPendingExternalClose(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
+    if (hasReply) {
       announceSavedReply(runDir, orderId, entry.status.started_at);
       const reply = fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
       return afterReply(entry, followSuccessor, true, reply);
     }
-    // A successor can already be dead when the anchor's saved answer is read.
-    if (!followSuccessor && !workerMayBeAlive({ runDir, status: entry.status })) {
-      return answerDeath(entry, runDir);
+    // A successor or marked anchor can already be dead when we attach to it.
+    if ((!followSuccessor || isMarkedAttempt(runDir)) && !workerMayBeAlive({ runDir, status: entry.status })) {
+      return answerDeath(entry, runDir, followSuccessor);
     }
     // On 2026-08-13 a killed waiting call became an invented FAIL over a run already finished OK.
     // A distinct call outcome lets the dispatcher inspect disk without mistaking pending for failure.
@@ -194,16 +214,28 @@ export async function attach({
       announcePending(runDir, orderId, entry.status.started_at);
       return EXIT.PENDING;
     }
-    if (!releasedBeforeWait) {
-      releasedBeforeWait = true;
-      await beforeWait?.();
-    }
-    announceLiveAttach(runDir, orderId, entry.status.started_at);
+    await startWaiting(entry, runDir);
     const replyText = await waitForReply(runDir, entry.status.pid, entry.status);
+    if (hasPendingExternalClose(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
     if (replyText !== null) {
       return afterReply(entry, followSuccessor, false, replyText);
     }
-    return answerDeath(entry, runDir);
+    return answerDeath(entry, runDir, followSuccessor);
+  }
+
+  function answerExternalClose(entry, runDir, followSuccessor) {
+    return answerMarkedAttempt(runDir, {
+      agent: entry.status.agent, reason: WORKER_DEATH_REASON,
+      action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir), noWait,
+      announcePending: () => announcePending(runDir, orderId, entry.status.started_at),
+      startWaiting: () => startWaiting(entry, runDir),
+      waitForPoll: () => sleep(POLL_MS),
+      answerReply: (reply) => afterReply(entry, followSuccessor, false, reply),
+      answerRecordedDeath: () => {
+        const meta = readJsonFile(path.join(runDir, 'meta.json'));
+        return meta ? answerRecordedDeath(runDir, meta) : null;
+      },
+    });
   }
 
   function reportRejected(runDir, meta) {
@@ -242,33 +274,31 @@ export async function attach({
     return code;
   }
 
-  function answerDeath(entry, runDir) {
-    // Preserve the existing outcome if a worker dies after this attach begins. Dead anchors are
-    // excluded above; assigning an abandoned verdict is pass 2 of Plan_11 and remains separate.
+  function answerDeath(entry, runDir, followSuccessor) {
+    // Preserve the verdict if a worker dies after recording it but before saving its reply.
     const meta = readJsonFile(path.join(runDir, 'meta.json'));
-    if (meta) {
-      if (reportRejected(runDir, meta)) return EXIT.FAIL;
-      const variant = postRunActionVariant(meta);
-      // OW-092 D4: the first published meta.json already contains the folder measurement.
-      const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
-      console.log(
-        [
-          `${meta.status} — ${meta.reason || 'verdict recorded, worker process response not saved'}`,
-          ...(variant ? [orderDiagnosticMessage('next-action', { variant })] : []),
-          ...(folderCheck !== null ? [folderCheck] : []),
-          `Run: ${runDir}`,
-        ].join('\n'),
-      );
-      return exitCodeFor(meta.status);
-    }
-    const { reply } = writeFailure(runDir, entry.status.agent, 'run worker process died without recording a verdict', {
-      action: 'fail-no-result', extraLines: [
-        `Log: llm-bridge read ${runDir}`,
-        'Any Codex changes remain in the tree — check them with git status',
-        noRecountLine(runDir),
-      ],
+    if (meta) return answerRecordedDeath(runDir, meta);
+    if (isMarkedAttempt(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
+    const { reply } = writeFailure(runDir, entry.status.agent, WORKER_DEATH_REASON, {
+      action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir),
     });
     console.log(reply);
     return EXIT.FAIL;
+  }
+
+  function answerRecordedDeath(runDir, meta) {
+    if (reportRejected(runDir, meta)) return EXIT.FAIL;
+    const variant = postRunActionVariant(meta);
+    // OW-092 D4: the first published meta.json already contains the folder measurement.
+    const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
+    console.log(
+      [
+        `${meta.status} — ${meta.reason || 'verdict recorded, worker process response not saved'}`,
+        ...(variant ? [orderDiagnosticMessage('next-action', { variant })] : []),
+        ...(folderCheck !== null ? [folderCheck] : []),
+        `Run: ${runDir}`,
+      ].join('\n'),
+    );
+    return exitCodeFor(meta.status);
   }
 }

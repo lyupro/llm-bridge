@@ -79,9 +79,9 @@ export async function passGate({ opts, taskText, header, projectRunsRoot, repoRo
   // The 2026-08-10_220535_plan25-2-install-table-two-roots incident exposed this ordering: an
   // invalid grant must refuse before attach can print an older run's verdict (Plan_63 D8: the
   // grant alone means continuation, so "grant without flag" no longer exists).
-  // markAbandoned() ran before this gate, so a dead runner already has meta.json with FAIL.
-  // A run without a verdict can therefore only still be in flight; ordinary repeats go through
-  // attach() after this gate. Repeated continuation calls attach first because their grant is spent.
+  // markAbandoned() closed dead unmarked runs before this gate. OW-098 D22 leaves dead marked
+  // runs for attach() to settle. Ordinary repeats attach after this gate. Repeated continuation
+  // calls attach first because their grant is spent.
   if (grant?.kind === 'resume') {
     const resumeError = resumeRefusal(projectRunsRoot, startedChain, opts.orderId, grant, { agent: opts.agent, phase: opts.phase });
     if (resumeError) die(resumeError, { action: 'grant-decision' });
