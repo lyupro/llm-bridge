@@ -31,7 +31,9 @@ export async function appendCliStart(args) {
   return run;
 }
 
-export async function appendServerRecords(run, { project, configHome, configFile, pluginDir, bootstrapped }) {
+export async function appendServerRecords(run, {
+  project, configFile, pluginDir, bootstrapped, home, systemRoots = [], moduleFiles = [],
+}) {
   // Keep the wire order and value domains from Q2 and Q3 of scout run
   // 2026-12-07_123422_plan84-s4c3b3-log-records-20261207 so D11 can rehearse
   // each record signature without depending on the live host or provider.
@@ -46,12 +48,17 @@ export async function appendServerRecords(run, { project, configHome, configFile
     add({ message: 'database schema bootstrap completed', migrations: 70, durationMs: 8, ...server });
   }
 
+  // Q6 reserves short records for these case-config children. The ordinary
+  // paths use the Q9 tuples so a D11 rehearsal exercises the same allowance.
+  const configDir = path.dirname(configFile);
   for (const [watchPath, type, short] of [
-    [project, 'directory', false],
-    [configHome, 'directory', false],
-    [project, 'directory', true],
-    [configHome, 'entries', true],
-    [configFile, 'file', true],
+    [project, 'entries', false],
+    ...(home ? [[home, 'entries', false]] : []),
+    ...systemRoots.map((root) => [root, 'entries', false]),
+    [configDir, 'directory', false],
+    [pluginDir, 'directory', false],
+    ...moduleFiles.map((file) => [file, 'file', false]),
+    ...['AGENTS.md', 'skill', 'skills'].map((name) => [path.join(configDir, name), 'file', true]),
   ]) {
     const directory = type === 'directory';
     const watcher = { path: watchPath, type, ignores: directory ? 6 : 0 };
