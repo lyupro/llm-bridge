@@ -23,7 +23,7 @@ async function readStream(root) {
   return parseOpenCodeStream(stdout);
 }
 
-test('qualifies the deterministic scout refusal and drains the worker without launching the bridge CLI', () =>
+test('qualifies the deterministic scout refusal with the provider error envelope and drains the worker', () =>
   withTempTree('opencode-refusal-', async (tree) => {
     const { root, launches, verdict } = await qualify(tree);
     const capture = path.join(root, 'capture');
@@ -87,7 +87,9 @@ test('the refusal is recorded in session rows and completes the native log', () 
       const messages = db.prepare('SELECT data FROM session_message WHERE session_id = ? ORDER BY seq')
         .all(verdict.sessionId).map(({ data }) => JSON.parse(data));
       assert.deepEqual(messages.map(({ role }) => role), ['user', 'assistant', 'tool', 'assistant']);
-      assert.equal(messages[2].content, call.resultText);
+      assert.deepEqual(JSON.parse(messages[2].content), {
+        error: { type: 'unknown', message: call.resultText }, content: [],
+      });
       assert.equal(messages[3].content, 'Plan_84 D9 rehearsal complete.');
       const part = db.prepare("SELECT data FROM session_part WHERE session_id = ? AND type = 'tool'")
         .get(verdict.sessionId);
@@ -129,7 +131,9 @@ test('each refusal witness is independently required', () => withTempTree('openc
   await writeStream(tool, final);
   const outcome = { versionOk: true, status: 0, timedOut: false, quiet: true };
   const call = { kind: 'tool-call' };
-  const continuation = { kind: 'continuation', toolContent: tool.part.state.error };
+  const message = tool.part.state.error;
+  const envelope = { error: { type: 'unknown', message }, content: [] };
+  const continuation = { kind: 'continuation', toolContent: JSON.stringify(envelope) };
   const judge = (requests = [call, continuation], overrides = {}) =>
     evaluateRefusal(tree, requests, { ...outcome, ...overrides }, { marker, hasForeignInstructions: false });
 
@@ -143,6 +147,27 @@ test('each refusal witness is independently required', () => withTempTree('openc
   const wrongError = await judge([call, { ...continuation, toolContent: missingQuestions }]);
   assert.equal(wrongError.continuationSeen, false);
   assert.equal(wrongError.refused, false);
+  for (const [label, toolContent] of [
+    ['plain error text', message],
+    ['different message', JSON.stringify({ ...envelope, error: { ...envelope.error, message: `${message}!` } })],
+    ['different newline', JSON.stringify({ ...envelope, error: { ...envelope.error, message: message.replace('\n', '\r\n') } })],
+    ['extra envelope key', JSON.stringify({ ...envelope, extra: true })],
+    ['extra error key', JSON.stringify({ ...envelope, error: { ...envelope.error, extra: true } })],
+    ['missing content', JSON.stringify({ error: envelope.error })],
+    ['missing error type', JSON.stringify({ ...envelope, error: { message } })],
+    ['different error type', JSON.stringify({ ...envelope, error: { ...envelope.error, type: 'other' } })],
+    ['non-string error message', JSON.stringify({ ...envelope, error: { ...envelope.error, message: [message] } })],
+    ['non-empty content', JSON.stringify({ ...envelope, content: [message] })],
+    ['non-array content', JSON.stringify({ ...envelope, content: { length: 0 } })],
+    ['non-object envelope', JSON.stringify([envelope])],
+    ['non-object error', JSON.stringify({ ...envelope, error: [message] })],
+    ['invalid JSON', '{invalid'],
+    ['non-string tool content', envelope],
+  ]) {
+    const verdict = await judge([call, { ...continuation, toolContent }]);
+    assert.equal(verdict.continuationSeen, false, label);
+    assert.equal(verdict.refused, false, label);
+  }
   for (const events of [
     [tool],
     [{ ...tool, sessionID: undefined }, { ...final, sessionID: undefined }],

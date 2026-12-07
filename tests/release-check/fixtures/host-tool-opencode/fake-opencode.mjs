@@ -236,13 +236,16 @@ async function run(args) {
   assert.ok(tool);
   let state;
   let output;
+  let toolContent;
   try {
     ({ content: output } = await tool.execute(input));
+    toolContent = output;
   } catch (error) {
     // Plan_84 journal 2026-12-07 ~13:35 and advisor 2026-12-06_235223_plan84-s4c3b-rehearsal-20261206
     // require the plugin error in both the OpenCode tool state and the provider continuation.
     output = error.message;
     state = { status: 'error', input, error: output };
+    toolContent = JSON.stringify({ error: { type: 'unknown', message: output }, content: [] });
   }
   const reportedOutput = mode === 'normalize-tool-result' ? output.replaceAll('\r\n', '\n') : output;
   const toolPart = { id: 'part_run', tool: name, state: state ?? { status: 'completed', input, output: reportedOutput } };
@@ -251,7 +254,7 @@ async function run(args) {
 
   messages.push(
     { role: 'assistant', tool_calls: [{ id, type: 'function', function: { name, arguments: argsText } }] },
-    { role: 'tool', tool_call_id: id, content: mode === 'empty-continuation' ? '' : output },
+    { role: 'tool', tool_call_id: id, content: mode === 'empty-continuation' ? '' : toolContent },
   );
   if (foreign?.phase === 'continuation') messages.push({ role: 'system', content: foreign.text });
   const continuation = await post(options, body);

@@ -7,9 +7,22 @@ import { parseOpenCodeStream } from './host-tool-opencode-stream.mjs';
 
 const missingQuestions = orderRuleMessage('scout-questions', { violation: 'missing' }).trimEnd();
 
-function includesError(content, error) {
-  return typeof content === 'string' ? content.includes(error) : Array.isArray(content)
-    && content.some((part) => part?.type === 'text' && typeof part.text === 'string' && part.text.includes(error));
+function hasExactKeys(value, first, second) {
+  return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
+    && Object.keys(value).length === 2 && Object.hasOwn(value, first) && Object.hasOwn(value, second);
+}
+
+function matchesErrorEnvelope(toolContent, resultText) {
+  if (typeof toolContent !== 'string') return false;
+  let envelope;
+  try {
+    envelope = JSON.parse(toolContent);
+  } catch {
+    return false;
+  }
+  return hasExactKeys(envelope, 'error', 'content') && hasExactKeys(envelope.error, 'type', 'message')
+    && envelope.error.type === 'unknown' && typeof envelope.error.message === 'string'
+    && envelope.error.message === resultText && Array.isArray(envelope.content) && envelope.content.length === 0;
 }
 
 export async function evaluateRefusal(tree, requests, {
@@ -30,8 +43,9 @@ export async function evaluateRefusal(tree, requests, {
   const finalText = typeof lastText === 'string' && lastText.trimEnd().endsWith(marker);
   const toolCalls = requests.filter(({ kind }) => kind === 'tool-call');
   const continuations = requests.filter(({ kind }) => kind === 'continuation');
+  // Plan_84 journal 2026-12-07 ~13:52, live point 7: OpenCode 2.4.5 JSON-escapes the error in its tool message.
   const continuationSeen = toolErrored && call.resultText.length > 0 && continuations.length === 1
-    && includesError(continuations[0].toolContent, call.resultText);
+    && matchesErrorEnvelope(continuations[0].toolContent, call.resultText);
 
   const launchWitness = 'launches.jsonl';
   const [stubArgv, captures, runs] = await Promise.all([
