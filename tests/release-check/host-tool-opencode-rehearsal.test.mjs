@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync } from 'node:fs';
-import { readdir, writeFile } from 'node:fs/promises';
+import { appendFile, open, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { qualifyOpenCode } from '../../scripts/release-check/host-tool-opencode-qualify.mjs';
 import { rehearseOpenCode } from '../../scripts/release-check/host-tool-opencode-rehearsal.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
@@ -14,6 +15,7 @@ const cli = fileURLToPath(new URL('../../scripts/release-check/host-tool-opencod
 const seedSessionId = 'ses_private_seed_witness';
 const successSessionId = 'ses_private_success_witness';
 const databasePath = (dataRoot) => path.join(dataRoot, 'opencode', 'opencode.db');
+const logPath = (dataRoot) => path.join(dataRoot, 'opencode', 'log', 'opencode.log');
 
 async function rehearse(overrides, checkAllocation) {
   const tree = makeTempTree('oc-rehearsal-');
@@ -24,7 +26,7 @@ async function rehearse(overrides, checkAllocation) {
       roots[role] = root;
     },
     test: {
-      stub, tree, version: '2.4.5', database: true,
+      stub, tree, version: '2.4.5', database: true, nativeLog: true,
       seed: { sessionId: seedSessionId },
       success: { sessionId: successSessionId },
       ...overrides,
@@ -54,11 +56,63 @@ test('passes the guarded success turn and reports only statuses, reason codes an
   assert.deepEqual(success, { status: 'pass', reasons: [], comparison: 'pass' });
   assert.equal(counts.authorizedSessionRows, 1);
   assert.equal(counts.authorizedValueRows, 1);
+  assert.ok(counts.logBytesAppended > 0);
   assert.ok(Object.values(counts).every((count) => Number.isSafeInteger(count) && count >= 0));
   for (const value of [seedSessionId, successSessionId, roots.dataRoot, 'Grüße', 'Привет']) {
     assert.ok(!json.includes(value));
   }
   assert.equal((await readdir(roots.caseTreesParent)).length, 2);
+});
+
+test('qualification returns the version and run argv recorded by the fake executable', async () => {
+  const tree = makeTempTree('oc-rehearsal-argv-');
+  const { root, launches, verdict } = await qualifyOpenCode({
+    test: { stub, tree, version: '2.4.5', database: true, nativeLog: true },
+  });
+  assert.equal(verdict.qualified, true);
+  const capture = await readFile(path.join(root, 'capture', 'launch-argv.jsonl'), 'utf8');
+  assert.deepEqual(capture.trimEnd().split(/\r?\n/u).map((line) => JSON.parse(line)), [launches.version, launches.run]);
+});
+
+test('rejects a foreign prompt appended to the guarded turn log', async () => {
+  const { verdict } = await rehearse({ success: { mode: 'foreign-log-record', sessionId: successSessionId } });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'fail');
+  assert.ok(verdict.cases.success.reasons.includes('log-record-unauthorized'));
+  assert.ok(!JSON.stringify(verdict).includes('Foreign rehearsal prompt.'));
+});
+
+test('rejects changes to the earlier log bytes even with a valid suffix', async () => {
+  const { verdict } = await rehearse({
+    beforeAfterSnapshot: async ({ dataRoot }) => {
+      const log = await open(logPath(dataRoot), 'r+');
+      try {
+        const { bytesWritten } = await log.write(Buffer.from('T', 'utf8'), 0, 1, 0);
+        assert.equal(bytesWritten, 1);
+      } finally {
+        await log.close();
+      }
+    },
+  });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'fail');
+  assert.ok(verdict.cases.success.reasons.includes('log-changed'));
+});
+
+test('rejects duplicate host evidence and still compares the after snapshot', async () => {
+  const { verdict } = await rehearse({
+    beforeAfterSnapshot: async ({ caseRoot }) => {
+      const file = path.join(caseRoot, 'capture', 'pids.jsonl');
+      const witness = await readFile(file, 'utf8');
+      const host = witness.trimEnd().split(/\r?\n/u).find((line) => JSON.parse(line).role === 'host');
+      assert.ok(host);
+      await appendFile(file, host + '\n', 'utf8');
+    },
+  });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'fail');
+  assert.ok(verdict.cases.success.reasons.includes('log-evidence-invalid'));
+  assert.equal(verdict.cases.success.comparison, 'fail');
 });
 
 test('fails when the success turn changes one column in the seeded history', async () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startDetachedWriter } from './detached-writer.mjs';
@@ -12,7 +12,7 @@ import { appendCliStart, appendServerRecords } from './fake-opencode-log.mjs';
 const sessionId = process.env.FAKE_OPENCODE_SESSION_ID ?? 'ses_plan84_fixture';
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const database = process.env.FAKE_OPENCODE_DB === '1';
-// The native log stays opt-in until the rehearsal declares it as an append-only log (Plan_84 S4c3b3e).
+// Keep native logging opt-in for the Plan_84 D11 rehearsal.
 const nativeLog = database && process.env.FAKE_OPENCODE_LOG === '1';
 const serveArgs = ['serve', '--stdio', '--port', '0'];
 
@@ -251,10 +251,21 @@ async function run(args) {
     const bootstrapped = await writeTurn({
       messages: [...messages, { role: 'assistant', content: finalPart.text }], toolPart, finalPart, callId: id,
     });
-    if (nativeLog) await appendServerRecords(serverRun, {
-      project: process.cwd(), configHome: process.env.XDG_CONFIG_HOME, configFile: process.env.OPENCODE_CONFIG,
-      pluginDir, bootstrapped,
-    });
+    if (nativeLog) {
+      await appendServerRecords(serverRun, {
+        project: process.cwd(), configFile: path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'opencode.json'),
+        pluginDir, bootstrapped,
+      });
+      if (mode === 'foreign-log-record') {
+        // D11 arbiter pre-mortem 1 requires rejecting a copied prompt even with the original prefix intact.
+        const foreignArgs = JSON.stringify(JSON.stringify([...args.slice(0, -1), 'Foreign rehearsal prompt.']));
+        const record = [
+          `timestamp=${new Date().toISOString()} level=INFO run=${serverRun}`,
+          `message="cli starting" version=2.4.5 channel=latest local=false args=${foreignArgs} role=cli\n`,
+        ].join(' ');
+        await appendFile(path.join(process.env.XDG_DATA_HOME, 'opencode', 'log', 'opencode.log'), record, 'utf8');
+      }
+    }
   }
   emit('text', finalPart);
   emit('step_finish', { reason: 'stop' });
@@ -265,6 +276,10 @@ const args = process.argv.slice(2);
 assert.equal(process.env.OPENCODE_DISABLE_CLAUDE_CODE, '1');
 assert.equal(process.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
 assert.equal(process.env.OPENCODE_TEST_HOME, path.resolve('..', 'home'));
+if (nativeLog) {
+  const capture = path.join(process.env.HOST_TOOL_PROBE_CAPTURE_DIR, 'launch-argv.jsonl');
+  await appendFile(capture, JSON.stringify(args) + '\n', 'utf8');
+}
 if (args.length === 1 && args[0] === '--version') {
   assert.ok(process.env.FAKE_OPENCODE_VERSION);
   if (nativeLog) await appendCliStart(args);

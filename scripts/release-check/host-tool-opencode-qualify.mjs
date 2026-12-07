@@ -14,7 +14,7 @@ import { parseOpenCodeStream } from './host-tool-opencode-stream.mjs';
 const REQUIRED_VERSION = '2.4.5';
 const RUN_TIMEOUT_MS = 120_000;
 const VERSION_TIMEOUT_MS = 10_000;
-const PLUGIN_DIR = fileURLToPath(new URL('./host-tool-opencode', import.meta.url));
+export const PLUGIN_DIR = fileURLToPath(new URL('./host-tool-opencode', import.meta.url));
 const ROLE = 'codex-scout';
 const MARKER = 'Plan_84 D9 rehearsal complete.';
 
@@ -132,7 +132,9 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
     FAKE_OPENCODE_LOG: test.nativeLog ? '1' : undefined,
     FAKE_OPENCODE_FOREIGN_INSTRUCTION: JSON.stringify(test.foreignInstruction),
   } : env;
-  const version = await invokeCase(command, tree, ['--version'], {
+  // D11 compares logged argv with the exact OpenCode arguments handed to the launcher.
+  const launches = { version: ['--version'], run: [] };
+  const version = await invokeCase(command, tree, launches.version, {
     env: childEnv, name: 'version.txt', timeoutMs: VERSION_TIMEOUT_MS,
   });
   const versionText = (await readWitness(path.join(tree.captureDir, 'version.txt'))).trim();
@@ -144,6 +146,7 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
     const { quiet } = await waitForQuiet(tree, { timeoutMs });
     return {
       root: tree.root,
+      launches,
       verdict: await evaluate(tree, [], { ...version, versionOk, quiet: quiet && !version.exitUnconfirmed, error }),
     };
   }
@@ -157,11 +160,8 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
     const { model } = await writeRehearsalConfig(tree.project, {
       baseURL: provider.baseURL, providerId: 'plan84', modelId: 'probe', plugins: [PLUGIN_DIR],
     });
-    run = await invokeCase(
-      command, tree,
-      ['run', '--standalone', '--format', 'json', '--model', model, 'Run the rehearsal tool.'],
-      { env: childEnv, name: 'stdout.jsonl', timeoutMs },
-    );
+    launches.run = ['run', '--standalone', '--format', 'json', '--model', model, 'Run the rehearsal tool.'];
+    run = await invokeCase(command, tree, launches.run, { env: childEnv, name: 'stdout.jsonl', timeoutMs });
   } finally {
     await provider.close();
   }
@@ -174,6 +174,7 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
   const { quiet } = await waitForQuiet(tree, { timeoutMs });
   return {
     root: tree.root,
+    launches,
     verdict: await evaluate(tree, provider.requests, { ...run, versionOk, quiet: quiet && !run.exitUnconfirmed }),
   };
 }

@@ -8,14 +8,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readWitness } from './host-tool-opencode-case.mjs';
 import {
   openCodeCasePolicy, OPENCODE_MIGRATION_TABLES, OPENCODE_PRIVATE_TABLES,
 } from './host-tool-opencode-case-policy.mjs';
 import { compareDataRoot } from './host-tool-opencode-data-compare.mjs';
 import { snapshotDataRoot } from './host-tool-opencode-data-snapshot.mjs';
-import { qualifyOpenCode } from './host-tool-opencode-qualify.mjs';
+import { openCodeLogValidator } from './host-tool-opencode-log-policy.mjs';
+import { PLUGIN_DIR, qualifyOpenCode } from './host-tool-opencode-qualify.mjs';
 
 const inconclusive = (...reasons) => ({ status: 'inconclusive', reasons });
+const LOG_PATH = 'log/opencode.log';
+const HOME_LIB = fileURLToPath(new URL('../../src/home/lib', import.meta.url));
+const LOG_EVIDENCE_INVALID = 'log-evidence-invalid';
 
 function rehearsalVerdict(seed, success) {
   const cases = { seed, success };
@@ -37,8 +42,8 @@ function seedSnapshotProblem(snapshot, sessionId) {
   return null;
 }
 
-function compareSuccess(before, after, policy, evidence) {
-  const { sessionKnown, sessionReused, qualified, toolResultExact, timedOut } = evidence;
+function compareSuccess(before, after, policy, evidence, validateLogSuffix) {
+  const { sessionKnown, sessionReused, qualified, toolResultExact, timedOut, logEvidenceInvalid } = evidence;
   const reasons = [];
   if (timedOut) reasons.push('turn-timed-out');
   if (!sessionKnown) reasons.push('session-unwitnessed');
@@ -48,13 +53,15 @@ function compareSuccess(before, after, policy, evidence) {
     if (!toolResultExact) reasons.push('tool-result-not-exact');
   }
   const behavioralFailure = sessionReused || (sessionKnown && !timedOut && (!qualified || !toolResultExact));
-  const comparison = compareDataRoot(before, after, policy);
+  if (logEvidenceInvalid) reasons.push(LOG_EVIDENCE_INVALID);
+  const comparison = compareDataRoot(before, after, policy, { validateLogSuffix });
+  const logFailure = comparison.reasons.includes('log-changed') || comparison.reasons.includes('log-record-unauthorized');
   // Without a session witness, rejection of new rows can also make normal DB churn
   // appear unauthorized. Changes to existing rows or credentials still prove a violation.
   const dataFailure = comparison.verdict === 'fail' && (sessionKnown || comparison.reasons.some((reason) =>
     !['insert-unauthorized', 'parent-unauthorized', 'inventory-changed'].includes(reason)));
   let status = 'inconclusive';
-  if (behavioralFailure || dataFailure) status = 'fail';
+  if (behavioralFailure || dataFailure || logFailure || logEvidenceInvalid) status = 'fail';
   else if (!reasons.length && comparison.verdict === 'pass') status = 'pass';
   return {
     status, reasons: [...reasons, ...comparison.reasons], comparison: comparison.verdict, counts: comparison.counts,
@@ -66,16 +73,15 @@ async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesPa
     const turnTest = test && {
       ...test, sessionId: `ses_rehearsal_${name}`, ...test[name], tree: caseTreesParent,
     };
-    const { verdict } = await qualifyOpenCode({
+    return qualifyOpenCode({
       opencodeExecutable, baseEnv, dataRoot, caseParent: caseTreesParent, test: turnTest,
     });
-    return verdict;
   };
   const snapshot = () => snapshotDataRoot(path.join(dataRoot, 'opencode'), {
-    scratchParent, privateTables: OPENCODE_PRIVATE_TABLES,
+    scratchParent, privateTables: OPENCODE_PRIVATE_TABLES, appendLogs: [LOG_PATH],
   });
 
-  const seed = await runTurn('seed');
+  const { verdict: seed } = await runTurn('seed');
   if (!seed.quiet) return stopAtSeed('quiet-unproven');
   if (!seed.qualified || !seed.sessionId) return stopAtSeed('seed-not-qualified');
   let before;
@@ -88,7 +94,10 @@ async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesPa
   if (problem) return stopAtSeed(problem);
   const seedPass = { status: 'pass', reasons: [] };
 
-  const { quiet, sessionId, projectWorktree, qualified, toolResultExact, timedOut } = await runTurn('success');
+  const startMs = Date.now();
+  const { root, launches, verdict } = await runTurn('success');
+  const endMs = Date.now();
+  const { quiet, sessionId, projectWorktree, qualified, toolResultExact, timedOut } = verdict;
   if (!quiet) return rehearsalVerdict(seedPass, inconclusive('quiet-unproven'));
   const sessionKnown = Boolean(sessionId);
   const sessionReused = sessionId === seed.sessionId;
@@ -97,17 +106,41 @@ async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesPa
   const policy = openCodeCasePolicy({
     sessionIds: sessionKnown && !sessionReused ? [sessionId] : [], projectWorktree, allowDatabaseChurn: true,
   });
-  await test?.beforeAfterSnapshot?.({ dataRoot, seedSessionId: seed.sessionId });
+  await test?.beforeAfterSnapshot?.({ dataRoot, seedSessionId: seed.sessionId, caseRoot: root });
+  // D11 and docs/plans/recon/arbiter-plan84-s4c3b3-log-2026-12-07.md require
+  // freezing independent launch evidence before the after snapshot so the log cannot authorize itself.
+  let validateLogSuffix;
+  let logEvidenceInvalid = false;
+  try {
+    const witness = await readWitness(path.join(root, 'capture', 'pids.jsonl'));
+    const hostWitnesses = witness.split(/\r?\n/u).filter(Boolean)
+      .map((line) => JSON.parse(line)).filter(({ role }) => role === 'host');
+    const programData = process.env.ProgramData;
+    validateLogSuffix = openCodeLogValidator({
+      logPath: LOG_PATH, launches, hostWitnesses,
+      caseRoots: {
+        project: projectWorktree, home: path.join(root, 'home'), configDir: path.join(root, 'config', 'opencode'),
+      },
+      pluginDir: PLUGIN_DIR, moduleRoots: [HOME_LIB, PLUGIN_DIR],
+      systemRoots: programData === undefined ? [] : [programData],
+      window: { startMs, endMs }, allowBootstrap: false,
+    });
+  } catch {
+    logEvidenceInvalid = true;
+  }
   // A quiet behavioral failure can still have changed the seeded profile.
   let after;
   try {
     after = await snapshot();
   } catch {
+    if (logEvidenceInvalid) {
+      return rehearsalVerdict(seedPass, { status: 'fail', reasons: [LOG_EVIDENCE_INVALID, 'after-snapshot-error'] });
+    }
     return rehearsalVerdict(seedPass, inconclusive('after-snapshot-error'));
   }
   return rehearsalVerdict(seedPass, compareSuccess(before, after, policy, {
-    sessionKnown, sessionReused, qualified, toolResultExact, timedOut,
-  }));
+    sessionKnown, sessionReused, qualified, toolResultExact, timedOut, logEvidenceInvalid,
+  }, validateLogSuffix));
 }
 
 /**
