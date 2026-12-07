@@ -108,6 +108,7 @@ test('qualifies the provider, plugin worker, stub and final answer with a title 
   const { root, verdict } = await fake({ version: 'opencode v2.4.5' });
   const capture = path.join(root, 'capture');
   assert.deepEqual(verdict, {
+    sessionId: 'ses_plan84_fixture', projectWorktree: path.join(root, 'project'), toolResultExact: true,
     versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
     continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false,
     quiet: true, qualified: true,
@@ -138,8 +139,9 @@ for (const [phase, text, label] of [
   ['tool-call', 'CLAUDE.md', 'claude-md'],
 ]) {
   test(`refuses ${label} in a ${phase} request (${text.includes('\\') ? 'backslash spelling' : 'literal text'})`, async () => {
-    const { verdict } = await fake({ foreignInstruction: { phase, text } });
+    const { root, verdict } = await fake({ foreignInstruction: { phase, text } });
     assert.deepEqual(verdict, {
+      sessionId: 'ses_plan84_fixture', projectWorktree: path.join(root, 'project'), toolResultExact: true,
       versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
       continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [label],
       timedOut: false, quiet: true, qualified: false,
@@ -159,8 +161,9 @@ test('qualifies a run without a title request', async () => {
 });
 
 test('refuses two title requests even when the tool call and continuation complete', async () => {
-  const { verdict } = await fake({ mode: 'two-titles' });
+  const { root, verdict } = await fake({ mode: 'two-titles' });
   assert.deepEqual(verdict, {
+    sessionId: 'ses_plan84_fixture', projectWorktree: path.join(root, 'project'), toolResultExact: true,
     versionOk: true, providerRequests: 4, titleRequests: 2, toolOffered: true, stubLaunches: 1, toolCompleted: true,
     continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false,
     quiet: true, qualified: false,
@@ -171,8 +174,9 @@ for (const [mode, mismatches] of [
   ['two-tool-calls', []], ['two-continuations', []], ['extra-mismatch', ['missing-tool']],
 ]) {
   test(`refuses ${mode} even when the tool call and continuation complete`, async () => {
-    const { verdict } = await fake({ mode });
+    const { root, verdict } = await fake({ mode });
     assert.deepEqual(verdict, {
+      sessionId: 'ses_plan84_fixture', projectWorktree: path.join(root, 'project'), toolResultExact: true,
       versionOk: true, providerRequests: 4, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
       continuationSeen: true, finalText: true, mismatches, foreignInstructions: [], timedOut: false,
       quiet: true, qualified: false,
@@ -217,8 +221,9 @@ test('times out a hung run, stops its descendant and closes the provider', async
 });
 
 test('refuses an otherwise successful run whose detached writer outlives the quiet deadline', async () => {
-  const { verdict } = await fake({ mode: 'detached-writer', timeoutMs: 2_500 });
+  const { root, verdict } = await fake({ mode: 'detached-writer', timeoutMs: 2_500 });
   assert.deepEqual(verdict, {
+    sessionId: 'ses_plan84_fixture', projectWorktree: path.join(root, 'project'), toolResultExact: true,
     versionOk: true, providerRequests: 3, titleRequests: 1, toolOffered: true, stubLaunches: 1, toolCompleted: true,
     continuationSeen: true, finalText: true, mismatches: [], foreignInstructions: [], timedOut: false,
     quiet: false, qualified: false,

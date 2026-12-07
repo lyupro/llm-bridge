@@ -1,11 +1,15 @@
 /** Drives the real plugin and the scripted provider in Plan_84 D9 tests through Node. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startDetachedWriter } from './detached-writer.mjs';
+
+const sessionId = process.env.FAKE_OPENCODE_SESSION_ID ?? 'ses_plan84_fixture';
+const hash = (value) => createHash('sha256').update(value).digest('hex');
 
 async function post(options, body, expectedStatus = 200) {
   const response = await fetch(`${options.baseURL}/chat/completions`, {
@@ -22,7 +26,116 @@ async function post(options, body, expectedStatus = 200) {
 }
 
 function emit(type, part) {
-  console.log(JSON.stringify({ type, sessionID: 'ses_plan84_fixture', part }));
+  console.log(JSON.stringify({ type, sessionID: sessionId, part }));
+}
+
+function createDatabaseTables(db, now) {
+  const initialized = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'migration'").get();
+  // The 2026-12-06 ~23:12 Plan_84 journal records the keys and links the case policy needs.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project (
+      id TEXT PRIMARY KEY, worktree TEXT NOT NULL, time_created INTEGER NOT NULL,
+      time_updated INTEGER NOT NULL, sandboxes TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS session_v2 (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id),
+      slug TEXT NOT NULL, directory TEXT NOT NULL, version TEXT NOT NULL,
+      time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS session_message (
+      id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id),
+      type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+      time_updated INTEGER NOT NULL, data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS session_part (
+      message_id TEXT NOT NULL REFERENCES session_message(id),
+      session_id TEXT NOT NULL REFERENCES session_v2(id),
+      ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT,
+      time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+      PRIMARY KEY (message_id, ordinal)
+    );
+    CREATE TABLE IF NOT EXISTS instruction_state (
+      session_id TEXT PRIMARY KEY REFERENCES session_v2(id), epoch_start INTEGER NOT NULL,
+      through_seq INTEGER NOT NULL, initial_values TEXT NOT NULL, current_values TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS instruction_blob (hash TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, owner_id TEXT);
+    CREATE TABLE IF NOT EXISTS space (
+      space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL, PRIMARY KEY (space, key)
+    );
+    CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS account (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS control_account (email TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY (email, url));
+    CREATE TABLE IF NOT EXISTS credential (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS account_state (id INTEGER PRIMARY KEY);
+  `);
+  // The same journal marks space and the migration ledger as profile setup, so later turns leave them intact.
+  if (!initialized) {
+    db.prepare("INSERT INTO space (space, key, value, revision) VALUES ('', 'epoch', ?, 1)").run(randomUUID());
+    db.prepare(`
+      INSERT INTO migration (id, time_completed)
+      VALUES ('fixture-project', ?), ('fixture-session', ?), ('fixture-instructions', ?)
+    `).run(now, now, now);
+  }
+}
+
+async function writeTurn({ messages, toolPart, finalPart, callId }) {
+  // Plan_84 journal 2026-12-06 ~20:55 found the real history one level below XDG_DATA_HOME.
+  const directory = path.join(process.env.XDG_DATA_HOME, 'opencode');
+  await mkdir(directory, { recursive: true });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(directory, 'opencode.db'));
+  try {
+    db.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;');
+    const now = Date.now();
+    createDatabaseTables(db, now);
+    const worktree = process.cwd().replaceAll('\\', '/');
+    let projectId = db.prepare('SELECT id FROM project WHERE worktree = ?').get(worktree)?.id;
+    if (projectId === undefined) {
+      projectId = hash(worktree);
+      db.prepare(`
+        INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES (?, ?, ?, ?, '[]')
+      `).run(projectId, worktree, now, now);
+    }
+    db.prepare(`
+      INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated)
+      VALUES (?, ?, ?, ?, '2.4.5', ?, ?)
+    `).run(sessionId, projectId, sessionId, worktree, now, now);
+
+    const addMessage = db.prepare(`
+      INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    const messageIds = messages.map((message, index) => {
+      const id = `${sessionId}_msg_${index}`;
+      addMessage.run(id, sessionId, message.role, index, now, now, JSON.stringify(message));
+      return id;
+    });
+    const addPart = db.prepare(`
+      INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+      VALUES (?, ?, 0, ?, ?, ?, ?, ?)
+    `);
+    addPart.run(messageIds[1], sessionId, 'tool', callId, now, now, JSON.stringify(toolPart));
+    addPart.run(messageIds.at(-1), sessionId, 'text', null, now, now, JSON.stringify(finalPart));
+
+    const initial = `Project worktree: ${worktree}`;
+    const current = `Rehearsal instructions for ${sessionId}`;
+    const initialHash = hash(initial);
+    const currentHash = hash(current);
+    const addBlob = db.prepare('INSERT INTO instruction_blob (hash, value) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING');
+    addBlob.run(initialHash, initial);
+    addBlob.run(currentHash, current);
+    const lastSeq = messages.length - 1;
+    db.prepare(`
+      INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values)
+      VALUES (?, 0, ?, ?, ?)
+    `).run(sessionId, lastSeq, JSON.stringify({ project: initialHash }), JSON.stringify({ run: currentHash }));
+    db.prepare('INSERT INTO event_sequence (aggregate_id, seq) VALUES (?, ?)').run(sessionId, lastSeq);
+    db.exec('COMMIT;');
+  } finally {
+    // The snapshots in Plan_84 journal 2026-12-07 ~11:55 require the fixture writer to have drained.
+    db.close();
+  }
 }
 
 async function hang() {
@@ -100,7 +213,9 @@ async function run(args) {
   const argsText = fragments.map((fragment) => fragment.function.arguments).join('');
   const input = JSON.parse(argsText);
   const output = (await tools.find((tool) => tool.name === name).execute(input)).content;
-  emit('tool_use', { id: 'part_run', tool: name, state: { status: 'completed', input, output } });
+  const reportedOutput = mode === 'normalize-tool-result' ? output.replaceAll('\r\n', '\n') : output;
+  const toolPart = { id: 'part_run', tool: name, state: { status: 'completed', input, output: reportedOutput } };
+  emit('tool_use', toolPart);
   if (mode === 'no-continuation') return;
 
   messages.push(
@@ -111,7 +226,13 @@ async function run(args) {
   const continuation = await post(options, body);
   assert.equal(continuation.at(-1).finish_reason, 'stop');
   if (mode === 'two-continuations') await post(options, body);
-  emit('text', { text: continuation.map(({ delta }) => delta.content ?? '').join('') });
+  const finalPart = { text: continuation.map(({ delta }) => delta.content ?? '').join('') };
+  if (process.env.FAKE_OPENCODE_DB === '1') {
+    await writeTurn({
+      messages: [...messages, { role: 'assistant', content: finalPart.text }], toolPart, finalPart, callId: id,
+    });
+  }
+  emit('text', finalPart);
   emit('step_finish', { reason: 'stop' });
   if (mode === 'detached-writer') startDetachedWriter(process.env.HOST_TOOL_PROBE_CAPTURE_DIR);
 }

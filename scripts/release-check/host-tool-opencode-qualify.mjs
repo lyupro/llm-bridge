@@ -83,12 +83,16 @@ async function evaluate(tree, requests, { versionOk, status, timedOut, quiet, er
   const offered = toolCalls[0]?.body?.tools;
   const verdict = {
     versionOk,
+    sessionId,
+    projectWorktree: tree.project,
     providerRequests: requests.length,
     titleRequests,
     toolOffered: Array.isArray(offered) && offered.some((tool) =>
       tool?.type === 'function' && tool.function?.name === 'run'),
     stubLaunches: launches.length,
     toolCompleted: completed && stubStdout !== '' && call.resultText.includes(stubStdout),
+    // Plan_84 journal 2026-12-07 ~11:55 gives the rehearsal a separate check for unmodified stdout.
+    toolResultExact: completed && stubStdout !== '' && call.resultText === stubStdout,
     continuationSeen: continuations.some(({ toolContent }) =>
       (typeof toolContent === 'string' || Array.isArray(toolContent)) && toolContent.length > 0),
     finalText: typeof lastText === 'string' && lastText.trimEnd().endsWith(MARKER),
@@ -106,7 +110,7 @@ async function evaluate(tree, requests, { versionOk, status, timedOut, quiet, er
   return { ...verdict, qualified, ...(error ? { error } : {}) };
 }
 
-export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, test }) {
+export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, dataRoot, test }) {
   if (test && (opencodeExecutable !== undefined || !test.stub || !path.isAbsolute(test.tree ?? ''))) {
     throw new TypeError('Tests require an absolute stub path and an isolated test tree.');
   }
@@ -116,12 +120,14 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
   const timeoutMs = test?.timeoutMs ?? RUN_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('Invalid run timeout.');
   // Isolate the same executable during version preflight, before opening the provider.
-  const tree = await createCaseTree(test?.tree ?? os.tmpdir(), { onCase });
+  const tree = await createCaseTree(test?.tree ?? os.tmpdir(), { dataRoot, onCase });
   const env = rehearsalEnv(baseEnv, tree);
   const childEnv = test ? {
     ...env,
     FAKE_OPENCODE_VERSION: test.version,
     FAKE_OPENCODE_MODE: test.mode,
+    FAKE_OPENCODE_SESSION_ID: test.sessionId,
+    FAKE_OPENCODE_DB: test.database ? '1' : undefined,
     FAKE_OPENCODE_FOREIGN_INSTRUCTION: JSON.stringify(test.foreignInstruction),
   } : env;
   const version = await invokeCase(command, tree, ['--version'], {
