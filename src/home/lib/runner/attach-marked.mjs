@@ -17,7 +17,7 @@ export function hasPendingSettlementRepair(runDir) {
 
 export async function answerMarkedAttempt(runDir, {
   agent, reason, action, extraLines, noWait, announcePending, startWaiting, waitForPoll, answerReply, answerRecordedDeath,
-  closer = closeMarkedAttemptExternally, foundReplyWhileWaiting,
+  closer = closeMarkedAttemptExternally,
 }) {
   const replyPath = path.join(runDir, 'reply.txt');
   const log = `Log: llm-bridge read ${runDir}`;
@@ -32,17 +32,6 @@ export async function answerMarkedAttempt(runDir, {
       case 'receipted':
       case 'already_receipted':
         return fs.existsSync(replyPath) ? answerReplyFromDisk() : (answerRecordedDeath() ?? EXIT.FAIL);
-      case 'repair': {
-        // Until OW-098 order H dispatches repair, preserve a worker reply observed during the wait.
-        if (closeReason === 'verdict-present' && (foundReplyWhileWaiting || waiting) &&
-            fs.existsSync(replyPath) && detectSettlementRepair(runDir).kind === 'verdict-only') {
-          return answerReplyFromDisk();
-        }
-        const code = answerRecordedDeath();
-        if (code !== null) return code;
-        console.log(`${runDir} — close is incomplete and left for repair. ${log}`);
-        return EXIT.FAIL;
-      }
       case 'unresolved':
         return unresolved(closeReason);
       case 'none':

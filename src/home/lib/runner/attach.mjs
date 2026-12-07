@@ -218,7 +218,7 @@ export async function attach({
     await startWaiting(entry, runDir);
     const replyText = await waitForReply(runDir, entry.status.pid, entry.status);
     if (hasPendingSettlementRepair(runDir)) {
-      return answerExternalClose(entry, runDir, followSuccessor, replyText !== null);
+      return answerExternalClose(entry, runDir, followSuccessor);
     }
     if (replyText !== null) {
       return afterReply(entry, followSuccessor, false, replyText);
@@ -226,11 +226,11 @@ export async function attach({
     return answerDeath(entry, runDir, followSuccessor);
   }
 
-  function answerExternalClose(entry, runDir, followSuccessor, foundReplyWhileWaiting) {
+  function answerExternalClose(entry, runDir, followSuccessor) {
     return answerMarkedAttempt(runDir, {
       agent: entry.status.agent, reason: WORKER_DEATH_REASON,
       action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir), noWait,
-      closer, foundReplyWhileWaiting,
+      closer,
       announcePending: () => announcePending(runDir, orderId, entry.status.started_at),
       startWaiting: () => startWaiting(entry, runDir),
       waitForPoll: () => sleep(POLL_MS),

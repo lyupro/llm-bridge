@@ -133,25 +133,15 @@ async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now,
       identityOptions,
       now,
     });
-    const { outcome, reason, replayed, intent } = settlement;
-    if (outcome === 'closed') return { answer: closedStopResult(runDir, intent.proof, replayed) };
+    const { outcome, reason, intent } = settlement;
+    if (outcome === 'closed') return { answer: closedStopResult(runDir, intent.proof, false) };
     if (waiting && outcome === 'deferred') return {};
     const repairAnswer = renderRepairResult(runDir, settlement);
     if (repairAnswer) return { answer: repairAnswer };
-    if (waiting) {
-      // Until OW-098 order H dispatches repair, preserve the worker's verdict after the legacy closer checks it.
-      if (repairKind === 'verdict-only' && outcome === 'repair' && reason === 'verdict-present') {
-        const meta = readJson(path.join(runDir, 'meta.json'));
-        if (typeof meta?.status === 'string') return { answer: existingStopResult(runDir, status, meta) };
-      }
-      return {};
-    }
+    if (waiting) return {};
     const repairDiscovered = repairKind !== undefined || initialRepairKind !== undefined;
     if (outcome === 'owner-alive' && !repairDiscovered) {
       return { request: requestMarkedStopUnderGate(runDir, gate, now) };
-    }
-    if (outcome === 'repair') {
-      return { answer: result(1, `Run ${runDir} has a partial close (${reason}); nothing was changed. Use unlock to repair it.`) };
     }
     return { answer: unresolvedStop(runDir, repairDiscovered ? reason ?? outcome : reason) };
   } finally {

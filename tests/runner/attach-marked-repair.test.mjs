@@ -200,7 +200,6 @@ for (const [result, message] of [
   [{ outcome: 'none' }, (dir) => unresolved(dir, 'none')],
   [{ outcome: 'unsealed' }, (dir) => unresolved(dir, 'unsealed')],
   [{ outcome: 'unresolved', reason: 'owner-absent' }, (dir) => unresolved(dir, 'owner-absent')],
-  [{ outcome: 'repair', reason: 'close-present' }, (dir) => `${dir} — close is incomplete and left for repair. ${log(dir)}`],
 ]) {
   const label = [result.outcome, result.reason].filter(Boolean).join(' ');
   test(`${label} returns its failure diagnostic without polling`, async (t) => {

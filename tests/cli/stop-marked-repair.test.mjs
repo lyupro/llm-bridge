@@ -166,10 +166,10 @@ test('a repair proof still describes the recorded event when the saved intent is
   });
 }));
 
-test('a candidate keeps the legacy closed response without publishing a request', (t) => withAttempt(async (dir) => {
+test('a candidate renders a fresh close without publishing a request', (t) => withAttempt(async (dir) => {
   const intent = writeIntent(dir, 'owner_gone');
-  await assertStop(t, dir, () => ({ outcome: 'closed', intent, replayed: true }), {
-    exitCode: 0, output: recordedClose(dir),
+  await assertStop(t, dir, () => ({ outcome: 'closed', intent }), {
+    exitCode: 0, output: `Stopped run ${dir}: its owner had already exited; recorded FAIL verdict.`,
   });
 }));
 
@@ -183,8 +183,6 @@ for (const [settlement, message] of [
   [{ outcome: 'refused', reason: 'reply-conflict' }, (dir) => unresolved(dir, 'reply-conflict')],
   [{ outcome: 'refused', reason: 'intent-prefix-conflict', stage: 'reply' }, (dir) =>
     unresolved(dir, 'intent-prefix-conflict at reply')],
-  [{ outcome: 'repair', reason: 'verdict-present' }, (dir) =>
-    `Run ${dir} has a partial close (verdict-present); nothing was changed. Use unlock to repair it.`],
   [{ outcome: 'unresolved', reason: 'owner-absent' }, (dir) => unresolved(dir, 'owner-absent')],
   ...['none', 'unsealed', 'owner-alive'].map((outcome) => [{ outcome }, (dir) => unresolved(dir, outcome)]),
 ]) {

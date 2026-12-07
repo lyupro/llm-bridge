@@ -227,7 +227,7 @@ for (const [identity, identityOptions] of Object.entries({ dead, foreign })) {
         close: { ...priorClose, endCause: 'abandoned', reply: reply.replace(`Run: ${expectedDir}`, `Run: ${runDir}`) },
       };
       assert.match(reply, /Retention: freed/);
-      assert.deepEqual(result, { outcome: 'closed', intent: expected, reply: expected.close.reply, replayed: false,
+      assert.deepEqual(result, { outcome: 'closed', intent: expected, reply: expected.close.reply,
         ...(identity === 'foreign' && { delivery: 'failed' }) });
       const saved = readSettlementIntent(runDir);
       assert.deepEqual(saved, { kind: 'present', value: expected, bytes: settlementIntentBytes(expected) });
@@ -350,7 +350,7 @@ test('a dead closer fenced before intent publication can be replaced while stale
 
     const kill = t.mock.fn(dead.kill);
     const successor = await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: { kill } });
-    assert.deepEqual(successor, { outcome: 'closed', intent: successor.intent, reply: successor.intent.close.reply, replayed: false });
+    assert.deepEqual(successor, { outcome: 'closed', intent: successor.intent, reply: successor.intent.close.reply });
     assert.equal(successor.intent.ownerGeneration, generation + 2);
     assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), [[first.pid, 0]]);
     assert.deepEqual(successor.intent.proof, {

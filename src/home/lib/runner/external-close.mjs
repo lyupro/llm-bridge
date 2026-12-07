@@ -38,7 +38,7 @@ async function applyAndDeliver(runDir, gate, intent, deliverReply) {
     return unresolved(`apply-${error.stage}`);
   }
 
-  const result = { outcome: 'closed', intent, reply, replayed: false };
+  const result = { outcome: 'closed', intent, reply };
   try {
     await deliverReply?.(reply);
   } catch {

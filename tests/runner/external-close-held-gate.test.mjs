@@ -75,7 +75,7 @@ test('a dead owner closes while the caller keeps the stop gate through delivery 
       const alias = `${runDir}${path.sep}.${path.sep}`;
       const result = await settleMarkedAttemptUnderGate(alias, gate, { ...options, deliverReply });
       assert.equal(result.outcome, 'closed');
-      assert.equal(result.replayed, false);
+      assert.equal(Object.hasOwn(result, 'replayed'), false);
       assert.equal(result.intent.proof.identity, 'dead');
       assert.equal(result.delivery, undefined, 'the gate must stay busy during delivery');
       assert.equal(deliverReply.mock.callCount(), 1);
