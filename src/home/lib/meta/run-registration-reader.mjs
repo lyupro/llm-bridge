@@ -1,7 +1,8 @@
 /** Reads and reconciles the on-disk settlement marker under OW-098 D20. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { RUN_ID_SOURCE } from './run-attempt-id.mjs';
+import { readRunAttemptId, RUN_ID_SOURCE } from './run-attempt-id.mjs';
+import { SETTLEMENT_MARKER_GENERATION } from './run-classification.mjs';
 import { parseRunRegistrationBytes, RUN_REGISTRATION_FILE, RUN_REGISTRATION_VERSION } from './run-registration-record.mjs';
 import { parseRecordJsonBytes } from './run-settlement.mjs';
 
@@ -58,4 +59,17 @@ export function readRunSettlementRegistration({ runDir, statusFact, runIdFact })
   }
 
   return result({ kind: 'present', value: registration.settlementGeneration }, registration);
+}
+
+export function readAttemptMarker({ runDir, statusFact }) {
+  const registrationResult = readRunSettlementRegistration({
+    runDir, statusFact, runIdFact: readRunAttemptId({ runDir }),
+  });
+  const { markerFact, registration } = registrationResult;
+  if (markerFact.kind === 'absent') return { marker: 'absent', registrationResult };
+  if (markerFact.kind === 'present' && markerFact.value === SETTLEMENT_MARKER_GENERATION &&
+      registration?.settlementGeneration === SETTLEMENT_MARKER_GENERATION) {
+    return { marker: 'marked', registrationResult };
+  }
+  return { marker: 'integrity', registrationResult };
 }

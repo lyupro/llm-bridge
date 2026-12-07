@@ -1,9 +1,7 @@
 /** Closes a runner-owned attempt in OW-098 D20 publication order. */
 import path from 'node:path';
 import { readRecordFact } from '../meta/record-fact.mjs';
-import { readRunAttemptId } from '../meta/run-attempt-id.mjs';
-import { SETTLEMENT_MARKER_GENERATION } from '../meta/run-classification.mjs';
-import { readRunSettlementRegistration } from '../meta/run-registration-reader.mjs';
+import { readAttemptMarker } from '../meta/run-registration-reader.mjs';
 import { PUBLISH_CONFLICT } from '../publish-once.mjs';
 import { requireHeldAttemptGate } from './attempt-gate.mjs';
 import { emitReply, ownsAttempt, REPLY_OUTCOME } from './run-context.mjs';
@@ -22,16 +20,12 @@ export function decideAttemptMarker(runDir) {
   let diagnostic = null;
   let registrationResult;
   try {
-    registrationResult = readRunSettlementRegistration({
+    ({ marker, registrationResult } = readAttemptMarker({
       runDir,
       statusFact: readRecordFact(path.join(runDir, 'status.json')),
-      runIdFact: readRunAttemptId({ runDir }),
-    });
-    const { markerFact, registration } = registrationResult;
-    if (markerFact.kind === 'absent') marker = 'absent';
-    else if (markerFact.kind === 'present' && markerFact.value === SETTLEMENT_MARKER_GENERATION &&
-        registration?.settlementGeneration === SETTLEMENT_MARKER_GENERATION) marker = 'marked';
-    else {
+    }));
+    if (marker === 'integrity') {
+      const { markerFact } = registrationResult;
       const evidence = markerFact.kind === 'present' ? `generation ${markerFact.value}` : markerFact.kind;
       diagnostic = `marker: ${evidence}`;
     }
