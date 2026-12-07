@@ -11,7 +11,7 @@ import {
   hasDeclaredScalarKey, hasKey, matchesPolicySchema, policyUsesPrivateTable, readPolicy, REFERENCE_SELECTORS,
 } from './host-tool-opencode-data-policy.mjs';
 import {
-  authDigestsMatch, databaseDigestsMatch, isDataRootSnapshot,
+  authDigestsMatch, compareSnapshotLogs, databaseDigestsMatch, isDataRootSnapshot,
   privateTableNamesMatch, privateTableStateMatches,
 } from './host-tool-opencode-data-snapshot.mjs';
 
@@ -21,6 +21,8 @@ export const DATA_ROOT_COMPARE_REASONS = Object.freeze([
   'insert-unauthorized',
   'integrity-failed',
   'inventory-changed',
+  'log-changed',
+  'log-record-unauthorized',
   'migration-changed',
   'parent-unauthorized',
   'policy-invalid',
@@ -133,13 +135,14 @@ function checkTables(before, after, tableNames, policy, reasons, counts) {
   }
 }
 
-function checkInventory(before, after, policy, reasons, counts) {
+function checkInventory(before, after, policy, reasons, counts, logs) {
   const left = new Map(before.inventoryEntries.map((entry) => [entry.path, entry]));
   const right = new Map(after.inventoryEntries.map((entry) => [entry.path, entry]));
   const paths = new Set([...left.keys(), ...right.keys()]);
   counts.inventoryEntriesCompared = paths.size;
   let churn = false;
   for (const path of paths) {
+    if (logs.includes(path)) continue;
     const oldEntry = left.get(path);
     const newEntry = right.get(path);
     if (equal(oldEntry, newEntry) && databaseDigestsMatch(before, after, path)) continue;
@@ -156,7 +159,7 @@ function checkInventory(before, after, policy, reasons, counts) {
   if (churn && (!policy?.allowDatabaseChurn || reasons.size)) reasons.add('inventory-changed');
 }
 
-export function compareDataRoot(before, after, casePolicy) {
+export function compareDataRoot(before, after, casePolicy, { validateLogSuffix } = {}) {
   const reasons = new Set();
   const policy = readPolicy(casePolicy);
   const counts = {
@@ -174,9 +177,13 @@ export function compareDataRoot(before, after, casePolicy) {
   if (policy && validSnapshots && policyUsesPrivateTable(policy, before, after)) reasons.add('policy-invalid');
 
   // A mismatch can leave one side's private rows in the other's public map.
-  if (!validSnapshots || !privateTableNamesMatch(before, after)) {
+  const logs = validSnapshots && privateTableNamesMatch(before, after) &&
+    compareSnapshotLogs(before, after, validateLogSuffix);
+  if (!logs) {
     reasons.add('snapshot-invalid');
   } else {
+    for (const reason of logs.reasons) reasons.add(reason);
+    if (logs.hasDeclarations) counts.logBytesAppended = logs.logBytesAppended;
     if (!authDigestsMatch(before, after)) reasons.add('auth-changed');
     if (!privateTableStateMatches(before, after)) reasons.add('credential-changed');
     const noDatabase = before.integrityText === null && after.integrityText === null;
@@ -197,7 +204,7 @@ export function compareDataRoot(before, after, casePolicy) {
         checkTables(before, after, new Set([...leftTables, ...rightTables]), policy, reasons, counts);
       }
     }
-    checkInventory(before, after, policy, reasons, counts);
+    checkInventory(before, after, policy, reasons, counts, logs);
   }
 
   const invalid = reasons.has('policy-invalid') || reasons.has('snapshot-invalid');

@@ -11,6 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
+import { AppendLogSnapshotError, captureDeclaredLog, compareAppendLogs, declareAppendLogs } from './host-tool-opencode-data-log.mjs';
 
 const databaseNames = ['opencode.db', 'opencode.db-wal', 'opencode.db-shm'];
 const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
@@ -92,6 +93,10 @@ export function databaseDigestsMatch(before, after, path) {
   return snapshots.get(before).databaseDigests.get(name) === snapshots.get(after).databaseDigests.get(name);
 }
 
+export function compareSnapshotLogs(before, after, validate) {
+  return compareAppendLogs(snapshots.get(before).appendLogs, snapshots.get(after).appendLogs, validate);
+}
+
 async function hashFile(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file, { flags: readFlags })) hash.update(chunk);
@@ -130,7 +135,7 @@ function entryType(stat) {
   throw new SnapshotError('unsupported-entry');
 }
 
-async function inventory(root) {
+async function inventory(root, appendLogs) {
   const entries = [];
   const database = new Map();
   let authDigest = null;
@@ -157,7 +162,9 @@ async function inventory(root) {
       if (!stat) throw new SnapshotError('unstable-source');
       const name = prefix === '' ? rootName(child.name) : null;
       const isAuth = name === 'auth.json';
-      if (isAuth) {
+      if (await captureDeclaredLog(appendLogs, relative, file, stat)) {
+        entries.push(Object.freeze({ path: relative, type: 'file', size: Number(stat.size) }));
+      } else if (isAuth) {
         if (!stat.isFile()) throw new SnapshotError('unsupported-entry');
         // A second name for the credential could put its digest in the inventory
         // or its bytes in scratch. D8 permits only the private fingerprint.
@@ -323,13 +330,14 @@ export async function snapshotDataRoot(root, options) {
       if (typeof name !== 'string' || name.length === 0 || name.includes('\0')) throw new SnapshotError(phase);
       privateTables.set(tableName(name), null);
     }
+    const appendLogs = declareAppendLogs(options?.appendLogs, ['auth.json', ...databaseNames]);
     phase = 'inventory-failed';
     const scratchParent = options?.scratchParent;
     if (typeof root !== 'string' || !root || typeof scratchParent !== 'string' || !scratchParent) {
       throw new SnapshotError('invalid-arguments');
     }
     root = path.resolve(root);
-    const { entries, database, authDigest, initialRoot } = await inventory(root);
+    const { entries, database, authDigest, initialRoot } = await inventory(root, appendLogs);
     let data = { schemaEntries: Object.freeze([]), tables: new Map(), integrityText: null };
     if (database.has(databaseNames[0])) {
       phase = 'scratch-create-failed';
@@ -354,13 +362,14 @@ export async function snapshotDataRoot(root, options) {
       inventoryEntries: entries,
       tableNames: Object.freeze([...data.tables.keys()]),
       authDigest,
+      appendLogs,
       privateTables,
       databaseDigests: new Map([...database].map(([name, { digest }]) => [name, digest])),
     });
     return snapshot;
   } catch (error) {
     // Native errors can include SQL or paths. D8 diagnostics carry only a reason.
-    if (error instanceof SnapshotError) throw error;
+    if (error instanceof SnapshotError || error instanceof AppendLogSnapshotError) throw error;
     throw new SnapshotError(phase);
   } finally {
     try {
