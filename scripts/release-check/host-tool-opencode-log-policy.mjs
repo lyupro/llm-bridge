@@ -27,6 +27,7 @@ const SIGNATURES = new Map([
   ['event', [
     'message event.id event.created event.type event.location.directory event.location.workspaceID event.data http.span role',
   ]],
+  ['Sent HTTP response', ['message http.span role http.method http.url http.status']],
 ]);
 
 function sameArgs(left, right) {
@@ -213,6 +214,13 @@ function validateServerRecord(kind, fields, evidence, state) {
       state.eventIds.add(id);
       return true;
     }
+    case 'Sent HTTP response':
+      // D12 (allow-exact), advisor 2026-12-07_141921_plan84-s4c3b4-http-record-20261207:
+      // The response can arrive anywhere after startup, so enforce its count without fixing its position.
+      if (state.httpResponse || fields['http.method'] !== 'GET'
+        || fields['http.url'] !== '/api/event' || fields['http.status'] !== '200') return false;
+      state.httpResponse = true;
+      return true;
     default:
       return false;
   }
@@ -227,7 +235,7 @@ function validateSuffix(text, evidence) {
   const groups = new Map();
   const state = {
     watchers: new Map(), events: new Set(EVENT_TYPES), eventIds: new Set(),
-    bootstrap: 'none', location: false, plugin: false,
+    bootstrap: 'none', location: false, plugin: false, httpResponse: false,
   };
   for (const record of records) {
     const row = readRecord(record);
