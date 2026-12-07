@@ -5,6 +5,7 @@ import { closeSync, openSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { runLine } from '../../src/home/lib/run-receipts.mjs';
 import { rehearsalEnv } from './host-tool-opencode-env.mjs';
 
 const STOP_GRACE_MS = 5_000;
@@ -26,7 +27,7 @@ async function resolveDataRoot(dataRoot) {
   return resolved;
 }
 
-export async function createCaseTree(parent, { dataRoot, onCase } = {}) {
+export async function createCaseTree(parent, { dataRoot, onCase, hold } = {}) {
   // Plan_84 journal 2026-12-06 ~23:51 chose one data root for history and fresh case artifacts outside it.
   const sharedData = dataRoot === undefined ? undefined : await resolveDataRoot(dataRoot);
   if (sharedData !== undefined) {
@@ -70,10 +71,18 @@ export async function createCaseTree(parent, { dataRoot, onCase } = {}) {
     stubCli: path.join(root, 'stub-cli.mjs'),
     stubArgv: path.join(dirs.captureDir, 'stub-argv.jsonl'),
   };
+  if (hold) {
+    tree.stubRelease = path.join(tree.captureDir, 'stub-release');
+    tree.stubReceipt = runLine(path.join(tree.runsRoot, 'interrupt-run'), 'plan84-interrupt');
+  }
   // The stub gets its case paths here so the OpenCode environment keeps the D9 allowlist.
   await writeFile(tree.stubCli, [
     `process.env.LLM_BRIDGE_RUNS_ROOT = ${JSON.stringify(tree.runsRoot)};`,
     `process.env.HOST_TOOL_STUB_ARGV = ${JSON.stringify(tree.stubArgv)};`,
+    ...(hold ? [
+      `process.env.HOST_TOOL_STUB_RECEIPT = ${JSON.stringify(tree.stubReceipt)};`,
+      `process.env.HOST_TOOL_STUB_RELEASE = ${JSON.stringify(tree.stubRelease)};`,
+    ] : []),
     `await import(${JSON.stringify(STUB_MODULE.href)});`,
     '',
   ].join('\n'), 'utf8');

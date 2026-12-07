@@ -223,6 +223,11 @@ async function run(args) {
   const firstBody = foreign?.phase === 'tool-call'
     ? { ...body, messages: [...messages, { role: 'system', content: foreign.text }] }
     : body;
+  // Plan_84 S4c3b5 observes the session before the tool can block.
+  console.log(JSON.stringify({
+    type: 'step_start', timestamp: Date.now(), sessionID: sessionId,
+    part: { id: 'prt_start', sessionID: sessionId, messageID: `${sessionId}_msg_1`, type: 'step-start' },
+  }));
   const first = await post(options, firstBody);
   assert.equal(first.at(-1).finish_reason, 'tool_calls');
   if (mode === 'two-tool-calls') await post(options, body);

@@ -4,6 +4,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 appendFileSync(process.env.HOST_TOOL_STUB_ARGV, `${JSON.stringify(process.argv.slice(2))}\n`, 'utf8');
 
+// Plan_84 S4c3b5 needs a complete receipt while the interruption fixture is still held.
+const receipt = process.env.HOST_TOOL_STUB_RECEIPT;
+if (receipt !== undefined) process.stdout.write(`${receipt}\n`);
+
 const release = process.env.HOST_TOOL_STUB_RELEASE;
 if (release) {
   const deadline = Date.now() + 15_000;
