@@ -1,4 +1,4 @@
-/** Closes marked OW-098 D19/D20 runs by sealing immutable settlement bytes and publishing those exact bytes. */
+/** Closes marked OW-098 D19/D20 runs and provides seal validation for OW-098 7.4h repair. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { readRecordFact } from '../meta/record-fact.mjs';
@@ -40,7 +40,7 @@ export function recordSettlementClose(runDir, observations) {
   return { outcome: outcome === 'published' ? 'recorded' : 'already_recorded' };
 }
 
-function readValidatedSettlement(runDir, file) {
+export function readValidatedSettlement(runDir, file) {
   try {
     if (!fs.lstatSync(file, { throwIfNoEntry: false })) return null;
     const bytes = fs.readFileSync(file);
