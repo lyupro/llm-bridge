@@ -23,6 +23,10 @@ const CLOSED_COLUMNS = [
   { key: 'run', label: 'run' },
   { key: 'state', label: 'state' },
 ];
+const REPAIRED_COLUMNS = [
+  ...CLOSED_COLUMNS,
+  { key: 'settlement', label: 'settlement' },
+];
 const RECORD_COLUMNS = [
   { key: 'project', label: 'project', truncate: null },
   { key: 'run', label: 'run', truncate: null },
@@ -154,8 +158,9 @@ function inspectRuns(project, options) {
   return records;
 }
 
-async function closeDeadRuns(plan) {
+async function closeDeadRuns(plan, closer) {
   const closed = [];
+  const repaired = [];
   const unresolved = [];
   const failures = [];
   for (const project of plan.projects) {
@@ -164,9 +169,11 @@ async function closeDeadRuns(plan) {
       // closes one named run and knows which repository to look at, while an unlock over the
       // store would have to run git in every repository ever pointed at. The runs it closes died
       // long ago, so a current tree would describe today's work, not their abandoned run.
-      const swept = await sweepAbandonedRuns(project.dir);
-      for (const change of swept.changed) {
-        closed.push({ project: project.name, run: change.run, state: change.state });
+      const swept = await sweepAbandonedRuns(project.dir, undefined, { closer });
+      for (const { run, state, settlement } of swept.changed) {
+        const row = { project: project.name, run, state };
+        if (settlement === undefined) closed.push(row);
+        else repaired.push({ ...row, settlement });
       }
       for (const attempt of swept.unresolved) {
         unresolved.push({ project: project.name, ...attempt });
@@ -175,7 +182,7 @@ async function closeDeadRuns(plan) {
       failures.push({ project: project.name, message: error.message });
     }
   }
-  return { closed, unresolved, failures };
+  return { closed, repaired, unresolved, failures };
 }
 
 function reportRows(records, closed) {
@@ -186,7 +193,7 @@ function reportRows(records, closed) {
   }));
 }
 
-function renderReport(plan, records, { closed, unresolved, failures }, options) {
+function renderReport(plan, records, { closed, repaired, unresolved, failures }, options) {
   const scope = plan.all ? 'all projects' : plan.project ? `project "${plan.project}"` : 'the current repository';
   const rows = reportRows(records, closed);
   // D22 bases marked refusals on the attempt owner. The status pid can still be the launcher.
@@ -207,6 +214,10 @@ function renderReport(plan, records, { closed, unresolved, failures }, options) 
     lines.push(renderTable(CLOSED_COLUMNS, closed, options));
   } else {
     lines.push('Nothing to close; the store is unchanged.');
+  }
+  if (repaired.length) {
+    lines.push(`Completed settlement of ${repaired.length} marked attempt${repaired.length === 1 ? '' : 's'}:`);
+    lines.push(renderTable(REPAIRED_COLUMNS, repaired, options));
   }
   if (rows.length) {
     lines.push('Running records inspected:');
@@ -235,7 +246,11 @@ function renderReport(plan, records, { closed, unresolved, failures }, options) 
   }
   if (unresolved.length) {
     lines.push('Marked attempts left untouched:');
-    for (const { project, run, outcome } of unresolved) lines.push(`  ${project}/${run}: ${outcome}`);
+    for (const { project, run, outcome, reason, stage } of unresolved) {
+      const showReason = outcome === 'refused' || (outcome === 'deferred' && reason);
+      const detail = showReason ? ` (${reason}${stage ? ` at ${stage}` : ''})` : '';
+      lines.push(`  ${project}/${run}: ${outcome}${detail}`);
+    }
   }
   if (failures.length) {
     lines.push('Some project records could not be unlocked:');
@@ -255,7 +270,7 @@ export function unlock(argv = [], options = {}) {
 
 async function unlockRuns(plan, options) {
   const records = plan.projects.flatMap((project) => inspectRuns(project, options));
-  const swept = await closeDeadRuns(plan);
+  const swept = await closeDeadRuns(plan, options.closer);
   return result(
     swept.failures.length ? 1 : 0,
     renderReport(plan, records, swept, options),
