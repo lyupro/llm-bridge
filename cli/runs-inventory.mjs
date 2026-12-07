@@ -1,4 +1,4 @@
-/** Reads run-store directories into inventory data. */
+/** Reads run-store directories into inventory data. Inspects the footprint of recursive purges. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
@@ -42,6 +42,61 @@ function measure(target) {
 /** Measures every readable regular file beneath a path. */
 export function recursiveSize(target) {
   return measure(target).bytes;
+}
+
+/** Checks every directory a recursive purge would reach without following links. */
+export function inspectPurgeFootprint(target, protection, options = {}) {
+  if (typeof protection !== 'function') throw new TypeError('protection must be a function');
+
+  const filesystem = options.fs ?? {
+    lstatSync: (entry) => fs.lstatSync(entry),
+    readdirSync: (dir) => fs.readdirSync(dir),
+  };
+  // A trailing separator can make lstat resolve a directory link instead of inspecting the link.
+  const targetPath = path.format(path.parse(target));
+  const pending = [targetPath];
+  const protectedPaths = [];
+  const unreadable = [];
+  while (pending.length > 0) {
+    const entry = pending.pop();
+    let stat;
+    try {
+      stat = filesystem.lstatSync(entry);
+    } catch (error) {
+      // OW-098 7.4i allows an absent target, but a lost child leaves the footprint incomplete.
+      if (entry !== targetPath || error?.code !== 'ENOENT') unreadable.push(entry);
+      continue;
+    }
+    if (!stat.isDirectory()) continue;
+
+    try {
+      const decision = protection(entry);
+      if (decision.protected) {
+        protectedPaths.push(Object.freeze({ path: entry, reason: decision.reason }));
+      }
+    } catch {
+      protectedPaths.push(Object.freeze({ path: entry, reason: 'uninspectable' }));
+    }
+
+    let names;
+    try {
+      names = filesystem.readdirSync(entry);
+    } catch {
+      unreadable.push(entry);
+      continue;
+    }
+    for (const name of names) pending.push(path.join(entry, name));
+  }
+
+  protectedPaths.sort((left, right) => {
+    if (left.path === right.path) return 0;
+    return left.path < right.path ? -1 : 1;
+  });
+  return Object.freeze({
+    complete: unreadable.length === 0,
+    protected: Object.freeze(protectedPaths),
+    unreadable: Object.freeze(unreadable.sort()),
+  });
 }
 
 const normalizeRoot = (value) => typeof value === 'string' && value.trim() ? value : runsRoot();
