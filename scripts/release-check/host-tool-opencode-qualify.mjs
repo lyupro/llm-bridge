@@ -9,6 +9,7 @@ import {
 } from './host-tool-opencode-case.mjs';
 import { rehearsalEnv } from './host-tool-opencode-env.mjs';
 import { startScriptedProvider, writeRehearsalConfig } from './host-tool-opencode-provider.mjs';
+import { evaluateRefusal } from './host-tool-opencode-refusal.mjs';
 import { parseOpenCodeStream } from './host-tool-opencode-stream.mjs';
 
 const REQUIRED_VERSION = '2.4.5';
@@ -30,7 +31,7 @@ async function executablePath(file) {
   return realpath(file);
 }
 
-async function writeProbeInputs(tree) {
+async function writeProbeInputs(tree, includeQuestions) {
   // D9 orders live outside Git, so the task validator needs the disposable project explicitly.
   await writeFile(tree.taskFile, [
     'order id: plan84-d9-qualify',
@@ -39,9 +40,7 @@ async function writeProbeInputs(tree) {
     '## Goal',
     'Confirm that the rehearsal tool runs.',
     '',
-    '## Questions',
-    '- Did the rehearsal tool run?',
-    '',
+    ...(includeQuestions ? ['## Questions', '- Did the rehearsal tool run?', ''] : []),
   ].join('\n'), 'utf8');
 }
 
@@ -110,7 +109,12 @@ async function evaluate(tree, requests, { versionOk, status, timedOut, quiet, er
   return { ...verdict, qualified, ...(error ? { error } : {}) };
 }
 
-export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, dataRoot, caseParent, test }) {
+export async function qualifyOpenCode({
+  opencodeExecutable, baseEnv = process.env, onCase, dataRoot, caseParent, test, turn = 'success',
+}) {
+  if (!['success', 'refusal', 'refusal-foreign'].includes(turn)) throw new TypeError('Invalid qualification turn.');
+  const evaluateTurn = turn === 'success' ? evaluate : (tree, requests, outcome) =>
+    evaluateRefusal(tree, requests, outcome, { marker: MARKER, hasForeignInstructions: findForeignInstructions(requests).length > 0 });
   if (test && (opencodeExecutable !== undefined || !test.stub || !path.isAbsolute(test.tree ?? ''))) {
     throw new TypeError('Tests require an absolute stub path and an isolated test tree.');
   }
@@ -147,13 +151,16 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
     return {
       root: tree.root,
       launches,
-      verdict: await evaluate(tree, [], { ...version, versionOk, quiet: quiet && !version.exitUnconfirmed, error }),
+      verdict: await evaluateTurn(tree, [], { ...version, versionOk, quiet: quiet && !version.exitUnconfirmed, error }),
     };
   }
 
-  await writeProbeInputs(tree);
+  // Plan_84 journal 2026-12-07 ~13:35 and advisor 2026-12-06_235223_plan84-s4c3b-rehearsal-20261206
+  // keep refusal arguments schema-valid so the order validator decides before the CLI can start.
+  await writeProbeInputs(tree, turn === 'success' || test?.validOrder === true);
+  const taskFile = turn === 'refusal-foreign' ? path.join(tree.project, 'missing order.md') : tree.taskFile;
   const provider = await startScriptedProvider({
-    toolArguments: { role: ROLE, task_file: tree.taskFile }, finalText: MARKER,
+    toolArguments: { role: ROLE, task_file: taskFile }, finalText: MARKER,
   });
   let run;
   try {
@@ -175,7 +182,7 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
   return {
     root: tree.root,
     launches,
-    verdict: await evaluate(tree, provider.requests, { ...run, versionOk, quiet: quiet && !run.exitUnconfirmed }),
+    verdict: await evaluateTurn(tree, provider.requests, { ...run, versionOk, quiet: quiet && !run.exitUnconfirmed }),
   };
 }
 

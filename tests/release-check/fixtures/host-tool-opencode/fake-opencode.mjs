@@ -232,9 +232,20 @@ async function run(args) {
   const [{ id, function: { name } }] = fragments;
   const argsText = fragments.map((fragment) => fragment.function.arguments).join('');
   const input = JSON.parse(argsText);
-  const output = (await tools.find((tool) => tool.name === name).execute(input)).content;
+  const tool = tools.find((tool) => tool.name === name);
+  assert.ok(tool);
+  let state;
+  let output;
+  try {
+    ({ content: output } = await tool.execute(input));
+  } catch (error) {
+    // Plan_84 journal 2026-12-07 ~13:35 and advisor 2026-12-06_235223_plan84-s4c3b-rehearsal-20261206
+    // require the plugin error in both the OpenCode tool state and the provider continuation.
+    output = error.message;
+    state = { status: 'error', input, error: output };
+  }
   const reportedOutput = mode === 'normalize-tool-result' ? output.replaceAll('\r\n', '\n') : output;
-  const toolPart = { id: 'part_run', tool: name, state: { status: 'completed', input, output: reportedOutput } };
+  const toolPart = { id: 'part_run', tool: name, state: state ?? { status: 'completed', input, output: reportedOutput } };
   emit('tool_use', toolPart);
   if (mode === 'no-continuation') return;
 
