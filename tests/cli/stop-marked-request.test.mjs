@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { stop } from '../../cli/stop.mjs';
+import { ATTEMPT_OWNER_FILE, attemptOwnerBytes } from '../../src/home/lib/meta/run-attempt-owner.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import {
   readSettlementIntent, SETTLEMENT_INTENT_FILE, settlementIntentBytes,
@@ -180,7 +181,7 @@ for (const identity of ['dead', 'foreign']) {
     }));
 }
 
-test('a live worker that finishes for another reason keeps its own verdict answer', (t) =>
+test('a verdict without close facts appearing during the worker wait is reported as incomplete', (t) =>
   withRun(t, async ({ runDir, status, stopRun }) => {
     assert.deepEqual(await stopRun({
       waitMs: 1_000,
@@ -189,14 +190,14 @@ test('a live worker that finishes for another reason keeps its own verdict answe
         writeJson(runDir, 'status.json', { ...status, state: 'finished' });
       },
     }), {
-      exitCode: 0,
-      output: `Run ${runDir} already has a verdict (OK); no changes made.`,
+      exitCode: 1,
+      output: `Run ${runDir} has a verdict (OK) but no close facts; its settlement cannot be completed and nothing was changed.`,
     });
   }));
 
 for (const version of [1, 2]) {
   test(`a terminal status with a pending v${version} intent is replayed before answering`, (t) =>
-    withRun(t, async ({ runDir, runId, credential, status, stopRun, kill, onRequested }) => {
+    withRun(t, async ({ runDir, runId, credential, status, stopRun, kill, onRequested, setIdentity }) => {
       const intent = version === 2 ? acceptedIntent(credential, newRunId(), startedAt) : {
         version, runId, ownerGeneration: credential.generation + 1,
         proof: {
@@ -210,6 +211,11 @@ for (const version of [1, 2]) {
           recoveryDecision: NO_RECOVERY, reply: 'FAIL — recorded close',
         },
       };
+      if (version === 1) write(runDir, ATTEMPT_OWNER_FILE, attemptOwnerBytes({
+        version: 1, runId, generation: intent.ownerGeneration, updatedAt: finishedAt, handoff: null,
+        owner: { role: 'closer', pid: credential.pid, processStartedAt: credential.processStartedAt },
+      }));
+      setIdentity('dead');
       write(runDir, SETTLEMENT_INTENT_FILE, settlementIntentBytes(intent));
       writeJson(runDir, 'meta.json', intent.verdict);
       writeJson(runDir, 'status.json', { ...status, ...intent.statusPatch });
@@ -218,7 +224,7 @@ for (const version of [1, 2]) {
         exitCode: 0,
         output: `Stopped run ${runDir}: its owner had already exited; completed the recorded close FAIL verdict.`,
       });
-      assert.equal(kill.mock.callCount(), 0);
+      assert.equal(kill.mock.callCount(), 1);
       assert.equal(onRequested.mock.callCount(), 0);
       assert.ok(fs.existsSync(path.join(runDir, SETTLEMENT_FILE)));
       assert.equal(fs.readFileSync(path.join(runDir, 'reply.txt'), 'utf8'), `${intent.close.reply}\n`);

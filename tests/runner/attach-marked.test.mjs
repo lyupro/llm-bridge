@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { readJson } from '../../src/home/lib/meta/paths.mjs';
 import { readAttemptOwner } from '../../src/home/lib/meta/run-attempt-owner.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import { SETTLEMENT_CLOSE_FILE, settlementCloseBytes } from '../../src/home/lib/meta/run-settlement-close.mjs';
@@ -54,8 +55,8 @@ function assertClosed(runDir, lines) {
   for (const file of terminal) assert.ok(fs.existsSync(path.join(runDir, file)), file);
   const { value: intent } = readSettlementIntent(runDir);
   assert.deepEqual(read(runDir, 'reply.txt'), Buffer.from(`${intent.close.reply}\n`, 'utf8'));
-  assert.equal(JSON.parse(read(runDir, 'meta.json').toString('utf8')).status, 'FAIL');
-  assert.equal(JSON.parse(read(runDir, 'status.json').toString('utf8')).state, 'failed');
+  assert.equal(readJson(path.join(runDir, 'meta.json')).status, 'FAIL');
+  assert.equal(readJson(path.join(runDir, 'status.json')).state, 'failed');
   assert.deepEqual(lines.filter((line) => line.startsWith('FAIL —')), [intent.close.reply]);
   return intent.close.reply;
 }
@@ -131,7 +132,7 @@ test('a busy gate releases the order claim once and closes after the gate frees'
   assertClosed(attempt.runDir, lines);
 });
 
-test('a waiting attach answers a reply published by the owner', { timeout: 5000 }, async (t) => {
+test('a waiting attach reports the recorded verdict and missing close facts', { timeout: 5000 }, async (t) => {
   const attempt = markedRun(t);
   await seedOwner(attempt, process.pid);
   const beforeWait = t.mock.fn(() => {
@@ -141,7 +142,11 @@ test('a waiting attach answers a reply published by the owner', { timeout: 5000 
   const { code, lines } = await attaching({ ...attempt.args, beforeWait });
   assert.equal(beforeWait.mock.callCount(), 1);
   assert.equal(code, EXIT.OK);
-  assert.deepEqual(lines.filter((line) => line.startsWith('OK —')), ['OK — worker reply']);
+  assert.deepEqual(lines.filter((line) => line.startsWith('OK —')), [
+    `OK — verdict recorded, worker process response not saved\nRun: ${attempt.runDir}`,
+  ]);
+  assert.match(lines.at(-1), /settlement incomplete \(close facts missing\)/);
+  assert.deepEqual(read(attempt.runDir, 'reply.txt'), Buffer.from('OK — worker reply\n', 'utf8'));
   assert.equal(fs.existsSync(path.join(attempt.runDir, SETTLEMENT_INTENT_FILE)), false);
 });
 
@@ -157,7 +162,7 @@ test('an unresolved marked close reports the reason without publishing a verdict
   assert.deepEqual(snapshot(attempt.runDir), before);
 });
 
-test('repair leaves a close without meta for repair and preserves any recorded verdict', async (t) => {
+test('repair refuses a close with missing or incomplete verdict facts and preserves the records', async (t) => {
   const attempt = markedRun(t);
   await seedOwner(attempt);
   write(attempt.runDir, SETTLEMENT_CLOSE_FILE, settlementCloseBytes({
@@ -169,7 +174,7 @@ test('repair leaves a close without meta for repair and preserves any recorded v
   const incomplete = await attaching(attempt.args);
   assert.equal(incomplete.code, EXIT.FAIL);
   assert.equal(incomplete.lines.length, 1);
-  assert.match(incomplete.lines[0], /close is incomplete and left for repair/);
+  assert.match(incomplete.lines[0], /repair refused \(verdict-invalid\)/);
   assert.ok(incomplete.lines[0].endsWith(`Log: llm-bridge read ${attempt.runDir}`));
   assert.deepEqual(snapshot(attempt.runDir), before);
 
@@ -181,10 +186,10 @@ test('repair leaves a close without meta for repair and preserves any recorded v
     recorded = snapshot(attempt.runDir);
     await gate.release();
   } });
-  assert.equal(answer.code, EXIT.LIMIT);
-  assert.match(answer.lines.at(-1), /^LIMIT — already recorded/);
+  assert.equal(answer.code, EXIT.FAIL);
+  assert.match(answer.lines.at(-1), /repair refused \(verdict-invalid\)/);
   assert.deepEqual(snapshot(attempt.runDir), recorded);
-  assert.deepEqual(await attaching(attempt.args), { code: EXIT.LIMIT, lines: [answer.lines.at(-1)] });
+  assert.deepEqual(await attaching(attempt.args), { code: EXIT.FAIL, lines: [answer.lines.at(-1)] });
 });
 
 async function interruptAfterReply(t, { runDir, status }) {
@@ -194,7 +199,7 @@ async function interruptAfterReply(t, { runDir, status }) {
     if (to === path.join(runDir, 'reply.txt')) throw new Error('interrupted after publishing reply');
   });
   const frozen = await closeMarkedAttemptExternally(runDir, {
-    agent: status.agent, reason: 'frozen reply', action: 'fail-no-result', extraLines: ['Original close'],
+    agent: status.agent, reason: 'frozen reply', action: 'fail-no-result', extraLines: ['Original close'], pid: deadPid(),
   });
   interrupted.mock.restore();
   assert.deepEqual(frozen, { outcome: 'unresolved', reason: 'apply-reply' });

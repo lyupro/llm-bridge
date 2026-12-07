@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { stop } from '../../cli/stop.mjs';
+import { readJson } from '../../src/home/lib/meta/paths.mjs';
 import { ATTEMPT_OWNER_FILE, attemptOwnerBytes } from '../../src/home/lib/meta/run-attempt-owner.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import { SETTLEMENT_CLOSE_FILE, settlementCloseBytes } from '../../src/home/lib/meta/run-settlement-close.mjs';
@@ -121,19 +122,20 @@ test('stop closes only the named marked attempt when its recorded owner is gone'
     });
     assert.deepEqual(calls(kill), [[launcher.pid, 0]], 'only the recorded owner gets a signal-0 identity probe');
     assert.deepEqual(snapshot(sibling), siblingBefore);
-    const verdict = JSON.parse(read(runDir, 'meta.json').toString('utf8'));
+    const verdict = readJson(path.join(runDir, 'meta.json'));
     assert.equal(verdict.status, 'FAIL');
     assert.match(verdict.reason, /current worktree differs from state-before\.txt in: left-behind\.txt/);
-    assert.equal(JSON.parse(read(runDir, 'status.json').toString('utf8')).state, 'failed');
+    assert.equal(readJson(path.join(runDir, 'status.json')).state, 'failed');
     assert.equal(readSettlementIntent(runDir).value.proof.identity, 'dead');
     assert.ok(fs.existsSync(path.join(runDir, SETTLEMENT_FILE)));
     await assertGateReleased(runDir);
   }));
 
-test('stop replays a saved close intent before probing the recorded owner', (t) =>
+test('stop probes the writer before replaying a saved close intent', (t) =>
   withRun(async ({ runDir, stopRun }) => {
+    const writerPid = 456;
     const ownerBytes = attemptOwnerBytes({
-      version: 1, runId, generation: 2, owner: { role: 'closer', ...launcher },
+      version: 1, runId, generation: 2, owner: { role: 'closer', ...launcher, pid: writerPid },
       handoff: null, updatedAt: finishedAt,
     });
     const intentBytes = settlementIntentBytes({
@@ -145,13 +147,19 @@ test('stop replays a saved close intent before probing the recorded owner', (t) 
     });
     write(runDir, ATTEMPT_OWNER_FILE, ownerBytes);
     write(runDir, SETTLEMENT_INTENT_FILE, intentBytes);
-    const kill = spyOnSignals(t);
+    const before = snapshot(runDir);
+    const kill = spyOnSignals(t, {
+      kill() {
+        assert.deepEqual(snapshot(runDir), before);
+        throw Object.assign(new Error('writer departed'), { code: 'ESRCH' });
+      },
+    });
 
     assert.deepEqual(await stopRun(), {
       exitCode: 0,
       output: `Stopped run ${runDir}: its owner had already exited; completed the recorded close FAIL verdict.`,
     });
-    assert.equal(kill.mock.callCount(), 0);
+    assert.deepEqual(calls(kill), [[writerPid, 0]]);
     assert.deepEqual(read(runDir, ATTEMPT_OWNER_FILE), ownerBytes);
     assert.deepEqual(read(runDir, SETTLEMENT_INTENT_FILE), intentBytes);
     assert.equal(read(runDir, 'reply.txt').toString('utf8').trimEnd(), close.reply);
@@ -206,7 +214,7 @@ test('stop refuses a gate held by another process without changing the attempt',
     }
   }));
 
-test('marked and unmarked verdicts print the same automatic successor message', (t) =>
+test('legacy verdicts name their successor and a marked verdict without close facts is refused', (t) =>
   withRun(async ({ runDir, projectRuns, status, stopRun }) => {
     const childName = '2026-12-05_193501_automatic';
     const childDir = path.join(projectRuns, childName);
@@ -223,18 +231,26 @@ test('marked and unmarked verdicts print the same automatic successor message', 
 
     register(runDir);
     writeStatus(runDir, { ...finished, settlement_generation: 1 });
-    const before = [runDir, childDir].map(snapshot);
+    // A registration in the legacy directory name still uses the legacy verdict path.
+    const markedDir = path.join(projectRuns, '2026-12-05_193500.rid1_stop');
+    fs.cpSync(runDir, markedDir, { recursive: true });
+    const dirs = [runDir, markedDir, childDir];
+    const before = dirs.map(snapshot);
     assert.deepEqual(await stopRun(), unmarked);
+    assert.deepEqual(await stopRun(markedDir), {
+      exitCode: 1,
+      output: `Run ${markedDir} has a verdict (FAIL) but no close facts; its settlement cannot be completed and nothing was changed.`,
+    });
     assert.deepEqual(unmarked, {
       exitCode: 0,
       output: `Run ${runDir} already has a verdict (FAIL); no changes made.` +
         ` It was continued automatically in ${childDir} (state: running); to stop that run, use llm-bridge stop ${childName}.`,
     });
-    assert.deepEqual([runDir, childDir].map(snapshot), before);
+    assert.deepEqual(dirs.map(snapshot), before);
     assert.equal(kill.mock.callCount(), 0);
   }, { marked: false }));
 
-test('stop defers a partial close to unlock and leaves the attempt unchanged', (t) =>
+test('stop refuses a partial close without a verdict and leaves the attempt unchanged', (t) =>
   withRun(async ({ runDir, stopRun }) => {
     await seedOwner(runDir);
     write(runDir, SETTLEMENT_CLOSE_FILE, settlementCloseBytes({ version: 1, runId, ...close }));
@@ -243,7 +259,7 @@ test('stop defers a partial close to unlock and leaves the attempt unchanged', (
 
     assert.deepEqual(await stopRun(), {
       exitCode: 1,
-      output: `Run ${runDir} has a partial close (close-present); nothing was changed. Use unlock to repair it.`,
+      output: `Run ${runDir} could not be stopped (verdict-invalid); nothing was changed.`,
     });
     assert.equal(kill.mock.callCount(), 0);
     assert.deepEqual(snapshot(runDir), before);

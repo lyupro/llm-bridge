@@ -1,14 +1,12 @@
 /**
- * OW-098 D22 fences a proven-gone owner and settles the frozen close under the attempt gate.
+ * OW-098 D22 fences a proven-gone owner and 7.4h repairs interrupted settlements under the attempt gate.
  * OW-098 7.4g7b (D24) lets stop settle under its held gate without reacquiring or releasing it.
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { readAttemptOwner } from '../meta/run-attempt-owner.mjs';
 import { attemptOwnerDeparture } from '../meta/run-liveness.mjs';
-import { readSettlementClose, SETTLEMENT_CLOSE_FILE } from '../meta/run-settlement-close.mjs';
 import {
-  buildSettlementIntentV1, INTENT_PROOF_KIND, readSettlementIntent, SETTLEMENT_INTENT_FILE, SETTLEMENT_INTENT_VERSION,
+  buildSettlementIntentV1, INTENT_PROOF_KIND, SETTLEMENT_INTENT_VERSION,
 } from '../meta/run-settlement-intent.mjs';
 import { END_CAUSE, RECOVERY_DISPOSITION } from '../meta/run-settlement.mjs';
 import { failureRecord, failureReply } from '../meta/run-state.mjs';
@@ -23,6 +21,7 @@ import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
 import { applySettlementIntent } from './settlement-intent-apply.mjs';
 import { publishSettlementIntent } from './settlement-intent.mjs';
+import { repairSettlementUnderGate } from './settlement-repair.mjs';
 
 // D24 adds a gate-mismatch outcome while the acquiring closer keeps its run-ID diagnostics.
 const preserveRunIdOutcome = Symbol('preserveRunIdOutcome');
@@ -31,11 +30,7 @@ function unresolved(reason) {
   return Object.freeze({ outcome: 'unresolved', reason });
 }
 
-function hasEntry(runDir, file) {
-  return fs.lstatSync(path.join(runDir, file), { throwIfNoEntry: false }) !== undefined;
-}
-
-async function applyAndDeliver(runDir, gate, intent, replayed, deliverReply) {
+async function applyAndDeliver(runDir, gate, intent, deliverReply) {
   let reply;
   try {
     ({ reply } = applySettlementIntent(runDir, gate, intent));
@@ -43,7 +38,7 @@ async function applyAndDeliver(runDir, gate, intent, replayed, deliverReply) {
     return unresolved(`apply-${error.stage}`);
   }
 
-  const result = { outcome: 'closed', intent, reply, replayed };
+  const result = { outcome: 'closed', intent, reply, replayed: false };
   try {
     await deliverReply?.(reply);
   } catch {
@@ -102,23 +97,12 @@ export async function settleMarkedAttemptUnderGate(runDir, gate, options) {
     return unresolved('registration-unverified');
   }
 
-  const savedIntent = readSettlementIntent(runDir);
-  if (savedIntent.kind === 'present') {
-    if (savedIntent.value.runId !== runId) return unresolved('intent-run-id-mismatch');
-    return await applyAndDeliver(runDir, gate, savedIntent.value, true, deliverReply);
-  }
-  if (savedIntent.kind !== 'absent') return unresolved(`intent-${savedIntent.kind}`);
-  // D22 requires proof of absence even when a dangling link made a record read return ENOENT.
-  if (hasEntry(runDir, SETTLEMENT_INTENT_FILE)) return unresolved('intent-unreadable');
-  const close = readSettlementClose(runDir);
-  if (close.kind !== 'absent' && close.kind !== 'present') return unresolved(`close-${close.kind}`);
-  if (close.kind === 'absent' && hasEntry(runDir, SETTLEMENT_CLOSE_FILE)) return unresolved('close-unreadable');
-  if (close.kind === 'present' && close.value.runId !== runId) return unresolved('close-run-id-mismatch');
+  const repair = repairSettlementUnderGate(runDir, gate, { identityOptions });
+  if (repair.outcome !== 'none') return repair;
+
   const current = readAttemptOwner(runDir);
   if (current.kind !== 'present') return unresolved(`owner-${current.kind}`);
   if (current.value.runId !== runId) return unresolved('owner-run-id-mismatch');
-  if (close.kind === 'present') return Object.freeze({ outcome: 'repair', reason: 'close-present' });
-  if (hasEntry(runDir, 'meta.json')) return Object.freeze({ outcome: 'repair', reason: 'verdict-present' });
 
   const { owner, generation: ownerGeneration } = current.value;
   const identity = attemptOwnerDeparture(owner, identityOptions);
@@ -142,7 +126,7 @@ export async function settleMarkedAttemptUnderGate(runDir, gate, options) {
     statusPatch: { state: 'failed', status: verdict.status, finished_at: finishedAt },
     close: {
       finishedAt,
-      endCause: END_CAUSE.infrastructure_failure,
+      endCause: END_CAUSE.abandoned,
       endCauseReason: null,
       recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
       reply: failureReply(runDir, verdict, actionRow, extraLines),
@@ -161,5 +145,5 @@ export async function settleMarkedAttemptUnderGate(runDir, gate, options) {
     if (error?.code === PUBLISH_CONFLICT) return unresolved('intent-conflict');
     throw error;
   }
-  return await applyAndDeliver(runDir, gate, intent, false, deliverReply);
+  return await applyAndDeliver(runDir, gate, intent, deliverReply);
 }

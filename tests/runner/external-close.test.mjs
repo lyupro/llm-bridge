@@ -6,9 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
-import {
-  ATTEMPT_OWNER_FILE, attemptOwnerBytes, readAttemptOwner,
-} from '../../src/home/lib/meta/run-attempt-owner.mjs';
+import { ATTEMPT_OWNER_FILE, attemptOwnerBytes, readAttemptOwner } from '../../src/home/lib/meta/run-attempt-owner.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import { SETTLEMENT_CLOSE_FILE, settlementCloseBytes } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import {
@@ -139,24 +137,26 @@ test('a modern run with a recorded ID and no settlement marker stays untouched',
   await assertGateReleased(attempt);
 }, { marked: false }));
 
-for (const [label, prepare, expected] of [
+for (const [label, prepare, expected, probes = []] of [
   ['intent with a conflicting verdict', (dir) => {
+    write(dir, ATTEMPT_OWNER_FILE, attemptOwnerBytes({
+      ...readAttemptOwner(dir).value, generation: 2, owner: { role: 'closer', ...launcher }, handoff: null,
+    }));
     write(dir, SETTLEMENT_INTENT_FILE, settlementIntentBytes(priorIntent));
     write(dir, 'meta.json', '{"status":"FAIL"}\n');
-  }, unresolved('apply-verdict')],
-  ['intent unreadable', (dir) => unreadable(dir, SETTLEMENT_INTENT_FILE), unresolved('intent-unreadable')],
-  ['intent invalid', (dir) => write(dir, SETTLEMENT_INTENT_FILE, '{'), unresolved('intent-invalid')],
+  }, { outcome: 'refused', reason: 'intent-prefix-conflict', stage: 'verdict' }, [[launcher.pid, 0]]],
+  ['intent unreadable', (dir) => unreadable(dir, SETTLEMENT_INTENT_FILE), { outcome: 'refused', reason: 'intent-invalid' }],
+  ['intent invalid', (dir) => write(dir, SETTLEMENT_INTENT_FILE, '{'), { outcome: 'refused', reason: 'intent-invalid' }],
   ['intent for another run', (dir) => write(dir, SETTLEMENT_INTENT_FILE,
-    settlementIntentBytes({ ...priorIntent, runId: otherRunId })), unresolved('intent-run-id-mismatch')],
-  ['close present', (dir) => write(dir, SETTLEMENT_CLOSE_FILE,
-    settlementCloseBytes({ version: 1, runId, ...priorClose })), { outcome: 'repair', reason: 'close-present' }],
-  ['close unreadable', (dir) => unreadable(dir, SETTLEMENT_CLOSE_FILE), unresolved('close-unreadable')],
-  ['close invalid', (dir) => write(dir, SETTLEMENT_CLOSE_FILE, '{'), unresolved('close-invalid')],
+    settlementIntentBytes({ ...priorIntent, runId: otherRunId })), { outcome: 'refused', reason: 'intent-invalid' }],
+  ['close present without a verdict', (dir) => write(dir, SETTLEMENT_CLOSE_FILE,
+    settlementCloseBytes({ version: 1, runId, ...priorClose })), { outcome: 'refused', reason: 'verdict-invalid' }],
+  ['close unreadable', (dir) => unreadable(dir, SETTLEMENT_CLOSE_FILE), { outcome: 'refused', reason: 'close-invalid' }],
+  ['close invalid', (dir) => write(dir, SETTLEMENT_CLOSE_FILE, '{'), { outcome: 'refused', reason: 'close-invalid' }],
   ['close for another run', (dir) => write(dir, SETTLEMENT_CLOSE_FILE,
-    settlementCloseBytes({ version: 1, runId: otherRunId, ...priorClose })), unresolved('close-run-id-mismatch')],
-  ['verdict present', (dir) => write(dir, 'meta.json', '  { "status": "OK" }\r\n'), {
-    outcome: 'repair', reason: 'verdict-present',
-  }],
+    settlementCloseBytes({ version: 1, runId: otherRunId, ...priorClose })), { outcome: 'refused', reason: 'close-invalid' }],
+  ['verdict present', (dir) => write(dir, 'meta.json', '  { "status": "OK" }\r\n'),
+    { outcome: 'refused', reason: 'close-facts-missing' }],
   ['owner absent', null, unresolved('owner-absent')],
   ['owner unreadable', (dir) => {
     fs.renameSync(path.join(dir, ATTEMPT_OWNER_FILE), path.join(dir, 'original-owner.json'));
@@ -167,18 +167,18 @@ for (const [label, prepare, expected] of [
     ...readAttemptOwner(dir).value, runId: otherRunId,
   })), unresolved('owner-run-id-mismatch')],
 ]) {
-  test(`${label} is handled before probing the owner and preserves every file`, kernelTests, (t) => withAttempt(async (attempt) => {
+  test(`${label} preserves every file and only probes the writer when required`, kernelTests, (t) => withAttempt(async (attempt) => {
     const { runDir } = attempt;
     if (prepare) {
       await seedOwner(attempt);
       prepare(runDir);
     }
     const before = snapshot(runDir);
-    const kill = t.mock.fn();
+    const kill = t.mock.fn(dead.kill);
     const result = await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: { kill } });
     assert.deepEqual(result, expected);
     assert.ok(Object.isFrozen(result));
-    assert.equal(kill.mock.callCount(), 0);
+    assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), probes);
     assert.deepEqual(snapshot(runDir), before);
     await assertGateReleased(attempt);
   }));
@@ -224,20 +224,19 @@ for (const [identity, identityOptions] of Object.entries({ dead, foreign })) {
         ownerGeneration: generation + 1,
         proof: { ...priorIntent.proof, ownerGeneration: generation, identity },
         verdict: meta,
-        close: { ...priorClose, reply: reply.replace(`Run: ${expectedDir}`, `Run: ${runDir}`) },
+        close: { ...priorClose, endCause: 'abandoned', reply: reply.replace(`Run: ${expectedDir}`, `Run: ${runDir}`) },
       };
       assert.match(reply, /Retention: freed/);
-      const closed = { outcome: 'closed', intent: expected, reply: expected.close.reply,
-        ...(identity === 'foreign' && { delivery: 'failed' }) };
-      assert.deepEqual(result, { ...closed, replayed: false });
+      assert.deepEqual(result, { outcome: 'closed', intent: expected, reply: expected.close.reply, replayed: false,
+        ...(identity === 'foreign' && { delivery: 'failed' }) });
       const saved = readSettlementIntent(runDir);
       assert.deepEqual(saved, { kind: 'present', value: expected, bytes: settlementIntentBytes(expected) });
       const published = {
         ...before, [ATTEMPT_OWNER_FILE]: read(runDir, ATTEMPT_OWNER_FILE), [SETTLEMENT_INTENT_FILE]: saved.bytes,
         ...Object.fromEntries(terminalFiles.map((file) => [file, read(runDir, file)])),
       };
-      assert.deepEqual(await closeMarkedAttemptExternally(runDir, { deliverReply }), { ...closed, replayed: true });
-      assert.deepEqual(deliverReply.mock.calls.map(({ arguments: args }) => args), [[closed.reply], [closed.reply]]);
+      assert.deepEqual(await closeMarkedAttemptExternally(runDir, { deliverReply }), { outcome: 'already_receipted' });
+      assert.deepEqual(deliverReply.mock.calls.map(({ arguments: args }) => args), [[expected.close.reply]]);
       assert.deepEqual(snapshot(runDir), published);
       await assertGateReleased(attempt);
     }));
@@ -259,7 +258,7 @@ for (const [label, invalid, error] of [
     }));
 }
 
-for (const [file, reason] of [[SETTLEMENT_INTENT_FILE, 'intent-unreadable'], [SETTLEMENT_CLOSE_FILE, 'close-unreadable']]) {
+for (const [file, reason] of [[SETTLEMENT_INTENT_FILE, 'intent-invalid'], [SETTLEMENT_CLOSE_FILE, 'close-invalid']]) {
   test(`an existing ${file} that reads as ENOENT still prevents takeover`, kernelTests, (t) =>
     withAttempt(async (attempt) => {
       const { runDir } = attempt;
@@ -271,7 +270,7 @@ for (const [file, reason] of [[SETTLEMENT_INTENT_FILE, 'intent-unreadable'], [SE
         if (name === path.join(runDir, file)) throw Object.assign(new Error('dangling entry'), { code: 'ENOENT' });
         return readFile(name, ...args);
       });
-      assert.deepEqual(await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: dead }), unresolved(reason));
+      assert.deepEqual(await closeMarkedAttemptExternally(runDir, { ...options, identityOptions: dead }), { outcome: 'refused', reason });
       readError.mock.restore();
       assert.deepEqual(snapshot(runDir), before);
       await assertGateReleased(attempt);
@@ -386,13 +385,14 @@ for (const [index, stage] of ['verdict', 'status', 'close', 'reply', 'seal'].ent
       interrupt.mock.restore();
       assert.equal(deliverReply.mock.callCount(), 0);
       const partial = snapshot(runDir);
-      const { value: intent, bytes } = readSettlementIntent(runDir);
+      const { bytes } = readSettlementIntent(runDir);
       write(reference, SETTLEMENT_INTENT_FILE, bytes);
       write(reference, ATTEMPT_OWNER_FILE, partial[ATTEMPT_OWNER_FILE]);
-      assert.equal((await closeMarkedAttemptExternally(reference, {})).outcome, 'closed');
+      assert.deepEqual(await closeMarkedAttemptExternally(reference, { identityOptions: dead }),
+        { outcome: 'settled', proof: 'owner_gone' });
       const successor = await closeMarkedAttemptExternally(runDir, { deliverReply });
-      assert.deepEqual(successor, { outcome: 'closed', intent, reply: intent.close.reply, replayed: true });
-      assert.deepEqual(deliverReply.mock.calls.map(({ arguments: args }) => args), [[intent.close.reply]]);
+      assert.deepEqual(successor, stage === 'seal' ? { outcome: 'receipted' } : { outcome: 'settled', proof: 'owner_gone' });
+      assert.equal(deliverReply.mock.callCount(), 0);
       for (const file of terminalFiles.slice(0, index + 1)) assert.deepEqual(read(runDir, file), partial[file], file);
       assert.deepEqual(snapshot(runDir), snapshot(reference));
     }));

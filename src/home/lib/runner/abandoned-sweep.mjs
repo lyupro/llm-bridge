@@ -4,7 +4,7 @@ import { readJson } from '../meta/paths.mjs';
 import { abandonedReason, markAbandoned } from '../meta/run-state.mjs';
 import { closeMarkedAttemptExternally } from './external-close.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
-import { detectSettlementRepair, hasPendingIntent } from './settlement-repair.mjs';
+import { detectSettlementRepair } from './settlement-repair.mjs';
 
 export async function sweepAbandonedRuns(runsRoot, currentTree, {
   gateOptions, identityOptions, now, closer = closeMarkedAttemptExternally,
@@ -25,12 +25,11 @@ export async function sweepAbandonedRuns(runsRoot, currentTree, {
     try {
       const statusFile = path.join(runDir, 'status.json');
       const status = readJson(statusFile);
-      if (status?.state !== 'running') {
+      const wasRunning = status?.state === 'running';
+      if (!wasRunning) {
         if (marker !== 'marked') continue;
         const { kind } = detectSettlementRepair(runDir);
         if (kind === 'receipted' || kind === 'none') continue;
-        // Until OW-098 order H dispatches repair, the legacy closer can only replay pending intents here.
-        if (closer === closeMarkedAttemptExternally && !hasPendingIntent(runDir)) continue;
       }
       if (marker === 'integrity') {
         unresolved.push({ run, outcome: 'unresolved', reason: diagnostic });
@@ -52,7 +51,9 @@ export async function sweepAbandonedRuns(runsRoot, currentTree, {
         changed.push({ run, state: result.intent.statusPatch.state });
       } else if (outcome === 'settled' || outcome === 'receipted' || outcome === 'already_receipted') {
         const state = readJson(statusFile)?.state;
-        changed.push({ run, state, settlement: outcome, ...(proof === undefined ? {} : { proof }) });
+        changed.push(wasRunning ? { run, state } : {
+          run, state, settlement: outcome, ...(proof === undefined ? {} : { proof }),
+        });
       } else {
         unresolved.push({ run, outcome, reason, ...(stage === undefined ? {} : { stage }) });
       }

@@ -106,9 +106,11 @@ test('a saved intent replays under the stop gate without replacing the recorded 
     const intentBytes = settlementIntentBytes(intent);
     write(runDir, SETTLEMENT_INTENT_FILE, intentBytes);
     const deliverReply = t.mock.fn();
-    const result = await settleMarkedAttemptUnderGate(runDir, gate, { deliverReply });
-    assert.deepEqual(result, { outcome: 'closed', intent, reply: intent.close.reply, replayed: true });
-    assert.deepEqual(deliverReply.mock.calls.map(({ arguments: args }) => args), [[intent.close.reply]]);
+    const kill = t.mock.fn(() => { throw Object.assign(new Error('departed'), { code: 'ESRCH' }); });
+    const result = await settleMarkedAttemptUnderGate(runDir, gate, { deliverReply, identityOptions: { kill } });
+    assert.deepEqual(result, { outcome: 'settled', proof: 'owner_gone' });
+    assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), [[launcher.pid, 0]]);
+    assert.equal(deliverReply.mock.callCount(), 0);
     assert.deepEqual(fs.readFileSync(path.join(runDir, ATTEMPT_OWNER_FILE)), ownerBytes);
     assert.deepEqual(fs.readFileSync(path.join(runDir, SETTLEMENT_INTENT_FILE)), intentBytes);
     await assertGateBusy(attempt);

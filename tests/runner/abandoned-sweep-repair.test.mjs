@@ -125,6 +125,20 @@ for (const [outcome, state, optionalFields] of [
       changed: [{ run, state, settlement: outcome, ...optionalFields }], unresolved: [],
     });
   }));
+
+  test(`reports ${outcome} for a running attempt as a closed running record`, () =>
+    withTempTree('sweep-running-repair-', async (root) => {
+      const runDir = markedRun(root, 'running');
+      write(runDir, SETTLEMENT_SEAL_FILE, '{}\n');
+      const closer = async (dir) => {
+        assert.equal(dir, runDir);
+        write(dir, 'status.json', JSON.stringify({ state }));
+        return { outcome, ...optionalFields };
+      };
+      assert.deepEqual(await sweepAbandonedRuns(root, '', { closer }), {
+        changed: [{ run, state }], unresolved: [],
+      });
+    }));
 }
 
 for (const result of [

@@ -67,7 +67,7 @@ test('unlock counts one repaired settlement even when there are no running recor
     });
   }));
 
-test('unlock lists repairs separately from closures and preserves the inspected state', () =>
+test('unlock lists terminal repairs separately and updates the inspected running row after repair', () =>
   withTempTree('unlock-repair-', async (root) => {
     makeRun(root, 'legacy');
     const receipt = markedRun(root, 'receipt', 'c0e8ab00-09df-4d97-a9fe-65d9782f9036');
@@ -83,19 +83,19 @@ test('unlock lists repairs separately from closures and preserves the inspected 
     const lines = output.split('\n');
 
     assert.equal(exitCode, 0);
-    assert.deepEqual(lines.slice(1, 5), [
-      'Closed 1 running record:',
-      'project run    state',
-      'alpha   legacy abandoned',
-      'Completed settlement of 2 marked attempts:',
+    assert.equal(lines[1], 'Closed 2 running records:');
+    assert.deepEqual(lines.slice(2, 5).map((line) => line.split(/ +/)), [
+      ['project', 'run', 'state'],
+      ['alpha', 'legacy', 'abandoned'],
+      ['alpha', path.basename(replay), 'failed'],
     ]);
-    assert.deepEqual(lines.slice(5, 8).map((line) => line.split(/ +/)), [
+    assert.equal(lines[5], 'Completed settlement of 1 marked attempt:');
+    assert.deepEqual(lines.slice(6, 8).map((line) => line.split(/ +/)), [
       ['project', 'run', 'state', 'settlement'],
       ['alpha', path.basename(receipt), 'finished', 'already_receipted'],
-      ['alpha', path.basename(replay), 'failed', 'settled'],
     ]);
     assert.equal(lines[8], 'Running records inspected:');
-    assert.equal(lines[10], `alpha   ${path.basename(replay)} 1 second an unknown duration dead     running`);
+    assert.equal(lines[10], `alpha   ${path.basename(replay)} 1 second an unknown duration dead     failed`);
   }));
 
 test('unlock includes repair refusal and deferral details and preserves other untouched lines', () =>

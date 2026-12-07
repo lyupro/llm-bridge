@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { readJson } from '../../src/home/lib/meta/paths.mjs';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { line } from '../../src/home/lib/meta/paths.mjs';
 import { readAttemptOwner } from '../../src/home/lib/meta/run-attempt-owner.mjs';
@@ -126,7 +127,7 @@ test('the sweep preserves legacy bytes and awaits each gated D22 outcome', {
       { run: markedName('b-busy'), outcome: 'deferred', reason: undefined },
       { run: markedName('c-live'), outcome: 'owner-alive', reason: undefined },
       { run: markedName('d-unverified'), outcome: 'unresolved', reason: 'identity-unverified' },
-      { run: markedName('e-repair'), outcome: 'repair', reason: 'verdict-present' },
+      { run: markedName('e-repair'), outcome: 'refused', reason: 'close-facts-missing' },
       { run: markedName('f-integrity'), outcome: 'unresolved', reason: 'marker: conflict' },
     ]);
     assert.deepEqual(untouched.map(snapshot), before);
@@ -134,12 +135,12 @@ test('the sweep preserves legacy bytes and awaits each gated D22 outcome', {
       [[121, 0], [123, 0], [124, 0], [126, 0]]);
     assert.equal(readAttemptOwner(dead.runDir).value.generation, 2);
     const intent = readSettlementIntent(dead.runDir).value;
-    const verdict = JSON.parse(read(dead.runDir, 'meta.json'));
-    const legacyReason = JSON.parse(read(legacy, 'meta.json')).reason;
+    const verdict = readJson(path.join(dead.runDir, 'meta.json'));
+    const legacyReason = readJson(path.join(legacy, 'meta.json')).reason;
     assert.equal(verdict.reason, line(legacyReason, 300));
     assert.equal(verdict.agent, agent);
     assert.deepEqual(intent.verdict, verdict);
-    assert.equal(JSON.parse(read(dead.runDir, 'status.json')).state, intent.statusPatch.state);
+    assert.equal(readJson(path.join(dead.runDir, 'status.json')).state, intent.statusPatch.state);
     const action = orderDiagnosticMessage('next-action', { variant: 'fail-no-result' });
     assert.equal(read(dead.runDir, 'reply.txt'), `FAIL — ${verdict.reason}\n${action}\nRun: ${dead.runDir}\n`);
     assert.ok(fs.existsSync(path.join(dead.runDir, SETTLEMENT_SEAL_FILE)));

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { readJson } from '../../src/home/lib/meta/paths.mjs';
+import { ATTEMPT_OWNER_FILE, attemptOwnerBytes } from '../../src/home/lib/meta/run-attempt-owner.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import { SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import { buildSettlementIntentV1, SETTLEMENT_INTENT_FILE } from '../../src/home/lib/meta/run-settlement-intent.mjs';
@@ -73,7 +75,12 @@ const v1 = buildSettlementIntentV1({
 });
 
 async function apply(t, { runDir }, intent, interruption) {
-  const gate = await tryAttemptGate({ runDir, runId, role: intent.version === 2 ? 'worker' : 'closer' });
+  const role = intent.version === 2 ? 'worker' : 'closer';
+  write(runDir, ATTEMPT_OWNER_FILE, attemptOwnerBytes({
+    version: 1, runId, generation: intent.ownerGeneration, updatedAt: startedAt, handoff: null,
+    owner: { role, pid: 123, processStartedAt: Date.parse(startedAt) },
+  }));
+  const gate = await tryAttemptGate({ runDir, runId, role });
   assert.equal(gate.gated, true);
   try {
     assert.deepEqual(publishSettlementIntent(runDir, gate, intent), { outcome: 'published' });
@@ -94,8 +101,8 @@ async function apply(t, { runDir }, intent, interruption) {
     } finally {
       link.mock.restore();
     }
-    assert.deepEqual(JSON.parse(read(runDir, 'meta.json').toString('utf8')), intent.verdict);
-    const status = JSON.parse(read(runDir, 'status.json').toString('utf8'));
+    assert.deepEqual(readJson(path.join(runDir, 'meta.json')), intent.verdict);
+    const status = readJson(path.join(runDir, 'status.json'));
     for (const [key, value] of Object.entries(intent.statusPatch)) assert.deepEqual(status[key], value, key);
     const cutoff = terminalFiles.indexOf(file);
     for (const [index, artifact] of terminalFiles.entries()) {
@@ -106,12 +113,13 @@ async function apply(t, { runDir }, intent, interruption) {
   }
 }
 
-async function sweep(t, { runsRoot }, gateOptions) {
-  const kill = t.mock.fn(() => assert.fail('must not probe or signal the owner'));
+async function sweep(t, { runsRoot }, gateOptions, writerProbes = []) {
+  const kill = t.mock.fn(() => { throw Object.assign(new Error('writer departed'), { code: 'ESRCH' }); });
   const probe = t.mock.fn(() => assert.fail('must not inspect the owner identity'));
   const now = t.mock.fn(() => assert.fail('must not generate a new settlement timestamp'));
   const result = await sweepAbandonedRuns(runsRoot, '', { gateOptions, identityOptions: { kill, probe }, now });
-  for (const forbidden of [kill, probe, now]) assert.equal(forbidden.mock.callCount(), 0);
+  assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), writerProbes);
+  for (const forbidden of [probe, now]) assert.equal(forbidden.mock.callCount(), 0);
   return result;
 }
 
@@ -135,21 +143,29 @@ for (const [intent, after, interruption] of [
       await apply(t, clean, intent);
       await apply(t, interrupted, intent, interruption);
 
-      assert.deepEqual(await sweep(t, interrupted), {
-        changed: [{ run: interrupted.run, state: intent.statusPatch.state }], unresolved: [],
+      assert.deepEqual(await sweep(t, interrupted, undefined, [[123, 0]]), {
+        changed: [{ run: interrupted.run, state: intent.statusPatch.state, settlement: 'settled', proof: intent.proof.kind }],
+        unresolved: [],
       });
       assert.deepEqual(snapshot(interrupted.runDir), snapshot(clean.runDir));
     }));
 }
 
 for (const [label, interruption] of [['and published', undefined], ['without a receipt', ['seal', SETTLEMENT_FILE]]]) {
-  test(`a run already sealed ${label} is untouched even with an intent`, (t) =>
+  test(`a run sealed ${label} preserves existing bytes and fills only a missing receipt`, (t) =>
     withTempTree('abandoned-sweep-sealed-', async (root) => {
       const attempt = markedRun(root, 'sealed');
       await apply(t, attempt, v2, interruption);
       const before = snapshot(attempt.runDir);
-      assert.deepEqual(await sweepWithoutGate(t, attempt), { changed: [], unresolved: [] });
-      assert.deepEqual(snapshot(attempt.runDir), before);
+      if (interruption) {
+        assert.deepEqual(await sweep(t, attempt), {
+          changed: [{ run: attempt.run, state: 'failed', settlement: 'receipted' }], unresolved: [],
+        });
+        assert.deepEqual(snapshot(attempt.runDir), { ...before, [SETTLEMENT_FILE]: before[SETTLEMENT_SEAL_FILE] });
+      } else {
+        assert.deepEqual(await sweepWithoutGate(t, attempt), { changed: [], unresolved: [] });
+        assert.deepEqual(snapshot(attempt.runDir), before);
+      }
     }));
 }
 
@@ -162,12 +178,12 @@ test('a terminal marked run without an intent is untouched', (t) =>
   }));
 
 for (const [file, code, reason] of [
-  [SETTLEMENT_INTENT_FILE, 'EACCES', /intent-unreadable/],
-  [SETTLEMENT_INTENT_FILE, 'ENOENT', /intent-unreadable/],
-  [SETTLEMENT_SEAL_FILE, 'EACCES', /seal.*unreadable/i],
-  [SETTLEMENT_SEAL_FILE, null, /seal.*unreadable/i],
+  [SETTLEMENT_INTENT_FILE, 'EACCES', 'intent-invalid'],
+  [SETTLEMENT_INTENT_FILE, 'ENOENT', 'intent-invalid'],
+  [SETTLEMENT_SEAL_FILE, 'EACCES', 'seal-invalid'],
+  [SETTLEMENT_SEAL_FILE, null, 'seal-invalid'],
 ]) {
-  test(`a terminal run with ${file} returning ${code ?? 'invalid bytes'} is unresolved`, (t) =>
+  test(`repair refuses a terminal run with ${file} returning ${code ?? 'invalid bytes'}`, (t) =>
     withTempTree('abandoned-sweep-unreadable-', async (root) => {
       const attempt = markedRun(root, 'unreadable');
       await apply(t, attempt, v2, ['close', SETTLEMENT_CLOSE_FILE]);
@@ -179,12 +195,9 @@ for (const [file, code, reason] of [
         return readFileSync(name, ...args);
       });
       try {
-        const result = await sweepWithoutGate(t, attempt);
-        assert.deepEqual(result.changed, []);
-        assert.equal(result.unresolved.length, 1);
-        assert.equal(result.unresolved[0].run, attempt.run);
-        assert.equal(result.unresolved[0].outcome, 'unresolved');
-        assert.match(result.unresolved[0].reason, reason);
+        assert.deepEqual(await sweep(t, attempt), {
+          changed: [], unresolved: [{ run: attempt.run, outcome: 'refused', reason }],
+        });
       } finally {
         reader.mock.restore();
       }
@@ -210,6 +223,8 @@ test('a busy gate defers replay and the next sweep finishes the run', (t) =>
 
     const clean = markedRun(root, 'clean');
     await apply(t, clean, v2);
-    assert.deepEqual(await sweep(t, attempt), { changed: [{ run: attempt.run, state: 'failed' }], unresolved: [] });
+    assert.deepEqual(await sweep(t, attempt, undefined, [[123, 0]]), {
+      changed: [{ run: attempt.run, state: 'failed', settlement: 'settled', proof: v2.proof.kind }], unresolved: [],
+    });
     assert.deepEqual(snapshot(attempt.runDir), snapshot(clean.runDir));
   }));
