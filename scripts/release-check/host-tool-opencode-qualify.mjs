@@ -8,6 +8,7 @@ import {
   createCaseTree, FOREIGN_INSTRUCTION_SENTINEL, invokeCase, readWitness, waitForQuiet,
 } from './host-tool-opencode-case.mjs';
 import { rehearsalEnv } from './host-tool-opencode-env.mjs';
+import { interruptOpenCode, interruptionVerdict } from './host-tool-opencode-interrupt.mjs';
 import { startScriptedProvider, writeRehearsalConfig } from './host-tool-opencode-provider.mjs';
 import { evaluateRefusal } from './host-tool-opencode-refusal.mjs';
 import { parseOpenCodeStream } from './host-tool-opencode-stream.mjs';
@@ -112,7 +113,8 @@ async function evaluate(tree, requests, { versionOk, status, timedOut, quiet, er
 export async function qualifyOpenCode({
   opencodeExecutable, baseEnv = process.env, onCase, dataRoot, caseParent, test, turn = 'success',
 }) {
-  if (!['success', 'refusal', 'refusal-foreign'].includes(turn)) throw new TypeError('Invalid qualification turn.');
+  if (!['success', 'refusal', 'refusal-foreign', 'interrupt'].includes(turn)) throw new TypeError('Invalid qualification turn.');
+  const interrupt = turn === 'interrupt';
   const evaluateTurn = turn === 'success' ? evaluate : (tree, requests, outcome) =>
     evaluateRefusal(tree, requests, outcome, { marker: MARKER, hasForeignInstructions: findForeignInstructions(requests).length > 0 });
   if (test && (opencodeExecutable !== undefined || !test.stub || !path.isAbsolute(test.tree ?? ''))) {
@@ -125,7 +127,9 @@ export async function qualifyOpenCode({
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('Invalid run timeout.');
   // Isolate the same executable during version preflight, before opening the provider.
   // The rehearsal owns the parent of its case trees (Plan_84 S4c3b3b acceptance) instead of redirecting TEMP.
-  const tree = await createCaseTree(test?.tree ?? caseParent ?? os.tmpdir(), { dataRoot, onCase });
+  const tree = await createCaseTree(test?.tree ?? caseParent ?? os.tmpdir(), {
+    dataRoot, onCase, hold: interrupt, transformStubReceipt: test?.transformStubReceipt,
+  });
   const env = rehearsalEnv(baseEnv, tree);
   const childEnv = test ? {
     ...env,
@@ -151,13 +155,14 @@ export async function qualifyOpenCode({
     return {
       root: tree.root,
       launches,
-      verdict: await evaluateTurn(tree, [], { ...version, versionOk, quiet: quiet && !version.exitUnconfirmed, error }),
+      verdict: interrupt ? interruptionVerdict(tree, ['session-unwitnessed'])
+        : await evaluateTurn(tree, [], { ...version, versionOk, quiet: quiet && !version.exitUnconfirmed, error }),
     };
   }
 
   // Plan_84 journal 2026-12-07 ~13:35 and advisor 2026-12-06_235223_plan84-s4c3b-rehearsal-20261206
   // keep refusal arguments schema-valid so the order validator decides before the CLI can start.
-  await writeProbeInputs(tree, turn === 'success' || test?.validOrder === true);
+  await writeProbeInputs(tree, interrupt || turn === 'success' || test?.validOrder === true);
   const taskFile = turn === 'refusal-foreign' ? path.join(tree.project, 'missing order.md') : tree.taskFile;
   const provider = await startScriptedProvider({
     toolArguments: { role: ROLE, task_file: taskFile }, finalText: MARKER,
@@ -168,6 +173,12 @@ export async function qualifyOpenCode({
       baseURL: provider.baseURL, providerId: 'plan84', modelId: 'probe', plugins: [PLUGIN_DIR],
     });
     launches.run = ['run', '--standalone', '--format', 'json', '--model', model, 'Run the rehearsal tool.'];
+    if (interrupt) {
+      const verdict = await interruptOpenCode(command, tree, launches.run, {
+        env: childEnv, timeoutMs, beforeWriterCheck: test?.beforeWriterCheck,
+      });
+      return { root: tree.root, launches, verdict };
+    }
     run = await invokeCase(command, tree, launches.run, { env: childEnv, name: 'stdout.jsonl', timeoutMs });
   } finally {
     await provider.close();

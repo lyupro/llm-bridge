@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { startDetachedWriter } from './detached-writer.mjs';
 import { appendCliStart, appendServerRecords } from './fake-opencode-log.mjs';
@@ -160,6 +161,20 @@ async function hang() {
   await once(child, 'exit');
 }
 
+async function exitAfterStubLaunch() {
+  const stubArgv = path.join(process.env.HOST_TOOL_PROBE_CAPTURE_DIR, 'stub-argv.jsonl');
+  const deadline = performance.now() + 5_000;
+  while (performance.now() < deadline) {
+    const launches = await readFile(stubArgv, 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    if (launches.includes('\n')) process.exit(0);
+    await delay(25);
+  }
+  assert.fail('Stub launch was not witnessed.');
+}
+
 async function run(args) {
   assert.deepEqual(args.slice(0, 5), ['run', '--standalone', '--format', 'json', '--model']);
   const [, , , , , model, prompt] = args;
@@ -224,10 +239,12 @@ async function run(args) {
     ? { ...body, messages: [...messages, { role: 'system', content: foreign.text }] }
     : body;
   // Plan_84 S4c3b5 observes the session before the tool can block.
-  console.log(JSON.stringify({
-    type: 'step_start', timestamp: Date.now(), sessionID: sessionId,
-    part: { id: 'prt_start', sessionID: sessionId, messageID: `${sessionId}_msg_1`, type: 'step-start' },
-  }));
+  if (mode !== 'no-step-start') {
+    console.log(JSON.stringify({
+      type: 'step_start', timestamp: Date.now(), sessionID: sessionId,
+      part: { id: 'prt_start', sessionID: sessionId, messageID: `${sessionId}_msg_1`, type: 'step-start' },
+    }));
+  }
   const first = await post(options, firstBody);
   assert.equal(first.at(-1).finish_reason, 'tool_calls');
   if (mode === 'two-tool-calls') await post(options, body);
@@ -243,7 +260,10 @@ async function run(args) {
   let output;
   let toolContent;
   try {
-    ({ content: output } = await tool.execute(input));
+    const execution = tool.execute(input);
+    ({ content: output } = await (mode === 'exit-while-tool-waits'
+      ? Promise.race([execution, exitAfterStubLaunch()])
+      : execution));
     toolContent = output;
   } catch (error) {
     // Plan_84 journal 2026-12-07 ~13:35 and advisor 2026-12-06_235223_plan84-s4c3b-rehearsal-20261206

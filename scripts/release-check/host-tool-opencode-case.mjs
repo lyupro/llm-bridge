@@ -27,7 +27,7 @@ async function resolveDataRoot(dataRoot) {
   return resolved;
 }
 
-export async function createCaseTree(parent, { dataRoot, onCase, hold } = {}) {
+export async function createCaseTree(parent, { dataRoot, onCase, hold, transformStubReceipt } = {}) {
   // Plan_84 journal 2026-12-06 ~23:51 chose one data root for history and fresh case artifacts outside it.
   const sharedData = dataRoot === undefined ? undefined : await resolveDataRoot(dataRoot);
   if (sharedData !== undefined) {
@@ -80,7 +80,9 @@ export async function createCaseTree(parent, { dataRoot, onCase, hold } = {}) {
     `process.env.LLM_BRIDGE_RUNS_ROOT = ${JSON.stringify(tree.runsRoot)};`,
     `process.env.HOST_TOOL_STUB_ARGV = ${JSON.stringify(tree.stubArgv)};`,
     ...(hold ? [
-      `process.env.HOST_TOOL_STUB_RECEIPT = ${JSON.stringify(tree.stubReceipt)};`,
+      `process.env.HOST_TOOL_STUB_RECEIPT = ${JSON.stringify(
+        transformStubReceipt ? transformStubReceipt(tree.stubReceipt) : tree.stubReceipt,
+      )};`,
       `process.env.HOST_TOOL_STUB_RELEASE = ${JSON.stringify(tree.stubRelease)};`,
     ] : []),
     `await import(${JSON.stringify(STUB_MODULE.href)});`,
@@ -181,7 +183,7 @@ function stopTree(pid, options, killChild = () => process.kill(pid, 'SIGKILL')) 
   return null;
 }
 
-export async function invokeCase(command, tree, args, { env, name, timeoutMs }) {
+export async function invokeCase(command, tree, args, { env, name, timeoutMs, supervise }) {
   const cwd = tree.project;
   const stdoutPath = path.join(tree.captureDir, name);
   const stderrPath = path.join(tree.captureDir, `${name}.stderr.txt`);
@@ -198,10 +200,10 @@ export async function invokeCase(command, tree, args, { env, name, timeoutMs }) 
       cwd, env, shell: false, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['ignore', ...descriptors],
     });
-    const exited = once(child, 'exit').then(([status]) => status);
+    const exited = once(child, 'exit');
+    let stop;
     const deadlineResult = new Promise((resolve) => {
-      deadline = setTimeout(() => {
-        timedOut = true;
+      stop = () => {
         stopError = stopTree(child.pid, { cwd, env }, () => child.kill());
         stopDeadline = setTimeout(() => {
           exitUnconfirmed = true;
@@ -209,9 +211,26 @@ export async function invokeCase(command, tree, args, { env, name, timeoutMs }) 
           stopError ??= 'The executable did not exit after termination.';
           resolve(null);
         }, STOP_GRACE_MS);
-      }, timeoutMs);
+      };
     });
-    const status = await Promise.race([exited, deadlineResult]);
+    if (supervise) {
+      // S4c3b5 owns the bounded parent-only cut. A failed supervisor still uses tree cleanup.
+      try {
+        await supervise(child, exited.catch(() => null));
+      } finally {
+        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+          stop();
+          await Promise.race([exited, deadlineResult]);
+        }
+      }
+    } else {
+      deadline = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeoutMs);
+    }
+    const exit = await Promise.race([exited, deadlineResult]);
+    const status = exit?.[0] ?? null;
     return { status, timedOut, error: stopError, exitUnconfirmed };
   } catch (error) {
     return { status: null, timedOut, error: error.message };
@@ -231,7 +250,7 @@ export async function readWitness(file) {
   }
 }
 
-function pidIsAlive(pid) {
+export function pidIsAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
