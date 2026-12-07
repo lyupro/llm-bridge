@@ -4,13 +4,12 @@ import { readJson } from '../meta/paths.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { INTENT_PROOF_KIND, readSettlementIntent } from '../meta/run-settlement-intent.mjs';
 import { abandonedReason } from '../meta/run-state.mjs';
-import { hasPendingIntent } from './abandoned-sweep.mjs';
 import { tryAttemptGate } from './attempt-gate.mjs';
 import { settleMarkedAttemptUnderGate } from './external-close.mjs';
 import { git, worktreeSnapshot } from './git-state.mjs';
 import { requestMarkedStopUnderGate, waitForMarkedStop } from './marked-stop-request.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
-import { detectSettlementRepair } from './settlement-repair.mjs';
+import { detectSettlementRepair, hasPendingIntent } from './settlement-repair.mjs';
 
 function result(exitCode, output) {
   return { exitCode, output };

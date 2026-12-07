@@ -9,7 +9,7 @@ import { attemptOwnerDeparture } from '../meta/run-liveness.mjs';
 import { readSettlementClose, SETTLEMENT_CLOSE_FILE } from '../meta/run-settlement-close.mjs';
 import { INTENT_PROOF_KIND, readSettlementIntent, SETTLEMENT_INTENT_FILE } from '../meta/run-settlement-intent.mjs';
 import {
-  isIsoTimestamp, RECOVERY_DISPOSITION, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE,
+  isIsoTimestamp, parseSettlementBytes, RECOVERY_DISPOSITION, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE,
 } from '../meta/run-settlement.mjs';
 import { IDENTITY_ALIVE, IDENTITY_DEAD, IDENTITY_FOREIGN } from '../process-identity.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../publish-once.mjs';
@@ -17,7 +17,7 @@ import { requireHeldAttemptGate } from './attempt-gate.mjs';
 import { isRecordedStatus } from './recorded-statuses.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { collectRunSettlementFacts } from './run-settlement-facts.mjs';
-import { sealRunSettlement } from './run-settlement-seal.mjs';
+import { recordedRunId, sealRunSettlement } from './run-settlement-seal.mjs';
 import { applySettlementIntent, preflightSettlementIntent } from './settlement-intent-apply.mjs';
 import { repairReceiptFromSeal } from './settlement-repair-seal.mjs';
 
@@ -49,6 +49,28 @@ export function detectSettlementRepair(runDir) {
   if (decideAttemptMarker(runDir).marker !== 'marked') return Object.freeze({ kind: 'none' });
   const { kind, unreadable } = firstEntry(runDir, detectionEntries);
   return Object.freeze({ kind: unreadable ? 'none' : kind });
+}
+
+export function hasPendingIntent(runDir) {
+  const intent = readSettlementIntent(runDir);
+  if (intent.kind === 'absent') {
+    // D22 requires proof of absence because a dangling entry can also return ENOENT.
+    if (fs.lstatSync(path.join(runDir, SETTLEMENT_INTENT_FILE), { throwIfNoEntry: false })) {
+      throw new Error('intent-unreadable');
+    }
+    return false;
+  }
+  if (intent.kind !== 'present') throw new Error(`intent-${intent.kind}`);
+
+  const sealFile = path.join(runDir, SETTLEMENT_SEAL_FILE);
+  try {
+    if (!fs.lstatSync(sealFile, { throwIfNoEntry: false })) return true;
+    const { runId } = parseSettlementBytes(fs.readFileSync(sealFile));
+    if (runId !== recordedRunId(runDir)) throw new Error('runId does not match the recorded run ID');
+    return false;
+  } catch (error) {
+    throw new Error(`seal-unreadable: ${error.message}`, { cause: error });
+  }
 }
 
 function refused(reason) {
