@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readWitness } from './host-tool-opencode-case.mjs';
 import {
-  openCodeCasePolicy, OPENCODE_MIGRATION_TABLES, OPENCODE_PRIVATE_TABLES,
+  emptyPolicy, openCodeCasePolicy, OPENCODE_MIGRATION_TABLES, OPENCODE_PRIVATE_TABLES,
 } from './host-tool-opencode-case-policy.mjs';
 import { compareDataRoot } from './host-tool-opencode-data-compare.mjs';
 import { snapshotDataRoot } from './host-tool-opencode-data-snapshot.mjs';
@@ -22,13 +22,14 @@ const LOG_PATH = 'log/opencode.log';
 const HOME_LIB = fileURLToPath(new URL('../../src/home/lib', import.meta.url));
 const LOG_EVIDENCE_INVALID = 'log-evidence-invalid';
 
-function rehearsalVerdict(seed, success) {
-  const cases = { seed, success };
+function rehearsalVerdict(seed, success, refusal) {
+  const cases = { seed, success, refusal };
   return { accepted: Object.values(cases).every(({ status }) => status === 'pass'), cases };
 }
 
 function stopAtSeed(reason) {
-  return rehearsalVerdict(inconclusive(reason), inconclusive('seed-not-passed'));
+  return rehearsalVerdict(inconclusive(reason), inconclusive('seed-not-passed'),
+    inconclusive('earlier-case-not-passed'));
 }
 
 function seedSnapshotProblem(snapshot, sessionId) {
@@ -42,17 +43,24 @@ function seedSnapshotProblem(snapshot, sessionId) {
   return null;
 }
 
-function compareSuccess(before, after, policy, evidence, validateLogSuffix) {
-  const { sessionKnown, sessionReused, qualified, toolResultExact, timedOut, logEvidenceInvalid } = evidence;
+function compareCase(name, before, after, policy, verdict, { sessionReuseReason, logEvidenceInvalid, validateLogSuffix }) {
+  const { sessionId, timedOut, qualified, toolResultExact, refused } = verdict;
+  const sessionKnown = Boolean(sessionId);
   const reasons = [];
   if (timedOut) reasons.push('turn-timed-out');
   if (!sessionKnown) reasons.push('session-unwitnessed');
-  if (sessionReused) reasons.push('seed-session-reused');
+  if (sessionReuseReason) reasons.push(sessionReuseReason);
+  const behavioralReasons = [];
   if (sessionKnown && !timedOut) {
-    if (!qualified) reasons.push('turn-not-qualified');
-    if (!toolResultExact) reasons.push('tool-result-not-exact');
+    if (name === 'refusal') {
+      if (!refused) behavioralReasons.push('turn-not-refused');
+    } else {
+      if (!qualified) behavioralReasons.push('turn-not-qualified');
+      if (!toolResultExact) behavioralReasons.push('tool-result-not-exact');
+    }
   }
-  const behavioralFailure = sessionReused || (sessionKnown && !timedOut && (!qualified || !toolResultExact));
+  reasons.push(...behavioralReasons);
+  const behavioralFailure = Boolean(sessionReuseReason) || behavioralReasons.length > 0;
   if (logEvidenceInvalid) reasons.push(LOG_EVIDENCE_INVALID);
   const comparison = compareDataRoot(before, after, policy, { validateLogSuffix });
   const logFailure = comparison.reasons.includes('log-changed') || comparison.reasons.includes('log-record-unauthorized');
@@ -68,13 +76,70 @@ function compareSuccess(before, after, policy, evidence, validateLogSuffix) {
   };
 }
 
+async function runGuardedCase(name, before, { runTurn, snapshot, dataRoot, seedSessionId, successSessionId, test }) {
+  const startMs = Date.now();
+  const { root, launches, verdict } = await runTurn(name);
+  const endMs = Date.now();
+  const { quiet, sessionId, projectWorktree } = verdict;
+  if (!quiet) return { result: inconclusive('quiet-unproven') };
+  if (name === 'refusal' && !projectWorktree) return { result: inconclusive('project-unwitnessed') };
+  let sessionReuseReason;
+  if (sessionId === seedSessionId) sessionReuseReason = 'seed-session-reused';
+  else if (sessionId && sessionId === successSessionId) sessionReuseReason = 'success-session-reused';
+  // Freeze authorization from the turn witnesses before inspecting any of its writes.
+  // A missing or reused witness cannot authorize new session-linked rows.
+  const policy = openCodeCasePolicy({
+    sessionIds: sessionId && !sessionReuseReason ? [sessionId] : [], projectWorktree, allowDatabaseChurn: true,
+  });
+  await test?.beforeAfterSnapshot?.({ dataRoot, seedSessionId, caseRoot: root, caseName: name });
+  // D11 and docs/plans/recon/arbiter-plan84-s4c3b3-log-2026-12-07.md require
+  // freezing independent launch evidence before the after snapshot so the log cannot authorize itself.
+  let validateLogSuffix;
+  let logEvidenceInvalid = false;
+  let logEvidenceMissing = false;
+  try {
+    const witness = await readWitness(path.join(root, 'capture', 'pids.jsonl'));
+    const hostWitnesses = witness.split(/\r?\n/u).filter(Boolean)
+      .map((line) => JSON.parse(line)).filter(({ role }) => role === 'host');
+    logEvidenceMissing = name === 'refusal' && (!launches.run.length || hostWitnesses.length === 0);
+    const programData = process.env.ProgramData;
+    validateLogSuffix = openCodeLogValidator({
+      logPath: LOG_PATH, launches, hostWitnesses,
+      caseRoots: {
+        project: projectWorktree, home: path.join(root, 'home'), configDir: path.join(root, 'config', 'opencode'),
+      },
+      pluginDir: PLUGIN_DIR, moduleRoots: [HOME_LIB, PLUGIN_DIR],
+      systemRoots: programData === undefined ? [] : [programData],
+      window: { startMs, endMs }, allowBootstrap: false,
+    });
+  } catch {
+    logEvidenceInvalid = !logEvidenceMissing;
+  }
+  // A quiet behavioral failure can still have changed the seeded profile.
+  let after;
+  try {
+    after = await snapshot();
+  } catch {
+    if (name === 'success' && logEvidenceInvalid) {
+      return { result: { status: 'fail', reasons: [LOG_EVIDENCE_INVALID, 'after-snapshot-error'] } };
+    }
+    return { result: inconclusive('after-snapshot-error') };
+  }
+  if (logEvidenceMissing) return { result: inconclusive('log-evidence-unwitnessed') };
+  const result = compareCase(name, before, after, policy, verdict, {
+    sessionReuseReason, logEvidenceInvalid, validateLogSuffix,
+  });
+  return { result, after, sessionId };
+}
+
 async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesParent, scratchParent, test }) {
-  const runTurn = async (name) => {
+  const runTurn = (name) => {
     const turnTest = test && {
       ...test, sessionId: `ses_rehearsal_${name}`, ...test[name], tree: caseTreesParent,
     };
     return qualifyOpenCode({
       opencodeExecutable, baseEnv, dataRoot, caseParent: caseTreesParent, test: turnTest,
+      turn: name === 'refusal' ? 'refusal' : 'success',
     });
   };
   const snapshot = () => snapshotDataRoot(path.join(dataRoot, 'opencode'), {
@@ -93,59 +158,32 @@ async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesPa
   const problem = seedSnapshotProblem(before, seed.sessionId);
   if (problem) return stopAtSeed(problem);
   const seedPass = { status: 'pass', reasons: [] };
+  const guarded = { runTurn, snapshot, dataRoot, seedSessionId: seed.sessionId, test };
+  const success = await runGuardedCase('success', before, guarded);
+  if (success.result.status !== 'pass') {
+    return rehearsalVerdict(seedPass, success.result, inconclusive('earlier-case-not-passed'));
+  }
 
-  const startMs = Date.now();
-  const { root, launches, verdict } = await runTurn('success');
-  const endMs = Date.now();
-  const { quiet, sessionId, projectWorktree, qualified, toolResultExact, timedOut } = verdict;
-  if (!quiet) return rehearsalVerdict(seedPass, inconclusive('quiet-unproven'));
-  const sessionKnown = Boolean(sessionId);
-  const sessionReused = sessionId === seed.sessionId;
-  // Freeze authorization from the turn witnesses before inspecting any of its writes.
-  // A missing or reused witness cannot authorize new session-linked rows.
-  const policy = openCodeCasePolicy({
-    sessionIds: sessionKnown && !sessionReused ? [sessionId] : [], projectWorktree, allowDatabaseChurn: true,
-  });
-  await test?.beforeAfterSnapshot?.({ dataRoot, seedSessionId: seed.sessionId, caseRoot: root });
-  // D11 and docs/plans/recon/arbiter-plan84-s4c3b3-log-2026-12-07.md require
-  // freezing independent launch evidence before the after snapshot so the log cannot authorize itself.
-  let validateLogSuffix;
-  let logEvidenceInvalid = false;
+  // The advisor's one-profile-sequential decision (2026-12-06_235223_plan84-s4c3b-rehearsal-20261206)
+  // and Plan_84's 2026-12-07 ~13:35 and ~13:45 entries require a strict handoff so refusal
+  // can only authorize its own writes on top of the verified success history.
+  await test?.betweenCases?.({ dataRoot, seedSessionId: seed.sessionId, successSessionId: success.sessionId });
+  let refusalBefore;
   try {
-    const witness = await readWitness(path.join(root, 'capture', 'pids.jsonl'));
-    const hostWitnesses = witness.split(/\r?\n/u).filter(Boolean)
-      .map((line) => JSON.parse(line)).filter(({ role }) => role === 'host');
-    const programData = process.env.ProgramData;
-    validateLogSuffix = openCodeLogValidator({
-      logPath: LOG_PATH, launches, hostWitnesses,
-      caseRoots: {
-        project: projectWorktree, home: path.join(root, 'home'), configDir: path.join(root, 'config', 'opencode'),
-      },
-      pluginDir: PLUGIN_DIR, moduleRoots: [HOME_LIB, PLUGIN_DIR],
-      systemRoots: programData === undefined ? [] : [programData],
-      window: { startMs, endMs }, allowBootstrap: false,
-    });
+    refusalBefore = await snapshot();
   } catch {
-    logEvidenceInvalid = true;
+    return rehearsalVerdict(seedPass, success.result, inconclusive('before-snapshot-error'));
   }
-  // A quiet behavioral failure can still have changed the seeded profile.
-  let after;
-  try {
-    after = await snapshot();
-  } catch {
-    if (logEvidenceInvalid) {
-      return rehearsalVerdict(seedPass, { status: 'fail', reasons: [LOG_EVIDENCE_INVALID, 'after-snapshot-error'] });
-    }
-    return rehearsalVerdict(seedPass, inconclusive('after-snapshot-error'));
+  if (compareDataRoot(success.after, refusalBefore, emptyPolicy()).verdict !== 'pass') {
+    return rehearsalVerdict(seedPass, success.result, inconclusive('handoff-changed'));
   }
-  return rehearsalVerdict(seedPass, compareSuccess(before, after, policy, {
-    sessionKnown, sessionReused, qualified, toolResultExact, timedOut, logEvidenceInvalid,
-  }, validateLogSuffix));
+  const refusal = await runGuardedCase('refusal', refusalBefore, { ...guarded, successSessionId: success.sessionId });
+  return rehearsalVerdict(seedPass, success.result, refusal.result);
 }
 
 /**
  * onCase receives each owned directory path followed by its role.
- * Fake settings are shared unless overridden by test.seed or test.success.
+ * Fake settings are shared unless overridden by test.seed, test.success, or test.refusal.
  */
 export async function rehearseOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, test }) {
   if (test && !path.isAbsolute(test.tree ?? '')) {

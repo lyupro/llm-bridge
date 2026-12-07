@@ -14,6 +14,7 @@ const stub = fileURLToPath(new URL('./fixtures/host-tool-opencode/fake-opencode.
 const cli = fileURLToPath(new URL('../../scripts/release-check/host-tool-opencode-rehearsal.mjs', import.meta.url));
 const seedSessionId = 'ses_private_seed_witness';
 const successSessionId = 'ses_private_success_witness';
+const refusalSessionId = 'ses_private_refusal_witness';
 const databasePath = (dataRoot) => path.join(dataRoot, 'opencode', 'opencode.db');
 const logPath = (dataRoot) => path.join(dataRoot, 'opencode', 'log', 'opencode.log');
 
@@ -29,6 +30,7 @@ async function rehearse(overrides, checkAllocation) {
       stub, tree, version: '2.4.5', database: true, nativeLog: true,
       seed: { sessionId: seedSessionId },
       success: { sessionId: successSessionId },
+      refusal: { sessionId: refusalSessionId },
       ...overrides,
     },
   });
@@ -44,24 +46,43 @@ function mutateDatabase(dataRoot, change) {
   }
 }
 
-test('passes the guarded success turn and reports only statuses, reason codes and counts', async () => {
-  const { verdict, roots } = await rehearse();
+function changeMessageType(dataRoot, sessionId, value) {
+  mutateDatabase(dataRoot, (db) => {
+    const { changes } = db.prepare(`
+      UPDATE session_message SET type = ?
+      WHERE id = (SELECT id FROM session_message WHERE session_id = ? ORDER BY seq LIMIT 1)
+    `).run(value, sessionId);
+    assert.equal(changes, 1);
+  });
+}
+
+test('passes all three turns and reports only statuses, reason codes and counts', async () => {
+  let successLogBytes;
+  const { verdict, roots } = await rehearse({
+    betweenCases: async ({ dataRoot }) => {
+      successLogBytes = (await readFile(logPath(dataRoot))).length;
+    },
+  });
   const json = JSON.stringify(verdict);
   const { cases } = JSON.parse(json);
   assert.deepEqual(Object.keys(verdict).sort(), ['accepted', 'cases']);
-  assert.deepEqual(Object.keys(cases).sort(), ['seed', 'success']);
-  assert.equal(verdict.accepted, true);
+  assert.deepEqual(Object.keys(cases).sort(), ['refusal', 'seed', 'success']);
+  assert.equal(verdict.accepted, true, json);
   assert.deepEqual(cases.seed, { status: 'pass', reasons: [] });
-  const { counts, ...success } = cases.success;
-  assert.deepEqual(success, { status: 'pass', reasons: [], comparison: 'pass' });
-  assert.equal(counts.authorizedSessionRows, 1);
-  assert.equal(counts.authorizedValueRows, 1);
-  assert.ok(counts.logBytesAppended > 0);
-  assert.ok(Object.values(counts).every((count) => Number.isSafeInteger(count) && count >= 0));
-  for (const value of [seedSessionId, successSessionId, roots.dataRoot, 'Grüße', 'Привет']) {
+  for (const name of ['success', 'refusal']) {
+    const { counts, ...result } = cases[name];
+    assert.deepEqual(result, { status: 'pass', reasons: [], comparison: 'pass' });
+    assert.equal(counts.authorizedSessionRows, 1);
+    assert.equal(counts.authorizedValueRows, 1);
+    assert.ok(counts.logBytesAppended > 0);
+    assert.ok(Object.values(counts).every((count) => Number.isSafeInteger(count) && count >= 0));
+  }
+  const finalLogBytes = (await readFile(logPath(roots.dataRoot))).length;
+  assert.equal(cases.refusal.counts.logBytesAppended, finalLogBytes - successLogBytes);
+  for (const value of [seedSessionId, successSessionId, refusalSessionId, roots.dataRoot, 'Grüße', 'Привет']) {
     assert.ok(!json.includes(value));
   }
-  assert.equal((await readdir(roots.caseTreesParent)).length, 2);
+  assert.equal((await readdir(roots.caseTreesParent)).length, 3);
 });
 
 test('qualification returns the version and run argv recorded by the fake executable', async () => {
@@ -118,13 +139,7 @@ test('rejects duplicate host evidence and still compares the after snapshot', as
 test('fails when the success turn changes one column in the seeded history', async () => {
   const changedValue = 'private_modified_message_type';
   const { verdict } = await rehearse({
-    beforeAfterSnapshot: ({ dataRoot, seedSessionId }) => mutateDatabase(dataRoot, (db) => {
-      const { changes } = db.prepare(`
-        UPDATE session_message SET type = ?
-        WHERE id = (SELECT id FROM session_message WHERE session_id = ? ORDER BY seq LIMIT 1)
-      `).run(changedValue, seedSessionId);
-      assert.equal(changes, 1);
-    }),
+    beforeAfterSnapshot: ({ dataRoot, seedSessionId }) => changeMessageType(dataRoot, seedSessionId, changedValue),
   });
   assert.equal(verdict.accepted, false);
   assert.equal(verdict.cases.success.status, 'fail');
@@ -156,6 +171,7 @@ test('stops after an unqualified seed turn', async () => {
   assert.equal(verdict.accepted, false);
   assert.deepEqual(verdict.cases.seed, { status: 'inconclusive', reasons: ['seed-not-qualified'] });
   assert.deepEqual(verdict.cases.success, { status: 'inconclusive', reasons: ['seed-not-passed'] });
+  assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
   assert.equal((await readdir(roots.caseTreesParent)).length, 1);
 });
 
@@ -166,17 +182,23 @@ test('stops when qualification passes but the seeded database is absent', async 
   assert.equal(verdict.accepted, false);
   assert.deepEqual(verdict.cases.seed, { status: 'inconclusive', reasons: ['seed-integrity-unproven'] });
   assert.deepEqual(verdict.cases.success, { status: 'inconclusive', reasons: ['seed-not-passed'] });
+  assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
   assert.equal((await readdir(roots.caseTreesParent)).length, 1);
 });
 
-test('compares the profile after a quiet turn with a normalized tool result', async () => {
-  const { verdict } = await rehearse({ success: { mode: 'normalize-tool-result', sessionId: successSessionId } });
+test('compares the profile after a quiet success failure and skips refusal', async () => {
+  const { verdict, roots } = await rehearse({
+    success: { mode: 'normalize-tool-result', sessionId: successSessionId },
+    betweenCases: () => assert.fail('The handoff must not run'),
+  });
   assert.equal(verdict.accepted, false);
   assert.equal(verdict.cases.seed.status, 'pass');
   assert.equal(verdict.cases.success.status, 'fail');
   assert.ok(verdict.cases.success.reasons.includes('tool-result-not-exact'));
   assert.equal(verdict.cases.success.comparison, 'pass');
   assert.equal(verdict.cases.success.counts.authorizedSessionRows, 1);
+  assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
+  assert.equal((await readdir(roots.caseTreesParent)).length, 2);
 });
 
 test('rejects a guarded turn that reports the seed session again', async () => {
@@ -194,6 +216,79 @@ test('marks a failed after snapshot inconclusive without leaking the underlying 
   });
   assert.equal(verdict.accepted, false);
   assert.deepEqual(verdict.cases.success, { status: 'inconclusive', reasons: ['after-snapshot-error'] });
+  assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
+});
+
+test('fails refusal when a valid order launches the tool', async () => {
+  const { verdict } = await rehearse({ refusal: { sessionId: refusalSessionId, validOrder: true } });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'pass');
+  assert.equal(verdict.cases.refusal.status, 'fail');
+  assert.deepEqual(verdict.cases.refusal.reasons, ['turn-not-refused']);
+  assert.equal(verdict.cases.refusal.comparison, 'pass');
+});
+
+for (const [change, betweenCases] of [
+  ['log append', ({ dataRoot }) => appendFile(logPath(dataRoot), 'x', 'utf8')],
+  ['seed history edit', ({ dataRoot }) => changeMessageType(dataRoot, seedSessionId, 'private_handoff_edit')],
+]) {
+  test(`stops before allocating the refusal tree after a handoff ${change}`, async () => {
+    const { verdict, roots } = await rehearse({ betweenCases });
+    assert.equal(verdict.accepted, false);
+    assert.equal(verdict.cases.success.status, 'pass');
+    assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['handoff-changed'] });
+    assert.equal((await readdir(roots.caseTreesParent)).length, 2);
+  });
+}
+
+test('fails refusal when it changes the success case message', async () => {
+  const changedValue = 'private_refusal_edit';
+  const { verdict } = await rehearse({
+    beforeAfterSnapshot: ({ caseName, dataRoot }) => {
+      if (caseName === 'refusal') changeMessageType(dataRoot, successSessionId, changedValue);
+    },
+  });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'pass');
+  assert.equal(verdict.cases.refusal.status, 'fail');
+  assert.ok(verdict.cases.refusal.reasons.includes('row-changed'));
+  assert.ok(!JSON.stringify(verdict).includes(changedValue));
+});
+
+for (const [sessionId, reason] of [
+  [seedSessionId, 'seed-session-reused'],
+  [successSessionId, 'success-session-reused'],
+]) {
+  test(`rejects refusal with ${reason}`, async () => {
+    const { verdict } = await rehearse({ refusal: { sessionId, database: false } });
+    assert.equal(verdict.accepted, false);
+    assert.equal(verdict.cases.success.status, 'pass');
+    assert.equal(verdict.cases.refusal.status, 'fail');
+    assert.deepEqual(verdict.cases.refusal.reasons, [reason]);
+    assert.equal(verdict.cases.refusal.counts.authorizedSessionRows, 0);
+  });
+}
+
+test('marks refusal inconclusive when its launch evidence is missing', async () => {
+  const { verdict } = await rehearse({
+    beforeAfterSnapshot: ({ caseName, caseRoot }) => {
+      if (caseName === 'refusal') return writeFile(path.join(caseRoot, 'capture', 'pids.jsonl'), '', 'utf8');
+    },
+  });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'pass');
+  assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['log-evidence-unwitnessed'] });
+});
+
+test('marks refusal inconclusive when its after snapshot fails', async () => {
+  const { verdict } = await rehearse({
+    beforeAfterSnapshot: ({ caseName, dataRoot }) => {
+      if (caseName === 'refusal') return writeFile(databasePath(dataRoot), 'private_invalid_database', 'utf8');
+    },
+  });
+  assert.equal(verdict.accepted, false);
+  assert.equal(verdict.cases.success.status, 'pass');
+  assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['after-snapshot-error'] });
 });
 
 test('reports three empty, distinct sibling directories before the first turn', async () => {
