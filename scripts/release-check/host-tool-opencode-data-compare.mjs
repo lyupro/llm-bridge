@@ -79,10 +79,11 @@ function authorizeInserts(rule, inserts, definition, authorized, reasons, counts
       counter = 'authorizedValueRows';
       break;
     case 'child': {
-      const keys = authorized.get(rule.from)
-        .filter(({ key }) => key.length === 1 && key[0] !== null)
-        .map(({ key }) => key[0]);
-      matches = ({ row }) => hasKey(keys, row[rule.column]);
+      const parents = authorized.get(rule.from).filter(({ key }) => key.length === 1 && key[0] !== null);
+      // Plan_84 S4c3b2 requires every link to agree with the parent selected by the key.
+      matches = ({ row }) => parents.some(({ key, row: parent }) =>
+        equal(key[0], row[rule.column]) &&
+        rule.consistent.every(([childColumn, parentColumn]) => equal(row[childColumn], parent[parentColumn])));
       counter = 'authorizedChildRows';
       rejection = 'parent-unauthorized';
       break;
@@ -90,7 +91,7 @@ function authorizeInserts(rule, inserts, definition, authorized, reasons, counts
     case 'reference': {
       const select = REFERENCE_SELECTORS[rule.selector];
       const keys = authorized.get(rule.from).flatMap(({ row }) =>
-        Object.hasOwn(row, rule.column) ? select(row[rule.column]) : []);
+        rule.columns.flatMap((column) => Object.hasOwn(row, column) ? select(row[column]) : []));
       matches = ({ key }) => definition && hasDeclaredScalarKey(definition) && hasKey(keys, key[0]);
       counter = 'authorizedReferenceRows';
       rejection = 'parent-unauthorized';

@@ -78,9 +78,18 @@ function sessionRule(input) {
 }
 
 function childRule(input) {
-  const rule = record(input, ['table', 'column', 'parent']);
-  if (!rule || !Object.values(rule).every(isName)) return undefined;
-  return { kind: 'child', table: rule.table, column: rule.column, from: rule.parent };
+  const rule = record(input, ['table', 'column', 'parent'], ['consistent']);
+  if (!rule || ![rule.table, rule.column, rule.parent].every(isName)) return undefined;
+  const supplied = Object.hasOwn(rule, 'consistent') ? list(rule.consistent) : [];
+  if (!supplied) return undefined;
+  const consistent = [];
+  for (const entry of supplied) {
+    const pair = list(entry);
+    if (!pair || pair.length !== 2 || !pair.every(isName)) return undefined;
+    consistent.push(Object.freeze(pair));
+  }
+  return { kind: 'child', table: rule.table, column: rule.column, from: rule.parent,
+    consistent: Object.freeze(consistent) };
 }
 
 function valueRule(input) {
@@ -100,10 +109,14 @@ function valueRule(input) {
 
 function referenceRule(input) {
   const rule = record(input, ['table', 'from', 'column', 'selector']);
-  if (!rule || !Object.values(rule).every(isName) || !Object.hasOwn(REFERENCE_SELECTORS, rule.selector)) {
+  if (!rule || ![rule.table, rule.from, rule.selector].every(isName) ||
+      !Object.hasOwn(REFERENCE_SELECTORS, rule.selector)) {
     return undefined;
   }
-  return { kind: 'reference', ...rule };
+  const columns = isName(rule.column) ? [rule.column] : list(rule.column);
+  if (!columns?.length || !columns.every(isName)) return undefined;
+  return { kind: 'reference', table: rule.table, from: rule.from, selector: rule.selector,
+    columns: Object.freeze(columns) };
 }
 
 function parsePolicy(input) {
@@ -175,12 +188,15 @@ export function matchesPolicySchema(policy, before, after) {
         return target.some(hasDeclaredScalarKey);
       case 'child':
         return target.some((definition) => definition.columns.includes(rule.column)) &&
-          definitions(rule.from).some(hasScalarKey);
+          definitions(rule.from).some(hasScalarKey) &&
+          rule.consistent.every(([childColumn, parentColumn]) =>
+            caseDefinition(rule.table).columns.includes(childColumn) &&
+            caseDefinition(rule.from).columns.includes(parentColumn));
       case 'value':
         return rule.columns.every((column) => caseDefinition(rule.table).columns.includes(column));
       case 'reference':
         return hasDeclaredScalarKey(caseDefinition(rule.table)) &&
-          caseDefinition(rule.from).columns.includes(rule.column);
+          rule.columns.every((column) => caseDefinition(rule.from).columns.includes(column));
     }
   });
 }
