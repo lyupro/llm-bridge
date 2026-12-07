@@ -1,14 +1,16 @@
 /**
  * OW-098 D22 requires a per-attempt lock before the first terminal write to serialize closers
  * because a replacing write puts the verdict in meta.json before the one-shot close record.
+ * OW-098 7.4j uses the same UUID gate before registration publishes the ID.
  */
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { parseJsonText } from '../json-file.mjs';
 import {
   acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy,
 } from '../kernel-lock.mjs';
-import { isRunId } from './run-id.mjs';
+import { isRunId, RUN_ID_FILE } from './run-id.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
 
 // D22 gate holders do short terminal work, and a waiter must refuse on timeout.
@@ -19,12 +21,16 @@ function refusal(reason) {
   return Object.assign(new Error(`Attempt gate refused: ${reason}`), { code: 'EATTEMPTGATE' });
 }
 
-export function requireHeldAttemptGate(runDir, gate) {
+function requireHeldGateForDirectory(runDir, gate) {
   if (gate?.gated !== true) throw refusal('a held attempt gate is required');
   if (typeof gate.runDir !== 'string' || typeof runDir !== 'string' ||
       path.resolve(gate.runDir) !== path.resolve(runDir)) {
     throw refusal('gate directory does not match the run directory');
   }
+}
+
+export function requireHeldAttemptGate(runDir, gate) {
+  requireHeldGateForDirectory(runDir, gate);
 
   let runId;
   try {
@@ -33,6 +39,22 @@ export function requireHeldAttemptGate(runDir, gate) {
     throw refusal(error.message);
   }
   if (gate.runId !== runId) throw refusal('gate run ID does not match the recorded run ID');
+  return runId;
+}
+
+export function requireHeldUnpublishedAttemptGate(runDir, gate, runId) {
+  requireHeldGateForDirectory(runDir, gate);
+  if (!isRunId(runId)) throw refusal('a valid unpublished run ID is required');
+  if (gate.runId !== runId) throw refusal('gate run ID does not match the unpublished run ID');
+
+  // OW-098 7.4j reserves initialization for an empty UUID path, including when a link target is missing.
+  let entry;
+  try {
+    entry = fs.lstatSync(path.join(runDir, RUN_ID_FILE), { throwIfNoEntry: false });
+  } catch (error) {
+    throw refusal(error.message);
+  }
+  if (entry) throw refusal('run-id.json already exists');
   return runId;
 }
 
