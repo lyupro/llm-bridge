@@ -24,7 +24,10 @@ function makeRun(root, project, run, extra = {}) {
   const dir = path.join(root, project, run);
   fs.mkdirSync(dir, { recursive: true });
   for (const name of TRANSPORT) fs.writeFileSync(path.join(dir, name), `${name}\n`);
-  for (const name of KEEP) fs.writeFileSync(path.join(dir, name), `${name}\n`);
+  for (const name of KEEP) {
+    // OW-098 protects malformed status files because they can hide a settlement marker.
+    fs.writeFileSync(path.join(dir, name), name === 'status.json' ? '{}\n' : `${name}\n`, 'utf8');
+  }
   for (const [name, value] of Object.entries(extra)) fs.writeFileSync(path.join(dir, name), value);
   return dir;
 }

@@ -177,6 +177,7 @@ test('prune uses the injected transport list and age rule', (t) => {
   const rules = {
     TRANSPORT_FILES: ['custom.log'],
     runIsOlderThan: (run) => run === name,
+    settlementCleanupProtection: () => ({ protected: false, reason: 'legacy' }),
   };
   const options = { runsRootPath: root, now: NOW, home: { judge, retention: rules } };
 
