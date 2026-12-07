@@ -1,6 +1,7 @@
 /** Decides whether OW-098 7.4i settlement evidence requires cleanup to protect the entire attempt. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isMarkedRunDirName, RUN_ID_FILE } from '../runner/run-id.mjs';
 import { readValidatedSettlement, SETTLEMENT_INTEGRITY } from '../runner/run-settlement-seal.mjs';
 import { readRecordFact } from './record-fact.mjs';
 import { readAttemptMarker } from './run-registration-reader.mjs';
@@ -38,6 +39,11 @@ export function settlementCleanupProtection(runDir) {
       if (entryExists(path.join(runDir, RUN_REGISTRATION_FILE)) ||
           (statusFact.kind === 'absent' && entryExists(statusFile))) {
         return decision(true, 'marker-integrity');
+      }
+      // OW-098 7.4j J2 protects the D18 reservation before startup status is written.
+      if (statusFact.kind === 'absent' && isMarkedRunDirName(path.basename(runDir)) &&
+          !entryExists(path.join(runDir, RUN_ID_FILE))) {
+        return decision(true, 'registration-incomplete');
       }
       return decision(false, 'legacy');
     }

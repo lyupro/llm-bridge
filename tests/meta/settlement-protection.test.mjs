@@ -75,6 +75,36 @@ function assertUnchanged(runDir, protectedRun, reason) {
   assert.deepEqual(snapshot(runDir), before);
 }
 
+const markedName = '2026-12-02_090000.rid1_slug';
+const unmarkedName = '2026-12-02_090000_slug';
+for (const [label, name, arrange, protectedRun, reason] of [
+  ['a bare D18 folder', markedName, () => {}, true, 'registration-incomplete'],
+  ['a bare unmarked folder', unmarkedName, () => {}, false, 'legacy'],
+  ['a D18 folder with only a run ID', markedName, (dir) => publishRunId(dir, RUN_ID), false, 'legacy'],
+  ['a D18 folder with only status without a generation', markedName,
+    (dir) => write(dir, 'status.json', '{"state":"running"}'), false, 'legacy'],
+  ['a D18 folder with only a dangling status', markedName,
+    (dir) => danglingLink(dir, 'status.json'), true, 'marker-integrity'],
+  ['a D18 folder with only a dangling run ID', markedName,
+    (dir) => danglingLink(dir, RUN_ID_FILE), false, 'legacy'],
+]) {
+  test(`${label} is ${reason}`, () => withTempTree('settlement-protection-', (root) => {
+    const dir = path.join(root, 'project', name);
+    fs.mkdirSync(dir, { recursive: true });
+    arrange(dir);
+    assertUnchanged(dir, protectedRun, reason);
+  }));
+}
+
+test('a bare folder passed by its D18 alias is registration-incomplete', () => withTempTree('settlement-protection-', (root) => {
+  const project = path.join(root, 'project');
+  const target = path.join(project, unmarkedName);
+  const alias = path.join(project, markedName);
+  fs.mkdirSync(target, { recursive: true });
+  fs.symlinkSync(target, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assertUnchanged(alias, true, 'registration-incomplete');
+}));
+
 // OW-098 7.4i uses the closer's marker verdict before applying cleanup-specific checks.
 for (const [marker, diagnostic, protectedRun, reason, options] of [
   ['marked', null, true, 'unreceipted', {}],
