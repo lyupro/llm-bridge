@@ -202,9 +202,11 @@ function validateServerRecord(kind, fields, evidence, state) {
       state.plugin = true;
       return true;
     case 'event': {
-      const { 'event.id': id, 'event.type': type } = fields;
+      const { 'event.id': id, 'event.type': type, 'event.created': created } = fields;
+      const createdMs = Number(created);
       if (!state.events.has(type) || state.eventIds.has(id) || !/^evt_[0-9a-f]{12}[A-Za-z0-9]{14}$/u.test(id)
-        || fields['event.created'] !== String(Date.parse(fields.timestamp))
+        || !UNSIGNED_DECIMAL.test(created) || createdMs < evidence.startMs
+        || createdMs > Date.parse(fields.timestamp)
         || fields['event.location.directory'] !== evidence.project
         || fields['event.location.workspaceID'] !== 'undefined' || fields['event.data'] !== '{}') return false;
       state.events.delete(type);
@@ -248,8 +250,11 @@ function validateSuffix(text, evidence) {
         || !validateServerRecord(kind, fields, evidence, state)) return false;
     }
   }
+  // Plan_84 D11 (2026-12-07 ~14:12), scout 2026-12-07_140541_plan84-s4c3b4-log-reject-20261207:
+  // The server can exit before emitting its events. The plugin's host witness proves launch.
+  const eventsComplete = state.events.size === 0 || state.events.size === EVENT_TYPES.length;
   return expectedLaunches.size === 0 && state.location && state.plugin
-    && state.events.size === 0 && state.bootstrap !== 'started';
+    && eventsComplete && state.bootstrap !== 'started';
 }
 
 export function openCodeLogValidator(caseEvidence) {

@@ -206,6 +206,51 @@ rejectsMutation('rejects a malformed event id',
   (text) => changeRow(text, event, (row) => setField(row, 'event.id', 'evt_123')));
 rejectsMutation('rejects event creation time drift',
   (text) => changeRow(text, event, (row) => setField(row, 'event.created', String(Date.parse(timestamp(row)) + 1))));
+
+for (const [description, creationTime] of [
+  ['equal to its timestamp', (row) => Date.parse(timestamp(row))],
+  ['1 ms earlier than its timestamp', (row) => Date.parse(timestamp(row)) - 1],
+  ['at the case window start', () => evidence.window.startMs],
+]) {
+  test('accepts event creation time ' + description, () => {
+    const changed = changeRow(suffix, event, (row) => setField(row, 'event.created', String(creationTime(row))));
+    assert.equal(openCodeLogValidator(evidence)(LOG_PATH, changed), true);
+  });
+}
+rejectsMutation('rejects event creation time earlier than the case window',
+  (text) => changeRow(text, event, (row) => setField(row, 'event.created', String(evidence.window.startMs - 1))));
+for (const [description, encode] of [
+  ['a leading zero', (ms) => '0' + ms],
+  ['a plus sign', (ms) => '+' + ms],
+  ['a minus sign', (ms) => '-' + ms],
+  ['a fractional part', (ms) => ms + '.0'],
+]) {
+  rejectsMutation('rejects event creation time with ' + description,
+    (text) => changeRow(text, event, (row) => setField(row, 'event.created', encode(Date.parse(timestamp(row))))));
+}
+
+function keepEventRows(text, count) {
+  return text.split('\n').filter((row) => !event(row) || count-- > 0).join('\n');
+}
+
+test('accepts a suffix with no event records', () => {
+  const changed = keepEventRows(suffix, 0);
+  assert.notEqual(changed, suffix);
+  assert.equal(openCodeLogValidator(evidence)(LOG_PATH, changed), true);
+});
+for (const count of [1, 2, 3]) {
+  rejectsMutation('rejects a partial event set with ' + count + ' of the 4 types',
+    (text) => keepEventRows(text, count));
+}
+rejectsMutation('rejects a duplicate event type after all four types have been logged', (text) => {
+  const rows = text.split('\n').filter(event);
+  const ids = new Set(rows.map(eventId));
+  const unusedId = ['A', 'B', 'C', 'D', 'E']
+    .map((letter) => eventId(rows[0]).slice(0, -1) + letter)
+    .find((id) => !ids.has(id));
+  return text + setField(rows[0], 'event.id', unusedId) + '\n';
+});
+
 rejectsMutation('rejects an event at another directory',
   (text) => changeRow(text, event, (row) => setField(row, 'event.location.directory', pathValue(evidence.caseRoots.home))));
 rejectsMutation('rejects event workspace drift',
