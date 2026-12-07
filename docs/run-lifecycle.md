@@ -303,6 +303,10 @@ with no ready `continue:` or `retry:` line.
 Attach prints any available crash note as a separate diagnostic immediately after the live or saved
 reply, and a call that already returned learns of a later crash only by reading the same run again.
 
+For a marked attempt, attach checks for an unfinished settlement before using a saved reply and
+again after waiting. When repair completes, attach prints the reply once and answers with the
+recorded verdict's exit code.
+
 ## Continuation authorization
 
 The gate always parses the task-file header for authorization: a `continue:` grant authorizes the
@@ -473,6 +477,10 @@ unverified. No automatic recovery follows. If the owner has already left, stop c
 without sending a signal. If the worker has not answered within 90 seconds, stop reports that the
 request is still unanswered.
 
+If a marked run has an unfinished settlement, stop sends no stop request. It reports whether repair
+completed, the owner is still closing the run, the writer could not be verified, or the verdict has
+no close facts. On refusal, nothing is changed.
+
 The indication that “the run has not responded yet” is the absence of `reply.txt`, not `meta.json`.
 Artifact ordering writes `meta.json` before `reply.txt`, leaving a window where the verdict exists but
 the run is not closed. If `meta.json` were used, a repeat arriving in this window would receive a refusal
@@ -511,6 +519,11 @@ Unlike `stop`, `unlock` does not snapshot the worktree, so the `abandoned_reason
 no file list. This is deliberate: `stop` closes one named run and knows its repository, while traversing
 all storage would run `git` in every repository at once, and the list would describe today's tree rather
 than the work of a long-dead run. If a file list is needed, close the run through `stop` while it is fresh.
+
+`unlock` lists repaired settlements of already finished marked attempts in a separate table with
+`project`, `run`, `state`, and `settlement` columns. An attempt that was still running appears among
+the closed records. Under `Marked attempts left untouched:`, refusals and deferrals include the
+reason when available and the stage when recorded.
 
 ## Point of no return
 
@@ -695,3 +708,36 @@ A launcher killed between spawning the worker and recording its pid frees the ke
 claims it first decides the run's fate: a contender that closes the run as abandoned makes the late
 worker exit without Codex and without writing anything; a worker that admits itself first records its
 own identity, and the contender attaches to that live run instead of launching another paid one.
+
+## Repairing an interrupted settlement
+
+The shared closer repairs marked attempts under the attempt gate. `stop`, attach by job label, and
+the abandonment sweep at launch all use it. `unlock` uses the same sweep. There is no separate
+repair command.
+
+A quick check looks for the receipt, seal, saved intent, close record, and verdict by file presence.
+The closer rechecks the marker and reads the records it needs under the gate.
+
+- **Seal without a receipt.** The first valid seal is final (OW-098 D20). The closer copies its exact
+  bytes into the receipt and returns `receipted`. A matching receipt already in place gives
+  `already_receipted`.
+- **Close record without a seal or saved intent.** The closer checks that the close, verdict, and
+  final status agree and proves that the writer has left. It uses the reply route from the close
+  record, publishing or verifying `reply.txt` for saved text and expecting no reply file for the
+  console route. It writes the first seal, then the receipt, and returns `settled`.
+- **Verdict without close facts.** Repair returns `refused` with `close-facts-missing`. Nothing is
+  written and the verdict stands.
+- **Saved intent without a seal.** The intent is bound to the recorded owner generation. The closer
+  proves departure of the writer, which is the closer for a v1 intent and the worker named by the
+  `owner_stop_observed` proof for v2. Before the first write, it checks the whole existing prefix
+  from verdict and status through close, reply, seal, and receipt. It applies only missing stages
+  and returns `settled`.
+
+Where writer departure is required, a live writer gives `deferred` with `writer-alive`, and a writer
+whose identity cannot be verified gives `deferred` with `writer-unverified`. Contradictory records
+give `refused`. A refusal or deferral writes nothing.
+
+A fresh external close of a gone owner records the end cause `abandoned` with proof `owner_gone`.
+The crash handler's `infrastructure_failure` and older records keep their recorded values.
+
+Step 7.4j switches on the settlement markers. Until then, no run reaches these repair paths.
