@@ -11,6 +11,7 @@ import { startDetachedWriter } from './detached-writer.mjs';
 import { appendCliStart, appendServerRecords } from './fake-opencode-log.mjs';
 
 const sessionId = process.env.FAKE_OPENCODE_SESSION_ID ?? 'ses_plan84_fixture';
+const messageId = (seq) => `${sessionId}_msg_${seq}`;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const database = process.env.FAKE_OPENCODE_DB === '1';
 // Keep native logging opt-in for the Plan_84 D11 rehearsal.
@@ -86,7 +87,7 @@ function createDatabaseTables(db, now) {
   return !initialized;
 }
 
-async function writeTurn({ messages, toolPart, finalPart, callId }) {
+async function writeDatabase(writeRows) {
   // Plan_84 journal 2026-12-06 ~20:55 found the real history one level below XDG_DATA_HOME.
   const directory = path.join(process.env.XDG_DATA_HOME, 'opencode');
   await mkdir(directory, { recursive: true });
@@ -94,7 +95,35 @@ async function writeTurn({ messages, toolPart, finalPart, callId }) {
   const db = new DatabaseSync(path.join(directory, 'opencode.db'));
   try {
     db.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;');
-    const now = Date.now();
+    const result = writeRows(db, Date.now());
+    db.exec('COMMIT;');
+    return result;
+  } finally {
+    // The snapshots in Plan_84 journal 2026-12-07 ~11:55 require the fixture writer to have drained.
+    db.close();
+  }
+}
+
+function insertMessages(db, messages, firstSeq, now) {
+  const addMessage = db.prepare(`
+    INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const [index, message] of messages.entries()) {
+    const seq = firstSeq + index;
+    addMessage.run(messageId(seq), sessionId, message.role, seq, now, now, JSON.stringify(message));
+  }
+}
+
+function insertPart(db, seq, type, callId, now, part) {
+  db.prepare(`
+    INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+    VALUES (?, ?, 0, ?, ?, ?, ?, ?)
+  `).run(messageId(seq), sessionId, type, callId, now, now, JSON.stringify(part));
+}
+
+function startTurn(messages, callId, runningPart) {
+  return writeDatabase((db, now) => {
     const bootstrapped = createDatabaseTables(db, now);
     const worktree = process.cwd().replaceAll('\\', '/');
     let projectId = db.prepare('SELECT id FROM project WHERE worktree = ?').get(worktree)?.id;
@@ -109,41 +138,37 @@ async function writeTurn({ messages, toolPart, finalPart, callId }) {
       VALUES (?, ?, ?, ?, '2.4.5', ?, ?)
     `).run(sessionId, projectId, sessionId, worktree, now, now);
 
-    const addMessage = db.prepare(`
-      INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-    const messageIds = messages.map((message, index) => {
-      const id = `${sessionId}_msg_${index}`;
-      addMessage.run(id, sessionId, message.role, index, now, now, JSON.stringify(message));
-      return id;
-    });
-    const addPart = db.prepare(`
-      INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
-      VALUES (?, ?, 0, ?, ?, ?, ?, ?)
-    `);
-    addPart.run(messageIds[1], sessionId, 'tool', callId, now, now, JSON.stringify(toolPart));
-    addPart.run(messageIds.at(-1), sessionId, 'text', null, now, now, JSON.stringify(finalPart));
+    insertMessages(db, messages, 0, now);
+    insertPart(db, 1, 'tool', callId, now, runningPart);
+    return bootstrapped;
+  });
+}
 
-    const initial = `Project worktree: ${worktree}`;
+function finishTurn({ messages, firstSeq, toolPart, finalPart }) {
+  return writeDatabase((db, now) => {
+    insertMessages(db, messages.slice(firstSeq), firstSeq, now);
+    // S4c3b5 compares case endpoints, so this part still counts as a new row for this turn.
+    const { changes } = db.prepare(`
+      UPDATE session_part SET data = ?, time_updated = ?
+      WHERE message_id = ? AND session_id = ? AND ordinal = 0
+    `).run(JSON.stringify(toolPart), now, messageId(1), sessionId);
+    assert.equal(changes, 1);
+    const lastSeq = messages.length - 1;
+    insertPart(db, lastSeq, 'text', null, now, finalPart);
+
+    const initial = `Project worktree: ${process.cwd().replaceAll('\\', '/')}`;
     const current = `Rehearsal instructions for ${sessionId}`;
     const initialHash = hash(initial);
     const currentHash = hash(current);
     const addBlob = db.prepare('INSERT INTO instruction_blob (hash, value) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING');
     addBlob.run(initialHash, initial);
     addBlob.run(currentHash, current);
-    const lastSeq = messages.length - 1;
     db.prepare(`
       INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values)
       VALUES (?, 0, ?, ?, ?)
     `).run(sessionId, lastSeq, JSON.stringify({ project: initialHash }), JSON.stringify({ run: currentHash }));
     db.prepare('INSERT INTO event_sequence (aggregate_id, seq) VALUES (?, ?)').run(sessionId, lastSeq);
-    db.exec('COMMIT;');
-    return bootstrapped;
-  } finally {
-    // The snapshots in Plan_84 journal 2026-12-07 ~11:55 require the fixture writer to have drained.
-    db.close();
-  }
+  });
 }
 
 async function hang() {
@@ -242,7 +267,7 @@ async function run(args) {
   if (mode !== 'no-step-start') {
     console.log(JSON.stringify({
       type: 'step_start', timestamp: Date.now(), sessionID: sessionId,
-      part: { id: 'prt_start', sessionID: sessionId, messageID: `${sessionId}_msg_1`, type: 'step-start' },
+      part: { id: 'prt_start', sessionID: sessionId, messageID: messageId(1), type: 'step-start' },
     }));
   }
   const first = await post(options, firstBody);
@@ -256,6 +281,19 @@ async function run(args) {
   const input = JSON.parse(argsText);
   const tool = tools.find((tool) => tool.name === name);
   assert.ok(tool);
+  messages.push({ role: 'assistant', tool_calls: [{ id, type: 'function', function: { name, arguments: argsText } }] });
+  const firstSeq = messages.length;
+  const part = { id: 'part_run', tool: name };
+  if (database) {
+    // The interrupted S4c3b5 turn kills this process while the tool waits.
+    const bootstrapped = await startTurn(messages, id, { ...part, state: { status: 'running', input } });
+    if (nativeLog) {
+      await appendServerRecords(serverRun, {
+        project: process.cwd(), configFile: path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'opencode.json'),
+        pluginDir, bootstrapped,
+      });
+    }
+  }
   let state;
   let output;
   let toolContent;
@@ -273,37 +311,28 @@ async function run(args) {
     toolContent = JSON.stringify({ error: { type: 'unknown', message: output }, content: [] });
   }
   const reportedOutput = mode === 'normalize-tool-result' ? output.replaceAll('\r\n', '\n') : output;
-  const toolPart = { id: 'part_run', tool: name, state: state ?? { status: 'completed', input, output: reportedOutput } };
+  const toolPart = { ...part, state: state ?? { status: 'completed', input, output: reportedOutput } };
   emit('tool_use', toolPart);
   if (mode === 'no-continuation') return;
 
-  messages.push(
-    { role: 'assistant', tool_calls: [{ id, type: 'function', function: { name, arguments: argsText } }] },
-    { role: 'tool', tool_call_id: id, content: mode === 'empty-continuation' ? '' : toolContent },
-  );
+  messages.push({ role: 'tool', tool_call_id: id, content: mode === 'empty-continuation' ? '' : toolContent });
   if (foreign?.phase === 'continuation') messages.push({ role: 'system', content: foreign.text });
   const continuation = await post(options, body);
   assert.equal(continuation.at(-1).finish_reason, 'stop');
   if (mode === 'two-continuations') await post(options, body);
   const finalPart = { text: continuation.map(({ delta }) => delta.content ?? '').join('') };
   if (database) {
-    const bootstrapped = await writeTurn({
-      messages: [...messages, { role: 'assistant', content: finalPart.text }], toolPart, finalPart, callId: id,
+    await finishTurn({
+      messages: [...messages, { role: 'assistant', content: finalPart.text }], firstSeq, toolPart, finalPart,
     });
-    if (nativeLog) {
-      await appendServerRecords(serverRun, {
-        project: process.cwd(), configFile: path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'opencode.json'),
-        pluginDir, bootstrapped,
-      });
-      if (mode === 'foreign-log-record') {
-        // D11 arbiter pre-mortem 1 requires rejecting a copied prompt even with the original prefix intact.
-        const foreignArgs = JSON.stringify(JSON.stringify([...args.slice(0, -1), 'Foreign rehearsal prompt.']));
-        const record = [
-          `timestamp=${new Date().toISOString()} level=INFO run=${serverRun}`,
-          `message="cli starting" version=2.4.5 channel=latest local=false args=${foreignArgs} role=cli\n`,
-        ].join(' ');
-        await appendFile(path.join(process.env.XDG_DATA_HOME, 'opencode', 'log', 'opencode.log'), record, 'utf8');
-      }
+    if (nativeLog && mode === 'foreign-log-record') {
+      // D11 arbiter pre-mortem 1 requires rejecting a copied prompt even with the original prefix intact.
+      const foreignArgs = JSON.stringify(JSON.stringify([...args.slice(0, -1), 'Foreign rehearsal prompt.']));
+      const record = [
+        `timestamp=${new Date().toISOString()} level=INFO run=${serverRun}`,
+        `message="cli starting" version=2.4.5 channel=latest local=false args=${foreignArgs} role=cli\n`,
+      ].join(' ');
+      await appendFile(path.join(process.env.XDG_DATA_HOME, 'opencode', 'log', 'opencode.log'), record, 'utf8');
     }
   }
   emit('text', finalPart);

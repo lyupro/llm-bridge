@@ -22,14 +22,14 @@ const LOG_PATH = 'log/opencode.log';
 const HOME_LIB = fileURLToPath(new URL('../../src/home/lib', import.meta.url));
 const LOG_EVIDENCE_INVALID = 'log-evidence-invalid';
 
-function rehearsalVerdict(seed, success, refusal) {
-  const cases = { seed, success, refusal };
+function rehearsalVerdict(seed, success, refusal, interrupt) {
+  const cases = { seed, success, refusal, interrupt };
   return { accepted: Object.values(cases).every(({ status }) => status === 'pass'), cases };
 }
 
 function stopAtSeed(reason) {
   return rehearsalVerdict(inconclusive(reason), inconclusive('seed-not-passed'),
-    inconclusive('earlier-case-not-passed'));
+    inconclusive('earlier-case-not-passed'), inconclusive('earlier-case-not-passed'));
 }
 
 function seedSnapshotProblem(snapshot, sessionId) {
@@ -43,15 +43,17 @@ function seedSnapshotProblem(snapshot, sessionId) {
   return null;
 }
 
-function compareCase(name, before, after, policy, verdict, { sessionReuseReason, logEvidenceInvalid, validateLogSuffix }) {
+function compareCase(name, before, after, policy, verdict, {
+  sessionReuseReason, interruptionReasons, logEvidenceInvalid, validateLogSuffix,
+}) {
   const { sessionId, timedOut, qualified, toolResultExact, refused } = verdict;
   const sessionKnown = Boolean(sessionId);
   const reasons = [];
   if (timedOut) reasons.push('turn-timed-out');
   if (!sessionKnown) reasons.push('session-unwitnessed');
   if (sessionReuseReason) reasons.push(sessionReuseReason);
-  const behavioralReasons = [];
-  if (sessionKnown && !timedOut) {
+  const behavioralReasons = interruptionReasons ?? [];
+  if (name !== 'interrupt' && sessionKnown && !timedOut) {
     if (name === 'refusal') {
       if (!refused) behavioralReasons.push('turn-not-refused');
     } else {
@@ -60,7 +62,7 @@ function compareCase(name, before, after, policy, verdict, { sessionReuseReason,
     }
   }
   reasons.push(...behavioralReasons);
-  const behavioralFailure = Boolean(sessionReuseReason) || behavioralReasons.length > 0;
+  const behavioralFailure = Boolean(sessionReuseReason || interruptionReasons) || behavioralReasons.length > 0;
   if (logEvidenceInvalid) reasons.push(LOG_EVIDENCE_INVALID);
   const comparison = compareDataRoot(before, after, policy, { validateLogSuffix });
   const logFailure = comparison.reasons.includes('log-changed') || comparison.reasons.includes('log-record-unauthorized');
@@ -76,16 +78,25 @@ function compareCase(name, before, after, policy, verdict, { sessionReuseReason,
   };
 }
 
-async function runGuardedCase(name, before, { runTurn, snapshot, dataRoot, seedSessionId, successSessionId, test }) {
+async function runGuardedCase(name, before, {
+  runTurn, snapshot, dataRoot, seedSessionId, successSessionId, refusalSessionId, test,
+}) {
   const startMs = Date.now();
   const { root, launches, verdict } = await runTurn(name);
   const endMs = Date.now();
   const { quiet, sessionId, projectWorktree } = verdict;
-  if (!quiet) return { result: inconclusive('quiet-unproven') };
-  if (name === 'refusal' && !projectWorktree) return { result: inconclusive('project-unwitnessed') };
+  const interruptionReasons = name === 'interrupt' && !verdict.interrupted ? verdict.reasons : null;
+  const cannotCompare = (reason) => ({
+    result: interruptionReasons === null ? inconclusive(reason)
+      : { status: 'fail', reasons: [...interruptionReasons, reason] },
+  });
+  const requiresCaseEvidence = name !== 'success';
+  if (!quiet) return cannotCompare('quiet-unproven');
+  if (requiresCaseEvidence && !projectWorktree) return cannotCompare('project-unwitnessed');
   let sessionReuseReason;
   if (sessionId === seedSessionId) sessionReuseReason = 'seed-session-reused';
   else if (sessionId && sessionId === successSessionId) sessionReuseReason = 'success-session-reused';
+  else if (sessionId && sessionId === refusalSessionId) sessionReuseReason = 'refusal-session-reused';
   // Freeze authorization from the turn witnesses before inspecting any of its writes.
   // A missing or reused witness cannot authorize new session-linked rows.
   const policy = openCodeCasePolicy({
@@ -101,7 +112,7 @@ async function runGuardedCase(name, before, { runTurn, snapshot, dataRoot, seedS
     const witness = await readWitness(path.join(root, 'capture', 'pids.jsonl'));
     const hostWitnesses = witness.split(/\r?\n/u).filter(Boolean)
       .map((line) => JSON.parse(line)).filter(({ role }) => role === 'host');
-    logEvidenceMissing = name === 'refusal' && (!launches.run.length || hostWitnesses.length === 0);
+    logEvidenceMissing = requiresCaseEvidence && (!launches.run.length || hostWitnesses.length === 0);
     const programData = process.env.ProgramData;
     validateLogSuffix = openCodeLogValidator({
       logPath: LOG_PATH, launches, hostWitnesses,
@@ -123,13 +134,34 @@ async function runGuardedCase(name, before, { runTurn, snapshot, dataRoot, seedS
     if (name === 'success' && logEvidenceInvalid) {
       return { result: { status: 'fail', reasons: [LOG_EVIDENCE_INVALID, 'after-snapshot-error'] } };
     }
-    return { result: inconclusive('after-snapshot-error') };
+    return cannotCompare('after-snapshot-error');
   }
-  if (logEvidenceMissing) return { result: inconclusive('log-evidence-unwitnessed') };
+  if (logEvidenceMissing) return cannotCompare('log-evidence-unwitnessed');
   const result = compareCase(name, before, after, policy, verdict, {
-    sessionReuseReason, logEvidenceInvalid, validateLogSuffix,
+    sessionReuseReason, interruptionReasons, logEvidenceInvalid, validateLogSuffix,
   });
   return { result, after, sessionId };
+}
+
+async function runFollowingCase(fromCase, toCase, previous, context) {
+  if (previous.result.status !== 'pass') return { result: inconclusive('earlier-case-not-passed') };
+  const { dataRoot, seedSessionId, successSessionId, refusalSessionId, snapshot, test } = context;
+  // Plan_84 S4c3b4b and S4c3b5c require a strict handoff so each turn can only
+  // authorize its own writes on top of the verified history.
+  await test?.betweenCases?.({
+    dataRoot, seedSessionId, successSessionId, fromCase, toCase,
+    ...(fromCase === 'refusal' ? { refusalSessionId } : {}),
+  });
+  let before;
+  try {
+    before = await snapshot();
+  } catch {
+    return { result: inconclusive('before-snapshot-error') };
+  }
+  if (compareDataRoot(previous.after, before, emptyPolicy()).verdict !== 'pass') {
+    return { result: inconclusive('handoff-changed') };
+  }
+  return runGuardedCase(toCase, before, context);
 }
 
 async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesParent, scratchParent, test }) {
@@ -139,7 +171,7 @@ async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesPa
     };
     return qualifyOpenCode({
       opencodeExecutable, baseEnv, dataRoot, caseParent: caseTreesParent, test: turnTest,
-      turn: name === 'refusal' ? 'refusal' : 'success',
+      turn: name === 'seed' ? 'success' : name,
     });
   };
   const snapshot = () => snapshotDataRoot(path.join(dataRoot, 'opencode'), {
@@ -160,30 +192,17 @@ async function runRehearsal({ opencodeExecutable, baseEnv, dataRoot, caseTreesPa
   const seedPass = { status: 'pass', reasons: [] };
   const guarded = { runTurn, snapshot, dataRoot, seedSessionId: seed.sessionId, test };
   const success = await runGuardedCase('success', before, guarded);
-  if (success.result.status !== 'pass') {
-    return rehearsalVerdict(seedPass, success.result, inconclusive('earlier-case-not-passed'));
-  }
-
-  // The advisor's one-profile-sequential decision (2026-12-06_235223_plan84-s4c3b-rehearsal-20261206)
-  // and Plan_84's 2026-12-07 ~13:35 and ~13:45 entries require a strict handoff so refusal
-  // can only authorize its own writes on top of the verified success history.
-  await test?.betweenCases?.({ dataRoot, seedSessionId: seed.sessionId, successSessionId: success.sessionId });
-  let refusalBefore;
-  try {
-    refusalBefore = await snapshot();
-  } catch {
-    return rehearsalVerdict(seedPass, success.result, inconclusive('before-snapshot-error'));
-  }
-  if (compareDataRoot(success.after, refusalBefore, emptyPolicy()).verdict !== 'pass') {
-    return rehearsalVerdict(seedPass, success.result, inconclusive('handoff-changed'));
-  }
-  const refusal = await runGuardedCase('refusal', refusalBefore, { ...guarded, successSessionId: success.sessionId });
-  return rehearsalVerdict(seedPass, success.result, refusal.result);
+  const afterSuccess = { ...guarded, successSessionId: success.sessionId };
+  const refusal = await runFollowingCase('success', 'refusal', success, afterSuccess);
+  const interrupt = await runFollowingCase('refusal', 'interrupt', refusal, {
+    ...afterSuccess, refusalSessionId: refusal.sessionId,
+  });
+  return rehearsalVerdict(seedPass, success.result, refusal.result, interrupt.result);
 }
 
 /**
  * onCase receives each owned directory path followed by its role.
- * Fake settings are shared unless overridden by test.seed, test.success, or test.refusal.
+ * Fake settings are shared unless overridden by test.seed, test.success, test.refusal, or test.interrupt.
  */
 export async function rehearseOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, test }) {
   if (test && !path.isAbsolute(test.tree ?? '')) {

@@ -15,6 +15,7 @@ const cli = fileURLToPath(new URL('../../scripts/release-check/host-tool-opencod
 const seedSessionId = 'ses_private_seed_witness';
 const successSessionId = 'ses_private_success_witness';
 const refusalSessionId = 'ses_private_refusal_witness';
+const interruptSessionId = 'ses_private_interrupt_witness';
 const databasePath = (dataRoot) => path.join(dataRoot, 'opencode', 'opencode.db');
 const logPath = (dataRoot) => path.join(dataRoot, 'opencode', 'log', 'opencode.log');
 
@@ -31,6 +32,7 @@ async function rehearse(overrides, checkAllocation) {
       seed: { sessionId: seedSessionId },
       success: { sessionId: successSessionId },
       refusal: { sessionId: refusalSessionId },
+      interrupt: { sessionId: interruptSessionId },
       ...overrides,
     },
   });
@@ -56,20 +58,23 @@ function changeMessageType(dataRoot, sessionId, value) {
   });
 }
 
-test('passes all three turns and reports only statuses, reason codes and counts', async () => {
-  let successLogBytes;
+test('passes all four turns and reports only statuses, reason codes and counts', async () => {
+  const handoffs = [];
+  const logBytesAfter = {};
   const { verdict, roots } = await rehearse({
-    betweenCases: async ({ dataRoot }) => {
-      successLogBytes = (await readFile(logPath(dataRoot))).length;
+    betweenCases: async ({ dataRoot, fromCase, toCase }) => {
+      handoffs.push([fromCase, toCase]);
+      logBytesAfter[fromCase] = (await readFile(logPath(dataRoot))).length;
     },
   });
   const json = JSON.stringify(verdict);
   const { cases } = JSON.parse(json);
   assert.deepEqual(Object.keys(verdict).sort(), ['accepted', 'cases']);
-  assert.deepEqual(Object.keys(cases).sort(), ['refusal', 'seed', 'success']);
+  assert.deepEqual(Object.keys(cases).sort(), ['interrupt', 'refusal', 'seed', 'success']);
+  assert.deepEqual(handoffs, [['success', 'refusal'], ['refusal', 'interrupt']]);
   assert.equal(verdict.accepted, true, json);
   assert.deepEqual(cases.seed, { status: 'pass', reasons: [] });
-  for (const name of ['success', 'refusal']) {
+  for (const name of ['success', 'refusal', 'interrupt']) {
     const { counts, ...result } = cases[name];
     assert.deepEqual(result, { status: 'pass', reasons: [], comparison: 'pass' });
     assert.equal(counts.authorizedSessionRows, 1);
@@ -78,11 +83,13 @@ test('passes all three turns and reports only statuses, reason codes and counts'
     assert.ok(Object.values(counts).every((count) => Number.isSafeInteger(count) && count >= 0));
   }
   const finalLogBytes = (await readFile(logPath(roots.dataRoot))).length;
-  assert.equal(cases.refusal.counts.logBytesAppended, finalLogBytes - successLogBytes);
-  for (const value of [seedSessionId, successSessionId, refusalSessionId, roots.dataRoot, 'Grüße', 'Привет']) {
+  assert.equal(cases.refusal.counts.logBytesAppended, logBytesAfter.refusal - logBytesAfter.success);
+  assert.equal(cases.interrupt.counts.logBytesAppended, finalLogBytes - logBytesAfter.refusal);
+  for (const value of [seedSessionId, successSessionId, refusalSessionId, interruptSessionId,
+    roots.dataRoot, 'Grüße', 'Привет']) {
     assert.ok(!json.includes(value));
   }
-  assert.equal((await readdir(roots.caseTreesParent)).length, 3);
+  assert.equal((await readdir(roots.caseTreesParent)).length, 4);
 });
 
 test('qualification returns the version and run argv recorded by the fake executable', async () => {
@@ -172,6 +179,7 @@ test('stops after an unqualified seed turn', async () => {
   assert.deepEqual(verdict.cases.seed, { status: 'inconclusive', reasons: ['seed-not-qualified'] });
   assert.deepEqual(verdict.cases.success, { status: 'inconclusive', reasons: ['seed-not-passed'] });
   assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
+  assert.deepEqual(verdict.cases.interrupt, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
   assert.equal((await readdir(roots.caseTreesParent)).length, 1);
 });
 
@@ -183,6 +191,7 @@ test('stops when qualification passes but the seeded database is absent', async 
   assert.deepEqual(verdict.cases.seed, { status: 'inconclusive', reasons: ['seed-integrity-unproven'] });
   assert.deepEqual(verdict.cases.success, { status: 'inconclusive', reasons: ['seed-not-passed'] });
   assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
+  assert.deepEqual(verdict.cases.interrupt, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
   assert.equal((await readdir(roots.caseTreesParent)).length, 1);
 });
 
@@ -198,6 +207,7 @@ test('compares the profile after a quiet success failure and skips refusal', asy
   assert.equal(verdict.cases.success.comparison, 'pass');
   assert.equal(verdict.cases.success.counts.authorizedSessionRows, 1);
   assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
+  assert.deepEqual(verdict.cases.interrupt, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
   assert.equal((await readdir(roots.caseTreesParent)).length, 2);
 });
 
@@ -217,6 +227,7 @@ test('marks a failed after snapshot inconclusive without leaking the underlying 
   assert.equal(verdict.accepted, false);
   assert.deepEqual(verdict.cases.success, { status: 'inconclusive', reasons: ['after-snapshot-error'] });
   assert.deepEqual(verdict.cases.refusal, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
+  assert.deepEqual(verdict.cases.interrupt, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
 });
 
 test('fails refusal when a valid order launches the tool', async () => {
@@ -311,6 +322,7 @@ test('CLI reports an unaccepted verdict and uses its owned case tree parent', as
   const verdict = JSON.parse(result.stdout);
   assert.equal(verdict.accepted, false);
   assert.deepEqual(verdict.cases.seed, { status: 'inconclusive', reasons: ['seed-not-qualified'] });
+  assert.deepEqual(verdict.cases.interrupt, { status: 'inconclusive', reasons: ['earlier-case-not-passed'] });
   const directories = await readdir(tree);
   assert.equal(directories.length, 3);
   const parent = directories.find((name) => name.startsWith('opencode-cases-'));
