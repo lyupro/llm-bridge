@@ -4,7 +4,7 @@ import { loadHomeRetention } from './home-retention.mjs';
 import { loadHomeRunRows } from './home-run-rows.mjs';
 import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
-import { prunePlan } from './prune-plan.mjs';
+import { PROJECT_PURGE_REFUSAL, prunePlan } from './prune-plan.mjs';
 import { inspectPurgeFootprint, listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
 import { askYesNo, isInteractive } from './terminal-question.mjs';
 
@@ -198,14 +198,16 @@ function protectionError(action, retention) {
   }
 }
 
-async function execute(plan, home) {
+export async function execute(plan, home) {
   const removed = [];
   const sizes = [];
   const failed = [];
   for (const action of plan.actions) {
+    const projectPurge = action.kind === 'project' && action.strategy === 'purge';
     // Guard the action path before reading the inventory, then guard each target before deleting it.
     // OW-098 7.4i requires a fresh settlement decision because confirmation can outlast the plan.
-    const actionError = inspectionError(action.path, plan.root)
+    const actionError = (projectPurge ? PROJECT_PURGE_REFUSAL : null)
+      || inspectionError(action.path, plan.root)
       || recheckError(action, plan.root, home.judge)
       || protectionError(action, home.retention);
     if (actionError) {

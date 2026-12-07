@@ -165,7 +165,8 @@ function projectSummary(projectDir, judge) {
   };
 }
 
-function projectDirectory(root, name) {
+/** Resolves a project folder under a run store root, or null when the store lists no such project. */
+export function projectDirectory(root, name) {
   return projectEntries(root)
     .find((entry) => entry.name === name)
     ? path.join(root, name)

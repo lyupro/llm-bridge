@@ -99,30 +99,29 @@ test('whole-project gentle prune visits every old run and leaves project folders
   assert.equal(fs.existsSync(path.join(root, 'alpha')), true);
 });
 
-test('whole-project purge removes the project folder', async (t) => {
+test('whole-project purge refuses to remove the project folder', async (t) => {
   const root = fixture(t);
-  makeRun(root, 'alpha', '2026-07-01_090000_old');
+  const dir = makeRun(root, 'alpha', '2026-07-01_090000_old');
 
   const result = await prune(['alpha', '--purge', '--force'], options(root));
 
-  assert.equal(result.exitCode, 0);
-  assert.equal(fs.existsSync(path.join(root, 'alpha')), false);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /Whole-project purge is disabled because a run can register during deletion/);
+  for (const file of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, file)), true, file);
 });
 
 for (const [name, runFlags, targetPaths] of [
   ['gentle run prune', ['manual-run'], (dir) => TRANSPORT.map((file) => path.join(dir, file))],
   ['run purge', ['manual-run', '--purge'], (dir) => [dir]],
-  ['project purge', ['--purge'], (dir) => [path.dirname(dir)]],
+  ['project purge', ['--purge']],
 ]) {
   for (const [format, throws] of [['plain', false], ['json', false], ['json', true]]) {
     const reason = throws ? 'a judge read error' : 'a newly kept run';
-    test(`${name} reports ${reason} in ${format} output`, async (t) => {
+    const projectPurge = name === 'project purge';
+    test(`${name} ${projectPurge ? 'refuses before' : 'reports'} ${reason} in ${format} output`, async (t) => {
       const root = fixture(t);
       const dir = makeRun(root, 'alpha', 'manual-run');
-      const targets = targetPaths(dir);
-      const error = name === 'project purge'
-        ? 'project has a run that may still be alive or could not be re-checked; nothing deleted'
-        : 'run may still be alive or could not be re-checked; nothing deleted';
+      const error = 'run may still be alive or could not be re-checked; nothing deleted';
       const order = [];
       let calls = 0;
       const commandOptions = options(root, () => { order.push('confirm'); return true; });
@@ -142,10 +141,18 @@ for (const [name, runFlags, targetPaths] of [
       const flags = format === 'json' ? ['--json'] : [];
       const result = await prune(['alpha', ...runFlags, '-f', ...flags], commandOptions);
 
-      assert.deepEqual(order, ['judge', 'confirm', 'judge']);
+      assert.deepEqual(order, projectPurge ? [] : ['judge', 'confirm', 'judge']);
       assert.equal(result.exitCode, 1);
       assert.equal(fs.existsSync(dir), true);
       for (const file of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, file)), true, file);
+      if (projectPurge) {
+        const payload = format === 'json' ? JSON.parse(result.output) : { status: 'error', error: result.output };
+        assert.deepEqual(Object.keys(payload), ['status', 'error']);
+        assert.equal(payload.status, 'error');
+        assert.match(payload.error, /Whole-project purge is disabled because a run can register during deletion/);
+        return;
+      }
+      const targets = targetPaths(dir);
       if (format === 'json') {
         const payload = JSON.parse(result.output);
         assert.equal(payload.status, 'failed');
@@ -175,7 +182,7 @@ test('a run missing from the fresh inventory fails the action', async (t) => {
   for (const name of TRANSPORT) assert.equal(fs.existsSync(path.join(moved, name)), true, name);
 });
 
-test('project purge refuses a new run folder even when the judge does not keep it', async (t) => {
+test('project purge refuses before confirmation can introduce an unplanned run folder', async (t) => {
   const root = fixture(t);
   const planned = makeRun(root, 'alpha', 'planned');
   let unplanned;
@@ -186,10 +193,9 @@ test('project purge refuses a new run folder even when the judge does not keep i
   }));
 
   assert.equal(result.exitCode, 1);
-  assert.match(result.output, /project has a run that may still be alive or could not be re-checked; nothing deleted/);
-  for (const dir of [planned, unplanned]) {
-    for (const name of TRANSPORT) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
-  }
+  assert.match(result.output, /Whole-project purge is disabled because a run can register during deletion/);
+  assert.equal(unplanned, undefined);
+  for (const name of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(planned, name)), true, name);
 });
 
 test('each action re-checks the project after the preceding action deletes its targets', async (t) => {

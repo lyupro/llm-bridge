@@ -99,21 +99,32 @@ test('named purge refuses to remove a protected run even with force', () => {
   }
 });
 
-test('project purge refuses a protected attempt nested below an ordinary run even with force', () => {
+test('project purge returns the D26 refusal with a nested protected attempt even with force', () => {
   const root = makeTempTree('prune-protection-');
   const parent = makeRun(root, 'alpha', CLEAR_RUN, 'clear');
-  const nested = makeRun(parent, 'archive', PROTECTED_RUN, 'protected transport');
+  makeRun(parent, 'archive', PROTECTED_RUN, 'protected transport');
 
   const result = prunePlan(parsePruneArgs(['alpha', '--purge', '-f']), options(root, protection));
 
   assert.deepEqual(Object.keys(result), ['error']);
-  assert.ok(result.error.includes(`"${path.join(root, 'alpha')}"`));
+  assert.match(result.error, /Whole-project purge is disabled because a run can register during deletion/);
+});
+
+test('named-run purge refuses a protected attempt nested below an ordinary run even with force', () => {
+  const root = makeTempTree('prune-protection-');
+  const parent = makeRun(root, 'alpha', CLEAR_RUN, 'clear');
+  const nested = makeRun(parent, 'archive', PROTECTED_RUN, 'protected transport');
+
+  const result = prunePlan(parsePruneArgs(['alpha', CLEAR_RUN, '--purge', '-f']), options(root, protection));
+
+  assert.deepEqual(Object.keys(result), ['error']);
+  assert.ok(result.error.includes(`"${parent}"`));
   assert.match(result.error, /1 protected attempt/);
   assert.ok(result.error.includes(`"${nested}"`));
   assert.match(result.error, /\bunreceipted\b/);
 });
 
-test('project purge refuses an unreadable subtree even when no attempts are protected', (t) => {
+test('project and named-run purge refuse an unreadable subtree with and without protected attempts', (t) => {
   const root = makeTempTree('prune-protection-');
   const parent = makeRun(root, 'alpha', CLEAR_RUN, 'clear');
   const unreadable = path.join(parent, 'unreadable');
@@ -126,18 +137,25 @@ test('project purge refuses an unreadable subtree even when no attempts are prot
   });
 
   const result = prunePlan(parsePruneArgs(['alpha', '--purge', '-f']), options(root, () => LEGACY));
+  const namedArgs = parsePruneArgs(['alpha', CLEAR_RUN, '--purge', '-f']);
+  const named = prunePlan(namedArgs, options(root, () => LEGACY));
 
   assert.deepEqual(Object.keys(result), ['error']);
-  assert.ok(result.error.includes(`"${path.join(root, 'alpha')}"`));
-  assert.ok(result.error.includes(`unreadable path "${unreadable}"`));
+  assert.match(result.error, /Whole-project purge is disabled because a run can register during deletion/);
+  assert.deepEqual(Object.keys(named), ['error']);
+  assert.ok(named.error.includes(`"${parent}"`));
+  assert.ok(named.error.includes(`unreadable path "${unreadable}"`));
 
   const first = makeRun(parent, 'archive-a', PROTECTED_RUN, 'protected transport');
   makeRun(parent, 'archive-b', PROTECTED_RUN, 'more protected transport');
   const combined = prunePlan(parsePruneArgs(['alpha', '--purge', '-f']), options(root, protection));
   assert.deepEqual(Object.keys(combined), ['error']);
-  assert.match(combined.error, /2 protected attempts?/);
-  assert.ok(combined.error.includes(`"${first}" (unreceipted)`));
-  assert.ok(combined.error.includes(`unreadable path "${unreadable}"`));
+  assert.match(combined.error, /Whole-project purge is disabled because a run can register during deletion/);
+  const namedCombined = prunePlan(namedArgs, options(root, protection));
+  assert.deepEqual(Object.keys(namedCombined), ['error']);
+  assert.match(namedCombined.error, /2 protected attempts?/);
+  assert.ok(namedCombined.error.includes(`"${first}" (unreceipted)`));
+  assert.ok(namedCombined.error.includes(`unreadable path "${unreadable}"`));
 });
 
 test('a clear plan preserves the original keys, key order, and values', () => {
@@ -224,12 +242,10 @@ test('purge planning preserves keep and age refusals before inspecting the footp
   const namedKept = prunePlan(parsePruneArgs(['busy', kept, '--purge', '-f']), settings);
   assert.match(namedKept.error, /may still be alive/);
   const projectKept = prunePlan(parsePruneArgs(['busy', '--purge', '-f']), settings);
-  assert.deepEqual(projectKept.actions, []);
-  assert.match(projectKept.note, /may still be alive/);
+  assert.match(projectKept.error, /Whole-project purge is disabled because a run can register during deletion/);
   const namedRecent = prunePlan(parsePruneArgs(['alpha', recent, '--purge', '--older-than', '30d']), settings);
   assert.deepEqual(namedRecent.actions, []);
   const projectRecent = prunePlan(parsePruneArgs(['alpha', '--purge', '--older-than', '30d']), settings);
-  assert.deepEqual(projectRecent.actions, []);
-  assert.match(projectRecent.note, /newer than the age filter/);
+  assert.match(projectRecent.error, /Whole-project purge is disabled because a run can register during deletion/);
   assert.deepEqual(consulted, []);
 });

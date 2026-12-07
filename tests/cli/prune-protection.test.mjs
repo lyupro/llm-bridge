@@ -142,13 +142,13 @@ for (const reason of ['unreceipted', 'uninspectable']) {
 }
 
 for (const scope of ['run', 'project']) {
-  test(`${scope} purge refuses a protected attempt added inside the target during confirmation`, async () => {
+  const timing = scope === 'run' ? 'after a protected attempt is added during confirmation' : 'before a protected attempt can be added during confirmation';
+  test(`${scope} purge refuses ${timing}`, async () => {
     const root = makeTempTree('prune-protection-');
     const project = path.join(root, PROJECT);
     const run = makeRun(project, RUN);
     const archive = path.join(run, 'archive');
     const nested = path.join(archive, SIBLING);
-    const target = scope === 'run' ? run : project;
     const scopeArgs = scope === 'run' ? [PROJECT, RUN] : [PROJECT];
     const commandOptions = options(root, (dir) => dir === nested ? UNRECEIPTED : CLEAR);
     commandOptions.prompt = () => {
@@ -160,45 +160,63 @@ for (const scope of ['run', 'project']) {
 
     assert.equal(result.exitCode, 1);
     const payload = JSON.parse(result.output);
+    assertRunIntact(run);
+    if (scope === 'project') {
+      assert.deepEqual(Object.keys(payload), ['status', 'error']);
+      assert.equal(payload.status, 'error');
+      assert.match(payload.error, /Whole-project purge is disabled because a run can register during deletion/);
+      assert.equal(fs.existsSync(nested), false);
+      return;
+    }
     assert.equal(payload.status, 'failed');
     assert.deepEqual(payload.removed, []);
     assert.equal(payload.bytesFreed, 0);
     assert.equal(payload.failed.length, 1);
-    assert.equal(payload.failed[0].target, target);
+    assert.equal(payload.failed[0].target, run);
     assert.match(payload.failed[0].error, /1 protected attempt/);
     assert.ok(payload.failed[0].error.includes(`"${nested}" (unreceipted)`));
-    assertRunIntact(run);
     assertRunIntact(nested);
   });
 }
 
-test('project purge refuses a subtree that becomes unreadable during confirmation', async (t) => {
-  const root = makeTempTree('prune-protection-');
-  const project = path.join(root, PROJECT);
-  const run = makeRun(project, RUN);
-  const nested = makeRun(path.join(run, 'archive'), SIBLING);
-  const commandOptions = options(root, () => CLEAR);
-  const { readdirSync } = fs;
-  commandOptions.prompt = () => {
-    // OW-098 requires purge to fail closed regardless of the test host's directory permissions.
-    t.mock.method(fs, 'readdirSync', (dir, ...args) => {
-      if (dir === nested) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
-      return readdirSync(dir, ...args);
+for (const scope of ['project', 'run']) {
+  const timing = scope === 'project' ? 'before confirmation can make' : 'after confirmation makes';
+  test(`${scope} purge refuses ${timing} a subtree unreadable`, async (t) => {
+    const root = makeTempTree('prune-protection-');
+    const project = path.join(root, PROJECT);
+    const run = makeRun(project, RUN);
+    const nested = makeRun(path.join(run, 'archive'), SIBLING);
+    const commandOptions = options(root, () => CLEAR);
+    const { readdirSync } = fs;
+    commandOptions.prompt = t.mock.fn(() => {
+      // OW-098 requires purge to fail closed regardless of the test host's directory permissions.
+      t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+        if (dir === nested) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+        return readdirSync(dir, ...args);
+      });
+      return true;
     });
-    return true;
-  };
+    const scopeArgs = scope === 'project' ? [PROJECT] : [PROJECT, RUN];
 
-  const result = await prune([PROJECT, '--purge', '-f', '--json'], commandOptions);
+    const result = await prune([...scopeArgs, '--purge', '-f', '--json'], commandOptions);
 
-  assert.equal(result.exitCode, 1);
-  const payload = JSON.parse(result.output);
-  assert.equal(payload.status, 'failed');
-  assert.deepEqual(payload.removed, []);
-  assert.equal(payload.bytesFreed, 0);
-  assert.deepEqual(payload.failed, [{ target: project, error: `unreadable path "${nested}"; nothing deleted` }]);
-  assertRunIntact(run);
-  assertRunIntact(nested);
-});
+    assert.equal(result.exitCode, 1);
+    assert.equal(commandOptions.prompt.mock.callCount(), scope === 'project' ? 0 : 1);
+    assertRunIntact(run);
+    assertRunIntact(nested);
+    const payload = JSON.parse(result.output);
+    if (scope === 'project') {
+      assert.deepEqual(Object.keys(payload), ['status', 'error']);
+      assert.equal(payload.status, 'error');
+      assert.match(payload.error, /Whole-project purge is disabled because a run can register during deletion/);
+      return;
+    }
+    assert.equal(payload.status, 'failed');
+    assert.deepEqual(payload.removed, []);
+    assert.equal(payload.bytesFreed, 0);
+    assert.deepEqual(payload.failed, [{ target: run, error: `unreadable path "${nested}"; nothing deleted` }]);
+  });
+}
 
 test('clear plans and executions preserve the original text and JSON with the home rule or a never-protected stub', async () => {
   const root = makeTempTree('prune-protection-');

@@ -1,9 +1,13 @@
 /** Builds a read-only prune plan from run inventory data and folder-name ages. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { inspectPurgeFootprint, listProjectRunDetails, listProjects, recursiveSize } from './runs-inventory.mjs';
+import {
+  inspectPurgeFootprint, listProjectRunDetails, listProjects, projectDirectory, recursiveSize,
+} from './runs-inventory.mjs';
 import { parseOlderThan } from './prune-args.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
+
+export const PROJECT_PURGE_REFUSAL = 'Whole-project purge is disabled because a run can register during deletion and be deleted with the project.';
 
 function safeFolderName(value) {
   return typeof value === 'string'
@@ -216,6 +220,14 @@ export function prunePlan(args = {}, options) {
     const result = namedRunPlan(root, args.projectName, args.runName, args, age, now, home);
     if (result.error) return result;
     actions = result.actions;
+  } else if (args.purge) {
+    if (projectDirectory(root, args.projectName) === null) {
+      return { error: `llm-bridge prune: unknown project "${args.projectName}"` };
+    }
+    return {
+      error: `llm-bridge prune: ${PROJECT_PURGE_REFUSAL} `
+        + 'Use llm-bridge prune <project> <run> --purge for one eligible run or llm-bridge prune <project> for gentle cleanup.',
+    };
   } else {
     const result = broadProjectPlan(root, args.projectName, args, age, now, home);
     if (result.error) return result;
