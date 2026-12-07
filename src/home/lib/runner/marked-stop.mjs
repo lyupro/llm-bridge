@@ -1,4 +1,4 @@
-/** OW-098 D24 resolves a marked stop from the named attempt's verdict, saved intent, or gated owner state. */
+/** OW-098 D24 and 7.4h resolve a marked stop from the named attempt's records or gated close and repair outcomes. */
 import path from 'node:path';
 import { readJson } from '../meta/paths.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
@@ -10,6 +10,7 @@ import { settleMarkedAttemptUnderGate } from './external-close.mjs';
 import { git, worktreeSnapshot } from './git-state.mjs';
 import { requestMarkedStopUnderGate, waitForMarkedStop } from './marked-stop-request.mjs';
 import { recordedRunId } from './run-settlement-seal.mjs';
+import { detectSettlementRepair } from './settlement-repair.mjs';
 
 function result(exitCode, output) {
   return { exitCode, output };
@@ -39,8 +40,8 @@ export function existingStopResult(runDir, status, meta = readJson(path.join(run
   }
 }
 
-function closedStopResult(runDir, intent, replayed) {
-  if (intent.proof.kind === INTENT_PROOF_KIND.owner_stop_observed) {
+function closedStopResult(runDir, proof, replayed) {
+  if (proof.kind === INTENT_PROOF_KIND.owner_stop_observed) {
     return result(0, 'Worker observed child exit; descendant termination unverified. Recorded FAIL verdict.');
   }
   const action = replayed ? 'completed the recorded close' : 'recorded';
@@ -48,12 +49,15 @@ function closedStopResult(runDir, intent, replayed) {
 }
 
 function inspectStop(runDir, runId, waiting) {
+  const { kind } = detectSettlementRepair(runDir);
   try {
     if (recordedRunId(runDir) !== runId) return { error: 'gate-mismatch' };
   } catch {
     return { error: 'gate-mismatch' };
   }
   const status = readJson(path.join(runDir, 'status.json'));
+  // OW-098 7.4h treats an unfinished settlement as pending even when it already wrote a verdict.
+  if (kind !== 'receipted' && kind !== 'none') return { status, pending: true, repairKind: kind };
   const meta = readJson(path.join(runDir, 'meta.json'));
   const hasVerdict = typeof meta?.status === 'string';
   const saved = hasVerdict ? readSettlementIntent(runDir) : null;
@@ -65,7 +69,7 @@ function inspectStop(runDir, runId, waiting) {
   }
   if (saved?.kind === 'present' && saved.value.runId === runId &&
       (waiting || saved.value.proof.kind === INTENT_PROOF_KIND.owner_stop_observed)) {
-    return { answer: closedStopResult(runDir, saved.value, true) };
+    return { answer: closedStopResult(runDir, saved.value.proof, true) };
   }
   return { status, answer: !waiting || hasVerdict ? existingStopResult(runDir, status, meta) : undefined };
 }
@@ -74,7 +78,39 @@ function unresolvedStop(runDir, reason) {
   return result(1, `Run ${runDir} could not be stopped (${reason}); nothing was changed.`);
 }
 
-async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now }, waiting) {
+function renderRepairResult(runDir, { outcome, reason, stage, proof }) {
+  switch (outcome) {
+    case 'settled':
+    case 'receipted':
+    case 'already_receipted': {
+      if (proof === INTENT_PROOF_KIND.owner_stop_observed || proof === INTENT_PROOF_KIND.owner_gone) {
+        const saved = readSettlementIntent(runDir);
+        const savedProof = saved.value?.proof;
+        return closedStopResult(runDir, savedProof?.kind === proof ? savedProof : { kind: proof }, true);
+      }
+      const meta = readJson(path.join(runDir, 'meta.json'));
+      const verdict = typeof meta?.status === 'string' ? meta.status : 'unknown';
+      return result(0, `Run ${runDir} had an unfinished close; completed its settlement (verdict ${verdict}).`);
+    }
+    case 'deferred':
+      if (reason === 'writer-alive') {
+        return result(1, `Run ${runDir} is still being closed by its owner; nothing was changed. Try again shortly.`);
+      }
+      if (reason === 'writer-unverified') {
+        return result(1, `Run ${runDir} has an unfinished close whose writer could not be verified; nothing was changed.`);
+      }
+      return unresolvedStop(runDir, reason);
+    case 'refused': {
+      if (reason === 'close-facts-missing') {
+        const meta = readJson(path.join(runDir, 'meta.json'));
+        return result(1, `Run ${runDir} has a verdict (${meta?.status}) but no close facts; its settlement cannot be completed and nothing was changed.`);
+      }
+      return unresolvedStop(runDir, stage === undefined ? reason : `${reason} at ${stage}`);
+    }
+  }
+}
+
+async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now, settleUnderGate }, waiting, initialRepairKind) {
   const gate = await tryAttemptGate({ ...gateOptions, runDir, runId, role: 'stop' });
   if (gate.busy) {
     if (waiting) return {};
@@ -86,11 +122,11 @@ async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now 
   }
 
   try {
-    const { status, answer, error } = inspectStop(runDir, runId, waiting);
+    const { status, answer, error, repairKind } = inspectStop(runDir, runId, waiting);
     if (answer) return { answer };
     if (error) return waiting ? {} : { answer: unresolvedStop(runDir, error) };
 
-    const { outcome, reason, replayed, intent } = await settleMarkedAttemptUnderGate(runDir, gate, {
+    const settlement = await settleUnderGate(runDir, gate, {
       agent: status?.agent,
       reason: abandonedReason(runDir, treeOf(status?.repo), status?.repo),
       action: 'fail-no-result',
@@ -98,15 +134,27 @@ async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now 
       identityOptions,
       now,
     });
-    if (outcome === 'closed') return { answer: closedStopResult(runDir, intent, replayed) };
-    if (waiting) return {};
-    if (outcome === 'owner-alive') {
+    const { outcome, reason, replayed, intent } = settlement;
+    if (outcome === 'closed') return { answer: closedStopResult(runDir, intent.proof, replayed) };
+    if (waiting && outcome === 'deferred') return {};
+    const repairAnswer = renderRepairResult(runDir, settlement);
+    if (repairAnswer) return { answer: repairAnswer };
+    if (waiting) {
+      // Until OW-098 order H dispatches repair, preserve the worker's verdict after the legacy closer checks it.
+      if (repairKind === 'verdict-only' && outcome === 'repair' && reason === 'verdict-present') {
+        const meta = readJson(path.join(runDir, 'meta.json'));
+        if (typeof meta?.status === 'string') return { answer: existingStopResult(runDir, status, meta) };
+      }
+      return {};
+    }
+    const repairDiscovered = repairKind !== undefined || initialRepairKind !== undefined;
+    if (outcome === 'owner-alive' && !repairDiscovered) {
       return { request: requestMarkedStopUnderGate(runDir, gate, now) };
     }
     if (outcome === 'repair') {
       return { answer: result(1, `Run ${runDir} has a partial close (${reason}); nothing was changed. Use unlock to repair it.`) };
     }
-    return { answer: unresolvedStop(runDir, reason) };
+    return { answer: unresolvedStop(runDir, repairDiscovered ? reason ?? outcome : reason) };
   } finally {
     await gate.release();
   }
@@ -114,6 +162,7 @@ async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now 
 
 export async function stopMarkedAttempt(runDir, {
   gateOptions, identityOptions, now = () => new Date(), waitMs, pollMs, onRequested = console.log,
+  settleUnderGate = settleMarkedAttemptUnderGate,
 } = {}) {
   let runId;
   try {
@@ -125,8 +174,9 @@ export async function stopMarkedAttempt(runDir, {
   if (existing.answer) return existing.answer;
   if (existing.error) return unresolvedStop(runDir, existing.error);
 
-  const closeOptions = { gateOptions, identityOptions, now };
-  const { answer, request } = await stopUnderGate(runDir, runId, closeOptions, false);
+  const closeOptions = { gateOptions, identityOptions, now, settleUnderGate };
+  // Keep the request fence even if the discovery hint disappears before the gate is acquired.
+  const { answer, request } = await stopUnderGate(runDir, runId, closeOptions, false, existing.repairKind);
   if (answer) return answer;
 
   return waitForMarkedStop(runDir, request, {
