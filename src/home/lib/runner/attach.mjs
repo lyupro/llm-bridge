@@ -1,4 +1,4 @@
-/** Finds the run for an order and answers a repeated launcher call. */
+/** Finds the run for a repeated launcher call and checks for unfinished OW-098 settlement before answering. */
 import { EXIT } from './exit-codes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +18,7 @@ import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
-import { answerMarkedAttempt, hasPendingExternalClose, isMarkedAttempt } from './attach-marked.mjs';
+import { answerMarkedAttempt, hasPendingSettlementRepair, isMarkedAttempt } from './attach-marked.mjs';
 import { RECORDED_STATUS } from './recorded-statuses.mjs';
 import {
   attachLine, savedReplyNotice, liveAttachNotice, pendingNotice, noRunNotice, continuedLine, continuationNotice,
@@ -120,6 +120,7 @@ export async function waitForReply(runDir, workerPid, status) {
  */
 export async function attach({
   runsRoot, repo, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
+  closer,
 } = {}) {
   const runs = chain || chainRuns(runsRoot, repo, slug, taskHash, orderId);
   const started = startedRuns(runsRoot, runs);
@@ -198,7 +199,7 @@ export async function attach({
     const runDir = path.join(runsRoot, entry.run);
     const replyPath = path.join(runDir, 'reply.txt');
     const hasReply = fs.existsSync(replyPath);
-    if (hasPendingExternalClose(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
+    if (hasPendingSettlementRepair(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
     if (hasReply) {
       announceSavedReply(runDir, orderId, entry.status.started_at);
       const reply = fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
@@ -216,17 +217,20 @@ export async function attach({
     }
     await startWaiting(entry, runDir);
     const replyText = await waitForReply(runDir, entry.status.pid, entry.status);
-    if (hasPendingExternalClose(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
+    if (hasPendingSettlementRepair(runDir)) {
+      return answerExternalClose(entry, runDir, followSuccessor, replyText !== null);
+    }
     if (replyText !== null) {
       return afterReply(entry, followSuccessor, false, replyText);
     }
     return answerDeath(entry, runDir, followSuccessor);
   }
 
-  function answerExternalClose(entry, runDir, followSuccessor) {
+  function answerExternalClose(entry, runDir, followSuccessor, foundReplyWhileWaiting) {
     return answerMarkedAttempt(runDir, {
       agent: entry.status.agent, reason: WORKER_DEATH_REASON,
       action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir), noWait,
+      closer, foundReplyWhileWaiting,
       announcePending: () => announcePending(runDir, orderId, entry.status.started_at),
       startWaiting: () => startWaiting(entry, runDir),
       waitForPoll: () => sleep(POLL_MS),
