@@ -91,11 +91,18 @@ export async function createCaseTree(parent, { dataRoot, onCase, hold, transform
   return tree;
 }
 
-function stopWindowsTree(pid, { cwd, env }, killChild) {
+function stopWindowsTree(pid, { cwd, env, stopBy = Infinity }, killChild) {
   const system32 = path.join(env.SystemRoot ?? env.windir, 'System32');
-  const options = { cwd, env, windowsHide: true, timeout: 10_000, encoding: 'utf8' };
-  const killed = spawnSync(path.join(system32, 'taskkill.exe'), ['/pid', String(pid), '/T', '/F'], options);
+  const options = () => ({
+    cwd, env, windowsHide: true, encoding: 'utf8',
+    timeout: Math.max(1, Math.min(10_000, Math.ceil(stopBy - performance.now()))),
+  });
+  const killed = spawnSync(path.join(system32, 'taskkill.exe'), ['/pid', String(pid), '/T', '/F'], options());
   if (killed.status === 0) return null;
+  if (performance.now() >= stopBy) {
+    killChild();
+    return 'Windows process tree termination exceeded the stop grace.';
+  }
 
   // The D9 sandbox can deny taskkill's WMI query while allowing a native process snapshot.
   const script = `
@@ -162,7 +169,7 @@ exit 0
 `;
   const fallback = spawnSync(path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
-  ], options);
+  ], options());
   if (fallback.status === 0) return null;
   killChild();
   return fallback.error?.message || fallback.stderr?.trim() || 'Windows process tree termination failed.';
@@ -175,7 +182,7 @@ function stopTree(pid, options, killChild = () => process.kill(pid, 'SIGKILL')) 
       process.kill(-pid, 'SIGKILL');
     } catch (error) {
       if (error.code !== 'ESRCH') throw error;
-      process.kill(pid, 'SIGKILL');
+      if (!options.groupOnly) process.kill(pid, 'SIGKILL');
     }
   } catch (error) {
     if (error.code !== 'ESRCH') return error.message;
@@ -204,23 +211,30 @@ export async function invokeCase(command, tree, args, { env, name, timeoutMs, su
     let stop;
     const deadlineResult = new Promise((resolve) => {
       stop = () => {
-        stopError = stopTree(child.pid, { cwd, env }, () => child.kill());
+        const stopBy = supervise ? performance.now() + STOP_GRACE_MS : undefined;
+        stopError = stopTree(child.pid, { cwd, env, stopBy }, () => child.kill());
         stopDeadline = setTimeout(() => {
           exitUnconfirmed = true;
           child.unref();
           stopError ??= 'The executable did not exit after termination.';
           resolve(null);
-        }, STOP_GRACE_MS);
+        }, stopBy === undefined ? STOP_GRACE_MS : Math.max(0, stopBy - performance.now()));
       };
     });
     if (supervise) {
-      // S4c3b5 owns the bounded parent-only cut. A failed supervisor still uses tree cleanup.
+      // Review 2026-12-07_151857_plan84-s4c3b5b-interrupt-review-20261207 (Plan_84 ~15:40):
+      // on failure the POSIX group can still own descendants after its leader exits.
+      let cutAccepted = false;
       try {
-        await supervise(child, exited.catch(() => null));
+        cutAccepted = await supervise(child, exited.catch(() => null));
       } finally {
-        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-          stop();
-          await Promise.race([exited, deadlineResult]);
+        if (child.pid !== undefined) {
+          if (child.exitCode === null && child.signalCode === null) {
+            stop();
+            await Promise.race([exited, deadlineResult]);
+          } else if (!cutAccepted && process.platform !== 'win32') {
+            stopError = stopTree(child.pid, { cwd, env, groupOnly: true });
+          }
         }
       }
     } else {
@@ -261,20 +275,24 @@ export function pidIsAlive(pid) {
   }
 }
 
-function livePids(witness) {
+function livePids(witness, afterFailure) {
   const pids = new Set();
   for (const line of witness.split(/\r?\n/u).filter(Boolean)) {
-    const { pid, role } = JSON.parse(line);
-    if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || pid === process.pid
-        || typeof role !== 'string' || role === '') {
-      throw new Error('Invalid process witness entry.');
+    try {
+      const { pid, role } = JSON.parse(line);
+      if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || pid === process.pid
+          || typeof role !== 'string' || role === '') {
+        throw new Error('Invalid process witness entry.');
+      }
+      pids.add(pid);
+    } catch (error) {
+      if (!afterFailure) throw error;
     }
-    pids.add(pid);
   }
   return [...pids].filter(pidIsAlive);
 }
 
-export async function waitForQuiet(tree, { timeoutMs }) {
+export async function waitForQuiet(tree, { timeoutMs, afterFailure = false }) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('Invalid quiet timeout.');
   const file = path.join(tree.captureDir, 'pids.jsonl');
   const deadline = performance.now() + timeoutMs;
@@ -284,9 +302,9 @@ export async function waitForQuiet(tree, { timeoutMs }) {
   // can outlive OpenCode. A worker can record a new PID between our read and its exit.
   for (;;) {
     const witness = await readWitness(file);
-    const live = livePids(witness);
+    const live = livePids(witness, afterFailure);
     if (live.length === 0 && witness === await readWitness(file)) {
-      if (!cleanup) return { quiet: true };
+      if (!cleanup || afterFailure) return { quiet: true };
       break;
     }
     const now = performance.now();
@@ -299,9 +317,12 @@ export async function waitForQuiet(tree, { timeoutMs }) {
       for (const pid of live) {
         if (stopping.has(pid) || !pidIsAlive(pid)) continue;
         stopping.add(pid);
-        stopTree(pid, cleanup);
+        stopTree(pid, afterFailure ? { ...cleanup, stopBy: cleanup.deadline } : cleanup);
       }
-      if (now >= cleanup.deadline) break;
+      if (now >= cleanup.deadline) {
+        if (afterFailure) return { quiet: live.every((pid) => !pidIsAlive(pid)) };
+        break;
+      }
     }
     await delay(Math.min(POLL_INTERVAL_MS, (cleanup?.deadline ?? deadline) - now));
   }
