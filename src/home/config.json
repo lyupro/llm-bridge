@@ -4,5 +4,6 @@
   "retention": {
     "enabled": true,
     "days": 30
-  }
+  },
+  "settlementMarking": false
 }
