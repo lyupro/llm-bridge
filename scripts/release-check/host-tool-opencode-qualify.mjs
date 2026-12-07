@@ -110,7 +110,7 @@ async function evaluate(tree, requests, { versionOk, status, timedOut, quiet, er
   return { ...verdict, qualified, ...(error ? { error } : {}) };
 }
 
-export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, dataRoot, test }) {
+export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.env, onCase, dataRoot, caseParent, test }) {
   if (test && (opencodeExecutable !== undefined || !test.stub || !path.isAbsolute(test.tree ?? ''))) {
     throw new TypeError('Tests require an absolute stub path and an isolated test tree.');
   }
@@ -120,7 +120,8 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
   const timeoutMs = test?.timeoutMs ?? RUN_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('Invalid run timeout.');
   // Isolate the same executable during version preflight, before opening the provider.
-  const tree = await createCaseTree(test?.tree ?? os.tmpdir(), { dataRoot, onCase });
+  // The rehearsal owns the parent of its case trees (Plan_84 S4c3b3b acceptance) instead of redirecting TEMP.
+  const tree = await createCaseTree(test?.tree ?? caseParent ?? os.tmpdir(), { dataRoot, onCase });
   const env = rehearsalEnv(baseEnv, tree);
   const childEnv = test ? {
     ...env,
