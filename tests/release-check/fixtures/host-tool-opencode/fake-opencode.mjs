@@ -7,9 +7,14 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startDetachedWriter } from './detached-writer.mjs';
+import { appendCliStart, appendServerRecords } from './fake-opencode-log.mjs';
 
 const sessionId = process.env.FAKE_OPENCODE_SESSION_ID ?? 'ses_plan84_fixture';
 const hash = (value) => createHash('sha256').update(value).digest('hex');
+const database = process.env.FAKE_OPENCODE_DB === '1';
+// The native log stays opt-in until the rehearsal declares it as an append-only log (Plan_84 S4c3b3e).
+const nativeLog = database && process.env.FAKE_OPENCODE_LOG === '1';
+const serveArgs = ['serve', '--stdio', '--port', '0'];
 
 async function post(options, body, expectedStatus = 200) {
   const response = await fetch(`${options.baseURL}/chat/completions`, {
@@ -77,6 +82,7 @@ function createDatabaseTables(db, now) {
       VALUES ('fixture-project', ?), ('fixture-session', ?), ('fixture-instructions', ?)
     `).run(now, now, now);
   }
+  return !initialized;
 }
 
 async function writeTurn({ messages, toolPart, finalPart, callId }) {
@@ -88,7 +94,7 @@ async function writeTurn({ messages, toolPart, finalPart, callId }) {
   try {
     db.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;');
     const now = Date.now();
-    createDatabaseTables(db, now);
+    const bootstrapped = createDatabaseTables(db, now);
     const worktree = process.cwd().replaceAll('\\', '/');
     let projectId = db.prepare('SELECT id FROM project WHERE worktree = ?').get(worktree)?.id;
     if (projectId === undefined) {
@@ -132,6 +138,7 @@ async function writeTurn({ messages, toolPart, finalPart, callId }) {
     `).run(sessionId, lastSeq, JSON.stringify({ project: initialHash }), JSON.stringify({ run: currentHash }));
     db.prepare('INSERT INTO event_sequence (aggregate_id, seq) VALUES (?, ?)').run(sessionId, lastSeq);
     db.exec('COMMIT;');
+    return bootstrapped;
   } finally {
     // The snapshots in Plan_84 journal 2026-12-07 ~11:55 require the fixture writer to have drained.
     db.close();
@@ -168,9 +175,22 @@ async function run(args) {
   assert.ok(models[modelId].tool_call);
   assert.equal(options.apiKey, 'dummy');
   const [pluginDir] = cfg.plugins;
+  let serverRun;
+  if (nativeLog) {
+    await appendCliStart(args);
+    serverRun = await appendCliStart(serveArgs);
+  }
   const { default: plugin } = await import(pathToFileURL(path.join(pluginDir, 'index.js')).href);
   const tools = [];
-  await plugin.setup({ tool: { transform: (edit) => edit({ add: (tool) => tools.push(tool) }) } });
+  const cliArgv = process.argv;
+  try {
+    // This test double loads the plugin in-process. Model the server argv so
+    // D11 arbiter pre-mortem 3 exercises the plugin witness separately from the log.
+    process.argv = [process.execPath, cliArgv[1], ...serveArgs];
+    await plugin.setup({ tool: { transform: (edit) => edit({ add: (tool) => tools.push(tool) }) } });
+  } finally {
+    process.argv = cliArgv;
+  }
 
   const mode = process.env.FAKE_OPENCODE_MODE;
   const foreign = JSON.parse(process.env.FAKE_OPENCODE_FOREIGN_INSTRUCTION ?? 'null');
@@ -227,9 +247,13 @@ async function run(args) {
   assert.equal(continuation.at(-1).finish_reason, 'stop');
   if (mode === 'two-continuations') await post(options, body);
   const finalPart = { text: continuation.map(({ delta }) => delta.content ?? '').join('') };
-  if (process.env.FAKE_OPENCODE_DB === '1') {
-    await writeTurn({
+  if (database) {
+    const bootstrapped = await writeTurn({
       messages: [...messages, { role: 'assistant', content: finalPart.text }], toolPart, finalPart, callId: id,
+    });
+    if (nativeLog) await appendServerRecords(serverRun, {
+      project: process.cwd(), configHome: process.env.XDG_CONFIG_HOME, configFile: process.env.OPENCODE_CONFIG,
+      pluginDir, bootstrapped,
     });
   }
   emit('text', finalPart);
@@ -243,6 +267,7 @@ assert.equal(process.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
 assert.equal(process.env.OPENCODE_TEST_HOME, path.resolve('..', 'home'));
 if (args.length === 1 && args[0] === '--version') {
   assert.ok(process.env.FAKE_OPENCODE_VERSION);
+  if (nativeLog) await appendCliStart(args);
   console.log(process.env.FAKE_OPENCODE_VERSION);
 } else {
   await run(args);

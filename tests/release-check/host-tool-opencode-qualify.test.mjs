@@ -118,8 +118,9 @@ test('qualifies the provider, plugin worker, stub and final answer with a title 
     ['run', '--agent', 'codex-scout', '--task-file', order]);
   const processes = (await readFile(path.join(capture, 'pids.jsonl'), 'utf8')).trimEnd().split(/\r?\n/u)
     .map((line) => JSON.parse(line));
-  assert.deepEqual(processes.map(({ role }) => role).sort(), ['attempt', 'bridge']);
-  assert.equal(new Set(processes.map(({ pid }) => pid)).size, 2);
+  // The plugin witnesses its host process since Plan_84 S4c3b3d.
+  assert.deepEqual(processes.map(({ role }) => role).sort(), ['attempt', 'bridge', 'host']);
+  assert.equal(new Set(processes.map(({ pid }) => pid)).size, 3);
   for (const { pid } of processes) {
     assert.ok(Number.isInteger(pid) && pid > 0);
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });

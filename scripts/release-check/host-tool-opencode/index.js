@@ -58,6 +58,14 @@ async function execute(input) {
 export default {
   id: 'plan84.probe',
   async setup(ctx) {
+    const captureRoot = process.env.HOST_TOOL_PROBE_CAPTURE_DIR;
+    if (captureRoot && statSync(captureRoot, { throwIfNoEntry: false })?.isDirectory()) {
+      // D11 arbiter pre-mortem 3 requires launch evidence independent of the log.
+      // Recording the host at plugin load also lets the quiet wait track its exit.
+      const witness = { role: 'host', pid: process.pid, argv: process.argv };
+      appendFileSync(path.join(captureRoot, 'pids.jsonl'), JSON.stringify(witness) + '\n', 'utf8');
+    }
+
     await ctx.tool.transform((editor) => {
       editor.add({
         name: toolName,

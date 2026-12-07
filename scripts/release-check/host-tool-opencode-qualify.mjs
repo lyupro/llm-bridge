@@ -129,6 +129,7 @@ export async function qualifyOpenCode({ opencodeExecutable, baseEnv = process.en
     FAKE_OPENCODE_MODE: test.mode,
     FAKE_OPENCODE_SESSION_ID: test.sessionId,
     FAKE_OPENCODE_DB: test.database ? '1' : undefined,
+    FAKE_OPENCODE_LOG: test.nativeLog ? '1' : undefined,
     FAKE_OPENCODE_FOREIGN_INSTRUCTION: JSON.stringify(test.foreignInstruction),
   } : env;
   const version = await invokeCase(command, tree, ['--version'], {

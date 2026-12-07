@@ -65,7 +65,7 @@ const expectedArgv = (taskFile) => ['run', '--agent', 'codex-build', '--task-fil
 const input = (taskFile, role = 'codex-build') => ({ role, task_file: taskFile });
 
 test('registers exactly one direct run tool with the order schema and no default hook', async (t) => {
-  setEnv(t, { HOST_TOOL_PROBE_DENY_WITNESS: undefined });
+  setEnv(t, { HOST_TOOL_PROBE_CAPTURE_DIR: undefined, HOST_TOOL_PROBE_DENY_WITNESS: undefined });
   const { tools, hooks } = await register();
   assert.equal(plugin.id, 'plan84.probe');
   assert.deepEqual(tools.map(({ name }) => name), ['run']);
@@ -80,6 +80,29 @@ test('registers exactly one direct run tool with the order schema and no default
   });
   assert.deepEqual(tools[0].options, { codemode: false });
   assert.deepEqual(hooks, []);
+});
+
+test('writes one independent host witness before registering the tool', async (t) => {
+  const capture = makeTempTree('host-tool-opencode-host-witness-');
+  const file = path.join(capture, 'pids.jsonl');
+  const prior = '{"role":"attempt","pid":123}\n';
+  writeFileSync(file, prior, 'utf8');
+  setEnv(t, { HOST_TOOL_PROBE_CAPTURE_DIR: capture, HOST_TOOL_PROBE_DENY_WITNESS: undefined });
+  const expected = prior + JSON.stringify({ role: 'host', pid: process.pid, argv: process.argv }) + '\n';
+  await plugin.setup({
+    tool: {
+      async transform(edit) {
+        assert.equal(readFileSync(file, 'utf8'), expected);
+        edit({ add() {} });
+      },
+    },
+  });
+  assert.equal(readFileSync(file, 'utf8'), expected);
+});
+
+test('registers without writing a host witness when capture is unset', async (t) => {
+  const { capture } = await fixture(t, { env: { HOST_TOOL_PROBE_CAPTURE_DIR: undefined } });
+  assert.equal(existsSync(path.join(capture, 'pids.jsonl')), false);
 });
 
 test('uses the Node override to launch once with exact spaced argv and preserve stdout bytes', async (t) => {
