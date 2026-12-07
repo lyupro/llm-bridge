@@ -1,7 +1,7 @@
 /** Loads the installed home's retention rules because OW-098 D4 makes prune use its transport list and age rule. */
 import { loadHomeModule } from './home-module.mjs';
 
-function validateRetention({ TRANSPORT_FILES, runIsOlderThan }) {
+function validateRetention({ TRANSPORT_FILES, runIsOlderThan, settlementCleanupProtection }) {
   if (!Array.isArray(TRANSPORT_FILES) || TRANSPORT_FILES.length === 0
       || [...TRANSPORT_FILES].some((file) => typeof file !== 'string')) {
     throw new Error('TRANSPORT_FILES must be a non-empty array of strings');
@@ -9,7 +9,10 @@ function validateRetention({ TRANSPORT_FILES, runIsOlderThan }) {
   if (typeof runIsOlderThan !== 'function') {
     throw new Error('runIsOlderThan is not a function');
   }
-  return { TRANSPORT_FILES, runIsOlderThan };
+  if (typeof settlementCleanupProtection !== 'function') {
+    throw new Error('settlementCleanupProtection is not a function');
+  }
+  return { TRANSPORT_FILES, runIsOlderThan, settlementCleanupProtection };
 }
 
 export async function loadHomeRetention(command, options = {}) {

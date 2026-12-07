@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanupRetention } from '../src/home/lib/retention.mjs';
+import { cleanupRetention, runIsOlderThan } from '../src/home/lib/retention.mjs';
 import { readRunConfig } from '../src/home/lib/run-config.mjs';
 import { makeTempTree, removeTempTree } from './temp-tree.mjs';
 
@@ -104,4 +104,17 @@ test('a throwing filesystem is swallowed so startup can continue', (t) => {
   const throwingFs = { readdirSync() { throw new Error('filesystem unavailable'); } };
 
   assert.doesNotThrow(() => cleanupRetention(root, { enabled: true, days: 30 }, { fs: throwingFs, now: NOW }));
+});
+
+test('a marked folder name ages like its unmarked twin for retention and prune alike', () => {
+  const threshold = { kind: 'duration', amount: 30, unit: 'd' };
+  const now = Date.parse('2026-12-07T00:00:00.000Z');
+  for (const [unmarked, marked] of [
+    ['2026-10-01_120000_old-run', '2026-10-01_120000.rid1_old-run'],
+    ['2026-12-01_120000_young-run', '2026-12-01_120000.rid1_young-run'],
+  ]) {
+    assert.equal(runIsOlderThan(marked, threshold, now), runIsOlderThan(unmarked, threshold, now), marked);
+  }
+  assert.equal(runIsOlderThan('2026-10-01_120000.rid1_old-run', threshold, now), true);
+  assert.equal(runIsOlderThan('2026-10-01_120000.rid2_old-run', threshold, now), false);
 });
