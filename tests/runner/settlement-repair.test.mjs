@@ -264,7 +264,7 @@ for (const [label, reason, overrides] of [
   }],
   ['orphan receipt', 'receipt-without-seal', { [SETTLEMENT_FILE]: 'receipt' }],
   ['verdict without close facts', 'close-facts-missing', noClose],
-  ['pending intent', 'intent-pending', { [SETTLEMENT_INTENT_FILE]: 'intent' }],
+  ['malformed intent', 'intent-invalid', { [SETTLEMENT_INTENT_FILE]: 'intent' }],
 ]) {
   test(`refuses ${label} without changing any entry`, () => withAttempt((runDir, gate) => {
     assertUnchanged(runDir, gate, { outcome: 'refused', reason });
@@ -294,7 +294,7 @@ test('repair returns none without writing when terminal clues are absent', () =>
 test('repair rechecks the saved intent after an earlier close hint', () => withAttempt((runDir, gate) => {
   assertFrozen(detectSettlementRepair(runDir), { kind: 'close' });
   danglingLink(runDir, SETTLEMENT_INTENT_FILE);
-  assertUnchanged(runDir, gate, { outcome: 'refused', reason: 'intent-pending' });
+  assertUnchanged(runDir, gate, { outcome: 'refused', reason: 'intent-invalid' });
 }));
 
 for (const [file, retryOutcome] of [

@@ -7,7 +7,7 @@ import { readRecoveryReservation } from '../meta/recovery-successor.mjs';
 import { readAttemptOwner } from '../meta/run-attempt-owner.mjs';
 import { attemptOwnerDeparture } from '../meta/run-liveness.mjs';
 import { readSettlementClose, SETTLEMENT_CLOSE_FILE } from '../meta/run-settlement-close.mjs';
-import { SETTLEMENT_INTENT_FILE } from '../meta/run-settlement-intent.mjs';
+import { INTENT_PROOF_KIND, readSettlementIntent, SETTLEMENT_INTENT_FILE } from '../meta/run-settlement-intent.mjs';
 import {
   isIsoTimestamp, RECOVERY_DISPOSITION, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE,
 } from '../meta/run-settlement.mjs';
@@ -18,6 +18,7 @@ import { isRecordedStatus } from './recorded-statuses.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { collectRunSettlementFacts } from './run-settlement-facts.mjs';
 import { sealRunSettlement } from './run-settlement-seal.mjs';
+import { applySettlementIntent, preflightSettlementIntent } from './settlement-intent-apply.mjs';
 import { repairReceiptFromSeal } from './settlement-repair-seal.mjs';
 
 const VERDICT_FILE = 'meta.json';
@@ -52,6 +53,15 @@ export function detectSettlementRepair(runDir) {
 
 function refused(reason) {
   return Object.freeze({ outcome: 'refused', reason });
+}
+
+function writerDeferral(owner, identityOptions) {
+  const identity = attemptOwnerDeparture(owner, identityOptions);
+  if (identity === IDENTITY_ALIVE) return Object.freeze({ outcome: 'deferred', reason: 'writer-alive' });
+  if (identity !== IDENTITY_DEAD && identity !== IDENTITY_FOREIGN) {
+    return Object.freeze({ outcome: 'deferred', reason: 'writer-unverified' });
+  }
+  return null;
 }
 
 function namesOtherRun(record, runId) {
@@ -113,11 +123,8 @@ function repairFromClose(runDir, gate, runId, identityOptions) {
 
   const owner = readAttemptOwner(runDir);
   if (owner.kind !== 'present' || owner.value.runId !== runId) return refused('owner-invalid');
-  const identity = attemptOwnerDeparture(owner.value.owner, identityOptions);
-  if (identity === IDENTITY_ALIVE) return Object.freeze({ outcome: 'deferred', reason: 'writer-alive' });
-  if (identity !== IDENTITY_DEAD && identity !== IDENTITY_FOREIGN) {
-    return Object.freeze({ outcome: 'deferred', reason: 'writer-unverified' });
-  }
+  const deferral = writerDeferral(owner.value.owner, identityOptions);
+  if (deferral !== null) return deferral;
 
   const { registration, close, verdictStatus } = evidence;
   const replyFile = path.join(runDir, 'reply.txt');
@@ -142,6 +149,38 @@ function repairFromClose(runDir, gate, runId, identityOptions) {
     : receipt;
 }
 
+function ownsSavedIntent(record, intent) {
+  if (record.runId !== intent.runId || record.generation !== intent.ownerGeneration) return false;
+  const { owner } = record;
+  const { proof } = intent;
+  // OW-098 D22's proof names the previous owner, while D24's proof names the worker that saved the intent.
+  if (proof.kind === INTENT_PROOF_KIND.owner_gone) return owner.role === 'closer';
+  return owner.role === proof.ownerRole && owner.pid === proof.ownerPid &&
+    owner.processStartedAt === proof.ownerProcessStartedAt;
+}
+
+function repairFromIntent(runDir, gate, runId, identityOptions) {
+  const saved = readSettlementIntent(runDir);
+  if (saved.kind !== 'present' || saved.value.runId !== runId) return refused('intent-invalid');
+  const intent = saved.value;
+
+  const owner = readAttemptOwner(runDir);
+  if (owner.kind !== 'present' || !ownsSavedIntent(owner.value, intent)) return refused('intent-owner-mismatch');
+  const deferral = writerDeferral(owner.value.owner, identityOptions);
+  if (deferral !== null) return deferral;
+
+  const preflight = preflightSettlementIntent(runDir, intent);
+  if (!preflight.ok) {
+    return Object.freeze({ outcome: 'refused', reason: 'intent-prefix-conflict', stage: preflight.stage });
+  }
+
+  applySettlementIntent(runDir, gate, intent);
+  const receipt = repairReceiptFromSeal(runDir, gate);
+  return receipt.outcome === 'receipted' || receipt.outcome === 'already_receipted'
+    ? Object.freeze({ outcome: 'settled', proof: intent.proof.kind })
+    : receipt;
+}
+
 export function repairSettlementUnderGate(runDir, gate, { identityOptions } = {}) {
   const runId = requireHeldAttemptGate(runDir, gate);
   const { kind, unreadable } = firstEntry(runDir, repairEntries);
@@ -150,7 +189,7 @@ export function repairSettlementUnderGate(runDir, gate, { identityOptions } = {}
     case 'receipted':
       return repairReceiptFromSeal(runDir, gate);
     case 'intent':
-      return refused(unreadable ? 'intent-invalid' : 'intent-pending');
+      return unreadable ? refused('intent-invalid') : repairFromIntent(runDir, gate, runId, identityOptions);
     case 'close':
       return unreadable ? refused('close-invalid') : repairFromClose(runDir, gate, runId, identityOptions);
     case 'verdict-only':

@@ -1,14 +1,18 @@
-/** OW-098 D22 replays the frozen close in publication order after an interrupted closer. */
+/** OW-098 D22 checks and replays the frozen close after an interrupted settlement. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
 import { readRecordFact } from '../meta/record-fact.mjs';
+import {
+  buildSettlementCloseV1, readSettlementClose, SETTLEMENT_CLOSE_FILE, SETTLEMENT_CLOSE_VERSION, settlementCloseBytes,
+} from '../meta/run-settlement-close.mjs';
+import { SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE } from '../meta/run-settlement.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../publish-once.mjs';
 import { requireHeldAttemptGate } from './attempt-gate.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
-import { closeRegisteredRunSettlement, recordSettlementClose } from './run-settlement-seal.mjs';
+import { closeRegisteredRunSettlement, readValidatedSettlement, recordSettlementClose } from './run-settlement-seal.mjs';
 
 function existingRecord(file) {
   const fact = readRecordFact(file);
@@ -22,12 +26,16 @@ function conflict(file) {
   return Object.assign(new Error(`Publication conflict for ${file}`), { code: PUBLISH_CONFLICT });
 }
 
-function applyStatusPatch(runDir, patch) {
-  const file = path.join(runDir, 'status.json');
-  const current = existingRecord(file) ?? {};
+function verdictPending(file, current, verdict) {
+  if (current === null) return true;
+  if (!isDeepStrictEqual(current, verdict)) throw conflict(file);
+  return false;
+}
+
+function statusPatchPending(file, current, patch) {
   const differences = Object.entries(patch).filter(([key, value]) =>
     !Object.hasOwn(current, key) || !isDeepStrictEqual(current[key], value));
-  if (differences.length === 0) return;
+  if (differences.length === 0) return false;
 
   // D22 can advance a running status, while conflicting terminal evidence must survive for repair.
   const running = current.state === 'running' && !Object.hasOwn(current, 'status') &&
@@ -35,7 +43,77 @@ function applyStatusPatch(runDir, patch) {
   if (differences.some(([key]) => Object.hasOwn(current, key) && !(key === 'state' && running))) {
     throw conflict(file);
   }
-  writeStatus(runDir, patch);
+  return true;
+}
+
+function checkRunId(file, runId, ...records) {
+  if (records.some((record) => record !== null && ['runId', 'run_id'].some((key) =>
+    Object.hasOwn(record, key) && record[key] !== runId))) throw conflict(file);
+}
+
+function requirePublicationMatch(file, existing, expected) {
+  if (!existing.equals(expected)) throw conflict(file);
+}
+
+function replyBytes(reply) {
+  return reply === null ? null : Buffer.from(`${reply}\n`, 'utf8');
+}
+
+function replyPending(file, expected) {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return expected !== null;
+  if (expected === null) throw conflict(file);
+  requirePublicationMatch(file, fs.readFileSync(file), expected);
+  return false;
+}
+
+function closePending(runDir, intent) {
+  const file = path.join(runDir, SETTLEMENT_CLOSE_FILE);
+  const close = readSettlementClose(runDir);
+  if (close.kind === 'absent' && !fs.lstatSync(file, { throwIfNoEntry: false })) return true;
+  if (close.kind !== 'present') throw conflict(file);
+  const expected = buildSettlementCloseV1({
+    version: SETTLEMENT_CLOSE_VERSION, runId: intent.runId, ...intent.close,
+  });
+  requirePublicationMatch(file, close.bytes, settlementCloseBytes(expected));
+  return false;
+}
+
+export function preflightSettlementIntent(runDir, intent) {
+  const missing = [];
+  let stage = 'verdict';
+  try {
+    const metaFile = path.join(runDir, 'meta.json');
+    const meta = existingRecord(metaFile);
+    checkRunId(metaFile, intent.runId, meta, intent.verdict);
+    if (verdictPending(metaFile, meta, intent.verdict)) missing.push(stage);
+
+    stage = 'status';
+    const statusFile = path.join(runDir, 'status.json');
+    const status = existingRecord(statusFile) ?? {};
+    checkRunId(statusFile, intent.runId, status, intent.statusPatch);
+    if (statusPatchPending(statusFile, status, intent.statusPatch)) missing.push(stage);
+
+    stage = 'close';
+    if (closePending(runDir, intent)) missing.push(stage);
+
+    stage = 'reply';
+    if (replyPending(path.join(runDir, 'reply.txt'), replyBytes(intent.close.reply))) missing.push(stage);
+
+    stage = 'seal';
+    // D20 makes the first valid seal final even when the evidence has changed.
+    const seal = readValidatedSettlement(runDir, path.join(runDir, SETTLEMENT_SEAL_FILE));
+    if (seal === null) missing.push(stage);
+
+    stage = 'receipt';
+    const receiptFile = path.join(runDir, SETTLEMENT_FILE);
+    const receipt = readValidatedSettlement(runDir, receiptFile);
+    if (receipt === null) missing.push(stage);
+    else if (seal === null) throw conflict(receiptFile);
+    else requirePublicationMatch(receiptFile, receipt, seal);
+    return Object.freeze({ ok: true, missing: Object.freeze(missing) });
+  } catch (error) {
+    return Object.freeze({ ok: false, stage, reason: error.message });
+  }
 }
 
 export function applySettlementIntent(runDir, gate, intent) {
@@ -51,19 +129,23 @@ export function applySettlementIntent(runDir, gate, intent) {
 
     stage = 'verdict';
     const metaFile = path.join(runDir, 'meta.json');
-    const meta = existingRecord(metaFile);
-    if (meta === null) writeRunJsonAtomic(metaFile, intent.verdict);
-    else if (!isDeepStrictEqual(meta, intent.verdict)) throw conflict(metaFile);
+    if (verdictPending(metaFile, existingRecord(metaFile), intent.verdict)) writeRunJsonAtomic(metaFile, intent.verdict);
 
     stage = 'status';
-    applyStatusPatch(runDir, intent.statusPatch);
+    const statusFile = path.join(runDir, 'status.json');
+    if (statusPatchPending(statusFile, existingRecord(statusFile) ?? {}, intent.statusPatch)) {
+      writeStatus(runDir, intent.statusPatch);
+    }
 
     stage = 'close';
     recordSettlementClose(runDir, intent.close);
 
     stage = 'reply';
     const { reply } = intent.close;
-    publishRunBytesOnce(path.join(runDir, 'reply.txt'), Buffer.from(`${reply}\n`, 'utf8'));
+    const replyFile = path.join(runDir, 'reply.txt');
+    const bytes = replyBytes(reply);
+    if (bytes === null) replyPending(replyFile, bytes);
+    else publishRunBytesOnce(replyFile, bytes);
 
     stage = 'seal';
     const { seal, settlement } = closeRegisteredRunSettlement(runDir, registrationResult, intent.close);

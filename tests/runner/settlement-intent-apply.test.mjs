@@ -76,6 +76,24 @@ test('applies the exact verdict, status patch, close, reply, seal and receipt, t
     assert.deepEqual(snapshot(runDir), before);
   }));
 
+test('a console intent settles and replays without publishing a reply file', () => withAttempt((runDir, gate) => {
+  const consoleIntent = buildSettlementIntentV1({ ...intent, close: { ...intent.close, reply: null } });
+  assert.deepEqual(applySettlementIntent(runDir, gate, consoleIntent), {
+    reply: null, seal: 'sealed', settlement: 'published',
+  });
+  assert.equal(has(runDir, 'reply.txt'), false);
+  assert.deepEqual(read(runDir, SETTLEMENT_FILE), read(runDir, SETTLEMENT_SEAL_FILE));
+  assert.deepEqual(applySettlementIntent(runDir, gate, consoleIntent), {
+    reply: null, seal: 'already_sealed', settlement: 'existing',
+  });
+  assert.equal(has(runDir, 'reply.txt'), false);
+
+  write(runDir, 'reply.txt', 'Unexpected reply\n');
+  const before = snapshot(runDir);
+  assert.throws(() => applySettlementIntent(runDir, gate, consoleIntent), { stage: 'reply', code: PUBLISH_CONFLICT });
+  assert.deepEqual(snapshot(runDir), before);
+}));
+
 test('replay preserves differently formatted but equal verdict and status evidence', () => withAttempt((runDir, gate) => {
   const meta = `\ufeff${JSON.stringify({ details: intent.verdict.details, ...intent.verdict })}\r\n`;
   const status = `${JSON.stringify(finalStatus)}\r\n`;
@@ -118,12 +136,11 @@ test('an unreadable verdict is a conflict before status changes', () => withAtte
 }));
 
 test('a different receipt conflicts with the first seal and is preserved', () => withAttempt((runDir, gate) => {
-  const witness = Buffer.from('different receipt\n', 'utf8');
+  applySettlementIntent(runDir, gate, intent);
+  const seal = read(runDir, SETTLEMENT_SEAL_FILE);
+  const witness = Buffer.concat([seal, Buffer.from('\n', 'utf8')]);
   write(runDir, SETTLEMENT_FILE, witness);
-  assert.throws(() => applySettlementIntent(runDir, gate, intent), { stage: 'seal', code: PUBLISH_CONFLICT });
   const before = snapshot(runDir);
-  assert.equal(parseSettlementBytes(before[SETTLEMENT_SEAL_FILE]).runId, runId);
-  assert.deepEqual(before[SETTLEMENT_FILE], witness);
   assert.throws(() => applySettlementIntent(runDir, gate, intent), { stage: 'seal', code: PUBLISH_CONFLICT });
   assert.deepEqual(snapshot(runDir), before);
 }));
