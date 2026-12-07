@@ -535,6 +535,11 @@ restored directory lies about its date in the file system, but its name does not
 default belongs to gentle cleanup; `--purge` never adds an implicit age—`prune sbx2 --purge` means
 that directory, now.
 
+The gentle `prune` plan and report list each protected run that cleanup skipped, with its reason.
+With `--json`, the `protected` field appears only when the list is non-empty. A run or project
+purge is refused if the deletion footprint contains a protected attempt or cannot be fully inspected
+(see [Cleanup protection](run-lifecycle.md#cleanup-protection)).
+
 ### Automatic cleanup
 
 The `retention` key in `config.json` (a host file, untouched by updates):

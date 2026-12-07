@@ -741,3 +741,28 @@ A fresh external close of a gone owner records the end cause `abandoned` with pr
 The crash handler's `infrastructure_failure` and older records keep their recorded values.
 
 Step 7.4j switches on the settlement markers. Until then, no run reaches these repair paths.
+
+### Cleanup protection
+
+Cleanup keeps a marked attempt whole until its receipt is verified for the registered run ID and
+matches the verified seal byte for byte. The cleanup rule gives one of these reasons.
+
+- `unreceipted` — the receipt is missing.
+- `receipt-invalid` — the receipt cannot be validated for this run ID.
+- `seal-invalid` — the seal is missing or cannot be validated for this run ID.
+- `receipt-mismatch` — the verified receipt and seal differ in bytes.
+- `marker-integrity` — the marker records cannot establish a valid marker or prove its absence.
+- `uninspectable` — the protection check could not complete its inspection.
+- `legacy` — the absence of a marker is proven, so settlement protection does not apply.
+- `settled` — the verified receipt matches the seal byte for byte, so protection is lifted.
+
+For an unmarked folder, a damaged `status.json` or a dangling registration entry prevents proof
+that the marker is absent. Until step 7.4j enables markers, the rule protects unmarked folders
+with damaged or unreadable records.
+
+Automatic retention skips protected folders. Gentle `prune` skips and lists protected runs that
+would otherwise have transport removed. If you name such a run directly, `prune` refuses with its
+reason. `prune --purge` inspects the run or project deletion footprint without following links and
+refuses if it finds a protected attempt or cannot inspect the whole footprint. After confirmation,
+`prune` checks protection again just before deleting. If the installed home is too old to supply
+the protection rule, `prune` refuses to run.

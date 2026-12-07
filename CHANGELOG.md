@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Prune and retention leave an unmarked run folder alone if its `status.json` is unreadable or
+  damaged, or if its registration entry dangles. `prune --purge` refuses if it cannot inspect the
+  whole deletion footprint. Prune lists the protected runs it skips and includes `protected`
+  in JSON only when there are protected runs to list (OW-098).
+
 - Git dubious-ownership refusals show the checkout, owner and Git user when available and direct the operator
   to troubleshooting case T05 (OW-109, Plan_85 S1b).
 
