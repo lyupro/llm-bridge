@@ -5,8 +5,14 @@ import childProcess, { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
+import { AGENTS } from '../../src/home/lib/agents.mjs';
+import { BRAND_HOME } from '../../src/home/lib/brand-home.mjs';
 import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
+import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
+import { resolveBinding } from '../../src/home/lib/runner/git-binding.mjs';
+import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
+import { startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const realSpawnSync = childProcess.spawnSync;
@@ -137,6 +143,53 @@ test('stop does not probe while waiting for a confirmed process to die', async (
   assert.equal(result.exitCode, 0);
   assert.equal(probes, 0);
   assert.equal(await waitFor(() => !alive(child.pid)), true);
+});
+
+test('D32: stop retires the active git-read launch of a dead run', async (t) => {
+  const { project, projectRuns, runsRoot } = fixture(t);
+  const runDir = path.join(projectRuns, '2026-08-04_090000_dead');
+  writeRun(runDir, liveStatus(project, 999999999));
+  const homeRoot = project;
+  const stateDir = path.join(homeRoot, 'state');
+  const now = () => new Date();
+  const previousStateDir = BRAND_HOME.stateDir;
+  BRAND_HOME.stateDir = stateDir;
+  t.after(() => { BRAND_HOME.stateDir = previousStateDir; });
+  const agent = Object.keys(AGENTS).find((name) => !AGENTS[name].writes);
+  const { launchId, digest, recordFile, expiresAt } = publishGitReadBinding({
+    runDir, homeRoot, agent, phase: null, repoRoot: project, budgetMinutes: 5, now: now(),
+    grant: { paths: { kind: 'whole' }, operations: ['status'], target: { kind: 'uncommitted' }, history: null },
+  });
+  const order = {
+    agent, repo: project,
+    git_read: { launch_id: launchId, digest, record_file: recordFile, expires_at: expiresAt },
+  };
+  fs.writeFileSync(path.join(runDir, 'worker.json'), JSON.stringify(order), 'utf8');
+  const { token } = await startGitRead({ runDir, order, stateDir, now });
+  const lookup = {
+    stateDir, token, expectedHomeId: directoryDigest(homeRoot), now: now(),
+    liveness: () => ({ state: 'unverified', processMayBeAlive: true }),
+  };
+  assert.equal(resolveBinding(lookup).ok, true);
+
+  const result = await stop({ run: runDir, cwd: project, runsRootPath: runsRoot });
+
+  assert.equal(result.exitCode, 0);
+  assert.match(result.output, /recorded FAIL verdict/);
+  assert.equal(resolveBinding(lookup).reason, 'unknown-binding');
+  await assert.rejects(startGitRead({ runDir, order, stateDir, now }), { message: 'retired-binding' });
+});
+
+test('stop closes a dead run and reports a retirement error', async (t) => {
+  const { project, projectRuns, runsRoot } = fixture(t);
+  const runDir = path.join(projectRuns, '2026-08-04_090000_retirement-error');
+  writeRun(runDir, liveStatus(project, 999999999));
+  fs.writeFileSync(path.join(runDir, 'worker.json'), '{"git_read":{}}', 'utf8');
+
+  const result = await stop({ run: runDir, cwd: project, runsRootPath: runsRoot });
+
+  assert.equal(result.exitCode, 0);
+  assert.match(result.output, /recorded FAIL verdict\. The run's git-read launch could not be retired \(.+\); it expires on its own deadline\.$/);
 });
 
 test('stop leaves a finished run byte-for-byte unchanged', async (t) => {

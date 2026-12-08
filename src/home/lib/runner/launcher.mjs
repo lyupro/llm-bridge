@@ -31,6 +31,7 @@ import { settleTaskInput } from './task-input.mjs';
 import { arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
 import { retireLaunch } from './git-binding.mjs';
+import { retireRunGitRead } from './git-read-retire-run.mjs';
 import { prepareGitRead } from './launch-git-read.mjs';
 import { publishGitReadBinding } from './git-read-publish.mjs';
 import { renderConventions } from './conventions.mjs';
@@ -135,7 +136,12 @@ export async function launcher(argv = process.argv.slice(2)) {
     // abandoned folder is indistinguishable from a run still working: neither has meta.json.
     // The snapshot is passed in because meta/ makes no git calls of its own: it is the only way an
     // abandoned run can be closed with the files it left behind rather than with a bare label.
-    markAbandoned(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
+    for (const change of markAbandoned(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined)) {
+      // Plan_85 D32: a swept run can still have an active launch if its worker missed cleanup.
+      await retireRunGitRead(path.join(projectRunsRoot, change.run), {
+        stateDir: BRAND_HOME.stateDir, now: () => new Date(),
+      });
+    }
 
     if (isGitRepo) {
       const drift = abandonedBranchDrift(projectRunsRoot, repoRoot, branchName(repoRoot));

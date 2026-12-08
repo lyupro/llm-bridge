@@ -1,6 +1,8 @@
 /** Stops a live run and records the same abandoned FAIL artifacts as the normal unlock. */
 import path from 'node:path';
+import { BRAND_HOME } from '../src/home/lib/brand-home.mjs';
 import { stopCodex } from '../src/home/lib/runner/codex-cmd.mjs';
+import { retireRunGitRead } from '../src/home/lib/runner/git-read-retire-run.mjs';
 import { git, worktreeSnapshot } from '../src/home/lib/runner/git-state.mjs';
 import { runLiveness } from '../src/home/lib/meta/run-liveness.mjs';
 import { recoverySuccessor } from '../src/home/lib/meta/recovery-successor.mjs';
@@ -87,6 +89,8 @@ export async function stop({
     );
   }
 
+  // Plan_85 D32: retire before signalling because a killed worker may never run its cleanup.
+  const retirement = await retireRunGitRead(runDir, { stateDir: BRAND_HOME.stateDir, now: () => new Date() });
   if (identity === IDENTITY_ALIVE) {
     try {
       stopCodex(processHandle(status.pid));
@@ -105,7 +109,9 @@ export async function stop({
   const closedMeta = readJson(path.join(runDir, 'meta.json'));
   const closedStatus = readJson(path.join(runDir, 'status.json'));
   if (closedMeta?.status === 'FAIL' && closedStatus?.status === 'FAIL' && closedStatus.state !== 'running') {
-    return result(0, `Stopped run ${runDir}; recorded FAIL verdict.`);
+    const warning = retirement.error === undefined ? '' :
+      ` The run's git-read launch could not be retired (${retirement.error}); it expires on its own deadline.`;
+    return result(0, `Stopped run ${runDir}; recorded FAIL verdict.${warning}`);
   }
   return result(1, `Run ${runDir} stopped but could not be closed with consistent FAIL artifacts.`);
 }

@@ -65,7 +65,7 @@ test('unlock refuses a non-bare project name without command help', () => {
   assert.doesNotMatch(result.output, /-h for usage/);
 });
 
-test('unlock closes a dead-pid running record and reports it', (t) => {
+test('unlock closes a dead-pid running record and reports it', async (t) => {
   const root = fixture(t);
   const run = '2026-08-06_204007_build';
   const dir = makeRun(root, 'alpha', run, {
@@ -76,7 +76,7 @@ test('unlock closes a dead-pid running record and reports it', (t) => {
   });
   fs.writeFileSync(path.join(dir, 'events.jsonl'), 'keep me\n');
 
-  const result = unlock(['--all'], { runsRootPath: root });
+  const result = await unlock(['--all'], { runsRootPath: root });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /Closed 1 running record/);
@@ -87,7 +87,7 @@ test('unlock closes a dead-pid running record and reports it', (t) => {
   assert.match(result.output, /age[\s\S]*silent for[\s\S]*identity[\s\S]*dead/);
 });
 
-test('unlock leaves an unverified stale-heartbeat record alone and explains why', (t) => {
+test('unlock leaves an unverified stale-heartbeat record alone and explains why', async (t) => {
   const root = fixture(t);
   const run = '2026-08-06_204008_stalled';
   const dir = makeRun(root, 'alpha', run, {
@@ -98,7 +98,7 @@ test('unlock leaves an unverified stale-heartbeat record alone and explains why'
   });
   makeStaleHeartbeat(dir);
 
-  const result = unlock(['alpha'], { runsRootPath: root });
+  const result = await unlock(['alpha'], { runsRootPath: root });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /identity[\s\S]*unverified/);
@@ -107,7 +107,7 @@ test('unlock leaves an unverified stale-heartbeat record alone and explains why'
   assert.equal(fs.existsSync(path.join(dir, 'meta.json')), false);
 });
 
-test('unlock refuses a confirmed-alive record and names stop', (t) => {
+test('unlock refuses a confirmed-alive record and names stop', async (t) => {
   const root = fixture(t);
   const run = '2026-08-06_204009_alive';
   const dir = makeRun(root, 'alpha', run, {
@@ -119,7 +119,7 @@ test('unlock refuses a confirmed-alive record and names stop', (t) => {
   });
   fs.writeFileSync(path.join(dir, HEARTBEAT_FILE), 'progress\n');
 
-  const result = unlock(['alpha'], { runsRootPath: root });
+  const result = await unlock(['alpha'], { runsRootPath: root });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /Refused to close 1 confirmed-alive run/);
@@ -129,7 +129,7 @@ test('unlock refuses a confirmed-alive record and names stop', (t) => {
   assert.equal(fs.existsSync(path.join(dir, 'meta.json')), false);
 });
 
-test('unlock without an argument acts on the current repository only', (t) => {
+test('unlock without an argument acts on the current repository only', async (t) => {
   const root = fixture(t);
   const current = path.join(root, 'repository');
   const currentRun = makeRun(root, 'repository', 'current-run', {
@@ -145,7 +145,7 @@ test('unlock without an argument acts on the current repository only', (t) => {
     repo: path.join(root, 'other-repository'),
   });
 
-  const result = unlock([], { runsRootPath: root, cwd: current });
+  const result = await unlock([], { runsRootPath: root, cwd: current });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /Unlock of the current repository completed/);
@@ -154,12 +154,12 @@ test('unlock without an argument acts on the current repository only', (t) => {
   assert.doesNotMatch(result.output, /other-run/);
 });
 
-test('unlock --all acts on every project in the store', (t) => {
+test('unlock --all acts on every project in the store', async (t) => {
   const root = fixture(t);
   const alpha = makeRun(root, 'alpha', 'alpha-run', { state: 'running', pid: DEAD_PID });
   const beta = makeRun(root, 'beta', 'beta-run', { state: 'running', pid: DEAD_PID });
 
-  const result = unlock(['--all'], { runsRootPath: root });
+  const result = await unlock(['--all'], { runsRootPath: root });
 
   assert.equal(result.exitCode, 0);
   assert.match(result.output, /Unlock of all projects completed/);
@@ -167,13 +167,13 @@ test('unlock --all acts on every project in the store', (t) => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(beta, 'status.json'), 'utf8')).state, 'abandoned');
 });
 
-test('unlock is idempotent and reports a clean store as success', (t) => {
+test('unlock is idempotent and reports a clean store as success', async (t) => {
   const root = fixture(t);
   const run = '2026-08-06_204009_idempotent';
   makeRun(root, 'alpha', run, { state: 'running', pid: DEAD_PID, agent: 'codex-build' });
 
-  const first = unlock(['--all'], { runsRootPath: root });
-  const second = unlock(['--all'], { runsRootPath: root });
+  const first = await unlock(['--all'], { runsRootPath: root });
+  const second = await unlock(['--all'], { runsRootPath: root });
 
   assert.equal(first.exitCode, 0);
   assert.match(first.output, /Closed 1 running record/);
@@ -182,7 +182,7 @@ test('unlock is idempotent and reports a clean store as success', (t) => {
   assert.match(second.output, /stale heartbeats left untouched: none/);
 
   const cleanRoot = fixture(t);
-  const clean = unlock(['--all'], { runsRootPath: cleanRoot });
+  const clean = await unlock(['--all'], { runsRootPath: cleanRoot });
   assert.equal(clean.exitCode, 0);
   assert.match(clean.output, /Nothing to close; the store is unchanged/);
 });

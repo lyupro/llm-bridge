@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { withCommandHelp } from './command-help.mjs';
+import { BRAND_HOME } from '../src/home/lib/brand-home.mjs';
 import { formatSilence, heartbeatAge, HEARTBEAT_STALE_MS } from '../src/home/lib/heartbeat.mjs';
 import { runLiveness } from '../src/home/lib/meta/run-liveness.mjs';
 import { markAbandoned } from '../src/home/lib/meta/run-state.mjs';
@@ -10,6 +11,7 @@ import {
   IDENTITY_ALIVE,
   IDENTITY_UNVERIFIED,
 } from '../src/home/lib/process-identity.mjs';
+import { retireRunGitRead } from '../src/home/lib/runner/git-read-retire-run.mjs';
 import { git } from '../src/home/lib/runner/git-state.mjs';
 import { resolveProjectRunsDir } from '../src/home/lib/runner/project-dir.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
@@ -154,7 +156,7 @@ function inspectRuns(project, options) {
   return records;
 }
 
-function closeDeadRuns(plan) {
+async function closeDeadRuns(plan) {
   const closed = [];
   const failures = [];
   for (const project of plan.projects) {
@@ -164,6 +166,10 @@ function closeDeadRuns(plan) {
       // store would have to run git in every repository ever pointed at. The runs it closes died
       // long ago, so a current tree would describe today's work, not their abandoned run.
       for (const change of markAbandoned(project.dir)) {
+        // Plan_85 D32: both closure states can leave a key behind when worker cleanup is skipped.
+        await retireRunGitRead(path.join(project.dir, change.run), {
+          stateDir: BRAND_HOME.stateDir, now: () => new Date(),
+        });
         closed.push({ project: project.name, run: change.run, state: change.state });
       }
     } catch (error) {
@@ -230,15 +236,19 @@ function renderReport(plan, records, closed, failures, options) {
   return lines.join('\n');
 }
 
+async function unlockRecords(plan, options) {
+  const records = plan.projects.flatMap((project) => inspectRuns(project, options));
+  const { closed, failures } = await closeDeadRuns(plan);
+  return result(
+    failures.length ? 1 : 0,
+    renderReport(plan, records, closed, failures, options),
+  );
+}
+
 export function unlock(argv = [], options = {}) {
   if (argv[0] === '--lifecycle') return unlockLifecycle(argv, options);
   if (argv[0] === '--rules') return unlockRules(argv, options);
   const plan = unlockPlan(argv, options);
   if (plan.error) return result(2, plan.error);
-  const records = plan.projects.flatMap((project) => inspectRuns(project, options));
-  const { closed, failures } = closeDeadRuns(plan);
-  return result(
-    failures.length ? 1 : 0,
-    renderReport(plan, records, closed, failures, options),
-  );
+  return unlockRecords(plan, options);
 }
