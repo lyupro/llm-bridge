@@ -15,14 +15,14 @@ import { unsafeForCmd } from './codex-cmd.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
 import { resumeWorkerFields, writeResumeArtifacts } from './resume-launch.mjs';
 import { markRunDirPath } from './run-id.mjs';
-import { registerRunAttempt } from './run-registration.mjs';
+import { readSettlementMarking, registerAttempt } from './run-registration.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
 import { workerOrder, writeWorkerOrder } from './worker-order.mjs';
 
 const refuse = (reason, details) => ({ reserved: false, reason, details });
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-export function reserveRecoveryChild({
+export async function reserveRecoveryChild({
   parentDir, meta, readSession, platform = process.platform, now = () => new Date(), gate,
 }) {
   if (gate !== undefined) {
@@ -81,6 +81,13 @@ export function reserveRecoveryChild({
   const unsafe = platform === 'win32' ? unsafeForCmd(fields.args) : undefined;
   if (unsafe !== undefined) return refuse('arguments-unsafe', { argument: unsafe });
 
+  // D25 applies the current installed-home policy while keeping the worker environment frozen.
+  let marking;
+  try {
+    marking = readSettlementMarking();
+  } catch (error) {
+    return refuse('config-invalid', { message: error.message });
+  }
   const childDir = makeRunDir(planned);
   if (childDir !== planned) fields = fieldsFor(childDir);
   const reservedAt = now().toISOString();
@@ -91,7 +98,8 @@ export function reserveRecoveryChild({
     if (Object.hasOwn(status, key)) copied[key] = status[key];
   }
   // A12/A15: a crash must leave an admissible child before publishing its order or parent link.
-  const { runId: childRunId } = registerRunAttempt({
+  const { runId: childRunId } = await registerAttempt({
+    marking,
     runDir: childDir,
     repoRoot: parentOrder.repo,
     status: {
@@ -101,6 +109,11 @@ export function reserveRecoveryChild({
       started_at: reservedAt, resumed_from: parent,
       recovery: { automatic: true, attempt: 2, parent, reserved_at: reservedAt },
     },
+    registration: {
+      orderId: parentOrder.order_id, phase: parentOrder.phase, agent: parentOrder.agent,
+      requestedModel: inputs.profile.model || null, requestedModelSource: inputs.profile.model_source,
+    },
+    owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
   });
   fs.writeFileSync(path.join(childDir, 'env.json'), envBytes);
   const kind = meta.situation?.kind;

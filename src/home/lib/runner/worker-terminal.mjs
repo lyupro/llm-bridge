@@ -90,7 +90,7 @@ export async function finishWorkerPass({ runDir, cfg, run, credential, allowReco
       let { meta, reply } = verdict;
       let recoveryDecision = NO_RECOVERY;
       if (allowRecovery && meta.continuation_eligibility?.automatic?.allowed === true) {
-        const reservation = deps.reserveRecoveryChild({ parentDir: runDir, meta, ...gateInput });
+        const reservation = await deps.reserveRecoveryChild({ parentDir: runDir, meta, ...gateInput });
         if (reservation.reserved) {
           // A12/A15: reservation publishes the parent's pointer before its reply can be seen.
           child = reservation;

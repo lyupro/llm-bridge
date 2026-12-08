@@ -15,7 +15,7 @@ import {
 } from './recovery-fixtures.mjs';
 
 test('writes child status, run ID and fresh repository identity before inputs and order, parent link last', async () => {
-  await withTempTree('recovery-launch-', (tree) => {
+  await withTempTree('recovery-launch-', async (tree) => {
     const root = path.join(tree, 'runs');
     fs.mkdirSync(root);
     const repo = initRepository(tree, 'recorded-repo');
@@ -56,7 +56,7 @@ test('writes child status, run ID and fresh repository identity before inputs an
     const previousCwd = process.cwd();
     try {
       process.chdir(otherRepo);
-      result = reserveRecoveryChild(options);
+      result = await reserveRecoveryChild(options);
     } finally {
       process.chdir(previousCwd);
       recording.mock.restore();
@@ -111,14 +111,14 @@ test('writes child status, run ID and fresh repository identity before inputs an
       reserved_at: RESERVED_AT, automatic: true,
     } });
     const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
-    assert.equal(reserveRecoveryChild(options).reason, 'already-reserved');
+    assert.equal((await reserveRecoveryChild(options)).reason, 'already-reserved');
     assert.equal(directories(root).length, 2);
     unchanged(root, options, directories(root), before);
   });
 });
 
 test('identity publication failure propagates after startup status and before any further writes', async () => {
-  await withTempTree('recovery-identity-failure-', (root) => {
+  await withTempTree('recovery-identity-failure-', async (root) => {
     const options = parentRun(root, 'parent', initRepository(root, 'repo'));
     const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
     const failure = Object.assign(new Error('injected identity publication failure'), { code: 'EIO' });
@@ -132,7 +132,7 @@ test('identity publication failure propagates after startup status and before an
       return rename(from, to);
     });
     try {
-      assert.throws(() => reserveRecoveryChild(options), (error) => error === failure);
+      await assert.rejects(() => reserveRecoveryChild(options), (error) => error === failure);
     } finally {
       publishing.mock.restore();
     }
@@ -148,7 +148,7 @@ test('arbiter recovery inherits its frozen input and source revision, including 
   // OW-097 D4: the child replays the parent's evidence against the parent's revision.
   // Wiring order 3 gave the arbiter read-only resume arguments, so the real path is exercised.
   for (const source_revision of ['ab'.repeat(20), null]) {
-    await withTempTree('recovery-arbiter-', (root) => {
+    await withTempTree('recovery-arbiter-', async (root) => {
       const options = parentRun(root);
       const { parentDir } = options;
       const role = { agent: 'codex-arbiter', phase: 'advice' };
@@ -157,7 +157,7 @@ test('arbiter recovery inherits its frozen input and source revision, including 
       const input = 'arbiter-input.json';
       fs.writeFileSync(path.join(parentDir, input), '\ufeff{\r\n "evidence" : ["caf\u00e9"]\r\n}\r\n', 'utf8');
 
-      const result = reserveRecoveryChild(options);
+      const result = await reserveRecoveryChild(options);
       assert.equal(result.reserved, true, JSON.stringify(result));
       assert.ok(result.order.args.includes('sandbox_mode=read-only'));
       assert.equal(json(result.childDir, 'status.json').source_revision, source_revision);
@@ -192,7 +192,7 @@ const refusals = [
 
 for (const [index, [reason, arrange, details, name]] of refusals.entries()) {
   test(`refusal ${index + 1}: ${reason} creates no folder and writes nothing`, async () => {
-    await withTempTree('recovery-refusal-', (root) => {
+    await withTempTree('recovery-refusal-', async (root) => {
       const options = parentRun(root, name);
       arrange(options);
       const beforeDirs = directories(root);
@@ -201,7 +201,7 @@ for (const [index, [reason, arrange, details, name]] of refusals.entries()) {
       // OW-067 S2: run records are published by rename, so a refusal must not rename either.
       const publishes = mock.method(fs, 'renameSync', () => { assert.fail('refusal published a record'); });
       let result;
-      try { result = reserveRecoveryChild(options); } finally {
+      try { result = await reserveRecoveryChild(options); } finally {
         writes.mock.restore();
         publishes.mock.restore();
       }
@@ -218,7 +218,7 @@ for (const [index, [reason, arrange, details, name]] of refusals.entries()) {
 test('missing files refuse at their boundary', async () => {
   for (const [name, reason] of [['status.json', 'parent-status-unreadable'],
     ['worker.json', 'recovery-budget-missing'], ['env.json', 'environment-missing']]) {
-    await withTempTree('recovery-missing-', (root) => {
+    await withTempTree('recovery-missing-', async (root) => {
       const options = parentRun(root);
       const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
       const read = fs.readFileSync;
@@ -227,7 +227,7 @@ test('missing files refuse at their boundary', async () => {
         return read(file, ...args);
       });
       let result;
-      try { result = reserveRecoveryChild(options); } finally { missing.mock.restore(); }
+      try { result = await reserveRecoveryChild(options); } finally { missing.mock.restore(); }
       assert.equal(result.reason, reason);
       unchanged(root, options, ['parent'], before);
     });
@@ -235,7 +235,7 @@ test('missing files refuse at their boundary', async () => {
 });
 
 test('refusals preserve a-g precedence when later evidence is also unusable', async () => {
-  await withTempTree('recovery-precedence-', (root) => {
+  await withTempTree('recovery-precedence-', async (root) => {
     const options = parentRun(root);
     const checks = [
       () => patch(options.parentDir, 'status.json', { agent: 'unsupported-agent' }),
@@ -252,14 +252,14 @@ test('refusals preserve a-g precedence when later evidence is also unusable', as
     for (const [index, arrange] of checks.entries()) {
       arrange();
       const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
-      assert.equal(reserveRecoveryChild(options).reason, reasons[index]);
+      assert.equal((await reserveRecoveryChild(options)).reason, reasons[index]);
       unchanged(root, options, ['parent'], before);
     }
   });
 });
 
-test('parent flags override current hooks configuration without loading it', async () => {
-  await withTempTree('recovery-flags-', (root) => {
+test('parent flags override current hooks configuration even when reading it for marking', async () => {
+  await withTempTree('recovery-flags-', async (root) => {
     const options = parentRun(root);
     const today = { hooks: false, plugins: true };
     assert.ok(disableFlags(today).some((arg, i, args) => args[i - 1] === '--disable' && arg === 'hooks'));
@@ -270,16 +270,16 @@ test('parent flags override current hooks configuration without loading it', asy
       return read(file, ...args);
     });
     let result;
-    try { result = reserveRecoveryChild(options); } finally { config.mock.restore(); }
+    try { result = await reserveRecoveryChild(options); } finally { config.mock.restore(); }
     assert.equal(result.reserved, true);
-    assert.equal(configReads, 0);
+    assert.equal(configReads, 1);
     assert.equal(result.order.args.some((arg, i, args) => args[i - 1] === '--disable' && arg === 'hooks'), false);
     assert.ok(result.order.args.some((arg, i, args) => args[i - 1] === '--disable' && arg === 'plugins'));
   });
 });
 
 test('same-second collision rebuilds argv for the actual child folder', async () => {
-  await withTempTree('recovery-collision-', (root) => {
+  await withTempTree('recovery-collision-', async (root) => {
     const options = parentRun(root);
     const mkdir = fs.mkdirSync;
     let collided;
@@ -292,7 +292,7 @@ test('same-second collision rebuilds argv for the actual child folder', async ()
       return mkdir(dir, settings);
     });
     let result;
-    try { result = reserveRecoveryChild(options); } finally { collision.mock.restore(); }
+    try { result = await reserveRecoveryChild(options); } finally { collision.mock.restore(); }
     assert.equal(result.reserved, true);
     assert.equal(result.childDir, collided + '-2');
     assert.equal(result.order.args[result.order.args.indexOf('-o') + 1], path.join(result.childDir, 'result.json'));
@@ -303,14 +303,14 @@ test('same-second collision rebuilds argv for the actual child folder', async ()
 
 for (const [kind, silence] of [['Bad Kind', undefined], [42, Infinity], [null, '123'], [undefined, NaN]]) {
   test(`unknown situation ${String(kind)} uses fallback and omits non-finite silence`, async () => {
-    await withTempTree('recovery-kind-', (root) => {
+    await withTempTree('recovery-kind-', async (root) => {
       const options = parentRun(root);
       options.meta.situation = { kind, silence_ms: silence };
       const inputs = readResumeInputs(options.parentDir).inputs;
       const expected = path.join(root, 'expected');
       fs.mkdirSync(expected);
       writeResumeArtifacts({ runDir: expected, inputs, situationKind: 'evidence-unknown', note: 'expected' });
-      const result = reserveRecoveryChild(options);
+      const result = await reserveRecoveryChild(options);
       assert.equal(result.reserved, true);
       assert.deepEqual(fs.readFileSync(path.join(result.childDir, 'task.md')),
         fs.readFileSync(path.join(expected, 'task.md')));
@@ -321,12 +321,12 @@ for (const [kind, silence] of [['Bad Kind', undefined], [42, Infinity], [null, '
 }
 
 test('optional child status fields remain absent when absent from the parent', async () => {
-  await withTempTree('recovery-optional-', (root) => {
+  await withTempTree('recovery-optional-', async (root) => {
     const options = parentRun(root);
     const status = json(options.parentDir, 'status.json');
     for (const key of ['advice', 'continues', 'continued_from', 'sandbox_probe']) delete status[key];
     put(options.parentDir, 'status.json', status);
-    const result = reserveRecoveryChild(options);
+    const result = await reserveRecoveryChild(options);
     assert.equal(result.reserved, true);
     const child = json(result.childDir, 'status.json');
     for (const key of ['advice', 'continues', 'continued_from', 'sandbox_probe']) {

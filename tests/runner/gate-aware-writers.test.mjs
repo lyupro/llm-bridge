@@ -144,8 +144,8 @@ test('an unmarked close ignores the supplied gate and publishes only the reply',
 test('recovery with the parent gate reserves a child, copies its environment and links it', kernelTests, () =>
   withTempTree('gate-aware-recovery-', async (root) => {
     const options = recoveryFixture(root);
-    await withHeldGate(options.parentDir, (gate) => {
-      const { reserved, reason, childDir, childRunId } = reserveRecoveryChild({ ...options, gate });
+    await withHeldGate(options.parentDir, async (gate) => {
+      const { reserved, reason, childDir, childRunId } = await reserveRecoveryChild({ ...options, gate });
       assert.equal(reserved, true, reason);
       assert.deepEqual(fs.readFileSync(path.join(childDir, 'env.json')),
         fs.readFileSync(path.join(options.parentDir, 'env.json')));
@@ -163,8 +163,8 @@ test('a gate held for another directory refuses recovery before creating a child
     const other = closeFixture(root, 'other');
     const beforeDirs = directories(root);
     const beforeStatus = fs.readFileSync(path.join(options.parentDir, 'status.json'));
-    await withHeldGate(other, (gate) => {
-      assert.deepEqual(reserveRecoveryChild({ ...options, gate }),
+    await withHeldGate(other, async (gate) => {
+      assert.deepEqual(await reserveRecoveryChild({ ...options, gate }),
         { reserved: false, reason: 'authority-refused', details: undefined });
       unchanged(root, options, beforeDirs, beforeStatus);
     });
