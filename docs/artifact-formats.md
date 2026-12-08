@@ -5,8 +5,8 @@ written to an exclusively created temporary beside the target, flushed (`fsync`)
 the target. Readers never see a torn record on any platform: after a crash or power loss they see either the
 previous version or the new one. Linux and macOS also flush the parent folder after rename; Windows skips this
 step because Node cannot flush folders there, so a power loss may roll the last write back to the previous version.
-Readers repair a `running` status with a dead pid to `finished` when `meta.json` records a verdict, or `abandoned`
-without `meta.json`. A leftover `*.tmp` is a writer killed before rename; it is never read and is safe to delete.
+For legacy attempts, readers repair a `running` status with a dead pid to `finished` when `meta.json` records a verdict,
+or `abandoned` without `meta.json`. A leftover `*.tmp` is a writer killed before rename; it is never read and is safe to delete.
 
 A rename refused with `EPERM` or `EBUSY` is attempted up to five times, with 20, 40, 80 and 160 ms pauses.
 If all attempts fail, the write fails with that error and the previous record stays untouched: the target is
@@ -36,6 +36,7 @@ never deleted or written in place, and failure cleanup removes only the writer's
 | `order_id` | Job label from the orchestrator; the chain uses it to find a repeated run whose name and text were both changed. |
 | `repo` | Repository root. |
 | `repository_identity_expected` | The shared registration adds this as `true` for every new run started by the launcher or automatic recovery. It is absent on older runs. With a readable status, this distinguishes a lost `repository-identity.json` (`missing`) from a run that never expected one (`legacy`). |
+| `settlement_generation` | `1` for the current marked-settlement protocol (OW-098 D20). It signals that immutable registration is expected and must agree with `run-registration.json#settlementGeneration` when both are readable. With `settlementMarking` off, the key is absent and the folder is a legacy D18 attempt with its own `run-id.json`. |
 | `started_at` | Run creation time in ISO 8601. |
 | `continues` | Optional name of the first directory in the chain if the run was started with continuation. |
 | `sandbox_probe` | The launcher's check of the host Codex sandbox, written whole: `outcome` (`alive`, `inconclusive` or `skipped`), `reason`, and `attempts` — one entry per probe form with `form` (`flagged`, `control`, `version`), `status`, `marker`, `ms` and `stderrTail` (at most 300 characters, evidence only, never judged). Since 0.8.2, only `alive` adds `witness`: the UTF-8 policy observed by Python inside the sandbox, with `status` (`observed`, `mismatch`, `no-python`, `timeout`, `malformed`, `skipped`), `pythonutf8` (the environment string), `utf8_mode` (integer), `interpreter` (executable path), `ms` (elapsed milliseconds) and `stderrTail` (at most 300 characters). Unavailable values are null; `skipped` and a throwing injected witness carry only `status`. Windows is observed; other platforms return `skipped`. `observed` requires `pythonutf8` equal to `1` and `utf8_mode` equal to 1; parsed disagreement is `mismatch`, missing Python is `no-python`, and incomplete or unparseable output is `malformed`. The witness is evidence only, never judged, and changes neither liveness nor the run verdict. Runs before 0.8.2 lack `witness`. `dead` never appears here: a dead sandbox refuses before the folder exists. Every launch that reaches the run folder carries it, a busy-tree refusal included; an absent field means a run from before 0.6.3. `inconclusive` adds the row `Sandbox probe: inconclusive — <reason> The run started without a sandbox check.` to the run's reply, whatever the verdict, including a runner failure closed by `writeFailure()`. |
@@ -457,7 +458,8 @@ OW-098 D18 gives each run attempt a stable ID for consumers such as the run rece
 resume or recovery starts a new attempt with its own ID.
 
 The launcher and automatic recovery use the same registration to publish `run-id.json` once,
-atomically, immediately after startup `status.json` and before `repository-identity.json`.
+atomically, after startup `status.json` and before `repository-identity.json`. In a settlement-marked
+attempt, `run-registration.json` and `attempt-owner.json` are published before `run-id.json`.
 The file is never rewritten. Attaching to an existing run writes no registration records.
 If either publication fails, the launcher stops before printing `RUN=` or writing the worker
 order. Automatic recovery stops before writing the child's `env.json`, resume inputs or worker
@@ -498,9 +500,9 @@ unchanged until a later step.
 ## `repository-identity.json`
 
 The launcher captures the selected repository's identity and publishes it atomically through
-`writeRunJsonAtomic` immediately after startup `status.json`, before the `RUN=` line and `worker.json`.
+`writeRunJsonAtomic` after `run-id.json`, before the `RUN=` line and `worker.json`.
 An automatic recovery child captures and publishes its own identity from the parent order's repository
-immediately after the child's startup status. The file is published once per new run and never
+in the same registration order. The file is published once per new run and never
 rewritten. Attaching to an existing run leaves its record alone.
 
 | Field | Value |
@@ -538,6 +540,138 @@ same historical record.
 
 No public command, including `projects --json`, exposes this record yet, and a later step will add it
 to the run row.
+
+## `run-registration.json`
+
+OW-098 D25 enables settlement marking for new launches and automatic recovery children when
+`settlementMarking` in the home `config.json` is `true` and the host and run volume support it (D23).
+With the switch off or capability unavailable, registration follows D18 without a settlement marker.
+
+`registerMarkedRunAttempt` writes startup `status.json`, captures repository identity, and publishes
+`run-registration.json` through `publishRunBytesOnce`. Under the attempt gate it then initializes
+`attempt-owner.json`, publishes `run-id.json`, and writes `repository-identity.json` from the same
+capture. D19 puts immutable marker evidence on disk before the D18 UUID record. No-replace publication
+links a flushed temporary to the destination. An existing byte-identical file is accepted and differing
+bytes are a publication conflict.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1`, the record format version. |
+| `runId` | Lowercase UUIDv4, the same ID published in `run-id.json`. |
+| `settlementGeneration` | Positive safe integer identifying the settlement protocol. Writers currently use `1`. |
+| `orderId` | Job label as a string, or `null`. |
+| `phase` | Selected phase as a string, or `null`. |
+| `agent` | Non-empty dispatcher name. |
+| `registeredAt` | Registration time in ISO 8601. |
+| `requestedModel` | Non-empty model string for a pinned source. `null` for `codex default` and `family-unresolved`. |
+| `requestedModelSource` | `config`, `family`, `codex default`, or `family-unresolved`. |
+| `repositoryIdentity` | Captured D17 v1 object with `version`, `gitCommonDir`, `rootCommits`, and `reason`. See [`repository-identity.json`](#repository-identityjson). |
+
+The D20 reader reconciles the registration with the recorded D18 ID and any startup marker.
+
+| Evidence | Reader conclusion |
+| --- | --- |
+| Registration missing, readable status without the marker | `absent`. If status itself is absent, invalid, or unreadable, its fact is returned instead. |
+| Registration missing, readable status with the marker | `conflict`. |
+| Registration cannot be read, or its bytes or v1 shape are malformed | `unreadable` for other I/O errors, `invalid` for malformed records. |
+| Registration JSON object declares another positive safe-integer version | `present` with generation `null` and no trusted registration. D20 preserves evidence that the attempt was marked. |
+| Valid v1 registration with a missing, invalid, or different recorded ID | `conflict`. A synthetic legacy ID cannot establish the match. |
+| Valid v1 registration and matching ID, with a startup marker | `invalid` for a malformed startup generation, `conflict` for a different generation, `present` for agreement. |
+| Valid v1 registration and matching ID, without a readable startup marker | `present` with the registration's generation. |
+
+The attempt-marker reader returns `absent` for an absent marker fact and `marked` for a validated
+generation `1`. Other results are `integrity`.
+
+## `attempt-owner.json`
+
+OW-098 D22 persists which process may act on the attempt. `initializeAttemptOwner` records the
+launcher before `run-id.json` appears. `replaceAttemptOwner` writes atomically under the same attempt's
+gate. The launcher replaces the record to issue or withdraw a handoff, the worker replaces it when
+accepting the matching token, and an external closer replaces it after proving the prior owner is dead
+or the PID belongs to a different process.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1`, the record format version. |
+| `runId` | Recorded attempt UUIDv4. |
+| `generation` | Positive integer ownership revision. Starts at `1` and advances by one on each replacement of an existing record, including a handoff update. |
+| `owner` | Process identity object with the three fields below. |
+| `owner.role` | `launcher`, `worker`, or `closer`. |
+| `owner.pid` | Positive signed 32-bit process ID. |
+| `owner.processStartedAt` | Process start time as a finite positive number of epoch milliseconds. |
+| `handoff` | `null` at initialization and when no transfer is pending. A launcher may set the object below while it still owns the attempt. |
+| `handoff.role` | `worker`, the intended recipient. |
+| `handoff.token` | Lowercase UUIDv4 the worker must present to take ownership. |
+| `handoff.issuedAt` | Handoff issuance time in ISO 8601. |
+| `updatedAt` | Record write time in ISO 8601. |
+
+## `settlement-intent.json`
+
+D22 freezes an external closer's chosen outcome before it writes the verdict. D24 also freezes
+the owning worker's accepted stop with its own child-exit observation. `publishSettlementIntent`
+publishes once under the attempt gate before `meta.json` or final `status.json` from that intent.
+Ordinary worker completion and the owned console close can proceed directly to the close record.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1` for `owner_gone`, `2` for `owner_stop_observed`. |
+| `runId` | Recorded attempt UUIDv4. |
+| `ownerGeneration` | Positive integer revision of the owner publishing the intent. |
+| `proof` | Evidence object with the fields below for the selected version. |
+| `verdict` | Frozen `meta.json` payload. Requires `status: FAIL` and ISO 8601 `finished_at`, and preserves additional verdict fields. |
+| `statusPatch` | Frozen final `status.json` patch. Requires non-empty `state` (`failed` in both writers), `status` and `finished_at` matching the verdict. Additional fields are preserved. V2 also carries the worker's `stopped_on_deadline`, `elapsed_ms`, `stdio_drained`, and `stop` observations when present. |
+| `close` | `finishedAt`, `endCause`, `endCauseReason`, `recoveryDecision`, and `reply` as in [`settlement-close.json`](#settlement-closejson). `finishedAt` matches `verdict.finished_at`. V2 requires `endCause: null`, `endCauseReason: not_proven`, and recovery disposition `not_applicable`. |
+
+| Proof field | V1 | V2 |
+| --- | --- | --- |
+| `kind` | `owner_gone` | `owner_stop_observed` |
+| `ownerRole` | Prior owner's role (`launcher`, `worker`, or `closer`). | `worker`. |
+| `ownerPid` | Prior owner's positive signed 32-bit PID. | Owning worker's positive signed 32-bit PID. |
+| `ownerGeneration` | Positive prior revision, less than the intent's revision. | Same revision as the intent. |
+| `identity` | `dead` or `foreign`. | Absent. |
+| `requestId` | Absent. | Stop request UUIDv4. |
+| `ownerProcessStartedAt` | Absent. | Owning worker's start time as a finite positive number of epoch milliseconds. |
+| `acceptedAt` | Absent. | Request acceptance time in ISO 8601, at or before `close.finishedAt`. |
+| `kill` | Absent. | Stop attempt object with `method` (`signal`, `kill`, or `taskkill`), `status` (integer or `null`), and `error` (string or `null`). |
+| `childExit` | Absent. | Child exit object with `code` (integer or `null`), `signal` (string or `null`), and `observedAt` (ISO 8601 at or before `close.finishedAt`). |
+
+## `settlement-close.json`
+
+`recordSettlementClose` publishes the closer's observations once so an interrupted close keeps its
+original finish facts and reply route (D20). On the intent path, the order is intent, `meta.json`,
+final `status.json`, close record, `reply.txt` when the close saved a file reply, then seal and receipt.
+An ordinary worker or owned console close writes the close record before delivering its reply and sealing.
+
+| Field | Value |
+| --- | --- |
+| `version` | `1`, the record format version. |
+| `runId` | Recorded attempt UUIDv4. |
+| `finishedAt` | Finish time in ISO 8601, or `null` when unavailable. |
+| `endCause` | `completed`, `deadline_stop`, `pre_start_refusal`, `infrastructure_failure`, `abandoned`, `manual_stop`, or `null`. |
+| `endCauseReason` | `not_proven` for a `null` end cause, otherwise `null`. |
+| `recoveryDecision` | Object with `disposition` (`not_applicable`, `reserved`, `refused`, or `interrupted`), `childRunId` (recorded UUIDv4 for `reserved`, otherwise `null`), and `reason` (string for `refused` or `interrupted`, otherwise `null`). |
+| `reply` | Frozen file reply text, or `null` for a console reply route. |
+
+## `settlement-seal.json` and `settlement.json`
+
+`sealRunSettlement` publishes the first seal without replacement. D20 makes that seal final, so
+the closer keeps it even if the underlying evidence changes. `settleRun` publishes its exact bytes
+without replacement as `settlement.json`, the final receipt. Both files have the same v1 shape.
+See [Repairing an interrupted settlement](run-lifecycle.md#repairing-an-interrupted-settlement) and
+[Cleanup protection](run-lifecycle.md#cleanup-protection).
+
+| Field | Value |
+| --- | --- |
+| `version` | `1`, the record format version. |
+| `runId` | Recorded attempt UUIDv4 copied from registration. |
+| `orderId`, `phase`, `agent`, `repositoryIdentity`, `registeredAt` | Values frozen in `run-registration.json`, including the full D17 v1 identity. |
+| `finishedAt`, `endCause`, `endCauseReason`, `recoveryDecision` | Finish and recovery facts with the shapes described in `settlement-close.json`. |
+| `lifecycle` | `terminal`. |
+| `outcome` | Recorded `meta.json#status` (`OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`) when usable and consistent with any readable `status.json#status`. Otherwise `null`. |
+| `outcomeReason` | `null` when the outcome is established. The collector uses `absent`, `unreadable`, `invalid`, `unrecognized`, or `conflict` otherwise. The v1 schema also recognizes `not_terminal` and `closure_unproven` as outcome gaps. |
+| `artifacts` | Object with `task` for `task.md` and `report` for `report.md` (`review.json` for `codex-review`). Each has `path` (bare attempt-relative file name or `null`), `sha256` (64 lowercase hex digits over the raw bytes or `null`), and `reason` (`null` with a hash, otherwise `not_captured`, `not_attempted`, `not_reported`, `absent`, `unreadable`, or `not_proven`). The collector reports `absent` or `unreadable` when it cannot read the file. |
+| `delivery` | Object with `stdinSha256`, `taskBodySha256`, `bodyIncludedAndWriteCompleted`, and `resumedFromRunId`, all `null` in v1. `reason` is `not_captured` in current output, with `not_attempted` also valid. |
+| `model` | Object with `served` and `servedSource` both `null` in v1. `servedReason` is `not_reported` in current output, with `not_captured` also valid. `requested` comes from `requestedModel` and `requestedSource` comes from `requestedModelSource` when a model was pinned. Both are `null` when unpinned. |
 
 ## `resume-note.md`
 
@@ -1096,6 +1230,16 @@ and other identities are never returned.
 - `meta.json` answers “why was this verdict reached, and what supports it?”
 - `run-id.json` answers “which run attempt is this?”
 - `repository-identity.json` answers “which repository did this run come from?”
+- `run-registration.json` is the immutable marker and startup record from `registerMarkedRunAttempt`
+  in `run-registration.mjs`.
+- `attempt-owner.json` is the current ownership record from `initializeAttemptOwner` and
+  `replaceAttemptOwner` in `attempt-owner.mjs`.
+- `settlement-intent.json` freezes the chosen terminal writes through `publishSettlementIntent`
+  in `settlement-intent.mjs`.
+- `settlement-close.json` preserves the closer's observations and reply route through
+  `recordSettlementClose` in `run-settlement-seal.mjs`.
+- `settlement-seal.json` freezes the terminal snapshot through `sealRunSettlement`, and
+  `settlement.json` is its byte-identical receipt published by `settleRun`, both in `run-settlement-seal.mjs`.
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
   refusals from a live run. If temporary flag evidence cannot be removed, the runner appends
