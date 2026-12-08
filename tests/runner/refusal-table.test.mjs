@@ -18,6 +18,7 @@ const read = (relative) =>
 
 const LAUNCHER = read('launcher.mjs');
 const PASS_GATE = read('pass-gate.mjs');
+const RECOVERY_LAUNCH = read('recovery-launch.mjs');
 
 /**
  * `marker` is a fragment of the refusal itself, not of the call: the call sites are
@@ -190,6 +191,13 @@ const REFUSALS = [
     why: 'D32 publishes after the snapshot, so the registered run folder must stay readable',
   },
   {
+    name: 'a continuation Git-read binding that could not be published',
+    side: 'after',
+    file: 'recovery-launch.mjs',
+    marker: "'git-read-binding-publication'",
+    why: 'D32 publishes after the resume artifacts, so the child folder must stay readable',
+  },
+  {
     name: 'a worker that failed to spawn',
     side: 'after',
     marker: "'run-worker-start-failure'",
@@ -199,6 +207,7 @@ const REFUSALS = [
 
 const registrationIndex = LAUNCHER.indexOf('= makeRunDir(');
 const passGateIndex = LAUNCHER.indexOf('await passGate(');
+const recoveryRegistrationIndex = RECOVERY_LAUNCH.indexOf('= makeRunDir(');
 
 test('the launcher registers a run exactly once', () => {
   assert.notEqual(registrationIndex, -1);
@@ -223,21 +232,28 @@ test('Codex availability is checked after the repeat refusal and before the paid
 
 for (const { name, side, marker, why, file } of REFUSALS) {
   test(`${name} refuses ${side} registration: ${why}`, () => {
-    const source = file === 'pass-gate.mjs' ? PASS_GATE : LAUNCHER;
+    const recovery = file === 'recovery-launch.mjs';
+    const source = recovery ? RECOVERY_LAUNCH : file === 'pass-gate.mjs' ? PASS_GATE : LAUNCHER;
+    const registration = recovery ? recoveryRegistrationIndex : registrationIndex;
     const markerIndex = source.indexOf(marker);
     assert.notEqual(markerIndex, -1, `refusal marker no longer present: ${marker}`);
     assert.equal(source.indexOf(marker, markerIndex + 1), -1, `refusal marker is not unique: ${marker}`);
     const at = file === 'pass-gate.mjs' ? passGateIndex : markerIndex;
     assert.notEqual(at, -1, 'pass gate call no longer present in the launcher');
-    if (side === 'before') assert.ok(at < registrationIndex, `${name} now refuses after registration`);
-    else assert.ok(at > registrationIndex, `${name} now refuses before registration`);
+    assert.notEqual(registration, -1, 'run registration call no longer present');
+    if (side === 'before') assert.ok(at < registration, `${name} now refuses after registration`);
+    else assert.ok(at > registration, `${name} now refuses before registration`);
   });
 }
 
-test('every refusal in the launcher is classified by the table', () => {
+test('every launcher refusal and recovery failure write is classified by the table', () => {
   // Plan_85 A2b2a2: the gate returns refusal values; its one die() is the passGate wrapper.
   assert.equal((PASS_GATE.match(/\bdie\(/g) || []).length, 1, 'pass-gate.mjs must refuse only through its wrapper');
-  const sites = [...(LAUNCHER.match(/\bdie\(|\bwriteFailure\(/g) || []), ...(PASS_GATE.match(/\brefusal: \{/g) || [])];
+  const sites = [
+    ...(LAUNCHER.match(/\bdie\(|\bwriteFailure\(/g) || []),
+    ...(PASS_GATE.match(/\brefusal: \{/g) || []),
+    ...(RECOVERY_LAUNCH.match(/\bwriteFailure\(/g) || []),
+  ];
   assert.equal(
     sites.length,
     REFUSALS.length,
