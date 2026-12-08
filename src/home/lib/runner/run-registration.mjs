@@ -1,4 +1,8 @@
-/** Registers a run attempt under OW-098 D17/D18. */
+/**
+ * Registers run attempts under OW-098 D17/D18.
+ * readSettlementMarking reads the current installed config for the D25 opt-in.
+ * registerAttempt dispatches to the registrar selected by that decision.
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { SETTLEMENT_MARKER_GENERATION } from '../meta/run-classification.mjs';
@@ -6,11 +10,26 @@ import { SETTLEMENT_GENERATION_STATUS_KEY } from '../meta/run-registration-reade
 import { buildRunRegistrationV1, RUN_REGISTRATION_FILE, RUN_REGISTRATION_VERSION, runRegistrationBytes } from '../meta/run-registration-record.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
 import { publishRunBytesOnce } from '../publish-once.mjs';
+import { readRunConfig } from '../run-config.mjs';
 import { acquireAttemptGate } from './attempt-gate.mjs';
 import { initializeAttemptOwner } from './attempt-owner.mjs';
 import { captureRepositoryIdentity, publishRepositoryIdentity } from './repository-identity.mjs';
 import { newRunId, publishRunId } from './run-id.mjs';
 import { settlementCapability } from './settlement-capability.mjs';
+
+export function readSettlementMarking() {
+  return readRunConfig().settlementMarking === true;
+}
+
+export async function registerAttempt({
+  marking, runDir, repoRoot, status, registration, owner,
+  platform = process.platform, now = () => new Date(), ...seams
+}) {
+  if (marking === true) {
+    return registerMarkedRunAttempt({ runDir, repoRoot, status, registration, owner, platform, now }, seams);
+  }
+  return registerRunAttempt({ runDir, repoRoot, status });
+}
 
 export function registerRunAttempt({ runDir, repoRoot, status }) {
   // The caller reserves the folder. The status writer can create missing parents.

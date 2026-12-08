@@ -35,7 +35,7 @@ import { INSTRUCTIONS } from './prompts.mjs';
 import { git, branchName, worktreeSnapshot, reviewScope } from './git-state.mjs';
 import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { markRunDirPath } from './run-id.mjs';
-import { registerRunAttempt } from './run-registration.mjs';
+import { readSettlementMarking, registerAttempt } from './run-registration.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
 import { agentRole } from '../agents.mjs';
 import { resolveSilencePolicy } from '../silence-policy.mjs';
@@ -108,7 +108,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     // The snapshot is passed in because meta/ makes no git calls of its own: it is the only way an
     // abandoned run can be closed with the files it left behind rather than with a bare label.
     await sweepAbandonedRuns(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
-
     if (isGitRepo) {
       const drift = abandonedBranchDrift(projectRunsRoot, repoRoot, branchName(repoRoot));
       if (drift) {
@@ -117,7 +116,6 @@ export async function launcher(argv = process.argv.slice(2)) {
         }), { action: 'repository-detached' });
       }
     }
-
     // The pass gate lives in pass-gate.mjs, Plan_75 P0.
     const gate = await passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait: claim.release });
     if ('exitCode' in gate) return gate.exitCode;
@@ -125,7 +123,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     // OW-102 D1: later passes carry the same `scope new:` list, already checked against disk
     // before the first pass could create any of the chain's own files.
     if (!continuationGrant && !retryOf && !resumedFrom) refuseScope(validateNewScope(repoRoot, opts.scopeNewPatterns));
-
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
     // a PATH miss, after one retry, is the free readiness-unconfirmed refusal (exit 1, Plan_78 D5).
     const availability = await codexAvailabilityRefusal();
@@ -135,7 +132,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot });
     if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' });
-
     // Everything that can refuse without touching the tree is asked here, after the probe so the
     // busy check sees writers that registered while it waited, and before makeRunDir below: on
     // 2026-09-19 a busy refusal left its folder inside ~/.claude and the live run's witness spent
@@ -152,7 +148,15 @@ export async function launcher(argv = process.argv.slice(2)) {
       // block a new run.
       retention = null;
     }
-
+    // D25 applies the current marking switch after admission, with RUN_ENV still frozen for execution.
+    const profile = resumedFrom ? resumeInputs.profile : runProfile(opts);
+    let marking;
+    try {
+      marking = readSettlementMarking();
+    } catch (error) {
+      console.log(withActionRow(`FAIL — ${error.message}\n${orderDiagnosticMessage('run-not-created')}`, 'runner-fault'));
+      return EXIT.FAIL;
+    }
     if (claim.unsupported) {
       const text = unclaimedRaceRefusal({
         projectRunsRoot, repoRoot, slug: opts.slug, taskHash, orderId: opts.orderId,
@@ -162,7 +166,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     }
     const runDir = makeRunDir(markRunDirPath(runDirPath(projectRunsRoot, opts.slug)));
     setRun(runDir, opts.agent);
-
     // Written before the worker can start. From here on a killed runner leaves a folder that
     // says what it was and whose pid to check, instead of a folder that says nothing — the run
     // itself takes 20-25 minutes, far longer than the caller's default timeout, so being killed
@@ -171,8 +174,8 @@ export async function launcher(argv = process.argv.slice(2)) {
     // `pid` is the launcher's only until the worker exists, and the worker's from then on:
     // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
     // death means this unmarked run is abandoned", and after the spawn that process is the worker.
-    registerRunAttempt({
-      runDir, repoRoot, status: {
+    await registerAttempt({
+      marking, runDir, repoRoot, status: {
         state: 'running',
         pid: process.pid,
         launcher_pid: process.pid,
@@ -200,6 +203,11 @@ export async function launcher(argv = process.argv.slice(2)) {
         ...(retention ? { retention } : {}),
         sandbox_probe: sandboxProbe,
       },
+      registration: {
+        orderId: opts.orderId, phase: opts.phase, agent: opts.agent,
+        requestedModel: profile.model || null, requestedModelSource: profile.model_source,
+      },
+      owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
     });
     ownAttempt(runDir);
 
@@ -298,7 +306,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     const resumedWorker = resumedFrom
       ? resumeWorkerFields({ inputs: resumeInputs, runDir, resumedFrom, isolationFlags: CLEAN_ENV })
       : null;
-    const codexArgv = resumedWorker ? resumedWorker.args : codexArgs({ ...opts, repo: repoRoot }, runDir, isGitRepo);
+    const codexArgv = resumedWorker ? resumedWorker.args : codexArgs({ ...opts, repo: repoRoot }, runDir, isGitRepo, profile);
     const unsafe = process.platform === 'win32' ? unsafeForCmd(codexArgv) : undefined;
     if (unsafe) {
       await writeOwnedRefusal({
@@ -331,7 +339,7 @@ export async function launcher(argv = process.argv.slice(2)) {
         watchdog: resolveWatchdogArming({ silencePolicy, brake: RECOVERY_BRAKE }),
       },
       scopeNew: opts.scopeNewPatterns,
-      profile: resumedWorker ? resumedWorker.profile : runProfile({ ...opts, repo: repoRoot }),
+      profile,
       ...(resumedWorker ? { resume: resumedWorker.resume } : {}),
       ...(handoff.marked ? { handoffToken: handoff.token } : {}),
       args: codexArgv,

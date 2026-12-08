@@ -203,12 +203,12 @@ test('the OW-097 D4 launch saves the source and input before assembling the prom
   assert.match(gate, /!resumedFrom && opts\.agent === 'codex-arbiter'\s*\?\s*arbiterInputOrRefuse\(/);
 
   const launcher = read('launcher');
-  assert.match(launcher.slice(launcher.indexOf('registerRunAttempt({'), launcher.indexOf('console.log(`RUN=')),
+  assert.match(launcher.slice(launcher.indexOf('registerAttempt({'), launcher.indexOf('console.log(`RUN=')),
     /\.\.\.arbiterStatusFields\(\{ arbiterInput, resumeInputs \}\)/);
   const steps = [
     'await passGate(',
     'await probeSandbox(',
-    'registerRunAttempt({',
+    'registerAttempt({',
     "writeRunJsonAtomic(path.join(runDir, 'arbiter-input.json'), arbiterInput.input)",
     'arbiterInputSection(arbiterInput.input)',
     "path.join(runDir, 'schema.json')",

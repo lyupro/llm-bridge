@@ -69,7 +69,7 @@ test('adopting a continuation clears the parent mark before child admission', ()
 
 test('launcher owns its registered attempt through pre-start refusals until successful spawn', () => {
   const source = fs.readFileSync(new URL('../../src/home/lib/runner/launcher.mjs', import.meta.url), 'utf8');
-  const registration = source.indexOf('registerRunAttempt(');
+  const registration = source.indexOf('registerAttempt(');
   const registrationEnd = source.indexOf('\n    });', registration);
   const own = source.indexOf('ownAttempt(runDir)');
   const refusals = [...source.matchAll(/\bwriteOwnedRefusal\(/g)];

@@ -1,5 +1,6 @@
 /** Guards OW-098 7.4j marked registration prefixes. */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,7 +15,7 @@ import { git } from '../../src/home/lib/runner/git-state.mjs';
 import { REPOSITORY_IDENTITY_FILE } from '../../src/home/lib/runner/repository-identity.mjs';
 import { makeRunDir, runDirPath } from '../../src/home/lib/runner/run-dir.mjs';
 import { isRunId, markRunDirPath, newRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
-import { registerMarkedRunAttempt, registerRunAttempt } from '../../src/home/lib/runner/run-registration.mjs';
+import { registerAttempt, registerMarkedRunAttempt, registerRunAttempt } from '../../src/home/lib/runner/run-registration.mjs';
 import { settlementCapability } from '../../src/home/lib/runner/settlement-capability.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
@@ -90,6 +91,30 @@ function fixtureGit(repoRoot, ...args) {
     '-c', 'commit.gpgsign=false', ...args], env);
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
 }
+
+test('reads the installed D25 switch afresh and propagates invalid config', () => {
+  const home = makeTempTree('settlement-marking-config-');
+  const moduleUrl = new URL('../../src/home/lib/runner/run-registration.mjs', import.meta.url);
+  // The installed home is resolved at import time, so use one isolated process for every edit.
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { readSettlementMarking } from ${JSON.stringify(moduleUrl.href)};
+
+    const configFile = path.join(process.env.LLM_BRIDGE_HOME, 'config.json');
+    const write = (config) => fs.writeFileSync(configFile, JSON.stringify(config), 'utf8');
+    write({});
+    assert.equal(readSettlementMarking(), false);
+    write({ settlementMarking: true });
+    assert.equal(readSettlementMarking(), true);
+    write({ settlementMarking: false });
+    assert.equal(readSettlementMarking(), false);
+    write({ settlementMarking: 'true' });
+    assert.throws(() => readSettlementMarking(), /settlementMarking.*must be true or false/);
+  `], { encoding: 'utf8', env: { ...process.env, LLM_BRIDGE_HOME: home } });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+});
 
 test('publishes the marked startup records under the attempt gate in D19 order', async (t) => {
   const input = fixture(t);
@@ -201,6 +226,52 @@ test('keeps the D25 marking-off registrar unchanged', (t) => {
   assertUnmarked(input, result.runId);
   assert.deepEqual(result, { runId: result.runId });
   assert.ok(Object.isFrozen(result));
+});
+
+test('D25 marking off dispatches to the legacy registrar with the same startup bytes', async (t) => {
+  const input = fixture(t);
+  const legacyDir = path.join(path.dirname(input.runDir), 'legacy');
+  fs.mkdirSync(legacyDir);
+  const legacy = registerRunAttempt({ ...input, runDir: legacyDir });
+  const result = await registerAttempt({
+    ...input, marking: false,
+    link: () => assert.fail('marking off must bypass the link probe'),
+    afterStep: () => assert.fail('marking off must bypass marked publication'),
+  });
+
+  assert.deepEqual(result, { runId: result.runId });
+  assertUnmarked(input, result.runId);
+  for (const file of [STATUS_FILE, REPOSITORY_IDENTITY_FILE]) {
+    assert.deepEqual(fs.readFileSync(path.join(input.runDir, file)), fs.readFileSync(path.join(legacyDir, file)));
+  }
+  const legacyIdBytes = fs.readFileSync(path.join(legacyDir, RUN_ID_FILE), 'utf8');
+  assert.equal(fs.readFileSync(path.join(input.runDir, RUN_ID_FILE), 'utf8'),
+    legacyIdBytes.replace(legacy.runId, result.runId));
+});
+
+test('D25 marking on dispatches with the marked registrar inputs and seams', async (t) => {
+  const input = fixture(t);
+  const steps = [];
+  const result = await registerAttempt({
+    ...input, marking: true, afterStep: (step) => steps.push(step),
+  });
+
+  // D23 allows the marked registrar to fall back on platforms with no attempt gate.
+  if (attemptGateAddress(input.runDir, result.runId, input.platform) === null) {
+    assert.deepEqual(result, { runId: result.runId, marked: false, reason: 'unsupported-platform' });
+    assertUnmarked(input, result.runId);
+    assert.deepEqual(steps, []);
+    return;
+  }
+
+  assert.deepEqual(result, { runId: result.runId, marked: true });
+  assert.deepEqual(steps, ['status', 'registration', 'owner', 'id']);
+  assert.equal(startupStatus(input.runDir)[SETTLEMENT_GENERATION_STATUS_KEY], 1);
+  assert.deepEqual(registrationRecord(input.runDir), {
+    ...input.registration, version: 1, runId: result.runId, settlementGeneration: 1, registeredAt: REGISTERED_AT,
+    repositoryIdentity: readJsonFileSync(path.join(input.runDir, REPOSITORY_IDENTITY_FILE)),
+  });
+  assertOwner(input, result.runId);
 });
 
 for (const platform of ['freebsd', 'darwin']) {

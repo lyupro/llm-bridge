@@ -134,10 +134,9 @@ export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags })
   ];
 }
 
-export function codexArgs(opts, runDir, isGitRepo) {
+export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts)) {
   const sandboxMode = sandboxModeFor(opts.agent);
   const schema = path.join(runDir, 'schema.json');
-  const profile = runProfile(opts);
   const effort = `model_reasoning_effort=${profile.effort}`;
   const modelArgs = modelArgsFor(opts.agent, profile);
   // Plan_56 D35: there is no identifier for ordinary speed; an unpinned tier adds no override.

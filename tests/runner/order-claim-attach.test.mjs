@@ -121,7 +121,7 @@ test('launcher holds the claim from before abandonment until worker registration
     'if (claim.unsupported) {',
     'const text = unclaimedRaceRefusal(',
     'const runDir = makeRunDir(',
-    'registerRunAttempt({',
+    'registerAttempt({',
     'ownAttempt(runDir)',
     'await writeOwnedRefusal({',
     'const handoff = await prepareLauncherHandoff(runDir);',
