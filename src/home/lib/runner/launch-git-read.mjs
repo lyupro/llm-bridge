@@ -7,6 +7,7 @@ import { EXIT } from './exit-codes.mjs';
 import { validateListedPaths } from './git-binding.mjs';
 import { runGit } from './git-exec.mjs';
 import { gitReadGrant } from './git-read-grant.mjs';
+import { inheritGitReadGrant } from './git-read-inherit.mjs';
 import { readReviewScope } from './review-scope.mjs';
 
 function pinChangeset(repoRoot, changeset) {
@@ -37,17 +38,22 @@ function invalidPath(lists) {
   return null;
 }
 
-export function prepareGitRead({ opts, repoRoot, resumedFrom, advisorTask, arbiterInput }) {
-  if (resumedFrom) return { reviewScope: null, gitReadGrant: null };
+export function prepareGitRead({ opts, repoRoot, parentDir, resumedFrom, advisorTask, arbiterInput }) {
+  // The prepare-only caller still supplies a resume name without the parent directory.
+  if (parentDir === undefined && resumedFrom) return { reviewScope: null, gitReadGrant: null, parentLaunchId: null };
 
   let reviewScope = null;
   try {
+    if (parentDir != null) {
+      const { grant, parentLaunchId } = inheritGitReadGrant(parentDir);
+      return { reviewScope: null, gitReadGrant: grant, parentLaunchId };
+    }
     const { agent, phase } = opts;
     const review = agentRole(agent) === 'review';
     const changeset = review ? pinChangeset(repoRoot, opts.changeset) : undefined;
     if (review) reviewScope = readReviewScope(repoRoot, changeset);
     const grant = gitReadGrant({ agent, phase, changeset, reviewScope, advisorTask, arbiterInput, repoRoot });
-    return { reviewScope, gitReadGrant: grant };
+    return { reviewScope, gitReadGrant: grant, parentLaunchId: null };
   } catch (error) {
     const message = error?.message ?? String(error);
     const failingPath = message === 'Invalid git binding field: grant.paths.list' ? invalidPath([

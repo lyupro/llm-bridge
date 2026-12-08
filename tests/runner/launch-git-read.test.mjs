@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { runGit } from '../../src/home/lib/runner/git-exec.mjs';
+import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { prepareGitRead } from '../../src/home/lib/runner/launch-git-read.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -28,7 +29,7 @@ function reviewRepository(repoRoot) {
 }
 
 function prepareReview(repoRoot, changeset) {
-  return prepareGitRead({ opts: { agent: 'codex-review', phase: 'default', changeset }, repoRoot });
+  return prepareGitRead({ opts: { agent: 'codex-review', phase: 'default', changeset }, repoRoot, parentDir: null });
 }
 
 function assertUsageRefusal({ refusal }, detail) {
@@ -89,6 +90,7 @@ test('D32 refuses an unknown review base with the ref and run diagnostic', () =>
 function historyGrant(list) {
   return {
     reviewScope: null,
+    parentLaunchId: null,
     gitReadGrant: {
       paths: { kind: 'listed', list },
       operations: ['log', 'show'],
@@ -101,24 +103,51 @@ function historyGrant(list) {
 test('D32 uses the gated advisor task and phase to prepare the history grant', () => {
   const opts = { agent: 'codex-advisor', phase: 'advise' };
   const advisorTask = { paths: ['src/main.mjs'], decisions: 'docs/ledger.md', scope: { missing_paths: ['src/extra.mjs'] } };
-  assert.deepEqual(prepareGitRead({ opts, advisorTask }), historyGrant(['src/main.mjs', 'docs/ledger.md', 'src/extra.mjs']));
-  assertUsageRefusal(prepareGitRead({ opts, advisorTask: { ...advisorTask, decisions: '../outside.md' } }), '../outside.md');
+  assert.deepEqual(prepareGitRead({ opts, advisorTask, parentDir: null }), historyGrant(['src/main.mjs', 'docs/ledger.md', 'src/extra.mjs']));
+  assertUsageRefusal(prepareGitRead({ opts, advisorTask: { ...advisorTask, decisions: '../outside.md' }, parentDir: null }), '../outside.md');
 });
 
 test('D32 uses the gated arbiter task paths to prepare the history grant', () => {
   const arbiterInput = { input: { task: { paths: ['src/main.mjs'] }, evidence: [{ paths: ['prior.txt'] }] } };
-  assert.deepEqual(prepareGitRead({ opts: { agent: 'codex-arbiter' }, arbiterInput }), historyGrant(['src/main.mjs']));
+  assert.deepEqual(prepareGitRead({ opts: { agent: 'codex-arbiter' }, arbiterInput, parentDir: null }), historyGrant(['src/main.mjs']));
 });
 
 test('D32 gives scout and build passes no git-read grant', () => {
-  const empty = { reviewScope: null, gitReadGrant: null };
-  assert.deepEqual(prepareGitRead({ opts: { agent: 'codex-scout' } }), empty);
-  assert.deepEqual(prepareGitRead({ opts: { agent: 'codex-build' } }), empty);
+  const empty = { reviewScope: null, gitReadGrant: null, parentLaunchId: null };
+  assert.deepEqual(prepareGitRead({ opts: { agent: 'codex-scout' }, parentDir: null }), empty);
+  assert.deepEqual(prepareGitRead({ opts: { agent: 'codex-build' }, parentDir: null }), empty);
 });
 
-test('D32 defers resumed passes without inspecting the order or repository', () => {
+function publishParent(parentDir) {
+  const { gitReadGrant: grant } = historyGrant(['frozen.mjs']);
+  const { recordFile, digest, launchId } = publishGitReadBinding({
+    runDir: parentDir, grant, agent: 'codex-advisor', phase: 'advise', repoRoot: parentDir,
+    budgetMinutes: 10, now: new Date(), homeRoot: parentDir,
+  });
+  fs.writeFileSync(path.join(parentDir, 'worker.json'), JSON.stringify({
+    git_read: { record_file: recordFile, digest, launch_id: launchId },
+  }), 'utf8');
+  return { grant, launchId, recordFile };
+}
+
+test('D32 resumes with the frozen grant without preparing a new review scope', () => withTempTree('launch-git-resume-', (parentDir) => {
+  const { grant, launchId } = publishParent(parentDir);
+  const opts = new Proxy({}, { get: () => assert.fail('Resume must use the frozen git-read grant.') });
+  assert.deepEqual(prepareGitRead({ opts, repoRoot: Symbol('unusable repository'), parentDir }), {
+    reviewScope: null, gitReadGrant: grant, parentLaunchId: launchId,
+  });
+}));
+
+test('D32 refuses a corrupt parent binding with the run diagnostic', () => withTempTree('launch-git-corrupt-', (parentDir) => {
+  const { recordFile } = publishParent(parentDir);
+  fs.appendFileSync(recordFile, '\n', 'utf8');
+  const prepared = prepareGitRead({ repoRoot: parentDir, parentDir });
+  assertUsageRefusal(prepared, 'corrupt-binding');
+}));
+
+test('the prepare-only caller can still defer a resume using only its name', () => {
   const opts = new Proxy({}, { get: () => assert.fail('Resume must defer new git-read preparation.') });
   assert.deepEqual(prepareGitRead({ opts, repoRoot: Symbol('unusable repository'), resumedFrom: 'prior-run' }), {
-    reviewScope: null, gitReadGrant: null,
+    reviewScope: null, gitReadGrant: null, parentLaunchId: null,
   });
 });
