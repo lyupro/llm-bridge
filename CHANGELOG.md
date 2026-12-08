@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The home `config.json` setting `settlementMarking` defaults to `false`. After the live checklist,
+  set it to `true` to register new launches and automatic recovery children as marked attempts
+  on supported hosts and volumes. To roll back, set it to `false` in every home where it was
+  enabled, wait for registrations that already read `true` to finish, and confirm that a new
+  registration is unmarked. Existing marked attempts stay readable and retain cleanup protection
+  (OW-098 D25).
+
 - The package ships an empty list of accepted host versions for the future host-tool channel, generated from probe records and not yet read at runtime (Plan_84 S2, OW-103 D4).
 
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
@@ -22,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (run contract 512354a87f42; OW-098)
 
 ### Changed
+
+- `llm-bridge prune <project> --purge` is refused until prune and registration share a project
+  lock. Named-run purge and gentle project cleanup remain available (OW-098 D26).
 
 - Prune and retention leave an unmarked run folder alone if its `status.json` is unreadable or
   damaged, or if its registration entry dangles. `prune --purge` refuses if it cannot inspect the

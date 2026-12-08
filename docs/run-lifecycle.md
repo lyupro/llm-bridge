@@ -195,16 +195,23 @@ complete job before detaching from the launcher.
    its folder first, and inside `~/.claude`, where run folders live in the worktree, the live writer's
    witness spent every tool call demanding the orchestrator revert a directory the tool itself had
    created. The module is given no run directory at all, so a check added there cannot leave one.
-10. The launcher creates a unique `<date_time>.rid1_<slug>` directory. On a name collision it appends
-    `-2`, `-3` and so on. The `runDirPath` helper still builds the unmarked `<date_time>_<slug>` name
-    for older callers.
-11. The shared registration first writes `status.json` with `state=running` and the launcher pid.
-    It then publishes `run-id.json`, captures the repository identity and publishes
-    `repository-identity.json` so a run that dies early still records which repository it came from.
-    Refusals before the folder exists do no Git work for this capture. A failure to publish either
-    record stops the launch before the `RUN=` line or worker order. After registration, stdout
-    receives the line `RUN=<directory> order-id=<id>`. The order id travels with the folder so a
-    reply naming a run can be checked against the order that was placed.
+10. The launcher calls `readSettlementMarking()` to reread the installed home's `config.json`
+    before reserving the run directory. Invalid configuration refuses the launch before the folder
+    exists. The launcher creates a unique `<date_time>.rid1_<slug>` directory and appends `-2`, `-3`
+    and so on on a name collision. The `runDirPath` helper still builds the legacy
+    `<date_time>_<slug>` name for older callers.
+11. The launcher passes the setting to `registerAttempt()`. With marking off, `registerRunAttempt()`
+    writes the startup `status.json` with `state=running` and the launcher pid, publishes
+    `run-id.json`, then captures and publishes `repository-identity.json`. With marking on,
+    `registerMarkedRunAttempt()` checks host and volume support and falls back to
+    `registerRunAttempt()` if either is unsupported. On a supported host and volume, it writes
+    startup status, publishes `run-registration.json` with the repository identity and records
+    the initial owner under the attempt gate before publishing `run-id.json` and
+    `repository-identity.json`.
+    Refusals before the folder exists do no Git work for this capture. A failure to publish a
+    registration record stops the launch before the `RUN=` line or worker order. After registration,
+    stdout receives the line `RUN=<directory> order-id=<id>`. The order id travels with the folder
+    so a reply naming a run can be checked against the order that was placed.
 12. On an unmarked attempt, the launcher records an unsafe `cmd.exe` argument, a handoff refusal,
     or a worker spawn failure through `meta.json` and `status.json` with status `FAIL` and state
     `aborted_pre_start`, then prints the reply. The state lets the next startup distinguish a free
@@ -247,6 +254,17 @@ complete job before detaching from the launcher.
     updates `status.json`, replacing the active `pid` with the worker pid and adding `runner_pid`.
 19. The launcher prints a `STARTED` line with the mode, slug, job label, and worker pid, followed by
     instructions for returning for the verdict, then exits with code `0`. It no longer waits here.
+
+### Turning settlement marking on and off
+
+After the live checklist, confirm that every CLI and runner copy that can reach the same run
+store is on this version. Set `"settlementMarking": true` in the home `config.json` to enable
+marking for new attempts on supported hosts and volumes (OW-098 D25).
+
+To roll back, set `"settlementMarking": false` in every home where it was enabled. Wait for
+registrations that already read `true` to finish, then confirm that a new registration is
+unmarked. Existing marked attempts remain readable and retain their
+[cleanup protection](#cleanup-protection).
 
 ## Attaching by job label
 
@@ -607,7 +625,10 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
 1. Unless recorded `meta.continuation_eligibility.automatic.allowed` is exactly `true`, publish
    the collected parent reply, commit its run record, and exit by its verdict as before.
 2. Otherwise call `reserveRecoveryChild` with the parent directory and verdict, plus the held gate
-   for a marked attempt. A refusal other than `authority-refused` records only
+   for a marked attempt. Before reserving the child's folder, `readSettlementMarking()` rereads the
+   installed home's `config.json`. The child uses the current marking setting and still inherits
+   the parent's frozen worker environment. Invalid configuration gives `config-invalid` before
+   the child's folder exists. A refusal other than `authority-refused` records only
    `status.json#recovery_refused: { reason, at }` (ISO timestamp), preserving `meta.json`,
    then follows the ordinary parent reply, commit and exit path. An `authority-refused` result on
    the marked path releases the gate and exits `FAIL` before closing or autocommitting.
@@ -617,10 +638,12 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
    with `child_run_id` is valid only when it equals the child's recorded run ID.
    Once the pointer is on disk, re-render the recorded parent reply, close the parent attempt and commit its run record.
    The child's `status.json#recovery` records `{ automatic: true, attempt: 2, parent, reserved_at }`.
-   The child folder carries the `.rid1_` marker. The same registration writes the child's startup
-   `status.json`, publishes its own `run-id.json`, then captures and publishes
-   `repository-identity.json` from the parent's `worker.json#repo`. Registration comes before the
-   child's environment, resume inputs and worker order.
+   The child folder carries the `.rid1_` name marker. The worker awaits `registerAttempt()` before
+   writing the child's environment, resume inputs and worker order. The shared registrar uses
+   `registerRunAttempt()` with marking off and `registerMarkedRunAttempt()` with marking on,
+   with the same fallback to unmarked registration on an unsupported host or volume. It writes
+   the child's startup status, run ID and repository identity using the parent's
+   `worker.json#repo` as the repository.
 4. Call `adoptRun(childDir, agent)` once to move the reply target, current run and crash identity together.
 5. Admit the child under its saved `order_id`. A refusal on the unmarked path writes a pre-start failure with
    `automatic continuation was not admitted: <reason>` and `Codex was not started; quota was not spent`,
@@ -740,7 +763,7 @@ give `refused`. A refusal or deferral writes nothing.
 A fresh external close of a gone owner records the end cause `abandoned` with proof `owner_gone`.
 The crash handler's `infrastructure_failure` and older records keep their recorded values.
 
-Step 7.4j switches on the settlement markers. Until then, no run reaches these repair paths.
+These repair paths apply to existing marked attempts even after settlement marking is turned off.
 
 ### Cleanup protection
 
@@ -756,13 +779,17 @@ matches the verified seal byte for byte. The cleanup rule gives one of these rea
 - `legacy` — the absence of a marker is proven, so settlement protection does not apply.
 - `settled` — the verified receipt matches the seal byte for byte, so protection is lifted.
 
-For an unmarked folder, a damaged `status.json` or a dangling registration entry prevents proof
-that the marker is absent. Until step 7.4j enables markers, the rule protects unmarked folders
-with damaged or unreadable records.
+For an unmarked folder, a damaged or unreadable `status.json` or a dangling registration entry
+prevents proof that the marker is absent, so the folder is protected.
 
 Automatic retention skips protected folders. Gentle `prune` skips and lists protected runs that
 would otherwise have transport removed. If you name such a run directly, `prune` refuses with its
-reason. `prune --purge` inspects the run or project deletion footprint without following links and
-refuses if it finds a protected attempt or cannot inspect the whole footprint. After confirmation,
-`prune` checks protection again just before deleting. If the installed home is too old to supply
-the protection rule, `prune` refuses to run.
+reason. `llm-bridge prune <project> <run> --purge` inspects the run's deletion footprint without
+following links and refuses if it finds a protected attempt or cannot inspect the whole footprint.
+After confirmation, `prune` checks protection again just before deleting. If the installed home
+is too old to supply the protection rule, `prune` refuses to run.
+
+`llm-bridge prune <project> --purge` is refused until prune and registration share a project lock
+(OW-098 D26). A new run could otherwise register during deletion and be removed with the project.
+Named-run purge and gentle project cleanup (`llm-bridge prune <project>`) still work under the
+existing protection checks.

@@ -513,7 +513,7 @@ cleaned advice stays valid. `prune --purge` removes the folder; the check then r
 llm-bridge prune <project> <run>            # remove transport weight from one run
 llm-bridge prune <project> <run> --purge    # remove the entire run directory
 llm-bridge prune <project>                  # remove weight from all runs older than 30 days
-llm-bridge prune <project> --purge          # remove the project directory
+llm-bridge prune <project> --purge          # refused until prune and registration share a project lock
 llm-bridge prune --all-projects             # remove weight everywhere; forbidden with --purge
 ```
 
@@ -532,11 +532,10 @@ There are three barriers before deletion, and no flag bypasses any of them:
 
 Age (`--older-than 30d`, `12h`, `2026-07-01`) is read **from the directory name**: a copied or
 restored directory lies about its date in the file system, but its name does not. The 30-day
-default belongs to gentle cleanup; `--purge` never adds an implicit age—`prune sbx2 --purge` means
-that directory, now.
+default belongs to gentle cleanup. Named-run purge applies an age filter only when you pass one.
 
 The gentle `prune` plan and report list each protected run that cleanup skipped, with its reason.
-With `--json`, the `protected` field appears only when the list is non-empty. A run or project
+With `--json`, the `protected` field appears only when the list is non-empty. Named-run
 purge is refused if the deletion footprint contains a protected attempt or cannot be fully inspected
 (see [Cleanup protection](run-lifecycle.md#cleanup-protection)).
 
@@ -620,6 +619,18 @@ identifiers live only here and do not appear in code.
 The `config.json` file belongs to the host, not the package: the installer creates it once
 with default values and never touches it again—not during `install --force`, `update`, or
 `uninstall`. Configured profiles survive package updates.
+
+`settlementMarking` is a boolean registration setting in the home `config.json`, separate from
+the Codex `--disable` switches. New homes seed it to `false`, and an absent key also means off.
+A non-boolean value refuses the attempt before its run folder is created. The runner reads the
+setting afresh before creating the folder for each new launch and each automatic recovery child.
+
+Leave it off until the operator enables it after the live checklist. Marking also requires a
+Windows named pipe or a Linux abstract socket for locking, plus hard-link support on the run
+volume (OW-098 D23). If the host or volume is unsupported, the attempt is registered unmarked.
+See [Artifact Formats](artifact-formats.md#run-registrationjson) for the files a marked attempt
+writes and [Turning settlement marking on and off](run-lifecycle.md#turning-settlement-marking-on-and-off)
+for rollout and rollback.
 
 The file a run reads is always the host one. `src/home/lib/brand-home.mjs` is the single resolver of
 that path—`LLM_BRIDGE_HOME` when set, otherwise `~/.lyupro/.llm-bridge/`—and both the CLI and the
