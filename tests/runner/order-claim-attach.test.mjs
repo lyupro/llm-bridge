@@ -141,6 +141,7 @@ test('launcher holds the claim from before abandonment until worker registration
     'of snapshot.files)',
     'writeBuildBefore({',
     "'cmd-argument-transport'",
+    'gitRead = publishGitReadBinding(',
     'writeWorkerOrder(runDir,',
     'const worker = spawn(',
     'writeStatus(runDir, { pid: worker.pid,',

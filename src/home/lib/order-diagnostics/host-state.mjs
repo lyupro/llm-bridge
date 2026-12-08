@@ -175,6 +175,11 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'host-state',
     message: ({ argument }) => `argument cannot be passed through cmd.exe (contains % or "): ${argument}`,
   }),
+  'git-read-binding-publication': Object.freeze({
+    data: Object.freeze(['message']),
+    category: 'host-state',
+    message: ({ message }) => `git-read binding could not be published: ${message}`,
+  }),
   'run-worker-start-failure': Object.freeze({
     data: Object.freeze(['message']),
     category: 'host-state',

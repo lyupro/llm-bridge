@@ -184,6 +184,12 @@ const REFUSALS = [
     why: 'the tree snapshot is already inside the folder, so the folder explains itself',
   },
   {
+    name: 'a Git-read binding that could not be published',
+    side: 'after',
+    marker: "'git-read-binding-publication'",
+    why: 'D32 publishes after the snapshot, so the registered run folder must stay readable',
+  },
+  {
     name: 'a worker that failed to spawn',
     side: 'after',
     marker: "'run-worker-start-failure'",

@@ -19,6 +19,7 @@ import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { BRAND_HOME } from '../brand-home.mjs';
 import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
 import { writeRunBytesAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
@@ -30,6 +31,7 @@ import { settleTaskInput } from './task-input.mjs';
 import { arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
 import { prepareGitRead } from './launch-git-read.mjs';
+import { publishGitReadBinding } from './git-read-publish.mjs';
 import { renderConventions } from './conventions.mjs';
 import { buildLaunchSnapshot } from './launch-snapshot.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
@@ -153,7 +155,6 @@ export async function launcher(argv = process.argv.slice(2)) {
 
     const preparedGitRead = prepareGitRead({ opts, repoRoot, resumedFrom, advisorTask, arbiterInput });
     if (preparedGitRead.refusal) die(preparedGitRead.refusal.text, { action: 'usage', exit: EXIT.USAGE });
-    // D32 pass 4 needs the grant frozen before the probe to publish the launch binding.
     const { reviewScope, gitReadGrant } = preparedGitRead;
 
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
@@ -266,7 +267,21 @@ export async function launcher(argv = process.argv.slice(2)) {
       console.log(reply);
       return EXIT.FAIL;
     }
-    writeWorkerOrder(runDir, { ...snapshot.workerOrder, launcherPid: process.pid });
+    // D32 requires the confirmed binding bytes before the worker order can reference them.
+    let gitRead;
+    try {
+      gitRead = publishGitReadBinding({
+        runDir, grant: gitReadGrant, agent: opts.agent, phase: opts.phase ?? null,
+        repoRoot, budgetMinutes: snapshot.workerOrder.budgetMinutes, now: new Date(), homeRoot: BRAND_HOME.root,
+      });
+    } catch (error) {
+      const { reply } = writeFailure(runDir, opts.agent,
+        orderDiagnosticMessage('git-read-binding-publication', { message: error.message }),
+        { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true });
+      console.log(reply);
+      return EXIT.FAIL;
+    }
+    writeWorkerOrder(runDir, { ...snapshot.workerOrder, launcherPid: process.pid, gitRead });
 
     // detached + unref + no stdio: the worker leaves the caller's process group, so a Ctrl+C
     // or a timeout kill aimed at the dispatcher's shell does not reach it, and it holds no

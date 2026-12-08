@@ -82,6 +82,7 @@ export const expectedData = {
   'sandbox-known-failure-deny-read-state-corrupt': ['part', 'file'],
   'scope-pattern-refusal': ['pattern'],
   'cmd-argument-transport': ['argument'],
+  'git-read-binding-publication': ['message'],
   'run-worker-start-failure': ['message'],
   'repository-detached-after-abandoned-run': ['run', 'branch'],
   'codex-not-started': [],
