@@ -78,7 +78,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
     'order-claim-input-valid',
     'advisor-task-text-required',
     'sandbox-probe-repository-required',
-    'cmd-argument-transport', 'git-read-binding-publication', 'run-worker-start-failure',
+    'cmd-argument-transport', 'git-read-binding-publication', 'git-read-binding-activation', 'run-worker-start-failure',
     'repository-detached-after-abandoned-run', 'codex-not-started',
     'subagent-model-env-pin', 'dispatcher-agent-input-known', 'dispatcher-prompt-text-required', 'dispatcher-refusal',
     'dispatcher-order-transcript-readable', 'dispatcher-order-refusal', 'dispatcher-receipt-conflict',

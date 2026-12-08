@@ -1,0 +1,34 @@
+/** Owns the worker's in-memory Git-read key and its launch lifetime (Plan_85 D32/D33). */
+import fs from 'node:fs';
+import path from 'node:path';
+import { activateBinding, decodeBindingRecord, newBindingToken, retireLaunch } from './git-binding.mjs';
+import { GIT_READ_RECORD_FILE } from './git-read-publish.mjs';
+
+export async function startGitRead({ runDir, order, stateDir, now }) {
+  const { git_read: binding } = order;
+  if (binding == null) return { token: null, finish: async () => {} };
+
+  const { record_file: file, digest, launch_id: launchId, expires_at: expiresAt } = binding;
+  const recordFile = path.resolve(runDir, file);
+  // D32 binds this pass to its own published file, including when a path names a symlink.
+  if (path.relative(runDir, recordFile) !== GIT_READ_RECORD_FILE || !fs.lstatSync(recordFile).isFile()) {
+    throw new Error(`record_file must identify a regular ${GIT_READ_RECORD_FILE} directly inside runDir`);
+  }
+  const record = decodeBindingRecord(fs.readFileSync(recordFile), digest);
+  if (typeof record === 'string') throw new Error(record);
+  if (record.launchId !== launchId) throw new Error('launch id mismatch');
+
+  let token;
+  try {
+    token = newBindingToken();
+    const result = await activateBinding({ stateDir, token, runDir, recordFile, digest, launchId, expiresAt });
+    if (!result.ok) throw new Error(result.reason);
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+
+  return {
+    token,
+    finish: async () => retireLaunch({ stateDir, launchId, now: now() }),
+  };
+}

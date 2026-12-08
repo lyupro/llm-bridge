@@ -4,7 +4,7 @@
  * It takes its whole order from worker.json, written by launcher.mjs into the run folder —
  * after the split that file is the only connection between the two halves. Read here:
  * `repo`, `agent`, `args`, `is_git_repo`, `budget_minutes`, `order_id`, `silence_policy`,
- * `recovery_policy`. Written there: those fields plus
+ * `recovery_policy`, `git_read`. Written there: those fields plus
  * `phase`, `slug`, `launcher_pid` and `scope_new`, which nothing here needs but a run folder read back
  * months later does. The launcher must write the selected phase's budget into worker.json before
  * spawning this half, so the worker never re-reads config.json and one run cannot acquire two
@@ -16,6 +16,8 @@ import path from 'node:path';
 import { readJsonFileSync } from '../json-file.mjs';
 import { collect, renderReply, exitCodeFor, AGENTS, writeFailure } from '../write-meta.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
+import { BRAND_HOME } from '../brand-home.mjs';
+import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { setRun, adoptRun, emitReply } from './run-context.mjs';
 import { writeBuildAfter } from './build-evidence.mjs';
 import { runCodex } from './codex-cmd.mjs';
@@ -26,6 +28,7 @@ import { orderClaimHolderText } from './order-claim.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
+import { startGitRead } from './worker-git-read.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
@@ -103,40 +106,55 @@ async function runPass(runDir, cfg, deps) {
     arming: cfg.recovery_policy?.watchdog?.arming ?? 'off',
     thresholdMs: cfg.silence_policy?.threshold_ms ?? null,
   });
-  const run = await deps.runCodex(
-    cfg.args,
-    fs.readFileSync(path.join(runDir, 'task.md'), 'utf8'),
-    path.join(runDir, 'events.jsonl'),
-    cfg.budget_minutes,
-    { cwd: cfg.repo, watchdog },
-  );
-  // This runner-owned fact cannot be forged through events.jsonl, which Codex can write.
-  // Written even when no deadline fired: `false` is the marker that a runner was watching,
-  // and an archived run with no field at all must stay distinguishable from a run that lived.
-  // `stdio_drained: false` separately records an exit that needed the grace fallback because
-  // a grandchild kept a pipe open, the distinction the 2026-08-06 incident made necessary.
-  writeStatus(runDir, {
-    stopped_on_deadline: run.stoppedOnDeadline,
-    elapsed_ms: run.elapsedMs,
-    stdio_drained: run.stdioDrained,
-    stop: buildStopRecord(run, runDir, cfg.agent),
-  });
-
-  if (cfg.agent === 'codex-build') writeBuildAfter({ runDir, repoRoot, isGitRepo: cfg.is_git_repo });
-
-  // Human-readable report is carried inside the schema: a read-only scout cannot write
-  // files itself, so the runner unpacks it.
-  const resultPath = path.join(runDir, AGENTS[cfg.agent].result);
-  if (cfg.agent !== 'codex-review') {
-    try {
-      const result = readJsonFileSync(resultPath);
-      if (result.report_markdown) fs.writeFileSync(path.join(runDir, 'report.md'), `${result.report_markdown}\n`);
-    } catch {
-      // No parseable result — write-meta.mjs turns that into FAIL with the log reason.
-    }
+  // D32 activates per pass. D33 keeps the key in worker memory until the retirement paths are ready.
+  let gitRead;
+  try {
+    gitRead = await startGitRead({ runDir, order: cfg, stateDir: BRAND_HOME.stateDir, now: () => new Date() });
+  } catch ({ message }) {
+    return writeFailure(runDir, cfg.agent, orderDiagnosticMessage('git-read-binding-activation', { message }), {
+      action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true,
+    });
   }
+  try {
+    const run = await deps.runCodex(
+      cfg.args,
+      fs.readFileSync(path.join(runDir, 'task.md'), 'utf8'),
+      path.join(runDir, 'events.jsonl'),
+      cfg.budget_minutes,
+      { cwd: cfg.repo, watchdog },
+    );
+    // This runner-owned fact cannot be forged through events.jsonl, which Codex can write.
+    // Written even when no deadline fired: `false` is the marker that a runner was watching,
+    // and an archived run with no field at all must stay distinguishable from a run that lived.
+    // `stdio_drained: false` separately records an exit that needed the grace fallback because
+    // a grandchild kept a pipe open, the distinction the 2026-08-06 incident made necessary.
+    writeStatus(runDir, {
+      stopped_on_deadline: run.stoppedOnDeadline,
+      elapsed_ms: run.elapsedMs,
+      stdio_drained: run.stdioDrained,
+      stop: buildStopRecord(run, runDir, cfg.agent),
+    });
 
-  // collect() writes meta.json and closes status.json; reply.txt comes last, so the launcher
-  // seeing a reply is proof the verdict behind it is already on disk.
-  return deps.collect(runDir, cfg.agent, run.exit);
+    if (cfg.agent === 'codex-build') writeBuildAfter({ runDir, repoRoot, isGitRepo: cfg.is_git_repo });
+
+    // Human-readable report is carried inside the schema: a read-only scout cannot write
+    // files itself, so the runner unpacks it.
+    const resultPath = path.join(runDir, AGENTS[cfg.agent].result);
+    if (cfg.agent !== 'codex-review') {
+      try {
+        const result = readJsonFileSync(resultPath);
+        if (result.report_markdown) fs.writeFileSync(path.join(runDir, 'report.md'), `${result.report_markdown}\n`);
+      } catch {
+        // No parseable result — write-meta.mjs turns that into FAIL with the log reason.
+      }
+    }
+
+    // collect() writes meta.json and closes status.json; reply.txt comes last, so the launcher
+    // seeing a reply is proof the verdict behind it is already on disk.
+    return await deps.collect(runDir, cfg.agent, run.exit);
+  } finally {
+    // D33: an unretired launch still dies at its expiry and is swept in pass 7; a failed
+    // retirement must not turn a verdict already on disk into a worker crash.
+    await gitRead.finish().catch(() => {});
+  }
 }

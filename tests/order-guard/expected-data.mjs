@@ -83,6 +83,7 @@ export const expectedData = {
   'scope-pattern-refusal': ['pattern'],
   'cmd-argument-transport': ['argument'],
   'git-read-binding-publication': ['message'],
+  'git-read-binding-activation': ['message'],
   'run-worker-start-failure': ['message'],
   'repository-detached-after-abandoned-run': ['run', 'branch'],
   'codex-not-started': [],

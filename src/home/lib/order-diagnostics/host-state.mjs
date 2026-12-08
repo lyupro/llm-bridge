@@ -180,6 +180,11 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'host-state',
     message: ({ message }) => `git-read binding could not be published: ${message}`,
   }),
+  'git-read-binding-activation': Object.freeze({
+    data: Object.freeze(['message']),
+    category: 'host-state',
+    message: ({ message }) => `git-read binding could not be activated: ${message}`,
+  }),
   'run-worker-start-failure': Object.freeze({
     data: Object.freeze(['message']),
     category: 'host-state',
