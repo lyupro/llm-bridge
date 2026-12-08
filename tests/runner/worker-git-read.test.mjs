@@ -12,12 +12,22 @@ import { gitReadRegistryDir, resolveBinding, tokenKey } from '../../src/home/lib
 import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { setWorkerDir } from '../../src/home/lib/runner/run-context.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
-import { startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
+import { GIT_READ_KEY_DELIVERY, gitReadPromptSuffix, startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
 import { exitCodeFor } from '../../src/home/lib/write-meta.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const now = () => new Date('2026-12-06T20:00:00.000Z');
 const agent = Object.keys(AGENTS).find((name) => !AGENTS[name].writes);
+
+test('D33 keeps delivery off and the prompt suffix explains the run key', () => {
+  const token = 'fixture-git-read-key';
+  const suffix = gitReadPromptSuffix(token);
+  assert.equal(GIT_READ_KEY_DELIVERY, false);
+  assert.ok(suffix.includes(token));
+  assert.match(suffix, /--binding <key> to llm-bridge git-read <operation>/);
+  assert.match(suffix, /valid only for this run/);
+  assert.match(suffix, /must not be written into files or reports/);
+});
 
 function fixture() {
   const homeRoot = makeTempTree('worker-git-read-');
@@ -141,7 +151,7 @@ test('a pass with failed activation records a pre-start failure without calling 
   assert.equal(exit, exitCodeFor('FAIL'));
 });
 
-test('a pass retires its live binding when Codex throws and keeps the task and options unchanged', async (t) => {
+test('a pass supplies its live key for scrubbing, keeps it out of the task and retires it when Codex throws', async (t) => {
   const f = fixture();
   const previousStateDir = BRAND_HOME.stateDir;
   BRAND_HOME.stateDir = f.stateDir;
@@ -163,13 +173,16 @@ test('a pass retires its live binding when Codex throws and keeps the task and o
       assert.equal(passedTask, task);
       assert.equal(eventsPath, path.join(f.runDir, 'events.jsonl'));
       assert.equal(budget, order.budget_minutes);
-      assert.deepEqual(Object.keys(options).sort(), ['cwd', 'watchdog']);
+      assert.deepEqual(Object.keys(options).sort(), ['cwd', 'secrets', 'watchdog']);
       assert.equal(options.cwd, order.repo);
+      assert.equal(options.secrets.length, 1);
       liveFiles = fs.readdirSync(registry);
       assert.equal(liveFiles.length, 2);
+      assert.ok(liveFiles.includes(`${tokenKey(options.secrets[0])}.json`));
       throw failure;
     },
   }), (error) => error === failure);
+  assert.equal(fs.readFileSync(path.join(f.runDir, 'task.md'), 'utf8'), task);
   const retiredFiles = fs.readdirSync(registry);
   assert.equal(retiredFiles.length, 1);
   assert.ok(liveFiles.includes(retiredFiles[0]));

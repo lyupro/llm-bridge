@@ -4,6 +4,13 @@ import path from 'node:path';
 import { activateBinding, decodeBindingRecord, newBindingToken, retireLaunch } from './git-binding.mjs';
 import { GIT_READ_RECORD_FILE } from './git-read-publish.mjs';
 
+// D33: switch on only after passes 7–8.
+export const GIT_READ_KEY_DELIVERY = false;
+
+export function gitReadPromptSuffix(token) {
+  return `\n\nThe git-read key for this run is ${token}. Pass it as --binding <key> to llm-bridge git-read <operation>. The key is valid only for this run and must not be written into files or reports.\n`;
+}
+
 export async function startGitRead({ runDir, order, stateDir, now }) {
   const { git_read: binding } = order;
   if (binding == null) return { token: null, finish: async () => {} };

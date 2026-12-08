@@ -28,7 +28,7 @@ import { orderClaimHolderText } from './order-claim.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
-import { startGitRead } from './worker-git-read.mjs';
+import { GIT_READ_KEY_DELIVERY, gitReadPromptSuffix, startGitRead } from './worker-git-read.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
@@ -106,7 +106,7 @@ async function runPass(runDir, cfg, deps) {
     arming: cfg.recovery_policy?.watchdog?.arming ?? 'off',
     thresholdMs: cfg.silence_policy?.threshold_ms ?? null,
   });
-  // D32 activates per pass. D33 keeps the key in worker memory until the retirement paths are ready.
+  // D32 activates per pass. D33 gates delivery until the retirement paths are ready.
   let gitRead;
   try {
     gitRead = await startGitRead({ runDir, order: cfg, stateDir: BRAND_HOME.stateDir, now: () => new Date() });
@@ -116,12 +116,13 @@ async function runPass(runDir, cfg, deps) {
     });
   }
   try {
+    const task = fs.readFileSync(path.join(runDir, 'task.md'), 'utf8');
     const run = await deps.runCodex(
       cfg.args,
-      fs.readFileSync(path.join(runDir, 'task.md'), 'utf8'),
+      task + (GIT_READ_KEY_DELIVERY && gitRead.token ? gitReadPromptSuffix(gitRead.token) : ''),
       path.join(runDir, 'events.jsonl'),
       cfg.budget_minutes,
-      { cwd: cfg.repo, watchdog },
+      { cwd: cfg.repo, watchdog, secrets: gitRead.token ? [gitRead.token] : [] },
     );
     // This runner-owned fact cannot be forged through events.jsonl, which Codex can write.
     // Written even when no deadline fired: `false` is the marker that a runner was watching,

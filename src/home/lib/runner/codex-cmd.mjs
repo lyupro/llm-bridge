@@ -15,6 +15,7 @@ import { MAX_LOG } from './git-state.mjs';
 import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { codexEnv } from './codex-env.mjs';
+import { createSecretScrubber } from './secret-scrub.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
 // last, and that tail carries `item.completed` — the result the verdict is read from. A quarter
@@ -163,8 +164,9 @@ export function spawnCaptured(command, args, options) {
  * own bounded file because text outside the JSONL protocol must remain distinguishable from
  * protocol events, and a line cut in half cannot be parsed back safely.
  */
-export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog } = {}) {
+export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, secrets = [] } = {}) {
   const onWindows = process.platform === 'win32';
+  const scrubber = createSecretScrubber(secrets);
   const deadlineMs =
     Number.isFinite(budgetMinutes) && budgetMinutes > 0
       ? budgetMinutes * 60 * 1000
@@ -221,7 +223,7 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
           pending = Buffer.alloc(0);
           return;
         }
-        eventsLog.write(line);
+        eventsLog.write(scrubber.line(line));
         arrivals.recordLine(written, line.length, receivedAt);
         written += line.length;
         newline = pending.indexOf(0x0a);
@@ -234,7 +236,7 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
     };
     const finish = () => {
       if (!cut && pending.length && written + pending.length <= MAX_LOG) {
-        eventsLog.write(pending);
+        eventsLog.write(scrubber.line(pending));
         arrivals.recordFragment(written, pending.length, pendingReceivedAt);
       }
       pending = Buffer.alloc(0);
@@ -281,7 +283,7 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
     child.stdout.on('data', appendEvents.append);
     child.stdout.on('end', appendEvents.finish);
     child.stderr.on('data', (chunk) => {
-      appendStderr(chunk);
+      appendStderr(scrubber.chunk(chunk));
     });
     // A log file that cannot be opened must not leave Codex spending quota unattended. Without
     // a listener the stream's 'error' event throws inside the worker, and the crash handler
@@ -355,6 +357,8 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
         try { child.stderr.destroy(); } catch {}
       }
       await arrivals.close();
+      const tail = scrubber.flush();
+      if (tail.length) appendStderr(tail);
       await close(stderrLog);
       await close(eventsLog);
       resolve({ exit, stoppedOnDeadline, watchdog: watchdog ? watchdog.record() : null,
