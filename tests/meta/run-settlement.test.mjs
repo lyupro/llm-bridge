@@ -211,7 +211,7 @@ test('distinguishes malformed JSON from invalid records', () => {
 });
 
 const invalidCases = [
-  ['wrong version', 'version', (f) => { f.version = 2; }],
+  ['wrong version', 'version', (f) => { f.version = 3; }],
   ['legacy ID', 'runId', (f) => { f.runId = 'legacy-v1-12345678'; }],
   ['uppercase UUID', 'runId', (f) => { f.runId = RUN_ID.toUpperCase(); }],
   ['non-string order ID', 'orderId', (f) => { f.orderId = 98; }],

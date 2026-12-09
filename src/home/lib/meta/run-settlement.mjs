@@ -5,6 +5,7 @@ import { isRecordedStatus } from '../runner/recorded-statuses.mjs';
 import { isRunId } from '../runner/run-id.mjs';
 import { LIFECYCLE, OUTCOME_REASON } from './run-classification.mjs';
 import { IDENTITY_KEYS, isRepositoryIdentityV1 } from './run-repository-identity.mjs';
+import { DELIVERY_V2_KEYS, SETTLEMENT_VERSION_V2, validateSettlementEvidenceV2 } from './run-settlement-v2.mjs';
 
 export const SETTLEMENT_FILE = 'settlement.json';
 export const SETTLEMENT_SEAL_FILE = 'settlement-seal.json';
@@ -45,7 +46,7 @@ const ARTIFACT_KEYS = ['path', 'sha256', 'reason'];
 const DELIVERY_KEYS = [
   'stdinSha256', 'taskBodySha256', 'bodyIncludedAndWriteCompleted', 'resumedFromRunId', 'reason',
 ];
-const MODEL_KEYS = ['served', 'servedSource', 'servedReason', 'requested', 'requestedSource'];
+export const MODEL_KEYS = Object.freeze(['served', 'servedSource', 'servedReason', 'requested', 'requestedSource']);
 
 const ISO_TIMESTAMP = /^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -54,9 +55,13 @@ export function requireField(condition, field, expectation) {
   if (!condition) throw new TypeError(`${field} ${expectation}`);
 }
 
-export function requireKeys(value, keys, prefix = '') {
+function requireRecord(value, field) {
   requireField(value !== null && typeof value === 'object' && !Array.isArray(value),
-    prefix || 'settlement', 'must be an object');
+    field, 'must be an object');
+}
+
+export function requireKeys(value, keys, prefix = '') {
+  requireRecord(value, prefix || 'settlement');
   const fieldName = (key) => prefix ? `${prefix}.${String(key)}` : String(key);
   for (const key of keys) {
     requireField(Object.prototype.propertyIsEnumerable.call(value, key), fieldName(key), 'is required');
@@ -68,6 +73,10 @@ export function requireKeys(value, keys, prefix = '') {
 
 export function isNullableString(value) {
   return value === null || typeof value === 'string';
+}
+
+export function isNullableSha256(value) {
+  return value === null || (typeof value === 'string' && SHA256.test(value));
 }
 
 export function isIsoTimestamp(value) {
@@ -105,7 +114,7 @@ function validateArtifact(artifact, field) {
   requireField(path === null || (typeof path === 'string' && path.length > 0
     && path !== '.' && path !== '..' && !/[\\/:\0]/.test(path)),
     `${field}.path`, 'must be an attempt-relative file name or null');
-  requireField(sha256 === null || (typeof sha256 === 'string' && SHA256.test(sha256)),
+  requireField(isNullableSha256(sha256),
     `${field}.sha256`, 'must be 64 lowercase hexadecimal characters or null');
   requireField(sha256 === null ? Object.values(GAP_REASON).includes(reason) : reason === null,
     `${field}.reason`, 'must be a gap reason when the hash is absent and null otherwise');
@@ -126,14 +135,18 @@ function validateModel(model) {
   requireField(model.servedSource === null, 'model.servedSource', 'must be null in v1');
   requireField(model.servedReason === GAP_REASON.not_reported || model.servedReason === GAP_REASON.not_captured,
     'model.servedReason', 'must be not_reported or not_captured in v1');
+  validateRequestedModel(model);
+}
+
+export function validateRequestedModel(model) {
   requireField(isNullableString(model.requested), 'model.requested', 'must be a string or null');
   requireField(model.requested === null ? model.requestedSource === null : typeof model.requestedSource === 'string',
     'model.requestedSource', 'must be a string when a model was requested and null otherwise');
 }
 
-export function validateSettlementV1(value) {
+function validateSettlementFields(value, version) {
   requireKeys(value, SETTLEMENT_KEYS);
-  requireField(value.version === SETTLEMENT_VERSION, 'version', 'must be 1');
+  requireField(value.version === version, 'version', `must be ${version}`);
   requireField(isRunId(value.runId), 'runId', 'must be a recorded run ID');
   requireField(isNullableString(value.orderId), 'orderId', 'must be a string or null');
   requireField(isNullableString(value.phase), 'phase', 'must be a string or null');
@@ -153,6 +166,10 @@ export function validateSettlementV1(value) {
   requireKeys(value.artifacts, ['task', 'report'], 'artifacts');
   validateArtifact(value.artifacts.task, 'artifacts.task');
   validateArtifact(value.artifacts.report, 'artifacts.report');
+}
+
+export function validateSettlementV1(value) {
+  validateSettlementFields(value, SETTLEMENT_VERSION);
   validateDelivery(value.delivery);
   validateModel(value.model);
   return true;
@@ -164,6 +181,10 @@ export function copyFields(value, keys) {
 
 export function buildSettlementV1(facts) {
   validateSettlementV1(facts);
+  return snapshotSettlement(facts, DELIVERY_KEYS);
+}
+
+function snapshotSettlement(facts, deliveryKeys) {
   const record = copyFields(facts, SETTLEMENT_KEYS);
 
   // D19 seals the historical identity as read, with a copy of the root commit list owned by the snapshot.
@@ -175,13 +196,28 @@ export function buildSettlementV1(facts) {
     task: Object.freeze(copyFields(facts.artifacts.task, ARTIFACT_KEYS)),
     report: Object.freeze(copyFields(facts.artifacts.report, ARTIFACT_KEYS)),
   });
-  record.delivery = Object.freeze(copyFields(facts.delivery, DELIVERY_KEYS));
+  record.delivery = Object.freeze(copyFields(facts.delivery, deliveryKeys));
   record.model = Object.freeze(copyFields(facts.model, MODEL_KEYS));
   return Object.freeze(record);
 }
 
+function validateSettlement(value) {
+  requireRecord(value, 'settlement');
+  switch (value.version) {
+    case SETTLEMENT_VERSION:
+      validateSettlementV1(value);
+      return DELIVERY_KEYS;
+    case SETTLEMENT_VERSION_V2:
+      validateSettlementFields(value, SETTLEMENT_VERSION_V2);
+      validateSettlementEvidenceV2(value);
+      return DELIVERY_V2_KEYS;
+    default:
+      throw new TypeError('version must be 1 or 2');
+  }
+}
+
 export function settlementBytes(record) {
-  validateSettlementV1(record);
+  validateSettlement(record);
   return Buffer.from(`${JSON.stringify(record, null, 2)}\n`, 'utf8');
 }
 
@@ -196,5 +232,6 @@ export function parseRecordJsonBytes(buffer, file, recordName) {
 }
 
 export function parseSettlementBytes(buffer) {
-  return buildSettlementV1(parseRecordJsonBytes(buffer, SETTLEMENT_FILE, 'Settlement'));
+  const record = parseRecordJsonBytes(buffer, SETTLEMENT_FILE, 'Settlement');
+  return snapshotSettlement(record, validateSettlement(record));
 }
