@@ -6,11 +6,13 @@
  * dispatcher branches on it.
  */
 import { EXIT } from './exit-codes.mjs';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { AGENTS } from '../write-meta.mjs';
 import { isAbsoluteTaskFilePath } from '../order-values.mjs';
 import { firstShellUnsafeSequence } from '../shell-unsafe.mjs';
 import { parseTaskDocument, resumeBodyHeading } from './task-file.mjs';
+import { sliceTaskBodyBytes } from './task-body-bytes.mjs';
 import { parseTaskHeader, taskHeaderRefusal } from '../task-header.mjs';
 import { renderOrderHeaderHelp } from '../order-schema.mjs';
 import { orderRuleMessage, orderRefusalAt } from '../order-rules.mjs';
@@ -69,12 +71,13 @@ export function readTaskDocument(opts) {
     if (!isAbsoluteTaskFilePath(taskFile)) {
       refuse(orderRuleMessage('task-file-path', { value: taskFile }));
     }
-    let fileText;
+    let fileBytes;
     try {
-      fileText = fs.readFileSync(taskFile, 'utf8');
+      fileBytes = fs.readFileSync(taskFile);
     } catch (err) {
       refuse(orderDiagnosticMessage('task-file-readable', { message: err.message }));
     }
+    const fileText = fileBytes.toString('utf8');
     if (!fileText.trim()) refuse(orderRuleMessage('task-body-required', { channel: TASK_FILE_FLAG.name, taskFile }));
     // Plan_75 D5, 2026-10-03 20:42: validate raw metadata before sections can hide a grant.
     const parsed = parseTaskHeader(fileText);
@@ -89,7 +92,9 @@ export function readTaskDocument(opts) {
     } catch (err) {
       refuse(orderRefusalAt(taskFile, err.message));
     }
-    return { ...document, header: parsed };
+    const bytes = sliceTaskBodyBytes(fileBytes, parsed.entries.length);
+    const taskBody = { channel: 'file', bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
+    return { ...document, header: parsed, taskBody };
   }
   if (!stdinText.trim()) refuse(orderRuleMessage('task-body-required', { channel: 'stdin' }));
   const parsed = parseTaskHeader(stdinText);
@@ -99,7 +104,11 @@ export function readTaskDocument(opts) {
   const bodyRefusal = resumeBodyRefusal(parsed);
   if (bodyRefusal) refuse(bodyRefusal);
   try {
-    return { ...parseTaskDocument(parsed.body), header: parsed };
+    return {
+      ...parseTaskDocument(parsed.body),
+      header: parsed,
+      taskBody: { channel: 'stdin', bytes: null, sha256: null },
+    };
   } catch (err) {
     refuse(err.message);
   }

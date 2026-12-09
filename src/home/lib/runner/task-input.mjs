@@ -15,7 +15,7 @@ import { orderRuleMessage, orderLabelReason } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 
 export function settleTaskInput(opts) {
-  const { task, header, questions: fileQuestions, verify: fileVerify } = readTaskDocument(opts);
+  const { task, header, taskBody, questions: fileQuestions, verify: fileVerify } = readTaskDocument(opts);
   const { order, problems } = orderFromHeader(opts.agent, header);
   if (problems.length) {
     die(renderOrderProblems(opts.agent, problems), { action: 'usage' });
@@ -84,5 +84,5 @@ export function settleTaskInput(opts) {
   if (opts.noWait && opts.continue) {
     die(orderDiagnosticMessage('no-wait-grant-conflict', { grant: orderInputName(header.grant.kind) }), { action: 'usage' });
   }
-  return { task, header };
+  return { task, header, taskBody };
 }
