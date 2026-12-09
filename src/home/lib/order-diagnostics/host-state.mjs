@@ -65,6 +65,16 @@ export const DIAGNOSTICS = Object.freeze({
       return `Invalid runs move record ${file}: ${defect}`;
     },
   }),
+  'git-read-preflight-refusal': Object.freeze({
+    data: Object.freeze(['cause', 'command', 'expected', 'observed']),
+    category: 'host-state',
+    message: ({ cause, command, expected, observed }) => [
+      `git-evidence-unavailable: ${cause}`,
+      ...Object.entries({ command, expected, observed })
+        .filter(([label, value]) => value !== undefined && value !== '' && (value !== null || label === 'observed'))
+        .map(([label, value]) => `${label}: ${typeof value === 'string' ? value : JSON.stringify(value)}`.replace(/\s+/g, ' ')),
+    ].join('\n'),
+  }),
   'sandbox-probe-reason': Object.freeze({
     data: Object.freeze(['variant', 'form', 'status', 'signal']),
     category: 'host-state',

@@ -155,6 +155,12 @@ const REFUSALS = [
     why: 'Plan_85 D32: an unresolvable review target costs no probe and leaves no run folder',
   },
   {
+    name: 'a failed git-read preflight with key delivery enabled',
+    side: 'before',
+    marker: "die(decision.refuse, { action: 'git-read-preflight', exit: EXIT.FAIL })",
+    why: 'Plan_85 D29/D38: the sandbox CLI must reach this installation before an attempt can receive a key',
+  },
+  {
     name: 'a dead host sandbox',
     side: 'before',
     marker: "die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' })",

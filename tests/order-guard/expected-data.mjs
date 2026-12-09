@@ -84,6 +84,7 @@ export const expectedData = {
   'cmd-argument-transport': ['argument'],
   'git-read-binding-publication': ['message'],
   'git-read-binding-activation': ['message'],
+  'git-read-preflight-refusal': ['cause', 'command', 'expected', 'observed'],
   'run-worker-start-failure': ['message'],
   'repository-detached-after-abandoned-run': ['run', 'branch'],
   'codex-not-started': [],

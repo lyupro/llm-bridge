@@ -16,7 +16,7 @@ const actionsByExit = {
     'fail-build-write-refusal-confirmed', 'fail-build-write-refusal-not-confirmed', 'fail-build-write-refusal-unmeasured',
     'fail-no-result', 'fail-output-limit', 'capacity-then-silence', 'runner-fault', 'run-in-progress',
     'runs-root-retired', 'availability-unconfirmed', 'readiness-unconfirmed', 'codex-home-root',
-    'advisor-scope-result', 'grant-decision', 'usage', 'git-dubious-ownership'],
+    'advisor-scope-result', 'grant-decision', 'usage', 'git-dubious-ownership', 'git-read-preflight'],
   USAGE: ['usage', 'restart-window', 'grant-decision', 'repository-detached', 'sandbox-dead'],
   LIMIT: ['limit'],
   PENDING: ['pending', 'pending-no-run'],

@@ -14,6 +14,18 @@ import { makeTempTree } from '../temp-tree.mjs';
 const WORKER_MODES = ['spawn', 'error', 'forbidden'];
 const PROBE_MODES = ['marker', 'real', 'forbidden'];
 
+export const gitReadHandshakeFixtureSource = `
+import { resolve as launcherMocksResolve } from 'node:path';
+import { BRAND_HOME as launcherMocksBrandHome } from ${JSON.stringify(new URL('../../src/home/lib/brand-home.mjs', import.meta.url).href)};
+import { directoryDigest as launcherMocksDirectoryDigest } from ${JSON.stringify(new URL('../../src/home/lib/kernel-lock.mjs', import.meta.url).href)};
+import { GIT_READ_COMMAND_PROTOCOL as launcherMocksProtocol } from ${JSON.stringify(new URL('../../src/home/lib/runner/git-read-command.mjs', import.meta.url).href)};
+const launcherMocksHandshakeLine = () => JSON.stringify({
+  ok: true, outcome: 'handshake', homeRoot: launcherMocksResolve(launcherMocksBrandHome.root),
+  homeId: launcherMocksDirectoryDigest(launcherMocksBrandHome.root),
+  commandProtocol: launcherMocksProtocol, homeProtocol: launcherMocksProtocol,
+});
+`;
+
 let fakeCodexBin = null;
 
 /**
@@ -34,7 +46,7 @@ export function fixtureTask(agent, text) {
   return agent === 'codex-build' ? `advice: mechanical\n\n${text}` : text;
 }
 
-export function launcherProcessMocks({ worker, probe, workerPid = 999999, probeDelayMs = 0 }) {
+export function launcherProcessMocks({ worker, probe, workerPid = 999999, probeDelayMs = 0, handshake }) {
   if (!WORKER_MODES.includes(worker)) throw new TypeError(`Unknown worker mock: ${worker}`);
   if (!PROBE_MODES.includes(probe)) throw new TypeError(`Unknown probe mock: ${probe}`);
   if (workerPid !== 999999 && workerPid !== 'parent') throw new TypeError(`Unknown worker pid mock: ${workerPid}`);
@@ -47,6 +59,7 @@ export function launcherProcessMocks({ worker, probe, workerPid = 999999, probeD
 import { EventEmitter as LauncherMocksEventEmitter } from 'node:events';
 import { PassThrough as LauncherMocksPassThrough } from 'node:stream';
 import { delimiter as launcherMocksDelimiter } from 'node:path';
+${gitReadHandshakeFixtureSource}
 const launcherMocksRealSpawn = childProcess.spawn;
 const launcherMocksRealSpawnSync = childProcess.spawnSync;
 const launcherMocksWorker = ${JSON.stringify(worker)};
@@ -54,6 +67,7 @@ const launcherMocksProbe = ${JSON.stringify(probe)};
 const launcherMocksWorkerPid = ${JSON.stringify(workerPid)};
 const launcherMocksProbeDelayMs = ${JSON.stringify(probeDelayMs)};
 const launcherMocksFakeBin = ${JSON.stringify(fakeBin)};
+const launcherMocksHandshake = ${JSON.stringify(handshake)};
 if (launcherMocksFakeBin) {
   const launcherMocksPathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') || 'PATH';
   process.env[launcherMocksPathKey] = [launcherMocksFakeBin, process.env[launcherMocksPathKey]]
@@ -62,13 +76,19 @@ if (launcherMocksFakeBin) {
 // A probe is recognised by the word sandbox, not by "anything that is not git": probeCodexAvailability()
 // runs before the sandbox probe, and forbidding it failed an honest test (A3b-1).
 // On Windows the whole Codex command line is one cmd.exe argument, hence the token search.
-const launcherMocksIsProbe = (args = []) => /(?:^|[\\s"])sandbox(?:[\\s"]|$)/.test(args.join(' '));
+const launcherMocksIsHandshake = (args) => /(?:^|[\\s"])git-read\\s+--handshake(?:[\\s"]|$)/.test(args.join(' '));
+const launcherMocksIsProbe = (args) => !launcherMocksIsHandshake(args)
+  && /(?:^|[\\s"])sandbox(?:[\\s"]|$)/.test(args.join(' '));
+const launcherMocksHandshakeResult = () => launcherMocksHandshake ?? {
+  status: 0, stdout: launcherMocksHandshakeLine() + '\\n', stderr: '',
+};
 
 // Plan_85 D25: the runner starts git by its absolute path, so git is recognised by file name.
 const launcherMocksIsGit = (command) => /(?:^|[\\\\/])git(?:\\.exe)?$/i.test(String(command));
 
 childProcess.spawnSync = (command, args = [], options) => {
   if (launcherMocksIsGit(command) || launcherMocksProbe === 'real') return launcherMocksRealSpawnSync(command, args, options);
+  if (launcherMocksIsHandshake(args)) return launcherMocksHandshakeResult();
   if (!launcherMocksIsProbe(args)) {
     return { status: 0, signal: null, error: null, stderr: '', stdout: launcherMocksProbe === 'marker' ? 'llm-bridge-sandbox-ok' : '' };
   }
@@ -97,6 +117,9 @@ childProcess.spawn = (command, args = [], options) => {
   if (launcherMocksProbe === 'forbidden' && launcherMocksIsProbe(args)) {
     throw new Error('A skipped probe must not spawn Codex');
   }
+  const result = launcherMocksIsHandshake(args) ? launcherMocksHandshakeResult() : {
+    status: 0, stdout: launcherMocksIsProbe(args) ? 'llm-bridge-sandbox-ok\\n' : '', stderr: '',
+  };
   const child = new LauncherMocksEventEmitter();
   child.pid = 999998;
   child.stdin = null;
@@ -108,13 +131,13 @@ childProcess.spawn = (command, args = [], options) => {
     ? (finish) => setTimeout(finish, launcherMocksProbeDelayMs) : setImmediate;
   finishProbe(() => {
     child.emit('spawn');
-    child.stdout.end(launcherMocksIsProbe(args) ? 'llm-bridge-sandbox-ok\\n' : '');
-    child.stderr.end();
+    child.stdout.end(result.stdout);
+    child.stderr.end(result.stderr);
     // Node's order: 'close' only after stdio has drained. Emitting it in the same tick as end()
     // would hand a close-driven reader an empty stdout, and the probe would miss its marker.
     setImmediate(() => {
-      child.emit('exit', 0, null);
-      setImmediate(() => child.emit('close', 0, null));
+      child.emit('exit', result.status, null);
+      setImmediate(() => child.emit('close', result.status, null));
     });
   });
   return child;

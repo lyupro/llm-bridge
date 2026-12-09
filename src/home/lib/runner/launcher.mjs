@@ -16,6 +16,7 @@ import {
   abandonedBranchDrift,
 } from '../write-meta.mjs';
 import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
+import { AGENTS } from '../agents.mjs';
 import { orderInputName } from '../order-schema.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
@@ -34,7 +35,9 @@ import { retireLaunch } from './git-binding.mjs';
 import { reconcileGitReadLaunches } from './git-read-reconcile.mjs';
 import { retireRunGitRead } from './git-read-retire-run.mjs';
 import { prepareGitRead } from './launch-git-read.mjs';
+import { checkGitReadCommand } from './git-read-preflight.mjs';
 import { publishGitReadBinding } from './git-read-publish.mjs';
+import { GIT_READ_KEY_DELIVERY } from './worker-git-read.mjs';
 import { renderConventions } from './conventions.mjs';
 import { buildLaunchSnapshot } from './launch-snapshot.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
@@ -93,6 +96,32 @@ export const runDirPath = (root, slug, runStamp = stamp()) => {
   const directorySlug = stripped || String(slug);
   return path.join(root, `${runStamp}_${directorySlug}`);
 };
+
+// D38 changes the consequence of a failed D29 check when key delivery is enabled.
+export function gitReadPreflightDecision({ result, delivery }) {
+  if (result?.outcome === 'ok') return {};
+  const { command, expected } = result ?? {};
+  let cause = 'unknown-result';
+  let observed = result?.observed === undefined ? result?.stderrTail : result.observed;
+  if (result instanceof Error) {
+    cause = 'exception';
+    observed = result.message;
+  } else if (result?.outcome === 'skipped') {
+    cause = 'not verified on this platform';
+  } else if (result?.outcome === 'refused') {
+    cause = result.cause ?? cause;
+  }
+  if (delivery) {
+    return { refuse: orderDiagnosticMessage('git-read-preflight-refusal', { cause, command, expected, observed }) };
+  }
+  const detail = [command, observed].filter((value) => value !== undefined && value !== '')
+    .map((value) => typeof value === 'string' ? value : JSON.stringify(value)).join(': ');
+  const summary = `Git-read preflight: ${cause}${detail ? ` (${detail})` : ''}`.replace(/\s+/g, ' ');
+  const guidance = '. Key delivery is off; the launch continues. Refresh the llm-bridge CLI found inside the sandbox from the same installation before key delivery is enabled.';
+  const limit = 300 - guidance.length;
+  const excerpt = summary.length > limit ? `${summary.slice(0, limit - 1)}…` : summary;
+  return { warn: excerpt + guidance };
+}
 
 /**
  * Everything a run needs before a single token of someone else's quota is spent, and every
@@ -174,6 +203,14 @@ export async function launcher(argv = process.argv.slice(2)) {
     if (availability) die(availability.text, { action: availability.action, exit: EXIT.FAIL });
     const homeRootRefusal = await codexHomeRootRefusal({ agent: opts.agent, repoRoot });
     if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL });
+    let gitReadPreflight;
+    if (AGENTS[opts.agent]?.writes === false) {
+      gitReadPreflight = await checkGitReadCommand({ agent: opts.agent, repo: repoRoot })
+        .catch((error) => error instanceof Error ? error : new Error(String(error)));
+      const decision = gitReadPreflightDecision({ result: gitReadPreflight, delivery: GIT_READ_KEY_DELIVERY });
+      if (decision.refuse) die(decision.refuse, { action: 'git-read-preflight', exit: EXIT.FAIL });
+      if (decision.warn) process.stderr.write(`${decision.warn}\n`);
+    }
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot });

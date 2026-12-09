@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
 import { SANDBOX_PROBE_MARKER } from '../../src/home/lib/runner/sandbox-probe.mjs';
-import { launcherProcessMocks } from './launcher-mocks.mjs';
+import { gitReadHandshakeFixtureSource, launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 
 const RUN_CODEX = fileURLToPath(new URL('../../src/home/lib/run-codex.mjs', import.meta.url));
@@ -42,6 +42,7 @@ function installFakeCodex(root, scenario) {
   fs.mkdirSync(bin);
   fs.writeFileSync(script, `
 import fs from 'node:fs';
+${gitReadHandshakeFixtureSource}
 const args = process.argv.slice(2);
 fs.appendFileSync(new URL('./codex-calls.jsonl', import.meta.url), JSON.stringify(args) + '\\n');
 if (args[0] === '--version') {
@@ -50,7 +51,9 @@ if (args[0] === '--version') {
   console.log('Logged in using ChatGPT');
 } else if (args[0] === 'sandbox') {
   const scenario = ${JSON.stringify(scenario)};
-  if (scenario === 'dead') {
+  if (args.includes('git-read') && args.includes('--handshake')) {
+    console.log(launcherMocksHandshakeLine());
+  } else if (scenario === 'dead') {
     console.error(${JSON.stringify(SANDBOX_FAILURE)});
     process.exitCode = 1;
   } else if (scenario === 'changed-flags' && args.includes('-c')) {
@@ -77,7 +80,8 @@ function fakeEnv(tree, scenario) {
 
 function calls(root) {
   const log = path.join(root, 'codex-calls.jsonl');
-  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split(/\r?\n/).map(JSON.parse) : [];
+  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split(/\r?\n/).map(JSON.parse)
+    .filter((args) => !(args.includes('git-read') && args.includes('--handshake'))) : [];
 }
 
 function baseArgs(agent, repo) {
@@ -308,5 +312,6 @@ ${launcherProcessMocks({ worker: 'spawn', probe: 'forbidden' })}
 
   assert.equal(output.status, 0, `${output.stdout}\n${output.stderr}`);
   assert.deepEqual(runStatus(output).sandbox_probe, { outcome: 'skipped' });
-  assertSilentProbe(output);
+  assert.doesNotMatch(output.stdout, /llm-bridge-sandbox-ok|sandbox probe|sandbox flags/i);
+  assert.match(output.stderr, /^Git-read preflight: not verified on this platform\.[^\r\n]*\r?\n$/);
 });
