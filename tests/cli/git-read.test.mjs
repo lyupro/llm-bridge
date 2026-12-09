@@ -61,6 +61,7 @@ test('typed operations pass exactly their operands and the verbatim binding to t
   const homeRoot = makeTempTree('git-read-cli-grammar-');
   const { calls } = await installEntry(homeRoot, `
     export const GIT_READ_COMMAND_PROTOCOL = 1;
+    export { gitReadHandshake } from ${JSON.stringify(COMMAND_ENTRY)};
     export const calls = [];
     export function runGitReadCommand(request) {
       calls.push(request);
@@ -127,6 +128,7 @@ test('the executable prints help only for a help request and emits one UTF-8 JSO
   const homeRoot = makeTempTree('git-read-cli-executable-');
   await installEntry(homeRoot, `
     export const GIT_READ_COMMAND_PROTOCOL = 1;
+    export { gitReadHandshake } from ${JSON.stringify(COMMAND_ENTRY)};
     export function runGitReadCommand({ operation, token }) {
       if (operation === 'status') {
         return { ok: true, operation, output: 'révision\\n' + token, receipt: ${JSON.stringify(RECEIPT)} };
@@ -216,7 +218,7 @@ test('the installed command authorizes a live launch and refuses the same bindin
   const { evidenceCalls } = await installEntry(homeRoot, `
     import { runGitReadCommand as run } from ${JSON.stringify(COMMAND_ENTRY)};
     import { gitRead } from ${JSON.stringify(GIT_READ)};
-    export { GIT_READ_COMMAND_PROTOCOL } from ${JSON.stringify(COMMAND_ENTRY)};
+    export { GIT_READ_COMMAND_PROTOCOL, gitReadHandshake } from ${JSON.stringify(COMMAND_ENTRY)};
     export const evidenceCalls = [];
     function evidence(request) {
       evidenceCalls.push(request);

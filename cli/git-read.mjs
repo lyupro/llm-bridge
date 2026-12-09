@@ -4,6 +4,7 @@ import { loadHomeModule } from './home-module.mjs';
 import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
 
 const CLI_NAME = CLI_NAMES[0];
+const COMMAND_PROTOCOL = 1;
 
 const OPERATIONS = ['status', 'diff-head', 'diff-base', 'show', 'log'];
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
@@ -41,10 +42,11 @@ function parseOperands(operation, args) {
 }
 
 function validateEntry(entry) {
-  if (entry.GIT_READ_COMMAND_PROTOCOL !== 1 || typeof entry.runGitReadCommand !== 'function') {
-    throw new Error('Expected Git-read command protocol 1 and a runGitReadCommand export');
+  if (entry.GIT_READ_COMMAND_PROTOCOL !== COMMAND_PROTOCOL ||
+      typeof entry.runGitReadCommand !== 'function' || typeof entry.gitReadHandshake !== 'function') {
+    throw new Error(`Expected Git-read command protocol ${COMMAND_PROTOCOL}, a runGitReadCommand export, and a gitReadHandshake export`);
   }
-  return entry.runGitReadCommand;
+  return entry;
 }
 
 function help(io) {
@@ -64,18 +66,23 @@ async function handler(argv, io, { homeRoot, cwd = process.cwd(), now = new Date
     return exitCode;
   }
 
-  if (!OPERATIONS.includes(operation)) {
-    return print({ ok: false, outcome: 'usage', reason: 'Expected a git-read operation.' }, 2);
+  const handshake = operation === '--handshake' && argv.length === 1;
+  let operands;
+  if (!handshake) {
+    if (!OPERATIONS.includes(operation)) {
+      return print({ ok: false, outcome: 'usage', reason: 'Expected a git-read operation.' }, 2);
+    }
+    if (binding !== '--binding' || !token) {
+      return print({ ok: false, outcome: 'usage', reason: 'An operation must be followed by --binding <key>.' }, 2);
+    }
+    const parsed = parseOperands(operation, args);
+    if (parsed.error) return print({ ok: false, outcome: 'usage', reason: parsed.error }, 2);
+    operands = parsed.operands;
   }
-  if (binding !== '--binding' || !token) {
-    return print({ ok: false, outcome: 'usage', reason: 'An operation must be followed by --binding <key>.' }, 2);
-  }
-  const { operands, error: operandError } = parseOperands(operation, args);
-  if (operandError) return print({ ok: false, outcome: 'usage', reason: operandError }, 2);
 
   let result;
   try {
-    const { value: runGitReadCommand, root, error } = await loadHomeModule({
+    const { value: entry, root, error } = await loadHomeModule({
       command: 'git-read',
       what: 'the Git-read command',
       relativePath: 'lib/runner/git-read-command.mjs',
@@ -83,6 +90,13 @@ async function handler(argv, io, { homeRoot, cwd = process.cwd(), now = new Date
       homeRoot,
     });
     if (error) return print({ ok: false, outcome: 'home-unavailable', reason: error }, 1);
+    const { gitReadHandshake, runGitReadCommand } = entry;
+    if (handshake) {
+      const { homeRoot: installedRoot, homeId, homeProtocol } = await gitReadHandshake({ homeRoot: root });
+      return print({
+        ok: true, outcome: 'handshake', homeRoot: installedRoot, homeId, commandProtocol: COMMAND_PROTOCOL, homeProtocol,
+      }, 0);
+    }
     result = await runGitReadCommand({ homeRoot: root, token, operation, operands, cwd, now });
   } catch {
     return print({ ok: false, outcome: 'home-unavailable', reason: HOME_FAILURE }, 1);
@@ -99,6 +113,7 @@ export const GIT_READ_COMMAND = {
     `${CLI_NAME} git-read diff-base --binding <key> [--paths <path> [<path> ...]]`,
     `${CLI_NAME} git-read show --binding <key> --commit <full-object-id> [--paths <path> [<path> ...]]`,
     `${CLI_NAME} git-read log --binding <key> --count <positive-decimal-integer> [--paths <path> [<path> ...]]`,
+    `${CLI_NAME} git-read --handshake`,
     `${CLI_NAME} git-read --help`,
   ],
   section: 'public',
