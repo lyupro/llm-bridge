@@ -49,6 +49,7 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('src/home/lib/atomic-json.mjs', 'renameSync', 1, 'Publishes atomic run records (OW-067), including arbiter-input.json, report.md (OW-097 D4), and the initial attempt-owner.json (OW-098 7.4j).'),
   outside('src/home/lib/atomic-json.mjs', 'unlinkSync', 1, 'Removes only the owned temporary after a failed run record (OW-067) or report.md (OW-097 D4) publication.'),
   outside('src/home/lib/config-edit.mjs', 'rmdir', 1, 'Removes empty ancestors of the home root that this edit created, above the home.'),
+  outside('src/home/lib/kernel-file-lock.mjs', 'openSync', 1, 'Creates the stable Darwin attempt lock file inside the run folder (OW-098 D28).'),
   outside('src/home/lib/file-lock.mjs', 'mkdir', 1, 'Raw route of the lock, taken only after writer.assertOutside proves the lock is beyond the home (Codex rules registry).'),
   outside('src/home/lib/file-lock.mjs', 'open', 2, 'Exclusive outside-home opens for the Codex rules registry and non-stealing rules lock, checked by writer.assertOutside (Plan_83 D2 / Plan_65 A5 / OW-086).'),
   outside('src/home/lib/file-lock.mjs', 'rm', 1, 'Raw route of the lock, taken only after writer.assertOutside proves the lock is beyond the home (Codex rules registry).'),
