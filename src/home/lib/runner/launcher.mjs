@@ -27,11 +27,10 @@ import { writeOwnedRefusal } from './owned-refusal.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
-import { questionsFromTexts, questionListLines } from './question-kind.mjs';
-import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
+import { questionsFromTexts } from './question-kind.mjs';
 import { arbiterInputSection, arbiterStatusFields } from './arbiter-launch.mjs';
 import { schemaFor } from './schemas.mjs';
-import { INSTRUCTIONS } from './prompts.mjs';
+import { assembleTaskPrompt } from './task-prompt.mjs';
 import { git, branchName, worktreeSnapshot, reviewScope } from './git-state.mjs';
 import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { markRunDirPath } from './run-id.mjs';
@@ -49,7 +48,6 @@ import { unsafeForCmd } from './codex-cmd.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
 import { cleanupRetention } from '../retention.mjs';
-import { renderConventions } from './conventions.mjs';
 import { validateNewScope, validateScope } from './scope-check.mjs';
 import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
@@ -72,7 +70,7 @@ const RUNNER_ENTRY = fileURLToPath(new URL('../run-codex.mjs', import.meta.url))
 export async function launcher(argv = process.argv.slice(2)) {
   loadRunEnv();
   const opts = parseArgs(argv);
-  const { task: taskText, header } = settleTaskInput(opts);
+  const { task: taskText, header, taskBody } = settleTaskInput(opts);
   opts.phase = resolveRunPhase(opts, RUN_ENV.budgets);
   const resolution = runsRootResolution();
   // Plan_59 D5/D6: blind choices and design authority must be checked before the paid probe.
@@ -249,49 +247,17 @@ export async function launcher(argv = process.argv.slice(2)) {
     // wandered off task raises.
     fs.writeFileSync(path.join(runDir, 'env.json'), `${JSON.stringify(RUN_ENV, null, 2)}\n`);
 
+    let taskBodyLocation = null;
     if (resumedFrom) {
       writeResumeArtifacts({ runDir, inputs: resumeInputs, note: taskText,
         situationKind: resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) });
     } else {
-      // The extra sections carry the two things prose could not enforce: what has to be answered,
-      // and what may be edited. Both also go to disk as questions.json / scope.txt, so the verdict
-      // is computed from the same list Codex was handed, not from a second reading of the wording.
-      const sections = [`## Operator task (verbatim)\n\n${taskText}`];
-      const scopeResults = adviseSection(advisorTask);
-      if (scopeResults) sections.push(scopeResults);
-      const ledger = decisionLedgerSection(advisorTask);
-      if (ledger) sections.push(ledger);
-      const priorAdvice = arbiterInput && arbiterInputSection(arbiterInput.input);
-      if (priorAdvice) sections.push(priorAdvice);
-      if (questions.length) {
-        sections.push(
-          [
-            '## Sub-questions, each requires a separate response',
-            '',
-            questionListLines(questions).join('\n'),
-            '',
-            'A missed sub-question fails the run; a response containing only coordinates counts as missed.',
-          ].join('\n'),
-        );
-      }
-      if (opts.agent === 'codex-build') {
-        sections.push(
-          [
-            '## Scope (hard boundary)',
-            '',
-            'Only these may be changed:',
-            opts.scopePatterns.map((p) => `- ${p}`).join('\n'),
-            '',
-            'Do not touch any file outside this list — even if it blocks the work or looks broken.',
-            'Put the obstacle in leftovers instead of changing the file. The touched worktree is',
-            'checked against this list after the run.',
-          ].join('\n'),
-        );
-      }
-      const conventions = renderConventions(repoRoot);
-      if (conventions) sections.push(conventions);
-      sections.push(`## Instructions for Codex\n\n${INSTRUCTIONS[opts.agent](opts, scope, questions)}`);
-      fs.writeFileSync(path.join(runDir, 'task.md'), `${sections.join('\n\n')}\n`);
+      const { bytes, offset, length } = assembleTaskPrompt({
+        body: taskBody.bytes, opts, scope, questions, advisorTask, repoRoot,
+        priorAdvice: arbiterInput && arbiterInputSection(arbiterInput.input),
+      });
+      fs.writeFileSync(path.join(runDir, 'task.md'), bytes);
+      if (taskBody.channel === 'file') taskBodyLocation = { sha256: taskBody.sha256, offset, length };
       fs.writeFileSync(
         path.join(runDir, 'schema.json'),
         `${JSON.stringify(schemaFor(opts.agent, opts.phase), null, 2)}\n`,
@@ -341,6 +307,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       scopeNew: opts.scopeNewPatterns,
       profile,
       ...(resumedWorker ? { resume: resumedWorker.resume } : {}),
+      taskBody: taskBodyLocation,
       ...(handoff.marked ? { handoffToken: handoff.token } : {}),
       args: codexArgv,
     });

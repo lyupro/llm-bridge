@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { renderConventions } from '../../src/home/lib/runner/conventions.mjs';
+import { assembleTaskPrompt } from '../../src/home/lib/runner/task-prompt.mjs';
 
 function fixture(t) {
   const root = makeTempTree('bridge-conventions-');
@@ -16,14 +17,12 @@ function fixture(t) {
   };
 }
 
-// Mirrors how launcher.mjs assembles task.md: sections start empty on every launch, which is why
-// the section cannot be duplicated and no guard pretends to prevent it.
-function taskFile(taskText, repoRoot, hostFile) {
-  const sections = [`## Operator task (verbatim)\n\n${taskText}`];
-  const conventions = renderConventions(repoRoot, hostFile);
-  if (conventions) sections.push(conventions);
-  sections.push('## Instructions for Codex\n\nTest instructions.');
-  return `${sections.join('\n\n')}\n`;
+function taskFile(taskText, repoRoot, hostConventionsFile) {
+  return assembleTaskPrompt({
+    body: Buffer.from(taskText, 'utf8'), opts: { agent: 'codex-review' },
+    scope: { label: 'Fixture scope', diffCommand: 'git diff', files: [] },
+    questions: [], advisorTask: null, priorAdvice: null, repoRoot, hostConventionsFile,
+  }).bytes.toString('utf8');
 }
 
 test('task.md contains both convention layers when both files exist', (t) => {
@@ -90,7 +89,7 @@ test('conventions text is not trimmed or truncated in task.md', (t) => {
 
   const task = fs.readFileSync(taskPath, 'utf8');
   assert.ok(task.includes(hostText));
-  assert.ok(task.endsWith('Test instructions.\n'));
+  assert.match(task, /END-OF-CONVENTIONS\n\n\n## Instructions for Codex\n\nReview the changes/);
 });
 
 // Every launch builds its sections from scratch into a folder that is never reused, so a second

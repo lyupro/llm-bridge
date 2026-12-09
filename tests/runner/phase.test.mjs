@@ -108,7 +108,9 @@ test('a scout launch hands Codex the numbered sub-question list', () => {
   // OW-084: the launcher must render the list through the classifier, or the kind marker never reaches Codex.
   const { dir } = workerFrom(launch({ agent: 'codex-scout' }).output);
   const task = fs.readFileSync(path.join(dir, 'task.md'), 'utf8');
-  assert.match(task, /## Sub-questions, each requires a separate response\n\nQ1: What does the source export\?\n/);
+  // OW-098 D30: the raw body now shows the order's own Questions, so one line before the list says
+  // the numbered list is authoritative.
+  assert.match(task, /## Sub-questions, each requires a separate response\n\nAnswer each generated sub-question ID exactly once[^\n]*\n\nQ1: What does the source export\?\n/);
 });
 
 test('a build launch freezes home environment new-file paths in env.json', () => {

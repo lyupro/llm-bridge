@@ -45,9 +45,9 @@ function settle({ taskFile, input }) {
     if (taskFile) opts['task-file'] = taskFile;
     const readFile = mock.method(fs, 'readFileSync');
     const document = settleTaskInput(opts);
-    const fileReads = readFile.mock.calls.filter(({ arguments: args }) => args[0] === taskFile);
+    const channelReads = readFile.mock.calls.filter(({ arguments: args }) => args[0] === (taskFile ?? 0));
     console.log(JSON.stringify({ document, questions: opts.questions, verify: opts.verify,
-      reads: fileReads.map(({ arguments: args }) => args) }));
+      reads: channelReads.map(({ arguments: args }) => args) }));
   `;
   const argv = ['--input-type=module', '-e', script];
   if (taskFile) argv.push(taskFile);
@@ -80,12 +80,14 @@ test('D30 settles a real file from one Buffer read and hashes the exact slice', 
   assert.equal(verify, 'npm test');
 });
 
-test('D30 settles stdin with null body bytes and digest', () => {
+test('D30 settles stdin from one Buffer read with raw body bytes and a null digest', () => {
   const dir = makeTempTree('task-body-stdin-');
-  const input = `order id: body-witness\nrepository: ${dir}\n\nInspect.\r\n`;
-  const { document } = settle({ input });
+  const body = Buffer.from('\nInspect.\r\n', 'utf8');
+  const header = Buffer.from(`order id: body-witness\nrepository: ${dir}\n`, 'utf8');
+  const { document, reads } = settle({ input: Buffer.concat([header, body]) });
+  assert.deepEqual(reads, [[0]]);
   assert.equal(document.task, 'Inspect.');
-  assert.deepEqual(document.taskBody, { channel: 'stdin', bytes: null, sha256: null });
+  assert.deepEqual(document.taskBody, { channel: 'stdin', bytes: body.toJSON(), sha256: null });
 });
 
 test('D30 captures the file body of a resume order at intake', () => {

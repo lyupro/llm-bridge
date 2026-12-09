@@ -60,7 +60,8 @@ function resumeBodyRefusal(parsed) {
 
 export function readTaskDocument(opts) {
   const refuse = (message) => die([message, renderOrderHeaderHelp(opts[AGENT_FLAG.name])].filter(Boolean).join('\n'), { action: 'usage' });
-  const stdinText = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+  const stdinBytes = process.stdin.isTTY ? Buffer.alloc(0) : fs.readFileSync(0);
+  const stdinText = stdinBytes.toString('utf8');
   if (opts[TASK_FILE_FLAG.name] !== undefined) {
     if (stdinText.trim()) {
       refuse(orderDiagnosticMessage('task-channel-conflict'));
@@ -107,7 +108,7 @@ export function readTaskDocument(opts) {
     return {
       ...parseTaskDocument(parsed.body),
       header: parsed,
-      taskBody: { channel: 'stdin', bytes: null, sha256: null },
+      taskBody: { channel: 'stdin', bytes: sliceTaskBodyBytes(stdinBytes, parsed.entries.length), sha256: null },
     };
   } catch (err) {
     refuse(err.message);
