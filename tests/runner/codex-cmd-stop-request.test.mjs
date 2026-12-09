@@ -25,7 +25,7 @@ import { withTempTree } from '../temp-tree.mjs';
 const runId = 'c0e8ab00-09df-4d97-a9fe-65d9782f9036';
 const requestId = 'da23cedd-6587-4a43-9957-a7fe233ddb09';
 const requestedAt = '2026-12-05T19:35:00.000Z';
-const resultKeys = ['exit', 'stoppedOnDeadline', 'watchdog', 'elapsedMs', 'stdioDrained', 'arrivals', 'stop'];
+const resultKeys = ['exit', 'stoppedOnDeadline', 'watchdog', 'elapsedMs', 'stdioDrained', 'arrivals', 'stop', 'send'];
 const stderr = (runDir) => fs.readFileSync(path.join(runDir, 'stderr.log'), 'utf8');
 
 function withMarkedPass(work) {
@@ -228,7 +228,7 @@ test('a stream error that fires first refuses acceptance before the child exits'
     assert.doesNotMatch(stderr(runDir), /accepted operator stop request/);
   }));
 
-test('without stopRequest no request file is accessed and the legacy result keys stay intact', { timeout: 5000 }, (t) =>
+test('without stopRequest no request file is accessed and the result includes send', { timeout: 5000 }, (t) =>
   withMarkedPass(async (stopRequest) => {
     const { runDir, credential } = stopRequest;
     await publish(stopRequest);

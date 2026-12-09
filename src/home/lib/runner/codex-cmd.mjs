@@ -16,6 +16,7 @@ import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { createStopRequestPoller } from './stop-request-poll.mjs';
 import { codexEnv } from './codex-env.mjs';
+import { sendStdin } from './stdin-send.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
 // last, and that tail carries `item.completed` — the result the verdict is read from. A quarter
@@ -155,16 +156,10 @@ export function spawnCaptured(command, args, options) {
  * shell. One command line through cmd.exe keeps a single code path; every argument is
  * quoted here, and unsafeForCmd() has already refused the ones that cannot be.
  *
- * Stdout is streamed, not collected: spawnSync kept every byte in memory and wrote the file
- * only on return, so a worker killed at minute twelve left events.jsonl missing entirely and
- * the run became unexplainable (2026-07-31, run 114736). Now whatever Codex has already said
- * is on disk, and the task text is pushed into stdin by hand since there is no `input` option
- * outside spawnSync. MAX_LOG stays the ceiling; past it the stream is cut rather than the run
- * being killed — a huge stream is a diagnosis, not a reason to lose the work. stderr has its
- * own bounded file because text outside the JSONL protocol must remain distinguishable from
- * protocol events, and a line cut in half cannot be parsed back safely.
+ * Stdout streams to disk so a killed worker leaves the evidence spawnSync lost (2026-07-31, run 114736).
+ * MAX_LOG caps the stream without killing the run. A separate bounded file keeps stderr out of JSONL.
  */
-export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, stopRequest } = {}) {
+export function runCodex(args, task, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, stopRequest, onSendOutcome } = {}) {
   const onWindows = process.platform === 'win32';
   const deadlineMs =
     Number.isFinite(budgetMinutes) && budgetMinutes > 0
@@ -251,13 +246,17 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
     if (bad) throw new Error(`argument unsafe for cmd.exe (contains % or "): ${bad}`);
   }
   const spec = codexSpawnSpec(args);
-  const child = spawn(spec.command, spec.args, {
-    ...spec.options,
-    cwd,
-    env: codexEnv(process.env),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+  let child;
+  try {
+    child = spawn(spec.command, spec.args, {
+      ...spec.options, cwd, env: codexEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+  } catch (error) {
+    for (const log of [eventsLog, stderrLog]) log.on('error', () => {}).destroy();
+    void arrivals.close();
+    onSendOutcome?.({ status: 'failed', stdinSha256: null, error: error.code ?? error.message });
+    throw error;
+  }
 
   return new Promise((resolve) => {
     let failed = false;
@@ -312,11 +311,11 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
       stop.observe('spawn-error', err);
       appendStderr(`\nrun-codex: ${err.message}\n`);
     });
-    // Codex that dies before reading the order leaves an EPIPE here; the exit code and the
-    // log already say what happened, and an unhandled stream error would replace that with
-    // a crash of the runner.
-    child.stdin.on('error', () => {});
-    child.stdin.end(Buffer.from(taskText, 'utf8'));
+    const send = sendStdin(child, Buffer.isBuffer(task) ? task : Buffer.from(task, 'utf8')).then((outcome) => {
+      onSendOutcome?.(outcome);
+      return outcome;
+    });
+    send.catch(() => {}); // Observer errors reach the caller after cleanup.
     if (deadlineMs !== null) {
       deadlineTimer = setTimeout(() => {
         clearInterval(watchdogPoll);
@@ -374,9 +373,9 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
       await close(stderrLog);
       await close(eventsLog);
       const operatorStop = stop.operatorStopFacts();
-      resolve({ exit, stoppedOnDeadline, watchdog: watchdog ? watchdog.record() : null,
+      resolve(send.then((outcome) => ({ exit, stoppedOnDeadline, watchdog: watchdog ? watchdog.record() : null,
         elapsedMs, stdioDrained, arrivals: arrivals.summary,
-        stop: stop.snapshot(stdioDrained, elapsedMs), ...(operatorStop && { operatorStop }) });
+        stop: stop.snapshot(stdioDrained, elapsedMs), send: outcome, ...(operatorStop && { operatorStop }) })));
     };
 
     child.on('exit', (code, signal) => {
