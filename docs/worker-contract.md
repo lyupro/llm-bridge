@@ -18,6 +18,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
   "launcher_pid": 12345,
   "phase": "default",
   "budget_minutes": 25,
+  "git_read": null,
   "silence_policy": {
     "version": 1,
     "role": "build",
@@ -66,6 +67,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
 | `launcher_pid` | always | Identifier of the first half for later auditing. |
 | `phase` | always | The resolved run phase. It travels with the job so the recorded run and its verdict retain the phase the launcher selected. |
 | `budget_minutes` | always | Run time limit in minutes, resolved once from the configured budget map by `(role, phase)` and frozen into this order. `budgets.mjs` normalizes the role's phase map; the worker uses this value and never rereads the config. When it expires, the worker kills Codex and writes the verdict itself. |
+| `git_read` | binding reference or `null` | Key-free reference to the launch's verified binding record (Plan_85 D32). A missing or `null` value skips activation. |
 | `silence_policy` | always | Versioned policy and calibration evidence resolved from the package-owned agent registry before spawn (Plan_80 S2/E12). Copied verbatim into `meta.json`; the worker reads `threshold_ms` for the silence watchdog, without changing verdict or reply logic. A `null` threshold means not calibrated. See [artifact formats](artifact-formats.md#silence-policy). |
 | `recovery_policy` | always | Recovery policy resolved by the launcher before worker spawn (Plan_80 E15/O2a): `version`, `role`, `phase`, `budget_ms` (positive milliseconds or `null` when uncalibrated), `enabled` (the package switch), `calibration` (evidence record or `null`), `brake` (`key`, `value`, `source`), and `watchdog` (below). Since Plan_80 E25, watchdog `arming` is only `off` or `shadow`, the shadow reason is `stopping-retired`, and `armed_switch` is always `false`, retained only for record compatibility. Copied verbatim into `meta.json`; the worker reads `watchdog.arming` for the silence watchdog, without changing verdict or reply logic. |
 | `scope_new` | always (an empty list if the flag was absent) | Paths from `--scope-new`: files that do not exist at startup and that the run creates. Only for `codex-build`. They are recorded so that months later it remains clear which missing paths were declared intentionally rather than accepted by mistake. |
@@ -109,6 +111,18 @@ The worker passes the detector to `runCodex`; it confirms a stall with a second 
 at most one decision per run. The frozen arming never starts a continuation.
 The runner never reads the watchdog's answer (Plan_80 E28).
 
+### Git-read binding
+
+The launcher publishes and verifies the binding before handing its fingerprint to the worker
+(Plan_85 D32). The `git_read` object carries no key.
+
+| Field | Purpose |
+| --- | --- |
+| `record_file` | Absolute path to this run's `git-evidence-binding.json`. |
+| `digest` | SHA-256 digest of the canonical record bytes confirmed on disk. |
+| `launch_id` | Unique identifier for this launch. |
+| `expires_at` | Fixed ISO timestamp for the launch's expiry. |
+
 ## What the worker reads
 
 The current implementation reads the following fields:
@@ -117,6 +131,7 @@ The current implementation reads the following fields:
 - `agent` — to select build artifacts and the result;
 - `args` — to start Codex;
 - `order_id` — to admit each attempt under the exact-order claim;
+- `git_read` — to verify and activate the binding for this pass;
 - `silence_policy.threshold_ms` — the frozen silence threshold (`null` for older orders);
 - `recovery_policy.watchdog.arming` — the frozen `off` or `shadow` state since Plan_80 E25 (`off` for older orders);
 - `is_git_repo` — to decide whether to read HEAD after build;
@@ -131,6 +146,22 @@ Outside automatic child reservation, the worker does not read `slug`, `launcher_
 asymmetric state of the contract, not a documentation error: these fields are retained to make the
 directory explainable during later investigation — including making it clear months later which job
 owned the run. The chain link and active worker pid come from `status.json`, not `worker.json`.
+
+### Per-pass git-read activation
+
+Before starting Codex, the worker requires a regular `git-evidence-binding.json` directly
+inside its own run folder. It checks the digest, canonical record and protocol, then matches
+the record's launch ID to the order (Plan_85 D31/D32). It arms the crash handler before
+activation so a partial registration can still be revoked (Plan_85 D35). Activation makes a
+fresh in-memory key for the pass and binds it to the worker generation, the worker PID and
+process start time. A record check or activation failure is a pre-start runner fault, with
+no Codex invocation or quota spent (Plan_85 D32/D35).
+
+The package switch `GIT_READ_KEY_DELIVERY` is off. Activation still runs for a bound pass.
+Plan_85 D36 turns on prompt delivery together with the `llm-bridge git-read` command in slice 3.
+With delivery enabled, the worker supplies the key in an in-memory prompt suffix and scrubs
+key echoes from `events.jsonl` and `stderr.log` before writing them (Plan_85 D33). The pass
+retires its launch in `finally` so the key is usable only during that pass (Plan_85 D32/D33).
 
 ## Related files
 

@@ -81,6 +81,40 @@ transport files but never `meta.json` or `heartbeat`.
 `recovery-successor.mjs` is the only reader of the parent-to-child `recovery` relationship,
 validating the pointer, child marker and copied identity without writing artifacts.
 
+## Git-read binding artifacts
+
+The run folder's `git-evidence-binding.json` freezes the read-only grant for one launch
+(Plan_85 D31/D32). It is canonical UTF-8 JSON without a BOM. The launcher writes it atomically,
+verifies the bytes on disk, and gives the worker their SHA-256 digest in `worker.json#git_read`.
+
+| Field | Meaning |
+| --- | --- |
+| `protocolVersion` | Binding protocol version, currently `1`. |
+| `launchId` | Random ID for this launch. |
+| `homeId` | Directory digest identifying the installed home. |
+| `superproject` | Absolute real path of the authorized repository root. |
+| `role`, `phase` | Read-only agent name and launch phase. The phase may be `null`. |
+| `grant` | `paths` is `{ kind: "whole" }` or `{ kind: "listed", list }` with repository-relative paths. `operations` lists the allowed operations from `status`, `diff-head`, `diff-base`, `show`, and `log`. `target` has kind `uncommitted`, `none`, `base`, or `commit`. The last two carry a pinned full commit ID in `commit`. `history` is `null` or `{ maxCount }`. |
+| `expiresAt` | Fixed ISO expiry timestamp (Plan_85 D33). |
+
+### Installed-home registry
+
+The registry lives under the installed home's `state/git-read-bindings/`, outside the runs
+folder (Plan_85 D32). The run binding, worker order, and all three registry file kinds contain
+no bearer key. The token registration filename and the launch's `tokenKey` contain only the
+key's SHA-256 hash.
+
+| File | Fields and purpose |
+| --- | --- |
+| `<token-hash>.json` | Token registration with `protocolVersion`, `launchId`, absolute `runDir` and `recordFile` paths, the record `digest` and `expiresAt`. It locates the grant from the token hash. |
+| `launch-<hash>.json` | Launch index named by the SHA-256 hash of `launchId`. It stores `launchId`, `tokenKey`, `retiredAt` (initially `null`), and the activating `worker: { pid, processStartedAt }` on new activations. It is published before the token registration so retirement can find the launch even during activation (Plan_85 D32/D33). A launch retired before activation can have a `null` token hash and no worker. |
+| `retire-<hash>.json` | Crash retirement marker named by the same launch ID hash, with `launchId` and ISO `markedAt`. Its presence is terminal regardless of contents so a crash can revoke access before reporting (Plan_85 D35). |
+
+The worker generation is immutable once the launch index exists. Later activation preserves the
+first PID and process start time, and an older index without `worker` retains that absence.
+Lookup requires a verified generation to prevent a reused PID from reviving a key (Plan_85 D35).
+Retirement records `retiredAt` before removing the token registration (Plan_85 D33).
+
 ## The `heartbeat` file
 
 `heartbeat` is a regular file in the run directory that the worker updates when data arrives from Codex

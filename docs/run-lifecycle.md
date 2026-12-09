@@ -229,7 +229,9 @@ complete job before detaching from the launcher.
     `-c sandbox_mode=read-only`, without `--sandbox` or `-C`; process cwd is the repository.
     The same unsafe-argument refusal applies. Its budget is the full phase budget, and its
     silence policy is resolved exactly as for an ordinary launch.
-17. `worker.json` is written — the complete job for the second half.
+17. For a run with a git-read grant, the launcher publishes and verifies
+    `git-evidence-binding.json` and passes its fingerprint in `worker.json#git_read`
+    (Plan_85 D32). `worker.json` is the complete job for the second half.
 18. Detachment point: the launcher creates a detached worker with `stdio: ignore`, calls `unref()`, and
     updates `status.json`, replacing the active `pid` with the worker pid and adding `runner_pid`.
 19. The launcher prints a `STARTED` line with the mode, slug, job label, and worker pid, followed by
@@ -436,6 +438,13 @@ record `resume: null`. The command is `codex exec resume <thread>` with `-c sand
 no `--sandbox` or `-C`, and cwd set to the repository. It receives the full phase budget and the
 ordinary silence policy.
 
+For git-read, an actual resume inherits the parent's frozen grant after checking the parent's
+record path, digest and launch ID. It uses a new launch and retires the parent launch
+(Plan_85 D32/D33). Inheritance uses the saved grant even if the parent's key is expired or
+retired. A parent without a binding passes on no grant. `prepare-launch` does not prepare a
+git-read grant for a resumed run. It has the resume name but lacks the parent directory
+needed for inheritance (Plan_85 D32).
+
 A resume spends no pass. Appending it makes the grant single-use for starting work; repeating
 the same grant attaches by `status.json#resumed_from` before checking whether the grant is spent.
 Resuming a failed advisor scope preserves the advise continuation; resuming advise does not grant
@@ -449,6 +458,10 @@ the tree. A run with a completed verdict is untouched, and a nonexistent directo
 error. Killing reuses the same function as the deadline: knowledge of `cmd.exe` and its grandchild on
 Windows must not live in two places.
 Stopping a parent with a recorded verdict names its valid automatic child and sends no signal.
+
+For a run being stopped, `llm-bridge stop` attempts to retire its git-read launch before sending
+the signal so access can close while the worker is still alive (Plan_85 D32/D33).
+A retirement error does not block the stop.
 
 The indication that “the run has not responded yet” is the absence of `reply.txt`, not `meta.json`.
 Artifact ordering writes `meta.json` before `reply.txt`, leaving a window where the verdict exists but
@@ -480,6 +493,19 @@ output names `llm-bridge stop <run>`. `unverified` remains in place with an expl
 record, the report prints its age, silence duration, and identity verdict of
 `alive` / `dead` / `foreign` / `unverified`. A second invocation changes nothing, and the command deletes
 neither directories nor transport files.
+
+The launcher sweep and `unlock` attempt to retire the git-read launches of runs they close,
+covering workers that missed their own cleanup (Plan_85 D32/D33). They also reconcile the
+installed-home registry, independently of run-folder closure (Plan_85 D35). For each active
+launch the reconciler retires it on any of three conditions:
+
+1. A crash retirement marker exists.
+2. The run has a string `status.json#state` other than `running`, or a recorded `meta.json#status`.
+3. The registered worker generation is confirmed `dead` or `foreign`.
+
+Missing run artifacts leave the other checks available. An `unverified` generation alone is
+left to expiry. For a launch already marked retired, reconciliation retries removal of a
+remaining token registration.
 
 The removed command `llm-bridge sweep` exits with code `2` and `unknown command "sweep"`.
 Use `llm-bridge unlock` instead.
@@ -557,6 +583,8 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
    `status.json#recovery: { child, reserved_at, automatic: true }` pointer. Only after that
    pointer is on disk, re-render the recorded parent reply, publish it and commit its run record.
    The child's `status.json#recovery` records `{ automatic: true, attempt: 2, parent, reserved_at }`.
+   A bound child inherits the parent's frozen git-read grant under a new launch ID.
+   The parent launch has retired at the end of its pass (Plan_85 D32/D33).
 4. Call `adoptRun(childDir, agent)` once to move the reply target, current run and crash identity together.
 5. Admit the child under its saved `order_id`. Any refusal writes a pre-start failure with
    `automatic continuation was not admitted: <reason>` and `Codex was not started; quota was not spent`,
@@ -568,6 +596,41 @@ Plan_80 E17/O5e adds this bounded path in the same worker process:
 
 The package switch `AUTOMATIC_RECOVERY_ENABLED` remains `false`, so real runs currently follow
 the ordinary single-attempt path.
+
+### Git-read launch lifetime
+
+The git-read launch contract follows Plan_85 D31–D36. The launcher freezes the grant before
+the paid probe so a preparation refusal spends no quota. Historical review refs are pinned
+to full commit IDs so the scope and grant use the same commit (Plan_85 D32).
+
+Each bound pass verifies and activates its own key before Codex and retires its launch in
+`finally` at pass end (Plan_85 D32/D33). Expiry is fixed at publication time: the positive
+run budget plus 10 minutes, or 240 minutes with no positive finite budget. The expiry is
+never extended. A child launch has its own expiry.
+
+Lookup refuses with outcome `git-evidence-unavailable`. Checks run in this order:
+
+1. Validate key syntax (`bad-binding`), then read its hashed registration
+   (`unknown-binding` for a missing registration, `corrupt-binding` for an unreadable or
+   malformed file, Plan_85 D31/D32).
+2. Check the crash marker and launch tombstone (`retired-binding`, Plan_85 D33/D35),
+   then require a readable launch index with the worker generation and matching token hash
+   (`corrupt-binding`).
+3. Validate the registration and read the confined binding record. Check its digest,
+   protocol version, canonical bytes, and matching launch ID and expiry (Plan_85 D31/D33)
+   (`corrupt-binding` or `protocol-mismatch`). Check the home and expiry next
+   (`home-mismatch`, then `expired-binding`).
+4. Require a running run or an `unverified` run whose process may still be alive. Then
+   positively verify the exact worker generation without heartbeat fallback. Finally,
+   check for a recorded verdict or an error reading `meta.json` other than absence.
+   Any failure in this step is `stale-binding` (Plan_85 D31/D35).
+
+After binding lookup, the request checks cwd containment, operation, operand shape, and
+target or history grant, in that order (`cwd-outside-binding`, `operation-not-granted`,
+`bad-operand`, `target-not-granted`). Plan_85 D31 carries the launch ID, digest, and protocol
+version in the receipt once the binding has resolved. A final crash marker check can still
+refuse with `retired-binding` before the Git evidence handler validates the request against
+the path grant and runs Git. A request past that marker check may finish (Plan_85 D35).
 
 ### Silence watchdog
 
@@ -590,8 +653,10 @@ and does not change verdict or reply logic.
 
 ## Crashes and abandoned runs
 
-The crash handler lives in `run-codex.mjs` and applies to both halves. If the directory is already known,
-it appends the error to `stderr.log` — the file specifically for events outside the CLI protocol —
+The crash handler lives in `run-codex.mjs` and applies to both halves. It first attempts to
+write retirement markers synchronously for armed git-read launches so a crashing worker loses
+access before reporting can block (Plan_85 D35). If the run directory is known,
+it appends the error and any marker write failures to `stderr.log`, the file for events outside the CLI protocol,
 and, when no verdict is recorded, creates `meta.json`, closes `status.json` as `failed`, and forms the
 response. A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical and
 re-renders the recorded reply, appending `Runner crashed after the verdict was recorded: <error>` and
