@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { activateBinding, decodeBindingRecord, newBindingToken, retireLaunch } from './git-binding.mjs';
 import { currentWorkerGeneration } from './git-binding-worker.mjs';
+import { armGitReadLaunch, disarmGitReadLaunch } from './git-read-crash-target.mjs';
 import { GIT_READ_RECORD_FILE } from './git-read-publish.mjs';
 
 // D33: switch on only after passes 7–8.
@@ -26,6 +27,8 @@ export async function startGitRead({ runDir, order, stateDir, now, worker }) {
   if (typeof record === 'string') throw new Error(record);
   if (record.launchId !== launchId) throw new Error('launch id mismatch');
 
+  // D35 also covers activation that crashes after writing only part of the registry.
+  armGitReadLaunch({ stateDir, launchId });
   let token;
   try {
     token = newBindingToken();
@@ -40,6 +43,10 @@ export async function startGitRead({ runDir, order, stateDir, now, worker }) {
 
   return {
     token,
-    finish: async () => retireLaunch({ stateDir, launchId, now: now() }),
+    finish: async () => {
+      const result = await retireLaunch({ stateDir, launchId, now: now() });
+      disarmGitReadLaunch(launchId);
+      return result;
+    },
   };
 }

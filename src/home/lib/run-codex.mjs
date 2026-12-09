@@ -55,6 +55,7 @@ import { launcher } from './runner/launcher.mjs';
 import { worker } from './runner/worker.mjs';
 import { RunnerUsageError, withActionRow } from './runner/args.mjs';
 import { EXIT } from './runner/exit-codes.mjs';
+import { markArmedGitReadLaunches } from './runner/git-read-crash-target.mjs';
 
 export { parseArgs } from './runner/args.mjs';
 export { runsPrefixInside, worktreeSnapshot } from './runner/git-state.mjs';
@@ -81,6 +82,8 @@ const invokedDirectly =
 // answer to the same question.
 export function installRunnerCrashBoundary() {
   process.on('uncaughtException', (err) => {
+    // D35: revoke Git-read access before crash reporting can block with the worker still alive.
+    const markerFailures = markArmedGitReadLaunches(Date.now());
     const { dir: currentRun, agent: currentAgent } = getRun();
     const appendCrashLog = (text) => fs.appendFileSync(path.join(currentRun, 'stderr.log'), `\n${text}\n`);
     const replyWithVerdict = (meta) => {
@@ -102,7 +105,12 @@ export function installRunnerCrashBoundary() {
     };
     if (currentRun) {
       try {
-        appendCrashLog(`run-codex crash: ${err.stack}`);
+        let crashText = `run-codex crash: ${err.stack}`;
+        if (markerFailures.length > 0) {
+          const details = markerFailures.map(({ launchId, message }) => `${launchId}: ${message}`);
+          crashText += `\nGit-read retirement marker failed: ${details.join('; ').replace(/\s+/g, ' ')}`;
+        }
+        appendCrashLog(crashText);
         const meta = readJson(path.join(currentRun, 'meta.json'));
         if (typeof meta?.status === 'string') {
           replyWithVerdict(meta);

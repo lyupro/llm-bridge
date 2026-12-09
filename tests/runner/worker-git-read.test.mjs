@@ -8,8 +8,10 @@ import { BRAND_HOME } from '../../src/home/lib/brand-home.mjs';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
-import { gitReadRegistryDir, resolveBinding, tokenKey } from '../../src/home/lib/runner/git-binding.mjs';
+import { gitReadRegistryDir, launchIdHash, resolveBinding, tokenKey } from '../../src/home/lib/runner/git-binding.mjs';
+import { disarmGitReadLaunch, markArmedGitReadLaunches } from '../../src/home/lib/runner/git-read-crash-target.mjs';
 import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
+import { launchRetirementMarked } from '../../src/home/lib/runner/git-read-retire-marker.mjs';
 import { setWorkerDir } from '../../src/home/lib/runner/run-context.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
 import { GIT_READ_KEY_DELIVERY, gitReadPromptSuffix, startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
@@ -55,8 +57,9 @@ for (const [label, order] of [['null', { git_read: null }], ['absent', {}]]) {
 
 test('a live pass resolves its key and finish terminally retires the launch', async (t) => {
   const f = fixture();
-  const { token, finish } = await startGitRead(f);
   const launchId = f.order.git_read.launch_id;
+  t.after(() => disarmGitReadLaunch(launchId));
+  const { token, finish } = await startGitRead(f);
   const lookup = {
     stateDir: f.stateDir, token, expectedHomeId: directoryDigest(f.homeRoot), now: now(),
     liveness: ({ runDir }) => {
@@ -77,6 +80,8 @@ test('a live pass resolves its key and finish terminally retires the launch', as
   try {
     await finish();
     assert.equal(resolveBinding(lookup).reason, 'retired-binding');
+    assert.deepEqual(markArmedGitReadLaunches(now()), []);
+    assert.equal(launchRetirementMarked({ stateDir: f.stateDir, launchId }), false);
   } finally {
     keepRegistration.mock.restore();
   }
@@ -84,6 +89,44 @@ test('a live pass resolves its key and finish terminally retires the launch', as
   assert.equal(fs.existsSync(registration), false);
   assert.equal(resolveBinding(lookup).ok, false);
   await assert.rejects(startGitRead(f), { message: 'retired-binding' });
+});
+
+test('D35 arms the launch before activation publishes it', async (t) => {
+  const f = fixture();
+  const { stateDir } = f;
+  const launchId = f.order.git_read.launch_id;
+  t.after(() => disarmGitReadLaunch(launchId));
+  const launchFile = path.join(gitReadRegistryDir(stateDir), `launch-${launchIdHash(launchId)}.json`);
+  const rename = fs.renameSync;
+  let markedBeforePublication;
+  t.mock.method(fs, 'renameSync', (source, target) => {
+    if (target === launchFile) {
+      markArmedGitReadLaunches(now());
+      markedBeforePublication = launchRetirementMarked({ stateDir, launchId });
+    }
+    return rename(source, target);
+  });
+
+  await assert.rejects(startGitRead(f), { message: 'retired-binding' });
+  assert.equal(markedBeforePublication, true);
+});
+
+test('D35 keeps the launch armed when retirement fails', async (t) => {
+  const f = fixture();
+  const { stateDir } = f;
+  const launchId = f.order.git_read.launch_id;
+  t.after(() => disarmGitReadLaunch(launchId));
+  const { finish } = await startGitRead(f);
+  const launchFile = path.join(gitReadRegistryDir(stateDir), `launch-${launchIdHash(launchId)}.json`);
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (source, target) => {
+    if (target === launchFile) throw Object.assign(new Error('retirement publication denied'), { code: 'EIO' });
+    return rename(source, target);
+  });
+
+  await assert.rejects(finish(), { message: 'retirement publication denied' });
+  assert.deepEqual(markArmedGitReadLaunches(now()), []);
+  assert.equal(launchRetirementMarked({ stateDir, launchId }), true);
 });
 
 test('a changed byte in the published file prevents activation', async () => {
@@ -119,9 +162,12 @@ test('a launch id mismatch prevents activation', async () => {
   assert.equal(fs.existsSync(f.stateDir), false);
 });
 
-test('a registry error supplies the reason for an activation failure', async () => {
+test('a registry error supplies the reason for an activation failure', async (t) => {
   const f = fixture();
+  const launchId = f.order.git_read.launch_id;
+  t.after(() => disarmGitReadLaunch(launchId));
   await assert.rejects(startGitRead({ ...f, stateDir: f.homeRoot }), /Invalid git binding field: stateDir/);
+  assert.deepEqual(markArmedGitReadLaunches(now()).map((failure) => failure.launchId), [launchId]);
 });
 
 test('a pass with failed activation records a pre-start failure without calling Codex', async () => {

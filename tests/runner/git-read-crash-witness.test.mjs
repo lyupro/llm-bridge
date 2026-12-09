@@ -19,11 +19,19 @@ import { withTempTree } from '../temp-tree.mjs';
 
 const now = () => new Date();
 const agent = Object.keys(AGENTS).find((name) => !AGENTS[name].writes);
+const crashTargetUrl = new URL('../../src/home/lib/runner/git-read-crash-target.mjs', import.meta.url).href;
 
 async function withWorker(work) {
-  const child = spawn(process.execPath, ['-e', `
-    process.once('uncaughtException', () => process.send('crashing'));
-    process.once('message', () => { throw new Error('fixture crash'); });
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', `
+    import { armGitReadLaunch, markArmedGitReadLaunches } from ${JSON.stringify(crashTargetUrl)};
+    process.once('uncaughtException', () => {
+      markArmedGitReadLaunches(Date.now());
+      process.send('crashing');
+    });
+    process.once('message', (launch) => {
+      armGitReadLaunch(launch);
+      throw new Error('fixture crash');
+    });
     setInterval(() => {}, 60_000);
     process.send('ready');
   `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
@@ -42,9 +50,9 @@ async function withWorker(work) {
     assert.ok(Number.isFinite(startedAt), 'fixture worker must have an OS process start time');
     return await work({
       pid: child.pid, startedAt, stop,
-      async beginCrash() {
+      async beginCrash(launch) {
         const message = nextMessage();
-        child.send('crash');
+        child.send(launch);
         assert.equal(await message, 'crashing');
       },
     });
@@ -160,9 +168,9 @@ test('D35 6: a fresh heartbeat cannot authorize a reused PID', (t) =>
     assertRefused(t, fixture, identityOptions);
   }));
 
-test('D35 7: an alive worker in the crash handler cannot use a registered key', { todo: 'D35 8.3-8.4' }, (t) =>
+test('D35 7: an alive worker in the crash handler cannot use a registered key', (t) =>
   withRegisteredWorker(async (fixture) => {
-    // D35 8.3–8.4: hold the worker in its crash handler before any verdict or retirement marker.
-    await fixture.worker.beginCrash();
+    // D35: keep the original worker alive and its verdict unwritten after the marker is published.
+    await fixture.worker.beginCrash({ stateDir: fixture.stateDir, launchId: fixture.launchId });
     assertRefused(t, fixture);
   }));
