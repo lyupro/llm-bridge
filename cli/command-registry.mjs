@@ -17,6 +17,7 @@ import { probeContract } from './probe-contract.mjs';
 import { resolveProbeTarget } from './probe-target.mjs';
 import { brandStateDir } from '../src/home/lib/brand-home.mjs';
 import { hook } from './hook.mjs';
+import { GIT_READ_COMMAND } from './git-read.mjs';
 import { guidance } from './guidance.mjs';
 import { resolveHost } from './hosts.mjs';
 import { install } from './install.mjs';
@@ -69,7 +70,7 @@ export function commandOptions(command, argv) {
   return options;
 }
 
-export const COMMANDS = [
+export const COMMANDS = [GIT_READ_COMMAND,
   {
     name: 'install',
     summary: `Install ${CLI_NAME} into the selected Claude Code host`,
