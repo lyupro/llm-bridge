@@ -2,7 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { kernelLockStrategy } from '../kernel-lock.mjs';
+import { attemptLockTarget, directoryDigest } from '../kernel-lock.mjs';
+import { isAttemptGatePlatformVerified } from './attempt-gate.mjs';
 
 const UNSUPPORTED_LINK_CODES = new Set(['EPERM', 'ENOTSUP', 'EXDEV', 'EOPNOTSUPP']);
 
@@ -10,8 +11,7 @@ export function settlementCapability({ runDir, platform }, {
   link = (source, target) => fs.linkSync(source, target),
 } = {}) {
   if (typeof platform !== 'string' || platform === '') throw new TypeError('Expected a settlement platform');
-  // D23 defers marking on Darwin until a real Mac passes the gate checks.
-  if (kernelLockStrategy(platform) === null || (platform !== 'win32' && platform !== 'linux')) {
+  if (!isAttemptGatePlatformVerified(platform) || attemptLockTarget(runDir, directoryDigest(runDir), platform) === null) {
     return Object.freeze({ supported: false, reason: 'unsupported-platform' });
   }
 

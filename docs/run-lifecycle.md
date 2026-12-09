@@ -261,6 +261,13 @@ After the live checklist, confirm that every CLI and runner copy that can reach 
 store is on this version. Set `"settlementMarking": true` in the home `config.json` to enable
 marking for new attempts on supported hosts and volumes (OW-098 D25).
 
+Supported hosts are Windows and Linux. macOS has an attempt-gate backend (an `O_EXLOCK` lock
+file in the run folder), but it is not admitted until a check on a real Mac proves contention,
+reacquisition after a hard kill and a stable lock file for the recorded Node version and run
+volume. Until then a macOS host registers new attempts unmarked even with the setting on, and
+both attempt-gate entry points refuse a marked attempt, including one created on another host,
+without opening a lock file (OW-098 D28).
+
 To roll back, set `"settlementMarking": false` in every home where it was enabled. Wait for
 registrations that already read `true` to finish, then confirm that a new registration is
 unmarked. Existing marked attempts remain readable and retain their

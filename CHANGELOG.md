@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   enabled, wait for registrations that already read `true` to finish, and confirm that a new
   registration is unmarked. Existing marked attempts stay readable and retain cleanup protection
   (OW-098 D25).
+- macOS gets an attempt-gate backend that is not used yet: until it passes a check on a real Mac,
+  macOS registers new attempts unmarked and refuses the attempt gate for marked attempts created
+  elsewhere (OW-098 D28).
 
 - The package ships an empty list of accepted host versions for the future host-tool channel, generated from probe records and not yet read at runtime (Plan_84 S2, OW-103 D4).
 
