@@ -4,7 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { unlock } from '../../cli/unlock.mjs';
+import { BRAND_HOME } from '../../src/home/lib/brand-home.mjs';
 import { HEARTBEAT_FILE, HEARTBEAT_STALE_MS } from '../../src/home/lib/heartbeat.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
+import { activateBinding } from '../../src/home/lib/runner/git-binding.mjs';
+import { fixture as bindingFixture } from '../runner/git-binding-fixture.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const DEAD_PID = 999999999;
@@ -185,4 +189,25 @@ test('unlock is idempotent and reports a clean store as success', async (t) => {
   const clean = await unlock(['--all'], { runsRootPath: cleanRoot });
   assert.equal(clean.exitCode, 0);
   assert.match(clean.output, /Nothing to close; the store is unchanged/);
+});
+
+test('unlock retires the leftover Git-read launch of an already-finished run', async (t) => {
+  const f = await bindingFixture();
+  const previousStateDir = BRAND_HOME.stateDir;
+  BRAND_HOME.stateDir = f.stateDir;
+  t.after(() => { BRAND_HOME.stateDir = previousStateDir; });
+  const statusFile = path.join(f.runDir, 'status.json');
+  fs.writeFileSync(statusFile, JSON.stringify({ state: 'finished' }), 'utf8');
+  // A legacy launch cannot be retired on generation evidence, so this exercises only the finished status.
+  const { launchId, tokenKey, retiredAt } = readJsonFileSync(f.launchFile);
+  fs.writeFileSync(f.launchFile, JSON.stringify({ launchId, tokenKey, retiredAt }), 'utf8');
+
+  const result = await unlock([path.basename(f.root)], { runsRootPath: path.dirname(f.root) });
+
+  assert.equal(result.exitCode, 0);
+  assert.match(result.output, /Retired 1 Git-read launch\./);
+  assert.equal(readJsonFileSync(statusFile).state, 'finished');
+  assert.ok(readJsonFileSync(f.launchFile).retiredAt);
+  assert.equal(fs.existsSync(f.registrationFile), false);
+  assert.deepEqual(await activateBinding(f.activation), { ok: false, reason: 'retired-binding' });
 });

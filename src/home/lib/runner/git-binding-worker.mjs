@@ -29,8 +29,12 @@ export function currentWorkerGeneration() {
   return { pid, processStartedAt };
 }
 
-export function workerGenerationIsAlive({ pid, processStartedAt }, runDir, identity) {
+export function workerGenerationIdentity({ pid, processStartedAt }, runDir, identity) {
   return processIdentity({
     ...identity, runDir, pid, status: { process_started_at: processStartedAt }, ignoreHeartbeat: true,
-  }) === IDENTITY_ALIVE;
+  });
+}
+
+export function workerGenerationIsAlive(worker, runDir, identity) {
+  return workerGenerationIdentity(worker, runDir, identity) === IDENTITY_ALIVE;
 }

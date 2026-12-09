@@ -1,16 +1,21 @@
 /** Publishes, retires and resolves verified Git-read launch bindings under Plan_85 D31–D33. */
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGENTS } from '../agents.mjs';
 import { writeHomeJsonAtomic } from '../atomic-json.mjs';
 import { stateDirWriter } from '../home-write.mjs';
-import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
+import { readJsonFileSync } from '../json-file.mjs';
 import { acquireKernelLock, directoryDigest, kernelLockAddress } from '../kernel-lock.mjs';
 import { runLiveness } from '../meta/run-liveness.mjs';
+import {
+  absolutePath, isoTime, launchPath, nonemptyText, parseBindingJson, readLaunch, readRegistration,
+  requireField, requireKeys, requireProtocolVersion, sha256, validateRegistration,
+} from './git-binding-records.mjs';
 import { validateWorkerGeneration, workerGenerationIsAlive } from './git-binding-worker.mjs';
 import { launchRetirementMarked } from './git-read-retire-marker.mjs';
 
+export { launchIdHash } from './git-binding-records.mjs';
 export const GIT_READ_PROTOCOL = 1;
 
 const REGISTRY = 'git-read-bindings';
@@ -18,28 +23,7 @@ export { REGISTRY as GIT_READ_BINDINGS_ARTIFACT };
 const ROLES = new Set(Object.keys(AGENTS).filter((name) => AGENTS[name].writes === false));
 const OPERATIONS = new Set(['status', 'diff-head', 'diff-base', 'show', 'log']);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
-const DIGEST = /^[a-f0-9]{64}$/;
 const TOKEN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
-const ISO_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-function requireField(valid, field) {
-  if (!valid) throw new TypeError(`Invalid git binding field: ${field}`);
-}
-
-function parseBindingJson(file, bytes) {
-  const text = utf8.decode(bytes);
-  // D31 rejects BOM-prefixed input before protocol checks, even though the shared parser strips a BOM.
-  requireField(text.charCodeAt(0) !== 0xfeff, 'UTF-8 BOM');
-  return parseJsonText(file, text);
-}
-
-function requireKeys(value, field, keys) {
-  requireField(value !== null && typeof value === 'object'
-    && [Object.prototype, null].includes(Object.getPrototypeOf(value))
-    && Reflect.ownKeys(value).length === keys.length
-    && keys.every((key) => Object.hasOwn(value, key)), field);
-}
 
 function requireList(value, field, isItem) {
   requireField(Array.isArray(value) && Reflect.ownKeys(value).length === value.length + 1, field);
@@ -53,15 +37,6 @@ function requireList(value, field, isItem) {
   return items;
 }
 
-function nonemptyText(value) {
-  return typeof value === 'string' && value.length > 0 && !value.includes('\0');
-}
-
-function absolutePath(value) {
-  return nonemptyText(value) && path.isAbsolute(value)
-    && (process.platform !== 'win32' || path.parse(value).root.length > 1);
-}
-
 function listedPath(value) {
   if (!nonemptyText(value) || path.win32.parse(value).root !== '') return false;
   const segments = value.split(/[\\/]/);
@@ -70,19 +45,6 @@ function listedPath(value) {
 
 export function validateListedPaths(paths) {
   return requireList(paths, 'grant.paths.list', listedPath);
-}
-
-function isoTime(value) {
-  if (typeof value !== 'string') return NaN;
-  const date = ISO_TIME.exec(value)?.[1];
-  if (!date) return NaN;
-  const midnight = new Date(`${date}T00:00:00.000Z`);
-  if (!Number.isFinite(midnight.getTime()) || !midnight.toISOString().startsWith(date)) return NaN;
-  return Date.parse(value);
-}
-
-function requireProtocolVersion(value) {
-  requireField(Number.isSafeInteger(value) && value >= 0, 'protocolVersion');
 }
 
 function canonicalPaths(paths) {
@@ -140,10 +102,6 @@ function canonicalRecord(fields) {
   return { protocolVersion, launchId, homeId, superproject, role, phase, grant: canonicalGrant(grant), expiresAt };
 }
 
-function sha256(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
 function recordBytes(record) {
   return Buffer.from(JSON.stringify(record), 'utf8');
 }
@@ -194,36 +152,6 @@ function bindingDirectory(stateDir, registryDir) {
   return directory;
 }
 
-export function launchIdHash(launchId) {
-  requireField(nonemptyText(launchId), 'launchId');
-  return sha256(launchId);
-}
-
-function launchPath(directory, launchId) {
-  return path.join(directory, `launch-${launchIdHash(launchId)}.json`);
-}
-
-function readLaunch(file, launchId) {
-  try {
-    requireField(fs.lstatSync(file).isFile(), 'launch record');
-    const launch = parseBindingJson(file, fs.readFileSync(file));
-    const keys = ['launchId', 'tokenKey', 'retiredAt'];
-    const hasWorker = launch !== null && Object.hasOwn(launch, 'worker');
-    if (hasWorker) keys.push('worker');
-    requireKeys(launch, 'launch record', keys);
-    if (hasWorker) validateWorkerGeneration(launch.worker);
-    requireField(launch.launchId === launchId, 'launchId');
-    requireField(launch.tokenKey === null ? launch.retiredAt !== null : (
-      typeof launch.tokenKey === 'string' && launch.tokenKey.length === 64 && DIGEST.test(launch.tokenKey)
-    ), 'tokenKey');
-    requireField(launch.retiredAt === null || Number.isFinite(isoTime(launch.retiredAt)), 'retiredAt');
-    return launch;
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
 async function withLaunchLock(stateDir, launchId, update) {
   // D32 serializes the launch record's read and replacement across worker, stop and sweep.
   const digest = directoryDigest(path.dirname(path.resolve(stateDir)), { suffix: launchId });
@@ -240,17 +168,6 @@ async function withLaunchLock(stateDir, launchId, update) {
   } finally {
     await lock.release();
   }
-}
-
-function validateRegistration(registration) {
-  requireKeys(registration, 'registration', ['protocolVersion', 'launchId', 'runDir', 'recordFile', 'digest', 'expiresAt']);
-  requireProtocolVersion(registration.protocolVersion);
-  requireField(nonemptyText(registration.launchId), 'launchId');
-  requireField(absolutePath(registration.runDir), 'runDir');
-  requireField(absolutePath(registration.recordFile), 'recordFile');
-  requireField(typeof registration.digest === 'string' && registration.digest.length === 64
-    && DIGEST.test(registration.digest), 'digest');
-  requireField(Number.isFinite(isoTime(registration.expiresAt)), 'expiresAt');
 }
 
 export async function activateBinding({
@@ -313,15 +230,6 @@ export async function retireLaunch({ stateDir, registryDir, launchId, now }) {
 
 function refuse(reason) {
   return { ok: false, outcome: 'git-evidence-unavailable', reason };
-}
-
-function readRegistration(file) {
-  try {
-    if (!fs.lstatSync(file).isFile()) return { reason: 'corrupt-binding' };
-    return { registration: parseBindingJson(file, fs.readFileSync(file)) };
-  } catch (error) {
-    return { reason: error.code === 'ENOENT' ? 'unknown-binding' : 'corrupt-binding' };
-  }
 }
 
 function readRunRecord(runDir, recordFile) {

@@ -31,6 +31,7 @@ import { settleTaskInput } from './task-input.mjs';
 import { arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
 import { retireLaunch } from './git-binding.mjs';
+import { reconcileGitReadLaunches } from './git-read-reconcile.mjs';
 import { retireRunGitRead } from './git-read-retire-run.mjs';
 import { prepareGitRead } from './launch-git-read.mjs';
 import { publishGitReadBinding } from './git-read-publish.mjs';
@@ -142,6 +143,7 @@ export async function launcher(argv = process.argv.slice(2)) {
         stateDir: BRAND_HOME.stateDir, now: () => new Date(),
       });
     }
+    await reconcileGitReadLaunches({ stateDir: BRAND_HOME.stateDir, now: () => new Date() });
 
     if (isGitRepo) {
       const drift = abandonedBranchDrift(projectRunsRoot, repoRoot, branchName(repoRoot));

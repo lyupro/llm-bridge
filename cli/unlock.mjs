@@ -11,6 +11,7 @@ import {
   IDENTITY_ALIVE,
   IDENTITY_UNVERIFIED,
 } from '../src/home/lib/process-identity.mjs';
+import { reconcileGitReadLaunches } from '../src/home/lib/runner/git-read-reconcile.mjs';
 import { retireRunGitRead } from '../src/home/lib/runner/git-read-retire-run.mjs';
 import { git } from '../src/home/lib/runner/git-state.mjs';
 import { resolveProjectRunsDir } from '../src/home/lib/runner/project-dir.mjs';
@@ -176,7 +177,8 @@ async function closeDeadRuns(plan) {
       failures.push({ project: project.name, message: error.message });
     }
   }
-  return { closed, failures };
+  const gitRead = await reconcileGitReadLaunches({ stateDir: BRAND_HOME.stateDir, now: () => new Date() });
+  return { closed, failures, gitRead };
 }
 
 function reportRows(records, closed) {
@@ -187,7 +189,7 @@ function reportRows(records, closed) {
   }));
 }
 
-function renderReport(plan, records, closed, failures, options) {
+function renderReport(plan, records, { closed, failures, gitRead }, options) {
   const scope = plan.all ? 'all projects' : plan.project ? `project "${plan.project}"` : 'the current repository';
   const rows = reportRows(records, closed);
   const stalled = records.filter((record) => (
@@ -201,6 +203,8 @@ function renderReport(plan, records, closed, failures, options) {
   if (closed.length) {
     lines.push(`Closed ${closed.length} running record${closed.length === 1 ? '' : 's'}:`);
     lines.push(renderTable(CLOSED_COLUMNS, closed, options));
+  } else if (gitRead.retired.length || gitRead.failures.length) {
+    lines.push('No running records closed.');
   } else {
     lines.push('Nothing to close; the store is unchanged.');
   }
@@ -233,15 +237,21 @@ function renderReport(plan, records, closed, failures, options) {
     lines.push('Some project records could not be unlocked:');
     for (const failure of failures) lines.push(`  ${failure.project}: ${failure.message}`);
   }
+  if (gitRead.retired.length || gitRead.failures.length) {
+    lines.push(`Retired ${gitRead.retired.length} Git-read launch${gitRead.retired.length === 1 ? '' : 'es'}.`);
+    for (const failure of gitRead.failures) {
+      lines.push(`  Git-read retirement failed for ${failure.launchId ?? 'registry'}: ${failure.message}`);
+    }
+  }
   return lines.join('\n');
 }
 
 async function unlockRecords(plan, options) {
   const records = plan.projects.flatMap((project) => inspectRuns(project, options));
-  const { closed, failures } = await closeDeadRuns(plan);
+  const closure = await closeDeadRuns(plan);
   return result(
-    failures.length ? 1 : 0,
-    renderReport(plan, records, closed, failures, options),
+    closure.failures.length ? 1 : 0,
+    renderReport(plan, records, closure, options),
   );
 }
 
