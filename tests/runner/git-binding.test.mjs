@@ -1,83 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { makeTempTree } from '../temp-tree.mjs';
-import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import {
   GIT_READ_PROTOCOL,
-  activateBinding,
   decodeBindingRecord,
   encodeBindingRecord,
-  gitReadRegistryDir,
   newBindingToken,
-  resolveBinding,
-  resolveRegisteredBinding,
   retireLaunch,
   tokenKey,
 } from '../../src/home/lib/runner/git-binding.mjs';
-
-const NOW = new Date('2026-12-06T20:00:00.000Z');
-const EXPIRES = '2026-12-06T21:00:00.000Z';
-const ABSOLUTE_ROOT = path.parse(process.cwd()).root;
-
-function fields(overrides = {}) {
-  return {
-    protocolVersion: GIT_READ_PROTOCOL,
-    launchId: 'launch-1',
-    homeId: 'home-1',
-    superproject: path.join(ABSOLUTE_ROOT, 'worktree'),
-    role: 'codex-review',
-    phase: 'révision',
-    grant: {
-      paths: { kind: 'listed', list: ['src/évidence.mjs', 'docs'] },
-      operations: ['status', 'diff-base', 'log'],
-      target: { kind: 'base', commit: 'a'.repeat(40) },
-      history: { maxCount: 20 },
-    },
-    expiresAt: EXPIRES,
-    ...overrides,
-  };
-}
-
-function hash(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
-async function fixture(overrides) {
-  const root = makeTempTree('git-binding-');
-  const stateDir = path.join(root, 'state');
-  const registryDir = gitReadRegistryDir(stateDir);
-  const runDir = path.join(root, 'run');
-  const recordFile = path.join(runDir, 'git-binding.json');
-  const token = newBindingToken();
-  const registrationFile = path.join(registryDir, `${tokenKey(token)}.json`);
-  const record = fields(overrides);
-  const { bytes, digest } = encodeBindingRecord(record);
-
-  fs.mkdirSync(runDir);
-  fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify({ state: 'running', pid: process.pid }), 'utf8');
-  fs.writeFileSync(recordFile, bytes);
-  await activateBinding({ stateDir, token, runDir, recordFile, digest, launchId: record.launchId, expiresAt: record.expiresAt });
-  return { root, stateDir, registryDir, token, runDir, recordFile, registrationFile, record, digest };
-}
-
-function readIndex(f) {
-  return readJsonFileSync(f.registrationFile);
-}
-
-function changeIndex(f, changes) {
-  fs.writeFileSync(f.registrationFile, JSON.stringify({ ...readIndex(f), ...changes }), 'utf8');
-}
-
-function resolve(f, overrides = {}) {
-  return resolveBinding({ stateDir: f.stateDir, token: f.token, expectedHomeId: 'home-1', now: NOW, ...overrides });
-}
-
-function refused(reason) {
-  return { ok: false, outcome: 'git-evidence-unavailable', reason };
-}
+import { EXPIRES, NOW, assertResolution, changeIndex, fields, fixture, hash, readIndex, refused, resolve } from './git-binding-fixture.mjs';
 
 function reverseKeys(value) {
   if (Array.isArray(value) || value === null || typeof value !== 'object') return value;
@@ -189,13 +122,11 @@ test('activation publishes the hashed index and both resolver entry points verif
     expiresAt: f.record.expiresAt,
   });
   const expected = { ok: true, record: f.record, digest: f.digest, launchId: f.record.launchId, runDir: f.runDir };
-  assert.deepEqual(resolve(f), expected);
-  assert.deepEqual(resolveRegisteredBinding({ registration: readIndex(f), expectedHomeId: 'home-1', now: NOW }), expected);
+  assertResolution(f, expected);
 });
 
 test('D31 accepts live and possibly live runs and refuses stale runs', async () => {
   const f = await fixture();
-  const registration = readIndex(f);
   const expected = { ok: true, record: f.record, digest: f.digest, launchId: f.record.launchId, runDir: f.runDir };
   for (const [state, processMayBeAlive, result] of [
     ['running', true, expected],
@@ -209,8 +140,7 @@ test('D31 accepts live and possibly live runs and refuses stale runs', async () 
       assert.deepEqual(input, { runDir: f.runDir });
       return { state, processMayBeAlive };
     };
-    assert.deepEqual(resolveRegisteredBinding({ registration, expectedHomeId: 'home-1', now: NOW, liveness }), result);
-    assert.deepEqual(resolve(f, { liveness }), result);
+    assertResolution(f, result, { liveness });
   }
 });
 

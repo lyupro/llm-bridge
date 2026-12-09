@@ -22,6 +22,7 @@ const LATER = '2026-12-06T20:15:00.000Z';
 const EXPIRES = '2026-12-06T21:00:00.000Z';
 const HOME_ID = 'installed-home';
 const RETIRED = { ok: false, reason: 'retired-binding' };
+const WORKER = { pid: process.pid, processStartedAt: Date.parse(NOW) };
 
 function fixture() {
   const root = makeTempTree('git-binding-retire-');
@@ -50,9 +51,10 @@ function fixture() {
   fs.writeFileSync(recordFile, bytes);
   return {
     root, stateDir, registryDir, runDir, recordFile, launchFile, registrationFile, key, record,
-    activation: { stateDir, token, runDir, recordFile, digest, launchId, expiresAt: EXPIRES },
+    activation: { stateDir, token, runDir, recordFile, digest, launchId, expiresAt: EXPIRES, worker: WORKER },
     retirement: { stateDir, launchId, now: NOW },
-    lookup: { stateDir, token, expectedHomeId: HOME_ID, now: NOW, liveness: () => ({ state: 'running' }) },
+    lookup: { stateDir, token, expectedHomeId: HOME_ID, now: NOW, liveness: () => ({ state: 'running' }),
+      identity: { probe: () => WORKER.processStartedAt } },
   };
 }
 
@@ -64,7 +66,9 @@ test('D32 activates in the installed registry and D33 refuses a surviving regist
   const f = fixture();
   assert.equal(f.registryDir, path.join(f.root, 'state', 'git-read-bindings'));
   assert.deepEqual(await activateBinding(f.activation), { ok: true });
-  assert.deepEqual(readJsonFileSync(f.launchFile), { launchId: f.record.launchId, tokenKey: f.key, retiredAt: null });
+  assert.deepEqual(readJsonFileSync(f.launchFile), {
+    launchId: f.record.launchId, tokenKey: f.key, retiredAt: null, worker: WORKER,
+  });
   assert.deepEqual(resolveBinding(f.lookup), {
     ok: true, record: f.record, digest: f.activation.digest, launchId: f.record.launchId, runDir: f.runDir,
   });
@@ -98,7 +102,9 @@ test('a second retirement preserves the original time and retries registration c
   await retireLaunch(f.retirement);
   fs.writeFileSync(f.registrationFile, registration);
   await retireLaunch({ ...f.retirement, now: LATER });
-  assert.deepEqual(readJsonFileSync(f.launchFile), { launchId: f.record.launchId, tokenKey: f.key, retiredAt: NOW });
+  assert.deepEqual(readJsonFileSync(f.launchFile), {
+    launchId: f.record.launchId, tokenKey: f.key, retiredAt: NOW, worker: WORKER,
+  });
   assert.equal(fs.existsSync(f.registrationFile), false);
 });
 
@@ -112,7 +118,9 @@ test('retirement between the two activation writes leaves no registration', asyn
     },
   });
   assert.deepEqual(result, RETIRED);
-  assert.deepEqual(readJsonFileSync(f.launchFile), { launchId: f.record.launchId, tokenKey: f.key, retiredAt: NOW });
+  assert.deepEqual(readJsonFileSync(f.launchFile), {
+    launchId: f.record.launchId, tokenKey: f.key, retiredAt: NOW, worker: WORKER,
+  });
   assert.equal(fs.existsSync(f.registrationFile), false);
 });
 

@@ -76,7 +76,9 @@ function withRegisteredWorker(work) {
       git_read: { launch_id: launchId, digest, record_file: recordFile, expires_at: expiresAt },
     };
     writeJson(runDir, 'worker.json', order);
-    const { token } = await startGitRead({ runDir, order, stateDir, now });
+    const { token } = await startGitRead({
+      runDir, order, stateDir, now, worker: { pid: worker.pid, processStartedAt: worker.startedAt },
+    });
     await work({ worker, status, runDir, homeRoot, stateDir, token, launchId });
   }));
 }
@@ -87,6 +89,7 @@ function observeKey(t, { stateDir, token, homeRoot }, identityOptions = {}) {
   const input = { stateDir, token, expectedHomeId: directoryDigest(homeRoot), now: Date.now() };
   const resolve = (lookup) => resolveBinding({
     ...lookup,
+    identity: { ...identityOptions, now: lookup.now },
     liveness: (options) => runLiveness({ ...options, ...identityOptions, now: lookup.now }),
   });
   const evidence = t.mock.fn(() => ({ ok: true, output: 'fixture status' }));
@@ -148,10 +151,10 @@ function withReusedPid(work) {
   });
 }
 
-test('D35 5: a reused PID with an inconclusive identity probe refuses a registered key', { todo: 'D35 8.2' }, (t) =>
+test('D35 5: a reused PID with an inconclusive identity probe refuses a registered key', (t) =>
   withReusedPid((fixture, identityOptions) => assertRefused(t, fixture, { ...identityOptions, probe: () => null })));
 
-test('D35 6: a fresh heartbeat cannot authorize a reused PID', { todo: 'D35 8.2' }, (t) =>
+test('D35 6: a fresh heartbeat cannot authorize a reused PID', (t) =>
   withReusedPid((fixture, identityOptions) => {
     fs.writeFileSync(path.join(fixture.runDir, HEARTBEAT_FILE), `${Date.now()}\n`, 'utf8');
     assertRefused(t, fixture, identityOptions);

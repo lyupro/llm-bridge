@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { makeTempTree } from '../temp-tree.mjs';
+import { probeProcessStart } from '../../src/home/lib/process-identity.mjs';
 import {
   GIT_READ_PROTOCOL,
   activateBinding,
@@ -22,6 +23,7 @@ let root;
 let repo;
 let base;
 let head;
+let worker;
 
 function git(...args) {
   return execFileSync('git', [
@@ -35,6 +37,7 @@ function write(file, value) {
 }
 
 before(() => {
+  worker = { pid: process.pid, processStartedAt: probeProcessStart(process.pid) };
   root = makeTempTree('git-read-');
   repo = path.join(root, 'worktree');
   fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
@@ -79,7 +82,7 @@ async function activate(grant = {}, state = 'running') {
   const { bytes, digest } = encodeBindingRecord(record);
   fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify({ state, pid: process.pid }), 'utf8');
   fs.writeFileSync(recordFile, bytes);
-  await activateBinding({ stateDir, token, runDir, recordFile, digest, launchId, expiresAt: EXPIRES });
+  await activateBinding({ stateDir, token, runDir, recordFile, digest, launchId, expiresAt: EXPIRES, worker });
   return { stateDir, token, receipt: { launchId, digest, protocolVersion: GIT_READ_PROTOCOL } };
 }
 

@@ -13,6 +13,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JUDGES = new Map([
   ['src/home/lib/meta/run-liveness.mjs', 'Judge recorded runs through their run record.'],
   ['cli/lifecycle-lock.mjs', 'Judge lifecycle lock holders through their own holder record (Plan_65 A14).'],
+  // Git-read needs a strict verdict where run state stays fail-open (Plan_85 D35).
+  ['src/home/lib/runner/git-binding-worker.mjs', 'Judge a git-read key\'s worker generation strictly, never fail-open.'],
 ]);
 const DEFINITION = 'src/home/lib/process-identity.mjs';
 const IDENTITY_APIS = ['processIdentity', 'probeProcessStart'];

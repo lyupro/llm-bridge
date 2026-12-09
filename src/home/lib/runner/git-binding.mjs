@@ -5,9 +5,10 @@ import path from 'node:path';
 import { AGENTS } from '../agents.mjs';
 import { writeHomeJsonAtomic } from '../atomic-json.mjs';
 import { stateDirWriter } from '../home-write.mjs';
-import { parseJsonText } from '../json-file.mjs';
+import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { acquireKernelLock, directoryDigest, kernelLockAddress } from '../kernel-lock.mjs';
 import { runLiveness } from '../meta/run-liveness.mjs';
+import { validateWorkerGeneration, workerGenerationIsAlive } from './git-binding-worker.mjs';
 
 export const GIT_READ_PROTOCOL = 1;
 
@@ -200,7 +201,11 @@ function readLaunch(file, launchId) {
   try {
     requireField(fs.lstatSync(file).isFile(), 'launch record');
     const launch = parseBindingJson(file, fs.readFileSync(file));
-    requireKeys(launch, 'launch record', ['launchId', 'tokenKey', 'retiredAt']);
+    const keys = ['launchId', 'tokenKey', 'retiredAt'];
+    const hasWorker = launch !== null && Object.hasOwn(launch, 'worker');
+    if (hasWorker) keys.push('worker');
+    requireKeys(launch, 'launch record', keys);
+    if (hasWorker) validateWorkerGeneration(launch.worker);
     requireField(launch.launchId === launchId, 'launchId');
     requireField(launch.tokenKey === null ? launch.retiredAt !== null : (
       typeof launch.tokenKey === 'string' && launch.tokenKey.length === 64 && DIGEST.test(launch.tokenKey)
@@ -243,7 +248,7 @@ function validateRegistration(registration) {
 }
 
 export async function activateBinding({
-  stateDir, registryDir, token, runDir, recordFile, digest, launchId, expiresAt,
+  stateDir, registryDir, token, runDir, recordFile, digest, launchId, expiresAt, worker,
 }, { afterLaunchPublished } = {}) {
   const directory = bindingDirectory(stateDir, registryDir);
   const key = tokenKey(token);
@@ -251,11 +256,15 @@ export async function activateBinding({
   const file = path.join(directory, `${key}.json`);
   const registration = { protocolVersion: GIT_READ_PROTOCOL, launchId, runDir, recordFile, digest, expiresAt };
   validateRegistration(registration);
+  const generation = validateWorkerGeneration(worker);
   const writer = stateDirWriter(stateDir);
   const published = await withLaunchLock(stateDir, launchId, () => {
-    if (readLaunch(launch, launchId)?.retiredAt) return false;
+    const current = readLaunch(launch, launchId);
+    if (current?.retiredAt) return false;
     // D32 gives stop and sweep a locator before the bearer can resolve.
-    writeHomeJsonAtomic(writer, REGISTRY, launch, { launchId, tokenKey: key, retiredAt: null });
+    // D35 keeps the first generation, including when a legacy launch lacks one.
+    const initial = { launchId, retiredAt: null, worker: generation };
+    writeHomeJsonAtomic(writer, REGISTRY, launch, { ...(current ?? initial), tokenKey: key });
     return true;
   });
   if (!published) return { ok: false, reason: 'retired-binding' };
@@ -289,7 +298,7 @@ export async function retireLaunch({ stateDir, registryDir, launchId, now }) {
     const current = readLaunch(file, launchId);
     const key = current?.tokenKey ?? null;
     if (!current?.retiredAt) {
-      writeHomeJsonAtomic(writer, REGISTRY, file, { launchId, tokenKey: key, retiredAt });
+      writeHomeJsonAtomic(writer, REGISTRY, file, { ...current, launchId, tokenKey: key, retiredAt });
     }
     if (key !== null) removeRegistration(writer, path.join(directory, `${key}.json`));
   });
@@ -323,11 +332,25 @@ function bindingInstant(now) {
   return now instanceof Date ? now.getTime() : typeof now === 'number' ? now : isoTime(now);
 }
 
-/** Verifies a trusted lookup result before granting access to a live D31 launch. */
-export function resolveRegisteredBinding({ registration, expectedHomeId, now, liveness = runLiveness }) {
+/** Verifies a trusted lookup result and, for bearer lookups, its launch token key. */
+export function resolveRegisteredBinding({
+  stateDir, registryDir, registration, expectedHomeId, now, liveness = runLiveness, identity,
+}, expectedTokenKey) {
+  const directory = bindingDirectory(stateDir, registryDir);
+  let launch;
+  try {
+    const launchId = registration?.launchId;
+    launch = readLaunch(launchPath(directory, launchId), launchId);
+    if (launch?.retiredAt) return refuse('retired-binding');
+    if (!launch?.worker || (expectedTokenKey !== undefined && launch.tokenKey !== expectedTokenKey)) {
+      return refuse('corrupt-binding');
+    }
+  } catch {
+    return refuse('corrupt-binding');
+  }
+
   const instant = bindingInstant(now);
   requireField(Number.isFinite(instant), 'now');
-
   let record;
   try {
     validateRegistration(registration);
@@ -342,27 +365,26 @@ export function resolveRegisteredBinding({ registration, expectedHomeId, now, li
   if (record.launchId !== launchId || record.expiresAt !== expiresAt) return refuse('corrupt-binding');
   if (record.homeId !== expectedHomeId) return refuse('home-mismatch');
   if (isoTime(expiresAt) <= instant) return refuse('expired-binding');
-  // D31 rejects stale launches while preserving the liveness helper's fail-open sandbox behavior.
+  // D31 preserves the liveness helper's fail-open sandbox behavior for run state.
   const { state, processMayBeAlive } = liveness({ runDir });
   if (state !== 'running' && !(state === 'unverified' && processMayBeAlive === true)) {
     return refuse('stale-binding');
   }
+  if (!workerGenerationIsAlive(launch.worker, runDir, identity)) return refuse('stale-binding');
+  // D35 checks for a verdict after probing, when the worker could have started closing the run.
+  try {
+    if (readJsonFileSync(path.join(runDir, 'meta.json'))?.status) return refuse('stale-binding');
+  } catch (error) {
+    if (error.code !== 'ENOENT') return refuse('stale-binding');
+  }
   return { ok: true, record, digest, launchId, runDir };
 }
 
-export function resolveBinding({ stateDir, registryDir, token, expectedHomeId, now, liveness }) {
+export function resolveBinding({ stateDir, registryDir, token, expectedHomeId, now, liveness, identity }) {
   if (!validToken(token)) return refuse('bad-binding');
   const directory = bindingDirectory(stateDir, registryDir);
   const key = tokenKey(token);
   const { registration, reason } = readRegistration(path.join(directory, `${key}.json`));
   if (reason) return refuse(reason);
-  try {
-    const launchId = registration?.launchId;
-    const launch = readLaunch(launchPath(directory, launchId), launchId);
-    if (launch?.retiredAt) return refuse('retired-binding');
-    if (launch?.tokenKey !== key) return refuse('corrupt-binding');
-  } catch {
-    return refuse('corrupt-binding');
-  }
-  return resolveRegisteredBinding({ registration, expectedHomeId, now, liveness });
+  return resolveRegisteredBinding({ stateDir, registryDir, registration, expectedHomeId, now, liveness, identity }, key);
 }

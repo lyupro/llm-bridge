@@ -79,7 +79,8 @@ test('D32: unlock awaits retirement for both abandoned and finished records', as
   const meta = { status: 'OK', finished_at: now().toISOString() };
   fs.writeFileSync(path.join(finishedDir, 'meta.json'), JSON.stringify(meta), 'utf8');
   const lookups = [await activateRun(f), await activateRun({ ...f, runDir: finishedDir })];
-  for (const lookup of lookups) assert.equal(resolveBinding(lookup).ok, true);
+  assert.equal(resolveBinding(lookups[0]).ok, true);
+  assert.equal(resolveBinding(lookups[1]).reason, 'stale-binding');
 
   const result = await unlock([path.basename(f.homeRoot)], { runsRootPath: path.dirname(f.homeRoot) });
 
