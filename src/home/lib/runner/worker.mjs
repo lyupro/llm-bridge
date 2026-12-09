@@ -33,7 +33,7 @@ import { prepareLauncherHandoff } from './launcher-handoff.mjs';
 import { writeOwnedRefusal } from './owned-refusal.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
-const WORKER_DEPS = Object.freeze({
+export const WORKER_DEPS = Object.freeze({
   admitWorker, runCodex, collect, reserveRecoveryChild, closeWorkerAttempt, commitRunRecord,
   acquireTerminalAuthority, publishVerdict, publishSettlementIntent, applySettlementIntent,
   prepareVerdict: (runDir, agent, exit, { stopFields }) =>
