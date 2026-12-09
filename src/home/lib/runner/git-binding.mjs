@@ -9,10 +9,12 @@ import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { acquireKernelLock, directoryDigest, kernelLockAddress } from '../kernel-lock.mjs';
 import { runLiveness } from '../meta/run-liveness.mjs';
 import { validateWorkerGeneration, workerGenerationIsAlive } from './git-binding-worker.mjs';
+import { launchRetirementMarked } from './git-read-retire-marker.mjs';
 
 export const GIT_READ_PROTOCOL = 1;
 
 const REGISTRY = 'git-read-bindings';
+export { REGISTRY as GIT_READ_BINDINGS_ARTIFACT };
 const ROLES = new Set(Object.keys(AGENTS).filter((name) => AGENTS[name].writes === false));
 const OPERATIONS = new Set(['status', 'diff-head', 'diff-base', 'show', 'log']);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
@@ -192,9 +194,13 @@ function bindingDirectory(stateDir, registryDir) {
   return directory;
 }
 
-function launchPath(directory, launchId) {
+export function launchIdHash(launchId) {
   requireField(nonemptyText(launchId), 'launchId');
-  return path.join(directory, `launch-${sha256(launchId)}.json`);
+  return sha256(launchId);
+}
+
+function launchPath(directory, launchId) {
+  return path.join(directory, `launch-${launchIdHash(launchId)}.json`);
 }
 
 function readLaunch(file, launchId) {
@@ -259,6 +265,7 @@ export async function activateBinding({
   const generation = validateWorkerGeneration(worker);
   const writer = stateDirWriter(stateDir);
   const published = await withLaunchLock(stateDir, launchId, () => {
+    if (launchRetirementMarked({ stateDir, launchId })) return false;
     const current = readLaunch(launch, launchId);
     if (current?.retiredAt) return false;
     // D32 gives stop and sweep a locator before the bearer can resolve.
@@ -272,7 +279,7 @@ export async function activateBinding({
   await afterLaunchPublished?.();
   writeHomeJsonAtomic(writer, REGISTRY, file, registration);
   // D33 relies on retirement winning even if stop ran before the registration was visible.
-  if (readLaunch(launch, launchId)?.retiredAt) {
+  if (launchRetirementMarked({ stateDir, launchId }) || readLaunch(launch, launchId)?.retiredAt) {
     removeRegistration(writer, file);
     return { ok: false, reason: 'retired-binding' };
   }
@@ -328,7 +335,7 @@ function readRunRecord(runDir, recordFile) {
   return fs.readFileSync(physicalFile);
 }
 
-function bindingInstant(now) {
+export function bindingInstant(now) {
   return now instanceof Date ? now.getTime() : typeof now === 'number' ? now : isoTime(now);
 }
 
@@ -340,6 +347,7 @@ export function resolveRegisteredBinding({
   let launch;
   try {
     const launchId = registration?.launchId;
+    if (launchRetirementMarked({ stateDir, launchId })) return refuse('retired-binding');
     launch = readLaunch(launchPath(directory, launchId), launchId);
     if (launch?.retiredAt) return refuse('retired-binding');
     if (!launch?.worker || (expectedTokenKey !== undefined && launch.tokenKey !== expectedTokenKey)) {

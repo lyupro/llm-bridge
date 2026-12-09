@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveBinding } from './git-binding.mjs';
 import { gitEvidence } from './git-evidence.mjs';
+import { launchRetirementMarked } from './git-read-retire-marker.mjs';
 
 function cwdBelongsToSuperproject(cwd, superproject) {
   try {
@@ -62,6 +63,8 @@ export function gitRead({
   }
 
   if (Object.hasOwn(operands, 'paths')) authorized.paths = operands.paths;
+  // D35 lets requests finish once they pass this last check before Git.
+  if (launchRetirementMarked({ stateDir, launchId })) return refuse('retired-binding');
   const result = evidence({ repo: superproject, paths, operation, operands: authorized, limits });
   if (!result.ok) return refuse(result.reason);
   return { ok: true, operation, output: result.output, receipt };

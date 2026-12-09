@@ -80,7 +80,7 @@ const entries = [
     consequence: 'Git-read registrations and launch retirement records are lost.',
     primary: {
       dir: GIT_READ_BINDINGS_DIR,
-      pattern: /^(?:launch-)?[0-9a-f]{64}\.json(?![\s\S])/,
+      pattern: /^(?:(?:launch|retire)-)?[0-9a-f]{64}\.json(?![\s\S])/,
     },
     sides: ['atomic-temporary'],
   },

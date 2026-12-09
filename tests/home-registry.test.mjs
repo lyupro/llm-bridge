@@ -23,7 +23,8 @@ function samples(entry) {
   if (entry.id === 'launch-admission') return [`${entry.primary.dir}/${launchAdmissionRecordName(Buffer.alloc(32))}`];
   if (entry.id === 'git-read-bindings') {
     const hash = 'a'.repeat(64);
-    return [`${entry.primary.dir}/${hash}.json`, `${entry.primary.dir}/launch-${hash}.json`];
+    return [`${entry.primary.dir}/${hash}.json`, `${entry.primary.dir}/launch-${hash}.json`,
+      `${entry.primary.dir}/retire-${hash}.json`];
   }
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
@@ -202,12 +203,13 @@ test('home inspection walks only the rules chain of recipient generations', () =
   ]);
 });
 
-test('git-read bindings accept only the two flat hash-based file names', () => {
+test('git-read bindings accept only the three flat hash-based file names', () => {
   const directory = 'state/git-read-bindings';
   const hash = 'a'.repeat(64);
   for (const name of [
     `nested/${hash}.json`, `run-${hash}.json`, `${hash.slice(1)}.json`, `${hash.toUpperCase()}.json`,
     `${hash}.json\n`, `launch-${hash}.json\n`, `${hash}.json.lock`, `launch-${hash}.json.bak`,
+    `retire-${hash.slice(1)}.json`, `nested/retire-${hash}.json`, `retire-${hash}.json\n`,
   ]) {
     assert.equal(classifyHomePath(`${directory}/${name}`), null, name);
   }
