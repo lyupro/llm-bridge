@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `llm-bridge runs show <project> <runId> --json` prints one attempt's stored `settlement.json`
+  byte for byte (OW-098 D34).
+
 - Delivery evidence records the completed Codex stdin write and, for continuations, the proven
   task-body origin. With `settlementMarking` enabled, newly marked attempts get a v2 receipt at
   first seal with the witnessed digests, original attempt ID, or explicit gaps for each witness.

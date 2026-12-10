@@ -439,6 +439,7 @@ build also creates `head-*`, `git-*`, `state-*`, `diff.stat`, `flags-baseline.js
 llm-bridge projects              # projects: runs, size, usage, live now, latest
 llm-bridge projects llm-bridge # runs for one project: agent, verdict, tokens, size
 llm-bridge projects --json       # same for a machine
+llm-bridge runs show <project> <runId> --json # the sealed final record of one attempt
 llm-bridge read <run>             # progress of one run from its events
 llm-bridge report export <run> <path> # copy a successful arbiter report into its repository, even after transport pruning
 ```
@@ -454,6 +455,10 @@ project total—known values are counted.
 Each run row in `llm-bridge projects <project> --json` includes `path`, the absolute run folder,
 alongside its `run` name. Use that address to read artifacts rather than deriving the run root
 from the package's installation directory; the store may be elsewhere.
+
+`llm-bridge runs show` prints the stored `settlement.json` (version 1 or 2) byte for byte.
+It exits 1 if the project is unknown, no folder has that `runId`, two or more folders share
+the `runId`, the attempt has yet to be sealed, or the record is invalid.
 
 ### Checking advice
 

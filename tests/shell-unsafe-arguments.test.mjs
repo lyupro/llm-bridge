@@ -111,13 +111,15 @@ const DOC_FILES = ['docs/overview.md', 'docs/run-lifecycle.md', 'README.md'];
 // Plan_63 C6: the runner accepts only these flags; documented examples kept the retired order flags
 // for two commits after the runner refused them, because no test compared examples with the parser.
 const RUN_FLAGS = new Set(['--agent', '--task-file', '--no-wait']);
+// OW-098 D34: `llm-bridge runs show … --json` is another command; only the whole word `run` is checked.
+const RUN_COMMAND = /llm-bridge run(?![\w-])/;
 
 function docFindings(source, name) {
   const findings = [...unsafeArguments(source, name)];
   for (const block of commandBlocks(source)) {
-    if (!block.includes('llm-bridge run')) continue;
+    if (!RUN_COMMAND.test(block)) continue;
     if (/\\\r?\n/.test(block)) findings.push({ name, flag: '<line continuation>', sequence: '\\' });
-    for (const line of block.split(/\r?\n/).filter((text) => text.includes('llm-bridge run'))) {
+    for (const line of block.split(/\r?\n/).filter((text) => RUN_COMMAND.test(text))) {
       for (const [flag] of line.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)) {
         if (!RUN_FLAGS.has(flag)) findings.push({ name, flag, sequence: '<retired run flag>' });
       }
@@ -149,6 +151,13 @@ test('the documentation guard catches a relative task file and a continued line'
     const retired = '```bash\nllm-bridge run --agent codex-build ' + flag + ' x --task-file "/abs/task.md"\n```';
     assert.deepEqual(docFindings(retired, 'doc.md'), [{ name: 'doc.md', flag, sequence: '<retired run flag>' }], flag);
   }
+});
+
+test('the run-flag check ignores other commands that start with run', () => {
+  const runsShow = '```bash\nllm-bridge runs show repo 00000000-0000-4000-8000-000000000000 --json\n```';
+  assert.deepEqual(docFindings(runsShow, 'doc.md'), []);
+  const run = '```bash\nllm-bridge run --json --task-file "/abs/task.md"\n```';
+  assert.deepEqual(docFindings(run, 'doc.md'), [{ name: 'doc.md', flag: '--json', sequence: '<retired run flag>' }]);
 });
 
 // The block used to open with "start a run through run-codex.mjs". A dispatcher refused by the

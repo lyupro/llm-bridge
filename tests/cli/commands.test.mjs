@@ -210,20 +210,31 @@ test('runs move with non-interactive stdin reports the old folder after the move
   });
 });
 
-test('runs requires move and accepts only --dry-run', async () => {
+test('runs requires a known action and move accepts only --dry-run', async () => {
   for (const argv of [['runs'], ['runs', 'unknown'], ['runs', '--dry-run']]) {
     await assert.rejects(main(argv, captureIO()), /unknown runs action/);
   }
-  for (const option of ['--unknown', '--host', '--force', 'extra']) {
+  for (const option of ['--unknown', '--host', '--force', 'extra', '--json']) {
     await assert.rejects(main(['runs', 'move', option], captureIO()), /unknown runs option/);
   }
 });
 
-test('help lists the public runs move command and its usage', async () => {
+test('runs show requires two positionals and exactly one --json', async () => {
+  for (const args of [['project', 'id'], ['project', '--json'], ['project', 'id', 'extra', '--json']]) {
+    await assert.rejects(main(['runs', 'show', ...args], captureIO()), /Usage: llm-bridge runs show/);
+  }
+  for (const option of ['--dry-run', '--json']) {
+    await assert.rejects(main(['runs', 'show', 'project', 'id', '--json', option], captureIO()), /unknown runs show option/);
+  }
+});
+
+test('help lists the public runs actions and their usage', async () => {
   const io = captureIO();
   assert.equal(await main(['--help'], io), 0);
   assert.ok(helpCommands(io.output[0]).includes('runs'));
   assert.ok(io.output[0].includes('llm-bridge runs move [--dry-run]'));
+  assert.ok(io.output[0].includes('llm-bridge runs show <project> <runId> --json'));
+  assert.ok(io.output[0].includes("Show one attempt's final record or move stored runs"));
   for (const flag of ['-h', '--help']) {
     const actionIO = captureIO();
     assert.equal(await main(['runs', 'move', flag], actionIO), 0);
@@ -333,10 +344,10 @@ test('global help includes every public usage and action and the per-command hin
 test('global help usage lines are unique', () => {
   const usage = HELP.split('Usage:\n')[1].split('\n\n')[0].split('\n');
   assert.deepEqual(usage, unique(usage), 'Global help must list each usage line only once.');
-  // The commands whose only action repeats the command's usage; read from the registry, not retyped.
+  // These commands repeat each action's usage at the command level.
   const shared = COMMANDS.filter((entry) => ['settings', 'runs', 'report'].includes(entry.name))
     .flatMap((entry) => entry.usage.map((line) => `  ${line}`));
-  assert.equal(shared.length, 3);
+  assert.equal(shared.length, 4);
   for (const line of shared) {
     assert.equal(usage.filter((candidate) => candidate === line).length, 1, line);
   }

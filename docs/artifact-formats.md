@@ -494,8 +494,8 @@ of the run store and changes if the project or run folder is renamed. Any `run-i
 an unmarked folder yields `inconsistent_registration`, with `runId` and `source` both `null`.
 A missing run folder raises a lookup error.
 
-No public command exposes the run attempt ID yet. The `RUN=` and `ATTACH=` line formats remain
-unchanged until a later step.
+Use the recorded attempt ID with `llm-bridge runs show <project> <runId> --json` to read the
+sealed final record, which includes `runId`.
 
 ## `repository-identity.json`
 
@@ -538,8 +538,8 @@ including an absent version. For all six reader reasons, `version`, `gitCommonDi
 are `null`. The reader never resolves the stored Git path again, so a moved run store returns the
 same historical record.
 
-No public command, including `projects --json`, exposes this record yet, and a later step will add it
-to the run row.
+For a sealed attempt, `llm-bridge runs show <project> <runId> --json` exposes the repository
+identity frozen in the final record as `repositoryIdentity`.
 
 ## `run-registration.json`
 
@@ -662,6 +662,8 @@ frozen close. The writer of the first seal decides the version. An existing v1 o
 validated and replayed byte for byte.
 See [Repairing an interrupted settlement](run-lifecycle.md#repairing-an-interrupted-settlement) and
 [Cleanup protection](run-lifecycle.md#cleanup-protection).
+
+`llm-bridge runs show <project> <runId> --json` prints the stored `settlement.json` bytes.
 
 | Field | Value |
 | --- | --- |

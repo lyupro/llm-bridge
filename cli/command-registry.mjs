@@ -28,6 +28,7 @@ import { handleReport, REPORT_EXPORT_HELP } from './report-export.mjs';
 import { runCodex, runHelp } from './run-launcher.mjs';
 import { runsMove } from './runs-move.mjs';
 import { removeOldStore } from './runs-move-remove.mjs';
+import { runsShow, RUNS_HELP } from './runs-show.mjs';
 import { permissions } from './permissions.mjs';
 import { settingsExport } from './settings-export.mjs';
 import { prune } from './prune.mjs';
@@ -190,16 +191,10 @@ ${SETTINGS_SUMMARY}`);
   },
   {
     name: 'runs',
-    summary: 'Move run records into the package home (Plan_77)',
-    usage: [`${CLI_NAME} runs move [--dry-run]`],
+    ...RUNS_HELP,
     section: 'public',
-    actions: {
-      move: {
-        summary: 'Move run records into the package home (Plan_77)',
-        usage: [`${CLI_NAME} runs move [--dry-run]`],
-      },
-    },
     async handler(argv, io) {
+      if (argv[0] === 'show') return runsShow(argv.slice(1), io);
       if (argv[0] !== 'move') throw new Error(`unknown runs action "${argv[0] ?? ''}"`);
       const options = commandOptions('runs', argv.slice(1));
       const result = runsMove({ dryRun: options.dryRun });
