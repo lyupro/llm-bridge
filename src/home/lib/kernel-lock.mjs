@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -40,6 +41,19 @@ export function directoryDigest(directory, { suffix } = {}) {
     if (error?.code === 'ENOENT') return null;
     throw error;
   }
+}
+
+// D28: only the attempt gate can resolve a Darwin file target. The digest is
+// directoryDigest(runDir, { suffix: runId }), the same key used by the socket gate.
+export function attemptLockTarget(runDir, digest, platform = process.platform) {
+  if (platform !== 'darwin') return kernelLockAddress('attempt', digest, platform);
+  if (typeof digest !== 'string' || !/^[a-f0-9]+$/.test(digest)) {
+    throw new TypeError('Darwin attempt lock requires a hexadecimal directory digest');
+  }
+  if (typeof runDir !== 'string' || runDir.length === 0) {
+    throw new TypeError('Darwin attempt lock requires a run directory');
+  }
+  return { strategy: 'file', path: path.join(runDir, `.attempt-${digest}.lock`) };
 }
 
 function listen(server, address) {
@@ -134,7 +148,7 @@ function readSocketHolder(address, timeoutMs, parseAnswer) {
 
 export async function acquireKernelLock({
   address, holder, waitMs, retryMs, answerTimeoutMs, parseAnswer, label,
-  createServer = net.createServer,
+  createServer = net.createServer, queryHolder = true, retry = true,
 }) {
   const accepted = new Set();
   const onConnection = (socket) => {
@@ -161,11 +175,12 @@ export async function acquireKernelLock({
     } catch (error) {
       await closeQuietly(server);
       if (!error || error.code !== 'EADDRINUSE') throw error;
+      if (!retry) break;
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       await wait(Math.min(retryMs, remaining));
     }
   }
 
-  return { held: false, holder: await readSocketHolder(address, answerTimeoutMs, parseAnswer) };
+  return { held: false, holder: queryHolder ? await readSocketHolder(address, answerTimeoutMs, parseAnswer) : null };
 }

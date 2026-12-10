@@ -33,6 +33,14 @@ function automaticStatus(witness) {
   };
 }
 
+test('sandbox witness verdict uses the supplied status view', () => {
+  const dir = runWithStatus(resumedStatus({ state: 'observed', policy: 'read-only', at }));
+  const status = resumedStatus({ state: 'observed', policy: 'workspace-write', at });
+  assert.equal(sandboxWitnessGap(dir, { resultOk: true }, status), unsafeReason);
+  assert.equal(sandboxWitnessGap(dir, { resultOk: true }), null);
+  assert.equal(sandboxWitnessRow(dir), readOnlyRow);
+});
+
 for (const witness of [{ state: 'absent' }, { state: 'not-observed' }, undefined, { state: 'unknown' }]) {
   const state = witness?.state ?? 'missing';
   const reason = `automatic continuation ran without a confirmed sandbox policy (witness: ${state}); its result is not trusted`;
@@ -200,7 +208,7 @@ test('resolveStatus checks the witness after the transport-error branch and befo
   const transportAt = source.indexOf('if (transportError) {', resolveAt);
   const transportReturnAt = source.indexOf('reason: transportError.reason,', transportAt);
   const transportEndAt = source.indexOf('\n  }', transportReturnAt);
-  const witnessAt = source.indexOf('const witness = sandboxWitnessGap(runDir, { resultOk });', resolveAt);
+  const witnessAt = source.indexOf('const witness = sandboxWitnessGap(runDir, { resultOk }, stopStatus);', resolveAt);
   const witnessReturnAt = source.indexOf('if (witness) return { status: RECORDED_STATUS.FAIL, reason: witness };', witnessAt);
   const absentAt = source.indexOf('if (!resultOk)', resolveAt);
   assert.ok(resolveAt >= 0 && transportAt > resolveAt && transportReturnAt > transportAt);

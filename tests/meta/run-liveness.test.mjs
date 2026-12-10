@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runLiveness, workerMayBeAlive } from '../../src/home/lib/meta/run-liveness.mjs';
+import { attemptOwnerDeparture, runLiveness, workerMayBeAlive } from '../../src/home/lib/meta/run-liveness.mjs';
 import { activeRunDetails, markAbandoned } from '../../src/home/lib/meta/run-state.mjs';
 import { HEARTBEAT_FILE, HEARTBEAT_STALE_MS } from '../../src/home/lib/heartbeat.mjs';
 import {
@@ -46,6 +46,24 @@ function noProcess() {
 function permissionDenied() {
   throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
 }
+
+test('the run judge uses the recorded owner pid and start time for departure', () => {
+  const owner = { role: 'worker', pid: 42, processStartedAt: recordedStart };
+  assert.equal(attemptOwnerDeparture(owner, { kill: noProcess }), IDENTITY_DEAD);
+  const signals = [];
+  const probes = [];
+  const kill = (...args) => { signals.push(args); };
+  for (const [observed, expected] of [
+    [recordedStart + 60_000, IDENTITY_FOREIGN],
+    [recordedStart, IDENTITY_ALIVE],
+    [null, IDENTITY_UNVERIFIED],
+  ]) {
+    const probe = (pid) => { probes.push(pid); return observed; };
+    assert.equal(attemptOwnerDeparture(owner, { kill, probe }), expected);
+  }
+  assert.deepEqual(signals, [[42, 0], [42, 0], [42, 0]]);
+  assert.deepEqual(probes, [42, 42, 42]);
+});
 
 test('a liveness question requires a non-empty run folder', () => {
   assert.throws(() => runLiveness(), TypeError);

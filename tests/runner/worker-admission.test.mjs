@@ -7,8 +7,9 @@ import test from 'node:test';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { kernelLockStrategy, tryHoldSocket } from '../../src/home/lib/kernel-lock.mjs';
 import { acquireOrderClaim, orderClaimAddress } from '../../src/home/lib/runner/order-claim.mjs';
+import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { admitWorker } from '../../src/home/lib/runner/worker-admission.mjs';
-import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { makeTempTree, removeTempTree, withTempTree } from '../temp-tree.mjs';
 
 const timing = { waitMs: 300, retryMs: 20, answerTimeoutMs: 200 };
 const orderId = 'Order-A';
@@ -16,8 +17,8 @@ const socketTests = {
   skip: kernelLockStrategy() === null ? 'kernel socket locks are only used on Windows and Linux' : false,
 };
 
-function makeRun(projectRunsRoot, state = 'running') {
-  const runDir = path.join(projectRunsRoot, 'run');
+function makeRun(projectRunsRoot, state = 'running', name = 'run') {
+  const runDir = path.join(projectRunsRoot, name);
   fs.mkdirSync(runDir);
   fs.writeFileSync(path.join(runDir, 'status.json'), `${JSON.stringify({ state, pid: 123 })}\n`);
   return runDir;
@@ -53,6 +54,14 @@ test('an open run admits its worker, records its identity, and releases the clai
     await removeTempTree(tree);
   }
 });
+
+test('a recorded run without a settlement marker admits with the exact legacy result', () =>
+  withTempTree('worker-unmarked-', async (root) => {
+    const runDir = makeRun(root, 'running', '2026-12-05_193500.rid1_run');
+    publishRunId(runDir, 'c0e8ab00-09df-4d97-a9fe-65d9782f9036');
+    assert.deepEqual(await admitWorker({ runDir, orderId, timing }), { admitted: true });
+    assertIdentity(runDir);
+  }));
 
 for (const [label, state, withMeta] of [
   ['abandoned', 'abandoned', false],

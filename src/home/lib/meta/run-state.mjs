@@ -51,6 +51,27 @@ function withIgnoredScope(currentTree, runDir, repo) {
   return encodeSnapshot(Array.from(live.rows, ([path, state]) => ({ path, state })));
 }
 
+// OW-098 D22 shares the abandonment reason with the gated external closer.
+export function abandonedReason(runDir, currentTree, repo) {
+  const hasCurrentTree = typeof currentTree === 'string';
+  const beforePath = path.join(runDir, 'state-before.txt');
+  const hasBeforeSnapshot = fs.existsSync(beforePath);
+  const files = hasCurrentTree && hasBeforeSnapshot
+    ? changedPaths(readText(beforePath), withIgnoredScope(currentTree, runDir, repo))
+    : [];
+  const treeReason = hasCurrentTree && hasBeforeSnapshot
+    ? files.length
+      ? `the current worktree differs from state-before.txt in: ${files.join(', ')}`
+      : 'the current worktree has no files differing from state-before.txt'
+    : hasCurrentTree
+      ? 'the run has no state-before.txt, so no file list is available'
+      : 'no current worktree snapshot was supplied, so no file list is available';
+  return 'runner process is dead, meta.json was not recorded; ' +
+    `${treeReason}. This comparison runs at the start of a later run, so its file list may ` +
+    'include work made after the abandoned run and is not a definitive list of that run\'s work; ' +
+    'post-run worktree state was not captured — its changes will enter the baseline of the next run';
+}
+
 /**
  * This module deliberately judges by the run's pid identity alone, while hooks/live-runs.mjs also
  * requires a fresh progress heartbeat. The two answer different questions, and merging them broke both:
@@ -75,9 +96,10 @@ function withIgnoredScope(currentTree, runDir, repo) {
  * finished. The caller supplies the current worktree snapshot because this module deliberately
  * has no git calls; that snapshot is compared with the run's own state-before.txt and described
  * as a later-run file list rather than exact authorship by the abandoned run. Returns what
- * changed, for callers that want to report it.
+ * changed, for callers that want to report it. The caller can exclude folders it closes
+ * under a different authority.
  */
-export function markAbandoned(runsRoot, currentTree) {
+export function markAbandoned(runsRoot, currentTree, { skip } = {}) {
   let entries;
   try {
     entries = fs.readdirSync(runsRoot, { withFileTypes: true });
@@ -89,6 +111,7 @@ export function markAbandoned(runsRoot, currentTree) {
     if (!entry.isDirectory()) continue;
     const runDir = path.join(runsRoot, entry.name);
     try {
+      if (skip?.(runDir)) continue;
       const status = readJson(path.join(runDir, 'status.json'));
       if (!status || status.state !== 'running') continue;
       const liveness = runLiveness({ runDir, status });
@@ -113,24 +136,7 @@ export function markAbandoned(runsRoot, currentTree) {
             abandoned_at: new Date().toISOString(),
       };
       if (!meta) {
-        const hasCurrentTree = typeof currentTree === 'string';
-        const beforePath = path.join(runDir, 'state-before.txt');
-        const hasBeforeSnapshot = fs.existsSync(beforePath);
-        const files = hasCurrentTree && hasBeforeSnapshot
-          ? changedPaths(readText(beforePath), withIgnoredScope(currentTree, runDir, status.repo))
-          : [];
-        const treeReason = hasCurrentTree && hasBeforeSnapshot
-          ? files.length
-            ? `the current worktree differs from state-before.txt in: ${files.join(', ')}`
-            : 'the current worktree has no files differing from state-before.txt'
-          : hasCurrentTree
-            ? 'the run has no state-before.txt, so no file list is available'
-            : 'no current worktree snapshot was supplied, so no file list is available';
-        const reason =
-          'runner process is dead, meta.json was not recorded; ' +
-          `${treeReason}. This comparison runs at the start of a later run, so its file list may ` +
-          'include work made after the abandoned run and is not a definitive list of that run\'s work; ' +
-          'post-run worktree state was not captured — its changes will enter the baseline of the next run';
+        const reason = abandonedReason(runDir, currentTree, status.repo);
         // OW-067 / Plan_81 D2: publish the full verdict before closing, never an intermediate failure.
         const failure = failureRecord(runDir, status.agent, reason);
         writeRunJsonAtomic(metaPath, { ...failure, reason });
@@ -243,6 +249,14 @@ export function noRecountLine(runDir) {
   return `No recount: the runner cannot finish this verdict later. Inspect ${path.resolve(runDir)} and git status by hand before deciding.`;
 }
 
+// OW-098 D22 freezes the same failure reply in a close intent before any terminal write.
+export function failureReply(runDir, meta, actionRow, extraLines = []) {
+  return withLaunchRows(
+    [`FAIL — ${meta.reason}`, actionRow, ...extraLines, `Run: ${runDir}`],
+    runDir,
+  ).join('\n');
+}
+
 /**
  * A failure that happens before Codex could produce anything — missing CLI, a crash of
  * the runner itself. It still goes through meta.json, so there is no second path by
@@ -263,9 +277,6 @@ export function writeFailure(runDir, agent, reason, options) {
     status: RECORDED_STATUS.FAIL,
     finished_at: meta.finished_at,
   });
-  const reply = withLaunchRows(
-    [`FAIL — ${meta.reason}`, actionRow, ...extraLines, `Run: ${runDir}`],
-    runDir,
-  ).join('\n');
+  const reply = failureReply(runDir, meta, actionRow, extraLines);
   return { meta, reply };
 }

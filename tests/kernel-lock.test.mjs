@@ -130,12 +130,22 @@ test('a waiter reports the holder and idempotent release permits reacquisition',
   const tree = makeTempTree('kernel-held-');
   const address = kernelLockAddress('order', directoryDigest(tree));
   const holder = { pid: process.pid, token: 'first', order: 'same-id' };
+  let connections = 0;
+  const createServer = (handler) => {
+    const server = net.createServer(handler);
+    if (handler) server.on('connection', () => { connections += 1; });
+    return server;
+  };
   let first;
   let second;
   try {
-    first = await acquireKernelLock(options(address, holder));
+    first = await acquireKernelLock({ ...options(address, holder), createServer });
     assert.equal(first.held, true);
     assert.ok(Number.isFinite(Date.parse(holder.acquiredAt)));
+    const busyWithoutQuery = await acquireKernelLock({ ...options(address), queryHolder: false });
+    assert.deepEqual(busyWithoutQuery, { held: false, holder: null });
+    assert.equal(connections, 0);
+
     let answer;
     const busy = await acquireKernelLock({
       ...options(address), waitMs: 50,
@@ -143,6 +153,7 @@ test('a waiter reports the holder and idempotent release permits reacquisition',
     });
     assert.deepEqual(busy, { held: false, holder });
     assert.equal(answer, JSON.stringify(holder));
+    assert.equal(connections, 1);
     assert.equal(await tryHoldSocket(address), 'in-use');
     const releasing = first.release();
     assert.equal(first.release(), releasing);
@@ -212,25 +223,47 @@ test('hard-killing a child frees the kernel name without waiting or removing an 
   }
 });
 
-test('a successful second listen fails with the caller label and closes both listeners', async () => {
-  const servers = [];
-  const holder = { token: 'self-check' };
+for (const retry of [undefined, false]) {
+  test(`a successful second listen fails with the caller label and closes both listeners (retry: ${retry ?? 'default'})`, async () => {
+    const servers = [];
+    const holder = { token: 'self-check' };
+    const createServer = () => {
+      const server = new EventEmitter();
+      server.listen = () => {
+        if (servers.length === 2) assert.ok(Number.isFinite(Date.parse(holder.acquiredAt)));
+        queueMicrotask(() => server.emit('listening'));
+      };
+      server.close = (callback) => { server.closed = true; callback(); };
+      servers.push(server);
+      return server;
+    };
+    await assert.rejects(
+      acquireKernelLock({ ...options('fake-address', holder), createServer, retry }),
+      { message: 'order claim self-check failed: a second listener succeeded' },
+    );
+    assert.equal(servers.length, 2);
+    assert.ok(servers.every((server) => server.closed));
+  });
+}
+
+test('a busy lock with retries disabled returns without waiting', async (t) => {
+  t.mock.method(globalThis, 'setTimeout', () => assert.fail('busy acquisition scheduled a timer'));
+  let listenAttempts = 0;
   const createServer = () => {
     const server = new EventEmitter();
     server.listen = () => {
-      if (servers.length === 2) assert.ok(Number.isFinite(Date.parse(holder.acquiredAt)));
-      queueMicrotask(() => server.emit('listening'));
+      listenAttempts += 1;
+      const error = Object.assign(new Error('busy'), { code: 'EADDRINUSE' });
+      queueMicrotask(() => server.emit('error', error));
     };
-    server.close = (callback) => { server.closed = true; callback(); };
-    servers.push(server);
+    server.close = (callback) => callback();
     return server;
   };
-  await assert.rejects(
-    acquireKernelLock({ ...options('fake-address', holder), createServer }),
-    { message: 'order claim self-check failed: a second listener succeeded' },
-  );
-  assert.equal(servers.length, 2);
-  assert.ok(servers.every((server) => server.closed));
+  const busy = await acquireKernelLock({
+    ...options('fake-address'), waitMs: 30_000, createServer, queryHolder: false, retry: false,
+  });
+  assert.deepEqual(busy, { held: false, holder: null });
+  assert.equal(listenAttempts, 1);
 });
 
 test('acquisition unrefs the holder and release destroys accepted sockets exactly once', async () => {

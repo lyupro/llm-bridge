@@ -118,9 +118,34 @@ test('the contract lists JSON run row keys in owner order', () => {
   assert.ok(rows.split('\n').includes('  Keys are only ever added.'));
 });
 
-test('the contract omits missing values and run-store paths and names only registered commands', () => {
+test('the run rows section gives callers the order lookup rules (OW-098 D13)', () => {
+  const sections = renderRunContract().split('\n\n');
+  const rows = sections.find((section) => section.startsWith('Run rows:\n'));
+  const orderIdKey = RUN_ROW_KEYS.find((key) => key === 'order_id');
+  assert.deepEqual(rows.split('\n').slice(4), [
+    `  ${CLI_NAMES[0]} projects <project> --json --order <id> returns rows whose ${orderIdKey}`,
+    '  equals <id> exactly (case-sensitive, after trimming whitespace from <id>), plus every row',
+    `  whose ${orderIdKey} is null, in folder-name order. It never picks a latest run.`,
+    `  A row with ${orderIdKey} null is a run folder whose order could not be read.`,
+    '  Stop and inspect that folder before acting on the order.',
+    `  [] means every run folder of the project was listed and each had a readable ${orderIdKey}`,
+    '  different from <id>.',
+    '  Exit 1 (unknown project, a project folder that cannot be listed, or an installed home',
+    '  without the filter) prints no rows. Never read it as [].',
+  ]);
+
+  const module = new URL('../../src/home/lib/runner/run-contract.mjs', import.meta.url);
+  const source = readFileSync(module, 'utf8');
+  assert.match(source, /\$\{CLI_NAMES\[0\]\} projects <project> --json --order <id>/);
+  assert.match(source, /const orderIdKey = RUN_ROW_KEYS\[\d+\];/);
+  assert.doesNotMatch(source, /\border_id\b/);
+});
+
+test('the contract omits missing values outside run rows and names only registered commands', () => {
   const contract = renderRunContract();
-  assert.doesNotMatch(contract, /undefined|null/);
+  const otherSections = contract.split('\n\n').filter((section) => !section.startsWith('Run rows:\n'));
+  assert.doesNotMatch(contract, /undefined/);
+  assert.doesNotMatch(otherSections.join('\n\n'), /null/);
   assert.doesNotMatch(contract, /codex-runs|\.lyupro|\.llm-bridge[\\/]|runs[\\/]/);
   const registered = new Set(COMMANDS.map(({ name }) => name));
   for (const [mention, name] of contract.matchAll(/\bllm-bridge ([\w-]+)\b/g)) {

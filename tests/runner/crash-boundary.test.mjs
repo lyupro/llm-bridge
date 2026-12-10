@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
+import { RUNNER_CRASH_NOTE_FILE } from '../../src/home/lib/meta/runner-crash-note.mjs';
 import { collect, exitCodeFor, noRecountLine, renderReply } from '../../src/home/lib/write-meta.mjs';
 import {
   adoptRun, emitReply, getRun, setRun, setWorkerDir,
@@ -24,6 +25,7 @@ const runnerUrl = new URL('../../src/home/lib/run-codex.mjs', import.meta.url).h
 const contextUrl = new URL('../../src/home/lib/runner/run-context.mjs', import.meta.url).href;
 const agent = 'codex-build';
 const crashMessage = `continuation\n reservation\t failed ${'x'.repeat(180)}`;
+const crashNoteError = `continuation reservation failed ${'x'.repeat(118)}`;
 const crashLine = `Runner crashed after the verdict was recorded: ${
   crashMessage.replace(/\s+/g, ' ').slice(0, 150)
 }`;
@@ -31,12 +33,13 @@ const publicationMessage = `record publication\n denied\t ${'x'.repeat(180)}`;
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8');
 const readJson = (dir, file) => readJsonFileSync(path.join(dir, file));
 
-function crash({ dir, currentAgent = agent, parent, launcher = false, failPublication }) {
+function crash({ dir, currentAgent = agent, parent, launcher = false, failPublication, replyBeforeCrash }) {
   const code = `
+    import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
     import { installRunnerCrashBoundary } from ${JSON.stringify(runnerUrl)};
-    import { adoptRun, setRun, setWorkerDir } from ${JSON.stringify(contextUrl)};
+    import { adoptRun, emitReply, setRun, setWorkerDir } from ${JSON.stringify(contextUrl)};
     ${failPublication ? `
       const renameSync = fs.renameSync;
       fs.renameSync = (source, destination, ...args) => {
@@ -51,6 +54,9 @@ function crash({ dir, currentAgent = agent, parent, launcher = false, failPublic
     setWorkerDir(${JSON.stringify(launcher ? null : parent ?? dir)});
     setRun(${JSON.stringify(parent ?? dir)}, ${JSON.stringify(currentAgent)});
     ${parent ? `adoptRun(${JSON.stringify(dir)}, ${JSON.stringify(currentAgent)});` : ''}
+    ${replyBeforeCrash === undefined ? '' : `
+      assert.deepEqual(emitReply(${JSON.stringify(replyBeforeCrash)}), { outcome: 'published' });
+    `}
     throw new Error(${JSON.stringify(crashMessage)});
   `;
   const child = spawnSync(process.execPath, ['--input-type=module', '--eval', code], {
@@ -78,7 +84,7 @@ function assertRecordedFiles(dir, before) {
   assert.equal(readJson(dir, 'status.json').state, 'finished');
 }
 
-// Plan_80 E17, A14/A15: later runner failures must not erase the stop or continuation rows.
+// Plan_80 E17, A14/A15 and OW-098 D21: later crashes preserve the collected verdict and reply.
 for (const [label, result, expectedStatus] of [
   ['FAIL without a result', undefined, 'FAIL'],
   ['OK with a result', buildResult([]), 'OK'],
@@ -87,21 +93,55 @@ for (const [label, result, expectedStatus] of [
     const { dir, meta, reply } = await recordedRun(result);
     assert.equal(meta.status, expectedStatus);
     if (expectedStatus === 'FAIL') assert.match(reply, /Continuation:/);
-    fs.writeFileSync(path.join(dir, 'reply.txt'), `${reply}\n`);
     const before = Object.fromEntries(['meta.json', 'status.json'].map((file) => [
       file, fs.readFileSync(path.join(dir, file)),
     ]));
+    const replyBytes = Buffer.from(`${reply}\n`, 'utf8');
     const stderr = read(dir, 'stderr.log');
 
-    const child = crash({ dir });
+    const child = crash({ dir, replyBeforeCrash: reply });
 
     assert.equal(child.status, exitCodeFor(meta.status), child.stderr);
     assertRecordedFiles(dir, before);
-    assert.equal(read(dir, 'reply.txt'), `${reply}\n${crashLine}\nLog: llm-bridge read ${dir}\n`);
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'reply.txt')), replyBytes);
     assert.ok(read(dir, 'stderr.log').startsWith(`${stderr}\nrun-codex crash: Error: `));
     assert.ok(read(dir, 'stderr.log').includes(crashMessage));
+    assert.match(read(dir, 'stderr.log'), /\n\s+at /);
+    assert.deepEqual(readJson(dir, RUNNER_CRASH_NOTE_FILE), {
+      version: 1, phase: 'after_reply', error: crashNoteError, log: 'stderr.log',
+    });
   });
 }
+
+test('crash leaves a conflicting reply untouched when the worker never proved publication', async () => {
+  const { dir, meta } = await recordedRun(buildResult([]));
+  const replyFile = path.join(dir, 'reply.txt');
+  const replyBytes = Buffer.from('reply from a different process\r\n', 'utf8');
+  fs.writeFileSync(replyFile, replyBytes);
+
+  const child = crash({ dir });
+
+  assert.equal(child.status, exitCodeFor(meta.status), child.stderr);
+  assert.deepEqual(fs.readFileSync(replyFile), replyBytes);
+  assert.deepEqual(readJson(dir, RUNNER_CRASH_NOTE_FILE), {
+    version: 1, phase: 'reply_not_published', error: crashNoteError, log: 'stderr.log',
+  });
+});
+
+test('a conflicting crash note preserves its original bytes and the verdict exit code', async () => {
+  const { dir, meta, reply } = await recordedRun(buildResult([]));
+  const noteFile = path.join(dir, RUNNER_CRASH_NOTE_FILE);
+  const noteBytes = Buffer.from(JSON.stringify({
+    version: 1, phase: 'after_reply', error: 'earlier error', log: 'stderr.log',
+  }), 'utf8');
+  fs.writeFileSync(noteFile, noteBytes);
+
+  const child = crash({ dir, replyBeforeCrash: reply });
+
+  assert.equal(child.status, exitCodeFor(meta.status), child.stderr);
+  assert.deepEqual(fs.readFileSync(noteFile), noteBytes);
+  assert.equal(child.stdout, '');
+});
 
 for (const [label, contents] of [
   ['missing metadata', undefined],

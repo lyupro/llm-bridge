@@ -15,14 +15,14 @@ import { orderRuleMessage, orderLabelReason } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 
 export function settleTaskInput(opts) {
-  const { refusal, task, header, settled } = settleTaskDocument({ opts, document: readTaskDocument(opts) });
+  const { refusal, task, header, taskBody, settled } = settleTaskDocument({ opts, document: readTaskDocument(opts) });
   if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
   Object.assign(opts, settled);
-  return { task, header };
+  return { task, header, taskBody };
 }
 
 export function settleTaskDocument({ opts, document }) {
-  const { task, header, questions: fileQuestions, verify: fileVerify } = document;
+  const { task, header, taskBody, questions: fileQuestions, verify: fileVerify } = document;
   const usage = (text) => ({ refusal: { text, action: 'usage', exit: EXIT.USAGE } });
   const { order, problems } = orderFromHeader(opts.agent, header);
   if (problems.length) {
@@ -94,5 +94,5 @@ export function settleTaskDocument({ opts, document }) {
   if (effective.noWait && effective.continue) {
     return usage(orderDiagnosticMessage('no-wait-grant-conflict', { grant: orderInputName(header.grant.kind) }));
   }
-  return { task, header, settled };
+  return { task, header, taskBody, settled };
 }

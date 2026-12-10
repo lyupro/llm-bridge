@@ -4,8 +4,8 @@ import { loadHomeRetention, loadHomeRetentionConfig } from './home-retention.mjs
 import { loadHomeRunRows } from './home-run-rows.mjs';
 import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
-import { needsHomeRetentionAge, prunePlan } from './prune-plan.mjs';
-import { listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
+import { PROJECT_PURGE_REFUSAL, needsHomeRetentionAge, prunePlan } from './prune-plan.mjs';
+import { inspectPurgeFootprint, listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
 import { askYesNo, isInteractive } from './terminal-question.mjs';
 
 function formatBytes(bytes) {
@@ -53,7 +53,14 @@ function basePayload(plan) {
     note: plan.note ?? null,
     actions: plan.actions.map(actionPayload),
     bytes: plan.bytes,
+    ...(plan.protected?.length ? { protected: plan.protected } : {}),
   };
+}
+
+function appendProtectedLines(lines, protectedRuns) {
+  for (const { project, run, reason } of protectedRuns ?? []) {
+    lines.push(`Protected run ${run} in project ${project} (${reason}); its settlement is not final, so it was left alone.`);
+  }
 }
 
 function planLines(plan, args) {
@@ -67,6 +74,7 @@ function planLines(plan, args) {
   if (!plan.actions.length) {
     lines.push(plan.note ? `Nothing would be removed: ${plan.note}.` : 'Nothing would be removed.');
   }
+  appendProtectedLines(lines, plan.protected);
   lines.push(`Space to free: ${formatBytes(plan.bytes)}.`);
   lines.push('Nothing was deleted.');
   lines.push(`To execute: ${commandText(args)}`);
@@ -87,6 +95,7 @@ function reportLines(payload, status) {
   } else {
     lines.push('Removed: nothing.');
   }
+  appendProtectedLines(lines, payload.protected);
   lines.push(`Space freed: ${formatBytes(payload.bytesFreed)}.`);
   if (payload.failed?.length) {
     lines.push('Failed:');
@@ -171,13 +180,36 @@ function recheckError(action, root, judge) {
     : 'project has a run that may still be alive or could not be re-checked; nothing deleted';
 }
 
-async function execute(plan, home) {
+function protectionError(action, retention) {
+  if (action.strategy === 'purge') {
+    const footprint = inspectPurgeFootprint(action.path, retention.settlementCleanupProtection);
+    const [first] = footprint.protected;
+    if (first) {
+      return `${footprint.protected.length} protected attempt(s), first at "${first.path}" (${first.reason}); nothing deleted`;
+    }
+    return footprint.complete ? null : `unreadable path "${footprint.unreadable[0]}"; nothing deleted`;
+  }
+
+  try {
+    const decision = retention.settlementCleanupProtection(action.path);
+    return decision.protected ? `attempt became protected (${decision.reason}); nothing deleted` : null;
+  } catch {
+    return 'attempt became protected (uninspectable); nothing deleted';
+  }
+}
+
+export async function execute(plan, home) {
   const removed = [];
   const sizes = [];
   const failed = [];
   for (const action of plan.actions) {
+    const projectPurge = action.kind === 'project' && action.strategy === 'purge';
     // Guard the action path before reading the inventory, then guard each target before deleting it.
-    const actionError = inspectionError(action.path, plan.root) || recheckError(action, plan.root, home.judge);
+    // OW-098 7.4i requires a fresh settlement decision because confirmation can outlast the plan.
+    const actionError = (projectPurge ? PROJECT_PURGE_REFUSAL : null)
+      || inspectionError(action.path, plan.root)
+      || recheckError(action, plan.root, home.judge)
+      || protectionError(action, home.retention);
     if (actionError) {
       for (const target of action.targets) failed.push({ target, error: actionError });
       continue;

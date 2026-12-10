@@ -12,6 +12,7 @@ import { validScope } from '../meta/advisor-fixtures.mjs';
 import { resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { advisorSchema } from '../../src/home/lib/runner/schemas.mjs';
 import { disableFlags } from '../../src/home/lib/run-config.mjs';
+import { isInvokedDirectly } from '../../cli/invoked-directly.mjs';
 
 const LAUNCHER = new URL('../../src/home/lib/runner/launcher.mjs', import.meta.url).href;
 const TASK_INPUT = new URL('../../src/home/lib/runner/task-input.mjs', import.meta.url).href;
@@ -19,7 +20,7 @@ const TASK = '## Options\n- keep: Keep the boundary.\n- split: Split the boundar
 const KIND = 'silent-stall-candidate';
 const NOTE = 'Finish the stopped pass \u2014 caf\u00e9 and \u65e5\u672c\u8a9e.  \nKeep this note for the record.';
 
-function fixture() {
+export function fixture() {
   const root = makeTempTree('resume-launch-run-');
   const repo = path.join(root, 'repo');
   const home = path.join(root, 'home');
@@ -32,7 +33,7 @@ function fixture() {
   return { root, repo, home, codexHome, runs: path.join(repo, 'runs') };
 }
 
-function launch(tree, phase, grant, { decisions, note = NOTE, expectedStatus = 0 } = {}) {
+export function launch(tree, phase, grant, { decisions, note = NOTE, expectedStatus = 0, originConflict = false } = {}) {
   const { argv } = orderInvocation({
     agent: 'codex-advisor', order: { repository: tree.repo, 'order id': 'resume-launch', phase,
       ...(decisions === undefined ? {} : { decisions }) },
@@ -49,14 +50,23 @@ export function settleTaskInput(opts) {
 }`;
   const source = `
 import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
 ${launcherProcessMocks({ worker: 'spawn', probe: 'marker' })}
+if (${JSON.stringify(originConflict)}) {
+  const link = fs.linkSync;
+  fs.linkSync = (from, to) => {
+    if (path.basename(to) === 'delivery-origin.json') fs.writeFileSync(to, 'disputed\\n', { encoding: 'utf8', flag: 'wx' });
+    return link(from, to);
+  };
+}
 const mockedSpawn = childProcess.spawn;
 childProcess.spawn = (command, args, options) => {
   if (args.includes('--worker') && ${JSON.stringify(expectedStatus !== 0)}) {
     throw new Error('A refused resume must not start a worker or spend quota');
   }
-  if (args.includes('--worker') && options.cwd !== ${JSON.stringify(tree.repo)}) {
+  if (args.includes('--worker') && fs.realpathSync(options.cwd) !== fs.realpathSync(${JSON.stringify(tree.repo)})) {
     throw new Error('The worker must start in the repository');
   }
   return mockedSpawn(command, args, options);
@@ -97,7 +107,7 @@ function finish(run, status, extra = {}) {
   }));
 }
 
-function failedThread(tree, run, thread) {
+export function failedThread(tree, run, thread) {
   const startedAt = run.status.started_at;
   const stoppedAt = new Date().toISOString();
   finish(run, 'FAIL');
@@ -126,6 +136,9 @@ function adviseFixture() {
   });
   return { tree, scope, advise };
 }
+
+// The D31 launch tests import these fixtures without registering this suite again.
+if (isInvokedDirectly(process.argv[1], import.meta.url)) {
 
 test('advise resume launches frozen bytes, profile, repository cwd and the full phase budget', () => {
   const { tree, scope, advise } = adviseFixture();
@@ -187,6 +200,7 @@ test('fresh advisor advise retains its normal task, schema and null resume order
   assert.equal(advise.worker.args.includes('resume'), false);
   assert.equal(advise.worker.args[advise.worker.args.indexOf('--sandbox') + 1], 'read-only');
   assert.equal(advise.worker.args[advise.worker.args.indexOf('-C') + 1], tree.repo);
+  for (const run of [scope, advise]) assert.equal(fs.existsSync(path.join(run.dir, 'delivery-origin.json')), false);
   assert.equal(fs.existsSync(path.join(advise.dir, 'task-original.md')), false);
   assert.equal(fs.existsSync(path.join(advise.dir, 'resume-note.md')), false);
 });
@@ -271,4 +285,5 @@ for (const phase of ['scope', 'advise']) {
     assert.equal(resumed.read('advisor-task.json'), run.read('advisor-task.json'));
     assert.equal(resumed.read('resume-note.md'), note);
   });
+}
 }

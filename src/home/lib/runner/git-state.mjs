@@ -10,16 +10,34 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runGit } from './git-exec.mjs';
+import { spawnSync } from 'node:child_process';
+import { gitArgs, gitEnv, gitExecutable, runGit } from './git-exec.mjs';
 import { runsRoot } from './runs-root.mjs';
 import { commitNames, diffNames, listIndexedGitlinks, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
 import { submoduleContentRows } from './submodule-content.mjs';
 import { encodeSnapshot } from '../meta/snapshot-format.mjs';
 
 export const MAX_LOG = 256 * 1024 * 1024;
+const IDENTITY_QUERIES = new Set(['cat-file', 'for-each-ref', 'rev-list', 'rev-parse', 'symbolic-ref']);
 
-export const git = (repo, args, env) =>
-  runGit(repo, args, { maxBuffer: MAX_LOG, env: { ...process.env, ...env } });
+export const git = (repo, args, env, { input, timeout } = {}) => {
+  // Repository identity ignores replacement objects. The Git policy strips GIT_* variables.
+  const command = env?.GIT_NO_REPLACE_OBJECTS === '1' ? ['--no-replace-objects', ...args] : args;
+  const options = { maxBuffer: MAX_LOG, env: { ...process.env, ...env }, input };
+  // OW-098 bounds each identity query. These commands need the common Git policy flags, without
+  // the filter preflight used for status and diff. runGit does not forward spawn timeouts.
+  if (timeout !== undefined && IDENTITY_QUERIES.has(args[0])) {
+    // The identity caller passes its complete environment. Merging process.env would let the
+    // Windows `Path` key revive a PATH the caller emptied, so Git would be found when it must not.
+    const identityEnv = env ?? process.env;
+    const executable = gitExecutable(identityEnv);
+    if (!executable) return runGit(repo, command, { ...options, env: identityEnv });
+    return spawnSync(executable, gitArgs(repo, command), {
+      encoding: 'utf8', windowsHide: true, ...options, env: gitEnv(identityEnv), timeout,
+    });
+  }
+  return runGit(repo, command, options);
+};
 
 /**
  * Prefix of the run folders as seen from inside the repository, or null when they live

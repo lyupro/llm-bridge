@@ -306,7 +306,7 @@ test('branch guard requires every registered entry to be called in its own agent
 test('the OW-097 arbiter branch passes the guard and rejects a non-catalog reason', () => {
   assert.ok(source.includes("if (agent === 'codex-arbiter') {"));
   assert.deepEqual(problemsOf(source), []);
-  const branch = 'const gap = arbitrationGap(runDir, result);\n    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };';
+  const branch = 'const gap = arbitrationGap(runDir, result, stopStatus);\n    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };';
   const edited = mutated(branch, branch.replace('reason: gap', "reason: 'x'"));
   assert.ok(problemsOf(edited).includes("branch reason bypasses catalog: codex-arbiter: 'x'"));
 });

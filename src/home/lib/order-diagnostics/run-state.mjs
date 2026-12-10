@@ -5,6 +5,11 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'run-state',
     message: () => 'The run folder was not created; quota was not spent.',
   }),
+  'delivery-origin-conflict': Object.freeze({
+    data: Object.freeze([]),
+    category: 'run-state',
+    message: () => 'Conflicting delivery-origin.json in the resume attempt. Codex was not started.',
+  }),
   'advise-scope-result-readable': Object.freeze({
     data: Object.freeze(['scopeFile', 'message']),
     category: 'run-state',

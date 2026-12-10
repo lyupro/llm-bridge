@@ -256,6 +256,19 @@ here. Nothing was reworded on the way out.
   refusal is added without a side and a reason. Why: on 2026-09-19 the busy refusal created its folder
   first, and in `~/.claude`, where run folders sit inside the worktree, the live writer's witness spent
   every tool call ordering the orchestrator to revert a directory the tool itself had made.
+- **Every new run attempt is registered by `registerAttempt` (`src/home/lib/runner/run-registration.mjs`) in a
+  folder named by `markRunDirPath(runDirPath(…))`; no caller writes the startup `status.json`, `run-id.json` or
+  `repository-identity.json` itself** (OW-098 D17/D18). `registerAttempt` dispatches to `registerRunAttempt` (order
+  status → run ID → repository identity) or, when `readSettlementMarking()` returned true, to
+  `registerMarkedRunAttempt` (OW-098 D25). The launcher and automatic recovery both go through it before anything
+  announces or links the run. The switch is read only through `readSettlementMarking`, afresh before each folder is
+  reserved — never from `RUN_ENV` or a parent's `env.json`, or a stale parent would keep marking after a rollback. `runDirPath` stays
+  unmarked on purpose: an incompletely installed home must not create a marked folder without an ID. A run attempt's
+  ID is read only through `readRunAttemptId` (`src/home/lib/meta/run-attempt-id.mjs`). Why: the generation of a run
+  is read from its folder name, so a marked folder without `run-id.json` means a lost ID, not an old run — a second
+  writer of the startup status, or a marked folder created outside the registration, would hand VaultForge two IDs
+  for one attempt. Tests that read the launcher's source locate its startup write by `registerAttempt({`
+  (`tests/runner/order-claim-attach.test.mjs`, `tests/runner/arbiter-launch.test.mjs`).
 - **Orchestrator metadata in a task — `advice:`, `continue:`, `retry:` — exists only in the header at its top, and
   `src/home/lib/task-header.mjs` is its only reader** (Plan_75 D5). The runner (`args.mjs`, both task channels), the
   advice gate, the pass gate and the producer hook `order-gate.mjs` all take its result, parsed from the raw document

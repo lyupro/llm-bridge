@@ -8,89 +8,75 @@ import { CONFIG_PATH, disableFlags } from '../../src/home/lib/run-config.mjs';
 import { writeResumeArtifacts } from '../../src/home/lib/runner/resume-launch.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
 import { reserveRecoveryChild } from '../../src/home/lib/runner/recovery-launch.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
+import {
+  THREAD, STOPPED_AT, RESERVED_AT, IDENTITY, json, put, patch, directories,
+  parentRun, unchanged, runGit, initRepository,
+} from './recovery-fixtures.mjs';
 
-const THREAD = '12345678-1234-1234-1234-123456789abc';
-const STOPPED_AT = '2026-10-16T10:00:00.000Z';
-const RESERVED_AT = '2026-10-17T12:00:00.000Z';
-const PROFILE = { model: 'frozen-test-model', effort: 'high', speed: 'fast' };
-const json = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-const put = (dir, name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value), 'utf8');
-const patch = (dir, name, value) => put(dir, name, { ...json(dir, name), ...value });
-const directories = (root) => fs.readdirSync(root, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-
-function parentRun(root, name = 'parent') {
-  const parentDir = path.join(root, name);
-  fs.mkdirSync(parentDir);
-  const meta = {
-    continuation_eligibility: { automatic: { allowed: true } }, session_id: THREAD,
-    stop: { session: { last_record_at: STOPPED_AT } },
-    situation: { kind: 'silent-stall-candidate', silence_ms: 123456 },
-  };
-  put(parentDir, 'status.json', {
-    state: 'finished', pid: 1, runner_pid: 2, launcher_pid: 3, process_started_at: 4,
-    agent: 'codex-advisor', slug: name, order_id: 'recovery-order', phase: 'advise',
-    task_hash: 'frozen-task-hash', task_hash_scheme: 'frozen-scheme', repo: root,
-    advice: { frozen: true }, continues: 'chain-root', continued_from: 'previous',
-    sandbox_probe: { granted: true }, started_at: '2026-10-16T09:00:00.000Z',
-    retry_of: 'old-retry', retention: { days: 7 }, finished_at: STOPPED_AT, status: 'FAIL',
-  });
-  put(parentDir, 'worker.json', {
-    agent: 'codex-advisor', slug: name, order_id: 'recovery-order', repo: root,
-    is_git_repo: true, launcher_pid: 100, phase: 'advise', budget_minutes: 25,
-    silence_policy: { enabled: true, frozen: 'silence' },
-    recovery_policy: { budget_ms: 1102000, frozen: 'recovery' },
-    scope_new: ['frozen/path'], profile: PROFILE, args: ['old'],
-  });
-  put(parentDir, 'meta.json', meta);
-  fs.writeFileSync(path.join(parentDir, 'events.jsonl'),
-    JSON.stringify({ type: 'thread.started', thread_id: THREAD }) + '\n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'task.md'), '# Frozen task - caf\u00e9 \u65e5\u672c\u8a9e.  \n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'schema.json'), '{\r\n "type": "object"\r\n}\r\n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'advisor-task.json'), '{ "question": "frozen" }\n', 'utf8');
-  fs.writeFileSync(path.join(parentDir, 'env.json'), '\ufeff{\r\n "hooks": true, "plugins": false\r\n}\r\n', 'utf8');
-  return { parentDir, meta, platform: 'linux', now: () => new Date(RESERVED_AT),
-    readSession: ({ threadId, startedAt, referenceAt }) => {
-      assert.equal(threadId, THREAD);
-      assert.equal(startedAt, json(parentDir, 'status.json').started_at);
-      assert.equal(referenceAt, null);
-      return { state: 'observed', last_record_at: STOPPED_AT };
-    } };
-}
-
-function unchanged(root, options, beforeDirs, beforeStatus) {
-  assert.deepEqual(directories(root), beforeDirs);
-  assert.deepEqual(fs.readFileSync(path.join(options.parentDir, 'status.json')), beforeStatus);
-}
-
-test('writes child status first, frozen artifacts and order next, parent link last; reserves once', async () => {
-  await withTempTree('recovery-launch-', (root) => {
-    const options = parentRun(root);
+test('writes child status, run ID and fresh repository identity before inputs and order, parent link last', async () => {
+  await withTempTree('recovery-launch-', async (tree) => {
+    const root = path.join(tree, 'runs');
+    fs.mkdirSync(root);
+    const repo = initRepository(tree, 'recorded-repo');
+    const otherRepo = initRepository(tree, 'cwd-repo');
+    runGit(repo, 'commit', '--quiet', '--allow-empty', '-m', 'initial root');
+    const first = runGit(repo, 'rev-parse', 'HEAD');
+    const options = parentRun(root, 'parent', repo);
+    const parentIdentity = { version: 1, gitCommonDir: fs.realpathSync(path.join(repo, '.git')),
+      rootCommits: [first], reason: null };
+    put(options.parentDir, IDENTITY, parentIdentity);
+    const originalIdentity = fs.readFileSync(path.join(options.parentDir, IDENTITY));
+    const orphan = runGit(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'unrelated root');
+    runGit(repo, 'update-ref', 'refs/heads/unrelated', orphan);
     const parentStatus = json(options.parentDir, 'status.json');
     const parentOrder = json(options.parentDir, 'worker.json');
     const write = fs.writeFileSync;
     const rename = fs.renameSync;
+    const link = fs.linkSync;
     const writes = [];
     const recording = mock.method(fs, 'writeFileSync', (file, ...args) => {
+      if (path.basename(file) === 'worker.json') {
+        assert.ok(fs.existsSync(path.join(path.dirname(file), RUN_ID_FILE)));
+        assert.ok(fs.existsSync(path.join(path.dirname(file), IDENTITY)));
+      }
       writes.push(String(file));
       return write(file, ...args);
     });
     // OW-067 S2: status.json is published by renaming a flushed temporary over it.
     const publishing = mock.method(fs, 'renameSync', (from, to) => {
+      if (to === path.join(options.parentDir, 'status.json')) {
+        const { recovery } = json(path.dirname(from), path.basename(from));
+        assert.ok(fs.existsSync(path.join(root, recovery.child, RUN_ID_FILE)));
+        assert.ok(fs.existsSync(path.join(root, recovery.child, IDENTITY)));
+      }
       writes.push(String(to));
       return rename(from, to);
     });
+    const originPublishing = mock.method(fs, 'linkSync', (from, to) => {
+      if (path.basename(to) === 'delivery-origin.json') writes.push(to);
+      return link(from, to);
+    });
     let result;
-    try { result = reserveRecoveryChild(options); } finally {
+    const previousCwd = process.cwd();
+    try {
+      process.chdir(otherRepo);
+      result = await reserveRecoveryChild(options);
+    } finally {
+      process.chdir(previousCwd);
       recording.mock.restore();
       publishing.mock.restore();
+      originPublishing.mock.restore();
     }
     assert.equal(result.reserved, true);
     const { childDir, order } = result;
-    assert.deepEqual(writes, ['status.json', 'env.json', 'task-original.md', 'schema.json',
+    assert.deepEqual(writes, ['status.json', RUN_ID_FILE, IDENTITY, 'delivery-origin.json', 'env.json', 'task-original.md', 'schema.json',
       'advisor-task.json', 'task.md', 'resume-note.md', 'worker.json'].map((name) => path.join(childDir, name))
       .concat(path.join(options.parentDir, 'status.json')));
     const child = json(childDir, 'status.json');
+    assert.equal(child.repository_identity_expected, true);
+    assert.deepEqual(json(childDir, IDENTITY), { ...parentIdentity, rootCommits: [first, orphan].sort() });
+    assert.deepEqual(fs.readFileSync(path.join(options.parentDir, IDENTITY)), originalIdentity);
     for (const key of ['agent', 'slug', 'order_id', 'phase', 'task_hash', 'task_hash_scheme',
       'repo', 'advice', 'continues', 'continued_from', 'sandbox_probe']) {
       assert.deepEqual(child[key], parentStatus[key], key);
@@ -127,12 +113,40 @@ test('writes child status first, frozen artifacts and order next, parent link la
     assert.deepEqual(order.args.slice(0, 2), ['exec', 'resume']);
     assert.equal(order.args[order.args.indexOf('-o') + 1], path.join(childDir, 'result.json'));
     assert.deepEqual(json(options.parentDir, 'status.json'), { ...parentStatus, recovery: {
-      child: path.basename(childDir), reserved_at: RESERVED_AT, automatic: true,
+      child: path.basename(childDir), child_run_id: json(childDir, 'run-id.json').runId,
+      reserved_at: RESERVED_AT, automatic: true,
     } });
     const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
-    assert.equal(reserveRecoveryChild(options).reason, 'already-reserved');
+    assert.equal((await reserveRecoveryChild(options)).reason, 'already-reserved');
     assert.equal(directories(root).length, 2);
     unchanged(root, options, directories(root), before);
+  });
+});
+
+test('identity publication failure propagates after startup status and before any further writes', async () => {
+  await withTempTree('recovery-identity-failure-', async (root) => {
+    const options = parentRun(root, 'parent', initRepository(root, 'repo'));
+    const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
+    const failure = Object.assign(new Error('injected identity publication failure'), { code: 'EIO' });
+    const rename = fs.renameSync;
+    let childDir;
+    const publishing = mock.method(fs, 'renameSync', (from, to) => {
+      if (path.basename(to) === IDENTITY) {
+        childDir = path.dirname(to);
+        throw failure;
+      }
+      return rename(from, to);
+    });
+    try {
+      await assert.rejects(() => reserveRecoveryChild(options), (error) => error === failure);
+    } finally {
+      publishing.mock.restore();
+    }
+    assert.deepEqual(fs.readdirSync(childDir).sort(), [RUN_ID_FILE, 'status.json']);
+    const status = json(childDir, 'status.json');
+    assert.equal(status.state, 'running');
+    assert.equal(status.repository_identity_expected, true);
+    assert.deepEqual(fs.readFileSync(path.join(options.parentDir, 'status.json')), before);
   });
 });
 
@@ -140,7 +154,7 @@ test('arbiter recovery inherits its frozen input and source revision, including 
   // OW-097 D4: the child replays the parent's evidence against the parent's revision.
   // Wiring order 3 gave the arbiter read-only resume arguments, so the real path is exercised.
   for (const source_revision of ['ab'.repeat(20), null]) {
-    await withTempTree('recovery-arbiter-', (root) => {
+    await withTempTree('recovery-arbiter-', async (root) => {
       const options = parentRun(root);
       const { parentDir } = options;
       const role = { agent: 'codex-arbiter', phase: 'advice' };
@@ -149,7 +163,7 @@ test('arbiter recovery inherits its frozen input and source revision, including 
       const input = 'arbiter-input.json';
       fs.writeFileSync(path.join(parentDir, input), '\ufeff{\r\n "evidence" : ["caf\u00e9"]\r\n}\r\n', 'utf8');
 
-      const result = reserveRecoveryChild(options);
+      const result = await reserveRecoveryChild(options);
       assert.equal(result.reserved, true, JSON.stringify(result));
       assert.ok(result.order.args.includes('sandbox_mode=read-only'));
       assert.equal(json(result.childDir, 'status.json').source_revision, source_revision);
@@ -184,7 +198,7 @@ const refusals = [
 
 for (const [index, [reason, arrange, details, name]] of refusals.entries()) {
   test(`refusal ${index + 1}: ${reason} creates no folder and writes nothing`, async () => {
-    await withTempTree('recovery-refusal-', (root) => {
+    await withTempTree('recovery-refusal-', async (root) => {
       const options = parentRun(root, name);
       arrange(options);
       const beforeDirs = directories(root);
@@ -193,7 +207,7 @@ for (const [index, [reason, arrange, details, name]] of refusals.entries()) {
       // OW-067 S2: run records are published by rename, so a refusal must not rename either.
       const publishes = mock.method(fs, 'renameSync', () => { assert.fail('refusal published a record'); });
       let result;
-      try { result = reserveRecoveryChild(options); } finally {
+      try { result = await reserveRecoveryChild(options); } finally {
         writes.mock.restore();
         publishes.mock.restore();
       }
@@ -210,7 +224,7 @@ for (const [index, [reason, arrange, details, name]] of refusals.entries()) {
 test('missing files refuse at their boundary', async () => {
   for (const [name, reason] of [['status.json', 'parent-status-unreadable'],
     ['worker.json', 'recovery-budget-missing'], ['env.json', 'environment-missing']]) {
-    await withTempTree('recovery-missing-', (root) => {
+    await withTempTree('recovery-missing-', async (root) => {
       const options = parentRun(root);
       const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
       const read = fs.readFileSync;
@@ -219,7 +233,7 @@ test('missing files refuse at their boundary', async () => {
         return read(file, ...args);
       });
       let result;
-      try { result = reserveRecoveryChild(options); } finally { missing.mock.restore(); }
+      try { result = await reserveRecoveryChild(options); } finally { missing.mock.restore(); }
       assert.equal(result.reason, reason);
       unchanged(root, options, ['parent'], before);
     });
@@ -227,7 +241,7 @@ test('missing files refuse at their boundary', async () => {
 });
 
 test('refusals preserve a-g precedence when later evidence is also unusable', async () => {
-  await withTempTree('recovery-precedence-', (root) => {
+  await withTempTree('recovery-precedence-', async (root) => {
     const options = parentRun(root);
     const checks = [
       () => patch(options.parentDir, 'status.json', { agent: 'unsupported-agent' }),
@@ -244,14 +258,14 @@ test('refusals preserve a-g precedence when later evidence is also unusable', as
     for (const [index, arrange] of checks.entries()) {
       arrange();
       const before = fs.readFileSync(path.join(options.parentDir, 'status.json'));
-      assert.equal(reserveRecoveryChild(options).reason, reasons[index]);
+      assert.equal((await reserveRecoveryChild(options)).reason, reasons[index]);
       unchanged(root, options, ['parent'], before);
     }
   });
 });
 
-test('parent flags override current hooks configuration without loading it', async () => {
-  await withTempTree('recovery-flags-', (root) => {
+test('parent flags override current hooks configuration even when reading it for marking', async () => {
+  await withTempTree('recovery-flags-', async (root) => {
     const options = parentRun(root);
     const today = { hooks: false, plugins: true };
     assert.ok(disableFlags(today).some((arg, i, args) => args[i - 1] === '--disable' && arg === 'hooks'));
@@ -262,16 +276,16 @@ test('parent flags override current hooks configuration without loading it', asy
       return read(file, ...args);
     });
     let result;
-    try { result = reserveRecoveryChild(options); } finally { config.mock.restore(); }
+    try { result = await reserveRecoveryChild(options); } finally { config.mock.restore(); }
     assert.equal(result.reserved, true);
-    assert.equal(configReads, 0);
+    assert.equal(configReads, 1);
     assert.equal(result.order.args.some((arg, i, args) => args[i - 1] === '--disable' && arg === 'hooks'), false);
     assert.ok(result.order.args.some((arg, i, args) => args[i - 1] === '--disable' && arg === 'plugins'));
   });
 });
 
 test('same-second collision rebuilds argv for the actual child folder', async () => {
-  await withTempTree('recovery-collision-', (root) => {
+  await withTempTree('recovery-collision-', async (root) => {
     const options = parentRun(root);
     const mkdir = fs.mkdirSync;
     let collided;
@@ -284,7 +298,7 @@ test('same-second collision rebuilds argv for the actual child folder', async ()
       return mkdir(dir, settings);
     });
     let result;
-    try { result = reserveRecoveryChild(options); } finally { collision.mock.restore(); }
+    try { result = await reserveRecoveryChild(options); } finally { collision.mock.restore(); }
     assert.equal(result.reserved, true);
     assert.equal(result.childDir, collided + '-2');
     assert.equal(result.order.args[result.order.args.indexOf('-o') + 1], path.join(result.childDir, 'result.json'));
@@ -295,14 +309,14 @@ test('same-second collision rebuilds argv for the actual child folder', async ()
 
 for (const [kind, silence] of [['Bad Kind', undefined], [42, Infinity], [null, '123'], [undefined, NaN]]) {
   test(`unknown situation ${String(kind)} uses fallback and omits non-finite silence`, async () => {
-    await withTempTree('recovery-kind-', (root) => {
+    await withTempTree('recovery-kind-', async (root) => {
       const options = parentRun(root);
       options.meta.situation = { kind, silence_ms: silence };
       const inputs = readResumeInputs(options.parentDir).inputs;
       const expected = path.join(root, 'expected');
       fs.mkdirSync(expected);
       writeResumeArtifacts({ runDir: expected, inputs, situationKind: 'evidence-unknown', note: 'expected' });
-      const result = reserveRecoveryChild(options);
+      const result = await reserveRecoveryChild(options);
       assert.equal(result.reserved, true);
       assert.deepEqual(fs.readFileSync(path.join(result.childDir, 'task.md')),
         fs.readFileSync(path.join(expected, 'task.md')));
@@ -313,12 +327,12 @@ for (const [kind, silence] of [['Bad Kind', undefined], [42, Infinity], [null, '
 }
 
 test('optional child status fields remain absent when absent from the parent', async () => {
-  await withTempTree('recovery-optional-', (root) => {
+  await withTempTree('recovery-optional-', async (root) => {
     const options = parentRun(root);
     const status = json(options.parentDir, 'status.json');
     for (const key of ['advice', 'continues', 'continued_from', 'sandbox_probe']) delete status[key];
     put(options.parentDir, 'status.json', status);
-    const result = reserveRecoveryChild(options);
+    const result = await reserveRecoveryChild(options);
     assert.equal(result.reserved, true);
     const child = json(result.childDir, 'status.json');
     for (const key of ['advice', 'continues', 'continued_from', 'sandbox_probe']) {

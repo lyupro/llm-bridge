@@ -5,12 +5,12 @@ import path from 'node:path';
 import { withCommandHelp } from './command-help.mjs';
 import { formatSilence, heartbeatAge, HEARTBEAT_STALE_MS } from '../src/home/lib/heartbeat.mjs';
 import { runLiveness } from '../src/home/lib/meta/run-liveness.mjs';
-import { markAbandoned } from '../src/home/lib/meta/run-state.mjs';
 import {
   IDENTITY_ALIVE,
   IDENTITY_UNVERIFIED,
 } from '../src/home/lib/process-identity.mjs';
 import { git } from '../src/home/lib/runner/git-state.mjs';
+import { sweepAbandonedRuns } from '../src/home/lib/runner/abandoned-sweep.mjs';
 import { resolveProjectRunsDir } from '../src/home/lib/runner/project-dir.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
 import { readJson } from '../src/home/lib/write-meta.mjs';
@@ -22,6 +22,10 @@ const CLOSED_COLUMNS = [
   { key: 'project', label: 'project' },
   { key: 'run', label: 'run' },
   { key: 'state', label: 'state' },
+];
+const REPAIRED_COLUMNS = [
+  ...CLOSED_COLUMNS,
+  { key: 'settlement', label: 'settlement' },
 ];
 const RECORD_COLUMNS = [
   { key: 'project', label: 'project', truncate: null },
@@ -154,8 +158,10 @@ function inspectRuns(project, options) {
   return records;
 }
 
-function closeDeadRuns(plan) {
+async function closeDeadRuns(plan, closer) {
   const closed = [];
+  const repaired = [];
+  const unresolved = [];
   const failures = [];
   for (const project of plan.projects) {
     try {
@@ -163,14 +169,20 @@ function closeDeadRuns(plan) {
       // closes one named run and knows which repository to look at, while an unlock over the
       // store would have to run git in every repository ever pointed at. The runs it closes died
       // long ago, so a current tree would describe today's work, not their abandoned run.
-      for (const change of markAbandoned(project.dir)) {
-        closed.push({ project: project.name, run: change.run, state: change.state });
+      const swept = await sweepAbandonedRuns(project.dir, undefined, { closer });
+      for (const { run, state, settlement } of swept.changed) {
+        const row = { project: project.name, run, state };
+        if (settlement === undefined) closed.push(row);
+        else repaired.push({ ...row, settlement });
+      }
+      for (const attempt of swept.unresolved) {
+        unresolved.push({ project: project.name, ...attempt });
       }
     } catch (error) {
       failures.push({ project: project.name, message: error.message });
     }
   }
-  return { closed, failures };
+  return { closed, repaired, unresolved, failures };
 }
 
 function reportRows(records, closed) {
@@ -181,22 +193,31 @@ function reportRows(records, closed) {
   }));
 }
 
-function renderReport(plan, records, closed, failures, options) {
+function renderReport(plan, records, { closed, repaired, unresolved, failures }, options) {
   const scope = plan.all ? 'all projects' : plan.project ? `project "${plan.project}"` : 'the current repository';
   const rows = reportRows(records, closed);
-  const stalled = records.filter((record) => (
+  // D22 bases marked refusals on the attempt owner. The status pid can still be the launcher.
+  const unresolvedRuns = new Set(unresolved.map(({ project, run }) => `${project}\u0000${run}`));
+  const legacyRows = rows.filter(({ project, run, state }) => (
+    state !== 'failed' && !unresolvedRuns.has(`${project}\u0000${run}`)
+  ));
+  const stalled = legacyRows.filter((record) => (
     record.identity === IDENTITY_ALIVE
       && Number.isFinite(record.silenceAge)
       && record.silenceAge > HEARTBEAT_STALE_MS
   ));
-  const alive = records.filter((record) => record.identity === IDENTITY_ALIVE);
-  const unverified = records.filter((record) => record.identity === IDENTITY_UNVERIFIED);
+  const alive = legacyRows.filter((record) => record.identity === IDENTITY_ALIVE);
+  const unverified = legacyRows.filter((record) => record.identity === IDENTITY_UNVERIFIED);
   const lines = [`Unlock of ${scope} completed.`];
   if (closed.length) {
     lines.push(`Closed ${closed.length} running record${closed.length === 1 ? '' : 's'}:`);
     lines.push(renderTable(CLOSED_COLUMNS, closed, options));
   } else {
     lines.push('Nothing to close; the store is unchanged.');
+  }
+  if (repaired.length) {
+    lines.push(`Completed settlement of ${repaired.length} marked attempt${repaired.length === 1 ? '' : 's'}:`);
+    lines.push(renderTable(REPAIRED_COLUMNS, repaired, options));
   }
   if (rows.length) {
     lines.push('Running records inspected:');
@@ -223,6 +244,14 @@ function renderReport(plan, records, closed, failures, options) {
   } else {
     lines.push('Live-pid runs with stale heartbeats left untouched: none.');
   }
+  if (unresolved.length) {
+    lines.push('Marked attempts left untouched:');
+    for (const { project, run, outcome, reason, stage } of unresolved) {
+      const showReason = outcome === 'refused' || (outcome === 'deferred' && reason);
+      const detail = showReason ? ` (${reason}${stage ? ` at ${stage}` : ''})` : '';
+      lines.push(`  ${project}/${run}: ${outcome}${detail}`);
+    }
+  }
   if (failures.length) {
     lines.push('Some project records could not be unlocked:');
     for (const failure of failures) lines.push(`  ${failure.project}: ${failure.message}`);
@@ -234,11 +263,16 @@ export function unlock(argv = [], options = {}) {
   if (argv[0] === '--lifecycle') return unlockLifecycle(argv, options);
   if (argv[0] === '--rules') return unlockRules(argv, options);
   const plan = unlockPlan(argv, options);
+  // Keep the grammar refusal synchronous for callers of the legacy parser path.
   if (plan.error) return result(2, plan.error);
+  return unlockRuns(plan, options);
+}
+
+async function unlockRuns(plan, options) {
   const records = plan.projects.flatMap((project) => inspectRuns(project, options));
-  const { closed, failures } = closeDeadRuns(plan);
+  const swept = await closeDeadRuns(plan, options.closer);
   return result(
-    failures.length ? 1 : 0,
-    renderReport(plan, records, closed, failures, options),
+    swept.failures.length ? 1 : 0,
+    renderReport(plan, records, swept, options),
   );
 }

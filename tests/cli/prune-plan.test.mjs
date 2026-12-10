@@ -81,21 +81,25 @@ test('duration and exact-date age filters use folder names, never mtimes', (t) =
   assert.equal(fs.existsSync(path.join(recent, 'events.jsonl')), true);
 });
 
-test('project purge plans one project-folder target and uses inventory sizing', (t) => {
+test('project purge refuses while named-run purge still plans a sized target', (t) => {
   const root = fixture(t);
   const project = path.join(root, 'alpha');
-  makeRun(root, 'alpha', '2026-07-01_090000_old', {
+  const run = '2026-07-01_090000_old';
+  const dir = makeRun(root, 'alpha', run, {
     'meta.json': '{}',
     'report.md': 'report',
   });
 
-  const plan = prunePlan(parsePruneArgs(['alpha', '--purge']), { runsRootPath: root, now: NOW, home });
+  const options = { runsRootPath: root, now: NOW, home };
+  const refused = prunePlan(parsePruneArgs(['alpha', '--purge']), options);
+  assert.match(refused.error, /Whole-project purge is disabled because a run can register during deletion/);
 
+  const plan = prunePlan(parsePruneArgs(['alpha', run, '--purge']), options);
   assert.equal(plan.strategy, 'purge');
   assert.equal(plan.actions.length, 1);
   assert.equal(plan.actions[0].strategy, 'purge');
-  assert.deepEqual(plan.actions[0].targets, [project]);
-  assert.equal(plan.bytes, recursiveSize(project));
+  assert.deepEqual(plan.actions[0].targets, [dir]);
+  assert.equal(plan.bytes, recursiveSize(dir));
   assert.equal(fs.existsSync(project), true);
 });
 
@@ -130,6 +134,26 @@ test('both broad gentle scopes use injected home days as an elapsed duration', (
   }
 });
 
+test('broad gentle prune rechecks settlement protection on runs selected by home age', async (t) => {
+  const root = fixture(t);
+  const files = { 'events.jsonl': 'transport' };
+  const waiting = makeRun(root, 'alpha', '2026-07-01_090000_waiting', files);
+  const clear = makeRun(root, 'alpha', '2026-07-01_090001_clear', files);
+  const recent = makeRun(root, 'alpha', '2026-08-05_090000_recent', files);
+  const result = await prune(['alpha', '--force'], {
+    runsRootPath: root, now: NOW, home, isTTY: true,
+    prompt: () => {
+      fs.writeFileSync(path.join(waiting, 'status.json'), '{', 'utf8');
+      return true;
+    },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /attempt became protected/);
+  assert.equal(fs.existsSync(path.join(waiting, 'events.jsonl')), true);
+  assert.equal(fs.existsSync(path.join(clear, 'events.jsonl')), false);
+  assert.equal(fs.existsSync(path.join(recent, 'events.jsonl')), true);
+});
+
 test('broad gentle plans refuse disabled, missing, or invalid home ages before listing folders', (t) => {
   const root = fixture(t);
   const list = t.mock.method(fs, 'readdirSync');
@@ -157,11 +181,13 @@ test('named runs and purges stay unaged when home retention is disabled', (t) =>
   makeRun(root, 'alpha', run, { 'events.jsonl': 'transport' });
   const options = { runsRootPath: root, home: { ...home, retentionConfig: { enabled: false } } };
 
-  for (const argv of [['alpha', run], ['alpha', run, '--purge'], ['alpha', '--purge']]) {
+  for (const argv of [['alpha', run], ['alpha', run, '--purge']]) {
     const plan = prunePlan(parsePruneArgs(argv), options);
     assert.equal(plan.olderThan, null);
     assert.equal(plan.actions.length, 1);
   }
+  const refused = prunePlan(parsePruneArgs(['alpha', '--purge']), options);
+  assert.match(refused.error, /Whole-project purge is disabled because a run can register during deletion/);
 });
 
 test('prune takes its default age from the selected installed home', async (t) => {
@@ -204,24 +230,31 @@ test('prune refuses an invalid or unreadable home config before listing runs', a
   assert.equal(explicit.exitCode, 0, explicit.output);
   assert.equal(JSON.parse(explicit.output).olderThan, '12h');
 
-  for (const argv of [['alpha', run], ['alpha', '--purge']]) {
+  for (const argv of [['alpha', run], ['alpha', run, '--purge']]) {
     const result = await prune([...argv, '--json'], options);
     assert.equal(result.exitCode, 0, result.output);
     assert.equal(JSON.parse(result.output).olderThan, null);
   }
+  const refused = await prune(['alpha', '--purge', '--json'], options);
+  assert.equal(refused.exitCode, 1);
+  assert.match(JSON.parse(refused.output).error, /Whole-project purge is disabled because a run can register during deletion/);
 });
 
-test('a young project can still be purged: the age default belongs to gentle cleanup', (t) => {
+test('a young project purge is refused without applying the gentle age default to named purge', (t) => {
   const root = fixture(t);
-  makeRun(root, 'sbx2', '2026-08-06_010000_fresh', { 'meta.json': '{}', 'events.jsonl': 'e' });
+  const run = '2026-08-06_010000_fresh';
+  const dir = makeRun(root, 'sbx2', run, { 'meta.json': '{}', 'events.jsonl': 'e' });
 
-  const plan = prunePlan(parsePruneArgs(['sbx2', '--purge']), { runsRootPath: root, now: NOW, home });
+  const options = { runsRootPath: root, now: NOW, home };
+  const refused = prunePlan(parsePruneArgs(['sbx2', '--purge']), options);
+  assert.match(refused.error, /Whole-project purge is disabled because a run can register during deletion/);
 
   // Before 2026-08-06 the implicit 30-day filter reached purges too, so the plan's own fourth
   // scenario answered "nothing to remove" on any project younger than a month.
+  const plan = prunePlan(parsePruneArgs(['sbx2', run, '--purge']), options);
   assert.equal(plan.olderThan, null);
   assert.equal(plan.actions.length, 1);
-  assert.deepEqual(plan.actions[0].targets, [path.join(root, 'sbx2')]);
+  assert.deepEqual(plan.actions[0].targets, [dir]);
 });
 
 test('a refused whole-project purge says why instead of returning an empty plan', (t) => {
@@ -232,8 +265,7 @@ test('a refused whole-project purge says why instead of returning an empty plan'
   const args = parsePruneArgs(['mixed', '--purge', '--older-than', '30d']);
   const plan = prunePlan(args, { runsRootPath: root, now: NOW, home });
 
-  assert.equal(plan.actions.length, 0);
-  assert.match(plan.note, /1 of 2 runs .* newer than the age filter/);
+  assert.match(plan.error, /Whole-project purge is disabled because a run can register during deletion/);
 });
 
 test('a live run is never a prune target, however the scope is spelled', (t) => {
@@ -260,8 +292,7 @@ test('a live run is never a prune target, however the scope is spelled', (t) => 
   assert.match(named.error, /still going/);
 
   const purge = prunePlan(parsePruneArgs(['busy', '--purge']), { runsRootPath: root, now: NOW, home });
-  assert.deepEqual(purge.actions, []);
-  assert.match(purge.note, /still going/);
+  assert.match(purge.error, /Whole-project purge is disabled because a run can register during deletion/);
 });
 
 test('prune planning requires a home with a judge and retention rules', () => {
@@ -278,6 +309,7 @@ test('prune uses the injected transport list and age rule', (t) => {
   const rules = {
     TRANSPORT_FILES: ['custom.log'],
     runIsOlderThan: (run) => run === name,
+    settlementCleanupProtection: () => ({ protected: false, reason: 'legacy' }),
   };
   const options = { runsRootPath: root, now: NOW, home: { judge, retention: rules } };
 
@@ -304,8 +336,7 @@ test('a run the judge keeps may still be alive and is protected in every scope',
     assert.deepEqual(prunePlan(parsePruneArgs(scope), options).actions, []);
   }
   const purge = prunePlan(parsePruneArgs(['busy', '--purge']), options);
-  assert.deepEqual(purge.actions, []);
-  assert.match(purge.note, /1 run\(s\) in "busy" are still going or may still be alive/);
+  assert.match(purge.error, /Whole-project purge is disabled because a run can register during deletion/);
 
   for (const flags of [[], ['--purge']]) {
     const named = prunePlan(parsePruneArgs(['busy', run, ...flags]), options);

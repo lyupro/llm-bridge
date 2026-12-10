@@ -178,6 +178,18 @@ const REFUSALS = [
     why: 'the tree snapshot is already inside the folder, so the folder explains itself',
   },
   {
+    name: 'a resume with conflicting delivery origin',
+    side: 'after',
+    marker: "orderDiagnosticMessage('delivery-origin-conflict')",
+    why: 'OW-098 D31: the origin record binds the newly registered attempt before worker handoff',
+  },
+  {
+    name: 'a launcher handoff that could not be prepared',
+    side: 'after',
+    marker: 'await refuseLauncherHandoff(',
+    why: 'handoff preparation requires the registered attempt',
+  },
+  {
     name: 'a worker that failed to spawn',
     side: 'after',
     marker: "'run-worker-start-failure'",
@@ -225,12 +237,22 @@ for (const { name, side, marker, why, file } of REFUSALS) {
 test('every refusal in the launcher is classified by the table', () => {
   // Plan_85 A2b2a2: the gate returns refusal values; its one die() is the passGate wrapper.
   assert.equal((PASS_GATE.match(/\bdie\(/g) || []).length, 1, 'pass-gate.mjs must refuse only through its wrapper');
-  const sites = [...(LAUNCHER.match(/\bdie\(|\bwriteFailure\(/g) || []), ...(PASS_GATE.match(/\brefusal: \{/g) || [])];
+  const sites = [...(LAUNCHER.match(/\b(?:die|writeFailure|writeOwnedRefusal|refuseLauncherHandoff)\(/g) || []), ...(PASS_GATE.match(/\brefusal: \{/g) || [])];
   assert.equal(
     sites.length,
     REFUSALS.length,
     'a refusal was added or removed without a row above; classify it and say why that side',
   );
+});
+
+test('a recovery delivery-origin conflict refuses after child registration and before either handoff write', () => {
+  const source = read('recovery-launch.mjs');
+  const marker = "return refuse('delivery-origin-conflict')";
+  const at = source.indexOf(marker);
+  const registration = source.indexOf('await registerAttempt(');
+  const order = source.indexOf('writeWorkerOrder(childDir,');
+  const pointer = source.indexOf('writeStatus(parentDir,');
+  assert.ok(registration >= 0 && registration < at && at < order && at < pointer);
 });
 
 /**

@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `llm-bridge runs show <project> <runId> --json` prints one attempt's stored `settlement.json`
+  byte for byte (OW-098 D34).
+
+- Delivery evidence records the completed Codex stdin write and, for continuations, the proven
+  task-body origin. With `settlementMarking` enabled, newly marked attempts get a v2 receipt at
+  first seal with the witnessed digests, original attempt ID, or explicit gaps for each witness.
+  Existing seals retain their bytes and version (OW-098 D29, D31–D33).
+
+- The home `config.json` setting `settlementMarking` defaults to `false`. After the live checklist,
+  set it to `true` to register new launches and automatic recovery children as marked attempts
+  on supported hosts and volumes. To roll back, set it to `false` in every home where it was
+  enabled, wait for registrations that already read `true` to finish, and confirm that a new
+  registration is unmarked. Existing marked attempts stay readable and retain cleanup protection
+  (OW-098 D25).
+- macOS gets an attempt-gate backend that is not used yet: until it passes a check on a real Mac,
+  macOS registers new attempts unmarked and refuses the attempt gate for marked attempts created
+  elsewhere (OW-098 D28).
+
 - The package ships an empty list of accepted host versions for the future host-tool channel, generated from probe records and not yet read at runtime (Plan_84 S2, OW-103 D4).
 
 - The runner can tell, by directory identity, whether a repository root is the child's Codex home, answering
@@ -83,6 +101,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Troubleshooting cases T05 for Git dubious ownership and T06 for host refusals before the runner starts.
   Order guidance points to T06 when the host refuses a launch without an `Action:` row (OW-109, Plan_85 S1a).
+- `llm-bridge projects <project> --json --order <id>` returns exact, case-sensitive matches after trimming
+  whitespace from the supplied ID, plus every row with a null `order_id`, in folder-name order without
+  selecting a latest run. A null `order_id` means the folder's order could not be read, so stop and inspect
+  that folder before acting on the order. `[]` means every run folder was listed and had a readable
+  `order_id` different from `<id>`. Exit 1 prints no rows if the project is unknown, its folder cannot be
+  listed, or the installed home lacks the filter. Exit 2 reports invalid usage, including a missing, blank,
+  or option-like ID, a repeated `--order`, or use of the filter without a project or `--json`.
+  (run contract 512354a87f42; OW-098)
 
 ### Changed
 
@@ -108,6 +134,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   decision; explicit path prohibitions, data-transfer consents and sandbox decisions still bind. The example
   header shows an implementation file in `scope` and a new test in `scope new`, and the Claude rules core points
   to that section (OW-111 D1).
+
+- Fresh task-file runs send the task body to Codex as raw file bytes. The runner's scout
+  sub-question instructions and Verify guidance sit outside the verbatim block (OW-098 D30).
+
+- `llm-bridge prune <project> --purge` is refused until prune and registration share a project
+  lock. Named-run purge and gentle project cleanup remain available (OW-098 D26).
+
+- Prune and retention leave an unmarked run folder alone if its `status.json` is unreadable or
+  damaged, or if its registration entry dangles. `prune --purge` refuses if it cannot inspect the
+  whole deletion footprint. Prune lists the protected runs it skips and includes `protected`
+  in JSON only when there are protected runs to list (OW-098).
 
 - Git dubious-ownership refusals show the checkout, owner and Git user when available and direct the operator
   to troubleshooting case T05 (OW-109, Plan_85 S1b).

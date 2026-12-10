@@ -239,7 +239,7 @@ test('the OW-097 D4 launch saves the source and input before the prompt reaches 
   assert.match(gate, /if \(arbiter\.refusal\) return arbiter;/);
 
   const launcher = read('launcher');
-  assert.match(launcher.slice(launcher.indexOf('writeStatus(runDir,'), launcher.indexOf('console.log(`RUN=')),
+  assert.match(launcher.slice(launcher.indexOf('registerAttempt({'), launcher.indexOf('console.log(`RUN=')),
     /\.\.\.arbiterStatusFields\(\{ arbiterInput, resumeInputs \}\)/);
   // Plan_85 S2 order 2 moved prompt assembly into the pure builder, computed in memory from the same
   // input object; the frozen input must still be on disk before task.md is.
@@ -255,9 +255,9 @@ test('the OW-097 D4 launch saves the source and input before the prompt reaches 
   assertInOrder(launcher, [
     'await passGate(',
     'await probeSandbox(',
-    'writeStatus(runDir,',
+    'registerAttempt({',
     'buildLaunchSnapshot(',
-    'for (const { name, bytes, atomicBytes } of snapshot.files)',
+    'for (const { name, bytes, atomicBytes } of files)',
     'writeRunBytesAtomic(file, bytes)',
     'fs.writeFileSync(file, bytes)',
     'writeWorkerOrder(runDir,',

@@ -10,9 +10,8 @@ function contractReason(reasons) {
   return message.length <= 200 ? message : `${safeSlice(message, 197)}...`;
 }
 
-export function arbitrationGap(runDir, result) {
+export function arbitrationGap(runDir, result, status = readJson(path.join(runDir, 'status.json'))) {
   // OW-097 D4 grades the frozen launch inputs only after earlier run failures have had precedence.
-  const status = readJson(path.join(runDir, 'status.json'));
   const inputFile = path.join(runDir, 'arbiter-input.json');
   const input = readJson(inputFile);
   const task = input?.task;

@@ -15,7 +15,7 @@ const JUDGES = new Map([
   ['cli/lifecycle-lock.mjs', 'Judge lifecycle lock holders through their own holder record (Plan_65 A14).'],
 ]);
 const DEFINITION = 'src/home/lib/process-identity.mjs';
-const IDENTITY_APIS = ['processIdentity', 'probeProcessStart'];
+const IDENTITY_APIS = ['processIdentity', 'probeProcessStart', 'ownerDeparture'];
 const PID_POLLERS = new Map([
   // Attach polls a pid only after judging the recorded worker's identity before the loop.
   ['src/home/lib/runner/attach.mjs', 'Wait for an already-judged worker to exit or write its reply.'],
@@ -125,6 +125,7 @@ test('the guard rejects planted identity imports outside the judge', () => {
       "import { processIdentity } from '../src/home/lib/process-identity.mjs';",
       "import { processIdentity as judge } from './process-identity.mjs';",
       "import { probeProcessStart } from './process-identity.mjs';",
+      "import { ownerDeparture } from './process-identity.mjs';",
       "import {\n IDENTITY_ALIVE,\n probeProcessStart as probe,\n} from './process-identity.mjs';",
       "import { /* identity */ processIdentity } from './process-identity.mjs';",
     ]) {

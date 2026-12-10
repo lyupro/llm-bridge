@@ -2,6 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { liveRuns, normalizePath } from '../hooks/live-runs.mjs';
+import { settlementCleanupProtection } from './meta/settlement-protection.mjs';
+import { isMarkedRunDirName, RUN_FOLDER_MARKER } from './runner/run-id.mjs';
+
+export { settlementCleanupProtection };
 
 // Plan_17 step 3 found one order's copied list and age default diverging on the same day. Keeping
 // the transport boundary here prevents automatic cleanup from eating accounting files.
@@ -31,8 +35,10 @@ function firstLocalInstant(iso) {
   return new Date(wallTimeAsUtc(timestamp)).toISOString() === `${iso}Z` ? timestamp : null;
 }
 
-// Plan_88 D1 uses host-local time because src/home/lib/runner/launcher.mjs:55-61 writes local digits.
-function ageDate(name) {
+// Plan_88 D1 uses host-local time because the runner writes local digits in run-dir.mjs.
+function ageDate(runName) {
+  // OW-098 D18 marked folders must age like their unmarked twins in both retention and prune.
+  const name = isMarkedRunDirName(runName) ? runName.replace(RUN_FOLDER_MARKER, '_') : runName;
   const match = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})(?:_|$)/.exec(name);
   if (!match) return null;
   const [, year, month, day, hour, minute, second] = match;
@@ -86,6 +92,7 @@ export function cleanupRetention(runsDir, config, options = {}) {
   if (typeof days !== 'number' || !Number.isFinite(days) || days <= 0) return null;
 
   const filesystem = options.fs || fs;
+  const protection = options.protection ?? settlementCleanupProtection;
   const now = options.now ?? Date.now();
   let entries;
   try {
@@ -122,6 +129,9 @@ export function cleanupRetention(runsDir, config, options = {}) {
       amount: days,
       unit: 'd',
     }, now)) continue;
+
+    // OW-098 7.4i preserves all transport evidence until the attempt clears settlement protection.
+    if (protection(runDir).protected) continue;
 
     for (const filename of TRANSPORT_FILES) {
       const target = path.join(runDir, filename);

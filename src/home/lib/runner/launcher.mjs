@@ -10,9 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  writeFailure,
   writeStatus,
-  markAbandoned,
   abandonedBranchDrift,
 } from '../write-meta.mjs';
 import { TASK_HASH_SCHEME } from '../meta/chain.mjs';
@@ -23,11 +21,13 @@ import { runLine, startedLine, repeatHintLine } from '../run-receipts.mjs';
 import { writeRunBytesAtomic } from '../atomic-json.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { passGate } from './pass-gate.mjs';
-import { setRun } from './run-context.mjs';
+import { sweepAbandonedRuns } from './abandoned-sweep.mjs';
+import { setRun, ownAttempt, releaseAttempt, recordAttemptCredential } from './run-context.mjs';
+import { writeOwnedRefusal } from './owned-refusal.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV, RECOVERY_BRAKE } from './run-env.mjs';
 import { parseArgs, die, withActionRow } from './args.mjs';
 import { settleTaskInput } from './task-input.mjs';
-import { arbiterStatusFields } from './arbiter-launch.mjs';
+import { arbiterInputSection, arbiterStatusFields } from './arbiter-launch.mjs';
 import { git, branchName, worktreeSnapshot } from './git-state.mjs';
 import { readReviewScope } from './review-scope.mjs';
 import { renderConventions } from './conventions.mjs';
@@ -36,6 +36,14 @@ import { writeBuildBefore } from './build-evidence.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
 import { resumeSituationKind } from './resume-launch.mjs';
 import { codexHomeRootRefusal } from './codex-home-root-guard.mjs';
+import { questionsFromTexts } from './question-kind.mjs';
+import { assembleTaskPrompt } from './task-prompt.mjs';
+import { makeRunDir, runDirPath } from './run-dir.mjs';
+import { markRunDirPath } from './run-id.mjs';
+import { readSettlementMarking, registerAttempt } from './run-registration.mjs';
+import { runProfile } from './codex-args.mjs';
+import { prepareLauncherHandoff, refuseLauncherHandoff } from './launcher-handoff.mjs';
+import { recordDeliveryOrigin } from './delivery-origin.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
 import { cleanupRetention } from '../retention.mjs';
@@ -46,48 +54,13 @@ import {
   codexAvailabilityRefusal, preflightRefusal, resolveRunPhase, taskPreflight,
 } from './preflight.mjs';
 
+export { runDirPath };
+
 /**
  * The worker is this same program re-invoked as `--worker <runDir>`, so the path spawned
  * below is the CLI entry one level up — not this module, which has no command line of its own.
  */
 const RUNNER_ENTRY = fileURLToPath(new URL('../run-codex.mjs', import.meta.url));
-
-const stamp = () => {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return [
-    [d.getFullYear(), p(d.getMonth() + 1), p(d.getDate())].join('-'),
-    [p(d.getHours()), p(d.getMinutes()), p(d.getSeconds())].join(''),
-  ].join('_');
-};
-
-/**
- * Never reuse a run folder. Two runs with the same slug inside the same second would
- * otherwise overwrite each other's task.md, log and result — and a status could then be
- * computed from another run's artifacts.
- */
-export function makeRunDir(base) {
-  fs.mkdirSync(path.dirname(base), { recursive: true });
-  for (let n = 2, dir = base; ; n += 1) {
-    try {
-      fs.mkdirSync(dir);
-      return dir;
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      dir = [base, n].join('-');
-    }
-  }
-}
-
-export const runDirPath = (root, slug, runStamp = stamp()) => {
-  // `2026-08-13_235525_2026-08-13_plan4-6g-ceiling-scope` duplicated the order date. Only the
-  // directory copy is stripped: the slug stored in status.json stays verbatim, because a run
-  // with neither order_id nor task_hash is found by its stored slug alone (meta/chain.mjs).
-  const stripped = String(slug).replace(/^\d{4}-\d{2}-\d{2}[_-]/, '');
-  // An order id that is nothing but a date would otherwise name a folder ending in `_`.
-  const directorySlug = stripped || String(slug);
-  return path.join(root, `${runStamp}_${directorySlug}`);
-};
 
 /**
  * Everything a run needs before a single token of someone else's quota is spent, and every
@@ -98,7 +71,7 @@ export const runDirPath = (root, slug, runStamp = stamp()) => {
 export async function launcher(argv = process.argv.slice(2)) {
   loadRunEnv();
   const opts = parseArgs(argv);
-  const { task: taskText, header } = settleTaskInput(opts);
+  const { task: taskText, header, taskBody } = settleTaskInput(opts);
   opts.phase = resolveRunPhase(opts, RUN_ENV.budgets);
   const resolution = runsRootResolution();
   // Plan_59 D5/D6: blind choices and design authority must be checked before the paid probe.
@@ -122,18 +95,18 @@ export async function launcher(argv = process.argv.slice(2)) {
   const stale = staleOverrideRefusal(resolution);
   if (stale) die([stale, orderDiagnosticMessage('run-not-created')].join('\n'), { action: 'runs-root-retired', exit: EXIT.FAIL });
   const projectRunsRoot = resolveProjectRunsDir(resolution.root, repoRoot).dir;
-  // Plan_60 D4c, 2026-09-24: two launchers of one order both billed. The claim comes before markAbandoned, or a
+  // Plan_60 D4c, 2026-09-24: two launchers of one order both billed. The claim comes before the sweep, or a
   // contender could close a run whose worker is admitting itself and start a second paid one.
   const claim = await acquireOrderClaim({ projectRunsRoot, orderId: opts.orderId, role: 'launcher' });
   if (claim.busy) die(orderClaimBusyText(opts.orderId, claim.holder), { action: 'run-in-progress', exit: EXIT.FAIL });
   try {
-    // Folders left behind by a runner that was killed mid-run get an explicit state before
-    // anything else happens. One order produced four of them, and without this pass an
-    // abandoned folder is indistinguishable from a run still working: neither has meta.json.
+    // Dead unmarked runs get an explicit state before the branch and pass checks. One order
+    // produced four of them, and without this pass an abandoned folder is indistinguishable
+    // from a run still working: neither has meta.json. OW-098 D22 leaves marked attempts
+    // that the gated closer cannot close for attach to evaluate.
     // The snapshot is passed in because meta/ makes no git calls of its own: it is the only way an
     // abandoned run can be closed with the files it left behind rather than with a bare label.
-    markAbandoned(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
-
+    await sweepAbandonedRuns(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
     if (isGitRepo) {
       const drift = abandonedBranchDrift(projectRunsRoot, repoRoot, branchName(repoRoot));
       if (drift) {
@@ -142,7 +115,6 @@ export async function launcher(argv = process.argv.slice(2)) {
         }), { action: 'repository-detached' });
       }
     }
-
     // The pass gate lives in pass-gate.mjs, Plan_75 P0.
     const gate = await passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait: claim.release });
     if ('exitCode' in gate) return gate.exitCode;
@@ -150,7 +122,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     // OW-102 D1: later passes carry the same `scope new:` list, already checked against disk
     // before the first pass could create any of the chain's own files.
     if (!continuationGrant && !retryOf && !resumedFrom) refuseScope(validateNewScope(repoRoot, opts.scopeNewPatterns));
-
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
     // a PATH miss, after one retry, is the free readiness-unconfirmed refusal (exit 1, Plan_78 D5).
     const availability = await codexAvailabilityRefusal();
@@ -162,7 +133,6 @@ export async function launcher(argv = process.argv.slice(2)) {
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot });
     if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' });
-
     // Everything that can refuse without touching the tree is asked here, after the probe so the
     // busy check sees writers that registered while it waited, and before makeRunDir below: on
     // 2026-09-19 a busy refusal left its folder inside ~/.claude and the live run's witness spent
@@ -179,7 +149,16 @@ export async function launcher(argv = process.argv.slice(2)) {
       // block a new run.
       retention = null;
     }
-
+    // D25 applies the current marking switch after admission, with RUN_ENV still frozen for execution.
+    const runEnv = structuredClone(RUN_ENV);
+    const profile = resumedFrom ? resumeInputs.profile : runProfile({ ...opts, models: opts.models || runEnv.models });
+    let marking;
+    try {
+      marking = readSettlementMarking();
+    } catch (error) {
+      console.log(withActionRow(`FAIL — ${error.message}\n${orderDiagnosticMessage('run-not-created')}`, 'runner-fault'));
+      return EXIT.FAIL;
+    }
     if (claim.unsupported) {
       const text = unclaimedRaceRefusal({
         projectRunsRoot, repoRoot, agent: opts.agent, slug: opts.slug, taskHash, orderId: opts.orderId,
@@ -187,9 +166,8 @@ export async function launcher(argv = process.argv.slice(2)) {
       });
       if (text) die(text, { action: 'run-in-progress', exit: EXIT.FAIL });
     }
-    const runDir = makeRunDir(runDirPath(projectRunsRoot, opts.slug));
+    const runDir = makeRunDir(markRunDirPath(runDirPath(projectRunsRoot, opts.slug)));
     setRun(runDir, opts.agent);
-
     // Written before the worker can start. From here on a killed runner leaves a folder that
     // says what it was and whose pid to check, instead of a folder that says nothing — the run
     // itself takes 20-25 minutes, far longer than the caller's default timeout, so being killed
@@ -197,35 +175,43 @@ export async function launcher(argv = process.argv.slice(2)) {
     //
     // `pid` is the launcher's only until the worker exists, and the worker's from then on:
     // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
-    // death means this run is abandoned", and after the spawn that process is the worker.
-    writeStatus(runDir, {
-      state: 'running',
-      pid: process.pid,
-      launcher_pid: process.pid,
-      process_started_at: performance.timeOrigin,
-      agent: opts.agent,
-      slug: opts.slug,
-      order_id: opts.orderId,
-      phase: opts.phase,
-      ...(taskGate.advice === undefined ? {} : { advice: taskGate.advice }),
-      // Fingerprint of the order, so a later run of the same task finds this one whatever it
-      // calls itself. Written here, before Codex starts, like everything the chain reads.
-      task_hash: taskHash,
-      task_hash_scheme: TASK_HASH_SCHEME,
-      repo: repoRoot,
-      ...arbiterStatusFields({ arbiterInput, resumeInputs }),
-      started_at: new Date().toISOString(),
-      // Which run of this task started the chain — the base every later pass is measured
-      // against. Absent means this is the first pass.
-      ...(startedChain.length ? { continues: startedChain[0] } : {}),
-      // `continued_from` is the exact run the orchestrator named; `continues` above remains the chain base.
-      ...(continuationGrant ? { continued_from: continuationGrant.run } : {}),
-      // Plan_75: the repeated failed run; pass accounting skips runs carrying it.
-      ...(retryOf ? { retry_of: retryOf } : {}),
-      ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
-      ...(retention ? { retention } : {}),
-      sandbox_probe: sandboxProbe,
+    // death means this unmarked run is abandoned", and after the spawn that process is the worker.
+    const { runId } = await registerAttempt({
+      marking, runDir, repoRoot, status: {
+        state: 'running',
+        pid: process.pid,
+        launcher_pid: process.pid,
+        process_started_at: performance.timeOrigin,
+        agent: opts.agent,
+        slug: opts.slug,
+        order_id: opts.orderId,
+        phase: opts.phase,
+        ...(taskGate.advice === undefined ? {} : { advice: taskGate.advice }),
+        // Fingerprint of the order, so a later run of the same task finds this one whatever it
+        // calls itself. Written here, before Codex starts, like everything the chain reads.
+        task_hash: taskHash,
+        task_hash_scheme: TASK_HASH_SCHEME,
+        repo: repoRoot,
+        ...arbiterStatusFields({ arbiterInput, resumeInputs }),
+        started_at: new Date().toISOString(),
+        // Which run of this task started the chain — the base every later pass is measured
+        // against. Absent means this is the first pass.
+        ...(startedChain.length ? { continues: startedChain[0] } : {}),
+        // `continued_from` is the exact run the orchestrator named; `continues` above remains the chain base.
+        ...(continuationGrant ? { continued_from: continuationGrant.run } : {}),
+        // Plan_75: the repeated failed run; pass accounting skips runs carrying it.
+        ...(retryOf ? { retry_of: retryOf } : {}),
+        ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
+        ...(retention ? { retention } : {}),
+        sandbox_probe: sandboxProbe,
+      },
+      registration: {
+        orderId: opts.orderId, phase: opts.phase, agent: opts.agent,
+        requestedModel: profile.model || null, requestedModelSource: profile.model_source,
+      },
+      owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
     });
+    ownAttempt(runDir);
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
@@ -236,10 +222,21 @@ export async function launcher(argv = process.argv.slice(2)) {
     const conventions = resumedFrom ? '' : renderConventions(repoRoot);
     const snapshot = buildLaunchSnapshot({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-      isolationFlags: CLEAN_ENV, runEnv: RUN_ENV, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
+      isolationFlags: CLEAN_ENV, runEnv, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
       reviewScope, conventions,
     });
-    for (const { name, bytes, atomicBytes } of snapshot.files) {
+    const prompt = resumedFrom ? null : assembleTaskPrompt({
+      body: taskBody.bytes, opts, scope: reviewScope,
+      questions: opts.agent === 'codex-scout' ? questionsFromTexts(opts.questions) : [],
+      advisorTask, repoRoot, priorAdvice: arbiterInput && arbiterInputSection(arbiterInput.input),
+    });
+    const taskBodyLocation = prompt && taskBody.channel === 'file'
+      ? { sha256: taskBody.sha256, offset: prompt.offset, length: prompt.length }
+      : null;
+    const files = snapshot.files.map((file) => file.name === 'task.md' && prompt
+      ? { ...file, bytes: prompt.bytes }
+      : file);
+    for (const { name, bytes, atomicBytes } of files) {
       const file = path.join(runDir, name);
       if (atomicBytes) writeRunBytesAtomic(file, bytes);
       else fs.writeFileSync(file, bytes);
@@ -253,16 +250,40 @@ export async function launcher(argv = process.argv.slice(2)) {
     // also the only way to read a run back months later.
     const unsafe = snapshot.unsafeArgument;
     if (unsafe) {
-      const { reply } = writeFailure(
-        runDir,
-        opts.agent,
-        orderDiagnosticMessage('cmd-argument-transport', { argument: unsafe }),
-        { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
-      );
-      console.log(reply);
+      await writeOwnedRefusal({
+        runDir, agent: opts.agent, route: 'console',
+        reason: orderDiagnosticMessage('cmd-argument-transport', { argument: unsafe }),
+        failure: { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
+      });
       return EXIT.FAIL;
     }
-    writeWorkerOrder(runDir, { ...snapshot.workerOrder, launcherPid: process.pid });
+    // D31 binds the registered resume to the frozen thread before any worker handoff.
+    if (resumedFrom) {
+      const origin = recordDeliveryOrigin({
+        runDir, predecessorDir: path.join(projectRunsRoot, resumedFrom),
+        expected: { runId, orderId: opts.orderId, threadId: resumeInputs.thread_id },
+      });
+      if (!origin.ok) {
+        await writeOwnedRefusal({
+          runDir, agent: opts.agent, route: 'console',
+          reason: orderDiagnosticMessage('delivery-origin-conflict'),
+          failure: { action: 'runner-fault', preStart: true },
+        });
+        return EXIT.FAIL;
+      }
+    }
+    const handoff = await prepareLauncherHandoff(runDir);
+    if (handoff.refused) {
+      await refuseLauncherHandoff(runDir, opts.agent, handoff.reason);
+      return EXIT.FAIL;
+    }
+    if (handoff.marked) recordAttemptCredential(runDir, handoff.credential);
+    writeWorkerOrder(runDir, {
+      ...snapshot.workerOrder,
+      launcherPid: process.pid,
+      taskBody: taskBodyLocation,
+      ...(handoff.marked ? { handoffToken: handoff.token } : {}),
+    });
 
     // detached + unref + no stdio: the worker leaves the caller's process group, so a Ctrl+C
     // or a timeout kill aimed at the dispatcher's shell does not reach it, and it holds no
@@ -273,17 +294,18 @@ export async function launcher(argv = process.argv.slice(2)) {
       windowsHide: true,
       cwd: repoRoot,
     });
-    const started = await new Promise((resolve) => {
+    const started = await new Promise((resolve, reject) => {
       worker.once('spawn', () => resolve(true));
       worker.once('error', (err) => {
-        const { reply } = writeFailure(runDir, opts.agent,
-          orderDiagnosticMessage('run-worker-start-failure', { message: err.message }),
-          { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true });
-        console.log(reply);
-        resolve(false);
+        writeOwnedRefusal({
+          runDir, agent: opts.agent, route: 'console', credential: handoff.credential, withdrawHandoff: true,
+          reason: orderDiagnosticMessage('run-worker-start-failure', { message: err.message }),
+          failure: { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
+        }).then(() => resolve(false), reject);
       });
     });
     if (!started) return EXIT.FAIL;
+    releaseAttempt(runDir);
     worker.unref();
     writeStatus(runDir, { pid: worker.pid, runner_pid: worker.pid, process_started_at: null });
 

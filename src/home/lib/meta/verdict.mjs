@@ -46,6 +46,8 @@ import { MIN_SUBSTANCE_CHARS, MIN_SINGLE_SUBSTANCE_CHARS } from '../answer-rules
 
 const buildReason = (key, values = {}) => answerRuleMessage('codex-build', key, values);
 
+export const OPERATOR_STOP_REASON = 'run stopped by an operator request; descendant termination not verified';
+
 /**
  * Which touched paths the task never authorised. The scope exists because prose does not
  * bind: one build run was told in words to keep away from `!Plans/*.md` and edited them
@@ -226,7 +228,7 @@ export function resolveStatus(input) {
   return { rule: null, ...resolveVerdict({ ...input, writeRefusal }), ...(writeRefusal && { writeRefusal }) };
 }
 
-function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal, lastEventLine, launched }) {
+function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal, lastEventLine, launched, stopFields }) {
   const eventData = events ?? readEvents(runDir);
   execution ??= readExecutionFact(runDir, eventData);
   // First, as the empty raw.log check was before it: a run that never started cannot be graded
@@ -244,13 +246,20 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     const branched = branchDuringRun(runDir);
     if (branched) return { status: RECORDED_STATUS.FAIL, reason: branched };
   }
-  const deadlineStopReason = deadlineReason(runDir);
+  // OW-098 D22 prepares the verdict before the worker publishes the final stop fields.
+  const savedStatus = readJson(path.join(runDir, 'status.json'));
+  const stopStatus = stopFields === undefined ? savedStatus : { ...savedStatus, ...stopFields };
+  // OW-098 D24: accepting a stop overrides run outcomes, while build contract breaches still win.
+  if (stopStatus?.stop?.trigger === 'operator-request') {
+    return { status: RECORDED_STATUS.FAIL, reason: OPERATOR_STOP_REASON };
+  }
+  const deadlineStopReason = deadlineReason(runDir, stopStatus);
   if (deadlineStopReason) {
-    return capacitySilenceDeadlineVerdict({ runDir, resultOk, launched, lastEventLine, deadlineStopReason });
+    return capacitySilenceDeadlineVerdict({ runDir, resultOk, launched: { ...launched, ...stopStatus }, lastEventLine, deadlineStopReason });
   }
   // Damaged transport evidence is not archived transport evidence. Checked before LIMIT, since
   // the fallback it guards is what LIMIT would otherwise use.
-  const transport = transportGap(runDir, eventData);
+  const transport = transportGap(runDir, eventData, stopStatus);
   if (transport) return { status: RECORDED_STATUS.FAIL, reason: transport };
   // Only a run with nothing to show is judged by its transport errors. The CLI prints an error
   // event for a dropped stream and then retries it, so a run that recovered, filled its result
@@ -272,7 +281,7 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     };
   }
   // Plan_80 E13/O9: a result produced outside the resumed turn's read-only sandbox is untrusted.
-  const witness = sandboxWitnessGap(runDir, { resultOk });
+  const witness = sandboxWitnessGap(runDir, { resultOk }, stopStatus);
   if (witness) return { status: RECORDED_STATUS.FAIL, reason: witness };
   // OW-092 D1: prefer a witnessed refusal to generic failure reasons, and allow recovery.
   if (agent === 'codex-build') {
@@ -323,7 +332,7 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
   }
   // OW-097 D4: earlier run failures keep precedence over the arbiter judge.
   if (agent === 'codex-arbiter') {
-    const gap = arbitrationGap(runDir, result);
+    const gap = arbitrationGap(runDir, result, stopStatus);
     if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap };
   }
   // Files the task never authorised. Checked before the mismatch below, because a run that

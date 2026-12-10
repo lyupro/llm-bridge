@@ -43,16 +43,23 @@
  * environment a run gets, args.mjs reads and refuses the command line, schemas.mjs and
  * prompts.mjs are what each agent is asked for and told, git-state.mjs reads the repository,
  * codex-cmd.mjs invokes the Codex CLI, and launcher.mjs / worker.mjs are the two halves
- * above. This file is the command line and the fork between them; importers name it and
- * nothing below it.
+ * above. This file owns the command line, the fork between them and their shared crash
+ * boundary; importers name it and nothing below it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFailure, noRecountLine, renderReply, exitCodeFor, readJson } from './write-meta.mjs';
-import { setWorkerDir, getRun, emitReply, emitDiagnostic } from './runner/run-context.mjs';
+import { setWorkerDir, getRun, emitReply, emitDiagnostic, replyProvenFor, REPLY_OUTCOME } from './runner/run-context.mjs';
+import { readRunAttemptId, RUN_ID_SOURCE } from './meta/run-attempt-id.mjs';
+import { readSettlementClose } from './meta/run-settlement-close.mjs';
+import { END_CAUSE, RECOVERY_DISPOSITION } from './meta/run-settlement.mjs';
+import { RUNNER_CRASH_NOTE_FILE, RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes } from './meta/runner-crash-note.mjs';
+import { publishRunBytesOnce } from './publish-once.mjs';
 import { launcher } from './runner/launcher.mjs';
 import { worker } from './runner/worker.mjs';
+import { decideAttemptMarker, recordOwnedCrashClose } from './runner/run-attempt-close.mjs';
+import { publishMarkedCrash } from './runner/crash-authority.mjs';
 import { RunnerUsageError, withActionRow } from './runner/args.mjs';
 import { EXIT } from './runner/exit-codes.mjs';
 
@@ -71,19 +78,86 @@ export { runsPrefixInside, worktreeSnapshot } from './runner/git-state.mjs';
 const invokedDirectly =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
+function readCrashReplyFromClose(runDir) {
+  let close;
+  try {
+    close = readSettlementClose(runDir);
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  if (close.kind !== 'present') return close;
+
+  try {
+    const { runId, source } = readRunAttemptId({ runDir });
+    if (source !== RUN_ID_SOURCE.RECORDED) return { kind: 'unrecorded-run-id' };
+    if (runId !== close.value.runId) return { kind: 'foreign-run-id' };
+  } catch {
+    return { kind: 'unrecorded-run-id' };
+  }
+  if (close.value.reply === null) return { kind: 'null-reply' };
+  return close;
+}
+
+function crashLogFor(runDir) {
+  return (text) => fs.appendFileSync(path.join(runDir, 'stderr.log'), `\n${text}\n`);
+}
+
+function logCrashBestEffort(runDir, text) {
+  try {
+    crashLogFor(runDir)(text);
+  } catch {
+    // D22 diagnostics cannot interfere with releasing authority and exiting.
+  }
+}
+
 // Plan_80 E17, A14/A15: a recorded verdict must never be overwritten by a later runner
 // crash, or its stop assessment and ready resume grant would be lost. Before a verdict
 // exists, a crash still needs a FAIL backed by meta.json. Before the run folder exists
 // there is nowhere to write, so the reply says so.
 //
+// OW-098 D21: a proven reply is final because the caller may already have received it.
+// The write-once crash note also records recovery of frozen close text or publication failure.
+//
 // One handler, here, for both halves: it has to catch a crash whichever branch below is
 // running, and a second registration inside launcher.mjs or worker.mjs would be a second
 // answer to the same question.
-export function installRunnerCrashBoundary() {
-  process.on('uncaughtException', (err) => {
-    const { dir: currentRun, agent: currentAgent } = getRun();
-    const appendCrashLog = (text) => fs.appendFileSync(path.join(currentRun, 'stderr.log'), `\n${text}\n`);
+export function installRunnerCrashBoundary(repliesToFile, readMarker = decideAttemptMarker) {
+  const publishCrash = (err, currentRun, currentAgent, gate) => {
+    const appendCrashLog = crashLogFor(currentRun);
     const replyWithVerdict = (meta) => {
+      const error = String(err.message).replace(/\s+/g, ' ').slice(0, 150);
+      const publishCrashNote = (phase) => {
+        try {
+          publishRunBytesOnce(path.join(currentRun, RUNNER_CRASH_NOTE_FILE), runnerCrashNoteBytes({
+            version: RUNNER_CRASH_NOTE_VERSION, phase, error, log: 'stderr.log',
+          }));
+        } catch {
+          // OW-098 D21: diagnostic publication is best effort, including conflicts with a prior note.
+        }
+      };
+      if (replyProvenFor(currentRun)) {
+        publishCrashNote(RUNNER_CRASH_PHASE.AFTER_REPLY);
+        return exitCodeFor(meta.status);
+      }
+
+      const close = readCrashReplyFromClose(currentRun);
+      if (close.kind === 'present') {
+        const { outcome } = emitReply(close.value.reply);
+        if (outcome === REPLY_OUTCOME.PUBLISHED || outcome === REPLY_OUTCOME.EXISTING) {
+          publishCrashNote(RUNNER_CRASH_PHASE.BEFORE_REPLY);
+        } else if (outcome === REPLY_OUTCOME.FAILED) {
+          publishCrashNote(RUNNER_CRASH_PHASE.REPLY_NOT_PUBLISHED);
+        }
+        return exitCodeFor(meta.status);
+      }
+      if (close.kind !== 'absent') {
+        try {
+          appendCrashLog(`settlement close record unusable: ${close.kind}`);
+        } catch {
+          // OW-098 D21: a failed diagnostic must still allow the E17 reply.
+        }
+      }
+
       let reply;
       try {
         reply = renderReply(currentRun, currentAgent, meta);
@@ -91,31 +165,37 @@ export function installRunnerCrashBoundary() {
         reply = `${meta.status} — ${typeof meta.reason === 'string'
           ? meta.reason : 'verdict recorded in meta.json'}`;
       }
-      emitReply([
+      const { outcome } = emitReply([
         reply,
-        `Runner crashed after the verdict was recorded: ${
-          String(err.message).replace(/\s+/g, ' ').slice(0, 150)
-        }`,
+        `Runner crashed after the verdict was recorded: ${error}`,
         `Log: llm-bridge read ${currentRun}`,
       ].join('\n'));
-      process.exit(exitCodeFor(meta.status));
+      if (outcome === REPLY_OUTCOME.FAILED) publishCrashNote(RUNNER_CRASH_PHASE.REPLY_NOT_PUBLISHED);
+      return exitCodeFor(meta.status);
     };
     if (currentRun) {
       try {
         appendCrashLog(`run-codex crash: ${err.stack}`);
         const meta = readJson(path.join(currentRun, 'meta.json'));
         if (typeof meta?.status === 'string') {
-          replyWithVerdict(meta);
+          return replyWithVerdict(meta);
         }
-        const { reply } = writeFailure(currentRun, currentAgent, `Codex runner crashed: ${err.message}`, {
+        const { meta: failureMeta, reply } = writeFailure(currentRun, currentAgent, `Codex runner crashed: ${err.message}`, {
           action: 'fail-no-result', extraLines: [`Log: llm-bridge read ${currentRun}`, noRecountLine(currentRun)],
         });
+        recordOwnedCrashClose(currentRun, {
+          reply, repliesToFile, gate,
+          observations: {
+            finishedAt: failureMeta.finished_at, endCause: END_CAUSE.infrastructure_failure,
+            recoveryDecision: { disposition: RECOVERY_DISPOSITION.not_applicable, childRunId: null, reason: null },
+          },
+        });
         emitReply(reply);
-        process.exit(EXIT.FAIL);
+        return EXIT.FAIL;
       } catch (recordError) {
         // OW-067, Plan_81 D2: status publication can fail after meta.json is on disk.
         const meta = readJson(path.join(currentRun, 'meta.json'));
-        if (typeof meta?.status === 'string') replyWithVerdict(meta);
+        if (typeof meta?.status === 'string') return replyWithVerdict(meta);
         const diagnostic = withActionRow(`FAIL — Codex runner crashed in run folder ${currentRun}; `
           + `failure could not be recorded: ${
             String(recordError.message).replace(/\s+/g, ' ').slice(0, 150)
@@ -126,7 +206,7 @@ export function installRunnerCrashBoundary() {
           // OW-067, Plan_81: best effort only; no verdict means no worker reply.txt.
         }
         emitDiagnostic(diagnostic);
-        process.exit(EXIT.FAIL);
+        return EXIT.FAIL;
       }
     }
     emitReply(
@@ -137,9 +217,56 @@ export function installRunnerCrashBoundary() {
         'No artifacts; nothing to inspect',
       ].join('\n'), 'runner-fault'),
     );
-    process.exit(EXIT.FAIL);
+    return EXIT.FAIL;
+  };
+
+  let markedCrashRun = null;
+  process.on('uncaughtException', (err) => {
+    // D22: only the first marked crash may acquire authority or publish terminal records.
+    if (markedCrashRun !== null) {
+      logCrashBestEffort(markedCrashRun, `run-codex crash while handling a crash: ${err.stack}`);
+      return;
+    }
+    const { dir, agent } = getRun();
+    if (!dir) {
+      process.exit(publishCrash(err, dir, agent));
+      return;
+    }
+    const diagnose = (reason) => {
+      const line = `run-codex: crash terminal authority denied: ${reason}`;
+      try {
+        process.stderr.write(`${line}\n`);
+      } catch {
+        // A closed diagnostic stream must not block the crash exit.
+      }
+      logCrashBestEffort(dir, line);
+    };
+    let marker;
+    try {
+      marker = readMarker(dir).marker;
+    } catch (markerError) {
+      // OW-098 7.4g5e: a thrown marker check cannot prove the legacy path is safe.
+      markedCrashRun = dir;
+      diagnose('marker-integrity');
+      try {
+        logCrashBestEffort(dir, `run-codex crash marker check: ${markerError?.stack ?? markerError}`);
+      } catch {
+        // Inspecting the thrown value is also best effort.
+      }
+      process.exit(EXIT.FAIL);
+      return;
+    }
+    if (marker === 'absent') {
+      process.exit(publishCrash(err, dir, agent));
+      return;
+    }
+    markedCrashRun = dir;
+    void publishMarkedCrash(dir, (gate) => publishCrash(err, dir, agent, gate), diagnose)
+      .then((exitCode) => process.exit(exitCode));
   });
 }
+
+const workerDirFrom = (argv) => argv[0] === '--worker' ? argv[1] : null;
 
 /**
  * The package command and the historical file entry both cross this boundary. Keeping argv
@@ -147,7 +274,7 @@ export function installRunnerCrashBoundary() {
  * the worker sentinel remains private to the direct file invocation spawned by launcher.mjs.
  */
 export async function runCodex(argv) {
-  const workerDir = argv[0] === '--worker' ? argv[1] : null;
+  const workerDir = workerDirFrom(argv);
   setWorkerDir(workerDir);
   try {
     if (workerDir) return worker(workerDir);
@@ -164,7 +291,7 @@ export async function runCodex(argv) {
  * runner crash indistinguishable from a refusal with exit 2.
  */
 export async function runCodexCommand(argv) {
-  installRunnerCrashBoundary();
+  installRunnerCrashBoundary(Boolean(workerDirFrom(argv)));
   try {
     return await runCodex(argv);
   } catch (err) {

@@ -1,9 +1,12 @@
-/** Stops a live run and records the same abandoned FAIL artifacts as the normal unlock. */
+/**
+ * Stops unmarked runs through the legacy signal and abandonment path.
+ * OW-098 D24 handles a marked run through the named attempt's stop protocol.
+ */
 import path from 'node:path';
 import { stopCodex } from '../src/home/lib/runner/codex-cmd.mjs';
-import { git, worktreeSnapshot } from '../src/home/lib/runner/git-state.mjs';
+import { decideAttemptMarker } from '../src/home/lib/runner/run-attempt-close.mjs';
+import { existingStopResult, stopMarkedAttempt, treeOf } from '../src/home/lib/runner/marked-stop.mjs';
 import { runLiveness } from '../src/home/lib/meta/run-liveness.mjs';
-import { recoverySuccessor } from '../src/home/lib/meta/recovery-successor.mjs';
 import {
   IDENTITY_ALIVE,
   IDENTITY_FOREIGN,
@@ -17,14 +20,6 @@ const EXIT_POLL_MS = 25;
 const EXIT_WAIT_MS = 2000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The stopped run's worktree as it stands now, or undefined when the repo is not a git one. */
-function treeOf(repo) {
-  const root = String(repo ?? '').trim();
-  if (!root) return undefined;
-  if (git(root, ['rev-parse', '--show-toplevel']).status !== 0) return undefined;
-  return worktreeSnapshot(root);
-}
 
 function processHandle(pid) {
   return {
@@ -49,30 +44,29 @@ function result(exitCode, output) {
   return { exitCode, output };
 }
 
+function isMarked(runDir) {
+  return decideAttemptMarker(runDir).marker !== 'absent';
+}
+
 export async function stop({
   run,
   cwd = process.cwd(),
   runsRootPath,
   commandRunner,
+  markedOptions,
 } = {}) {
   const lookup = resolveRunFolder({ command: 'stop', run, cwd, runsRootPath });
   if (lookup.error) return result(1, lookup.error);
   const { runDir } = lookup;
 
+  const { marker } = decideAttemptMarker(runDir);
+  if (marker === 'marked') return stopMarkedAttempt(runDir, markedOptions);
+
   const status = readJson(path.join(runDir, 'status.json'));
-  const meta = readJson(path.join(runDir, 'meta.json'));
-  if (meta && typeof meta.status === 'string') {
-    let output = `Run ${runDir} already has a verdict (${meta.status}); no changes made.`;
-    const successor = recoverySuccessor(path.dirname(runDir), path.basename(runDir));
-    if (successor.state === 'valid') {
-      const childStatus = readJson(path.join(successor.childDir, 'status.json'));
-      output += ` It was continued automatically in ${successor.childDir} (state: ${childStatus?.state || 'unknown'}); to stop that run, use llm-bridge stop ${successor.child}.`;
-    }
-    return result(0, output);
-  }
-  if (!status) return result(1, `Run ${runDir} has no readable status.json; it was not changed.`);
-  if (status.state !== 'running') {
-    return result(0, `Run ${runDir} is not marked running (state: ${status.state || 'unknown'}); no changes made.`);
+  const existing = existingStopResult(runDir, status);
+  if (existing) return existing;
+  if (marker === 'integrity') {
+    return result(1, `Run ${runDir} has an unverifiable attempt marker; use attach or unlock.`);
   }
   if (!Number.isInteger(status.pid) || status.pid <= 0) {
     return result(1, `Run ${runDir} has no valid recorded pid; it was not changed.`);
@@ -101,7 +95,7 @@ export async function stop({
   // The snapshot is what turns the verdict from a bare label into a list of what the stopped run
   // left in the worktree. Omitting it would close the folder with "no file list is available" —
   // the operator stopping a run by hand is exactly who needs to know what it managed to write.
-  markAbandoned(path.dirname(runDir), treeOf(status.repo));
+  markAbandoned(path.dirname(runDir), treeOf(status.repo), { skip: isMarked });
   const closedMeta = readJson(path.join(runDir, 'meta.json'));
   const closedStatus = readJson(path.join(runDir, 'status.json'));
   if (closedMeta?.status === 'FAIL' && closedStatus?.status === 'FAIL' && closedStatus.state !== 'running') {

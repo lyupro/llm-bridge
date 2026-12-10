@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-/**
- * Guards run-state.mjs: status.json, writeFailure, markAbandoned, activeRun,
- * abandonedBranchDrift.
- *   node --test agents/llm-bridge/meta/run-state.test.mjs
- */
+/** Guards failure records and abandoned-run settlement in run-state.mjs. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,27 +8,15 @@ import { makeTempTree } from '../temp-tree.mjs';
 import {
   writeStatus,
   markAbandoned,
-  activeRun,
-  abandonedBranchDrift,
   writeFailure,
   failureRecord,
+  failureReply,
 } from '../../src/home/lib/meta/run-state.mjs';
-import { HEARTBEAT_FILE, HEARTBEAT_STALE_MS } from '../../src/home/lib/heartbeat.mjs';
-import { makeChainRoot } from './test-fixtures.mjs';
+import { HEARTBEAT_STALE_MS } from '../../src/home/lib/heartbeat.mjs';
+import { DEAD_PID, setHeartbeatAge } from './test-fixtures.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { encodeSnapshot } from '../../src/home/lib/meta/snapshot-format.mjs';
 import { untrackedState } from '../../src/home/lib/runner/git-state.mjs';
-
-// A dispatcher pid this OS will never hand out, so pidAlive() reads it as dead everywhere
-// these tests run (verified against the real implementation, not assumed).
-const DEAD_PID = 999999999;
-
-function setHeartbeatAge(runDir, age) {
-  const heartbeat = path.join(runDir, HEARTBEAT_FILE);
-  fs.writeFileSync(heartbeat, 'progress\n');
-  const at = new Date(Date.now() - age);
-  fs.utimesSync(heartbeat, at, at);
-}
 
 // OW-067 / Plan_81 D2: keep the old record's field order and serialized bytes during extraction.
 function expectedFailure(runDir, reason, finishedAt) {
@@ -51,16 +35,15 @@ test('writeFailure() leaves status.json in the failed state with unchanged bytes
   const shortened = `${reason.slice(0, 297)}...`;
   const built = failureRecord(dir, 'codex-build', reason);
   assert.deepEqual(built, expectedFailure(dir, shortened, built.finished_at));
-  assert.equal(fs.existsSync(path.join(dir, 'meta.json')), false);
-  assert.equal(fs.existsSync(path.join(dir, 'status.json')), false);
-  const { meta, reply } = writeFailure(dir, 'codex-build', reason, { action: 'fail-no-result' });
+  const action = 'fail-no-result';
+  const actionRow = orderDiagnosticMessage('next-action', { variant: action });
+  const builtReply = failureReply(dir, built, actionRow);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  const { meta, reply } = writeFailure(dir, 'codex-build', reason, { action });
   assert.equal(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'),
     recordBytes(expectedFailure(dir, shortened, meta.finished_at)));
-  assert.equal(reply, `FAIL — ${shortened}\n${orderDiagnosticMessage('next-action', { variant: 'fail-no-result' })}\nRun: ${dir}`);
-  assert.equal(meta.status, 'FAIL');
-  const status = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
-  assert.equal(status.state, 'failed');
-  assert.equal(status.status, 'FAIL');
+  assert.equal(reply, `FAIL — ${shortened}\n${actionRow}\nRun: ${dir}`);
+  assert.equal(builtReply, reply);
   assert.equal(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'),
     recordBytes({ state: 'failed', status: 'FAIL', finished_at: meta.finished_at }));
 });
@@ -109,6 +92,23 @@ test('markAbandoned marks a dead, meta-less running run as abandoned', (t) => {
   assert.equal(removals, 1);
   assert.equal(fs.existsSync(copies), false);
   assert.equal(fs.readFileSync(manifest, 'utf8'), manifestText);
+});
+
+test('markAbandoned skips a folder without writing or reporting it', () => {
+  const runsRoot = makeTempTree('codex-runs-');
+  const skipped = path.join(runsRoot, 'skipped');
+  for (const dir of [skipped, path.join(runsRoot, 'eligible')]) {
+    fs.mkdirSync(dir);
+    writeStatus(dir, { state: 'running', pid: DEAD_PID, agent: 'codex-build' });
+  }
+  const statusPath = path.join(skipped, 'status.json');
+  const before = fs.readFileSync(statusPath);
+
+  assert.deepEqual(markAbandoned(runsRoot, undefined, { skip: (dir) => dir === skipped }),
+    [{ run: 'eligible', state: 'abandoned' }]);
+  assert.deepEqual(fs.readdirSync(skipped), ['status.json']);
+  assert.deepEqual(fs.readFileSync(statusPath), before);
+  assert.deepEqual(markAbandoned(runsRoot), [{ run: 'skipped', state: 'abandoned' }]);
 });
 
 test('markAbandoned preserves golden bytes with one meta publication then one status publication', (t) => {
@@ -304,96 +304,4 @@ test('markAbandoned leaves a live-pid run alone even when its heartbeat is stale
   const status = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
   assert.equal(status.state, 'running');
   assert.equal(status.abandoned_reason, undefined);
-});
-
-test('activeRun keeps a pre-Plan_20 build run without heartbeat live', () => {
-  const runsRoot = makeTempTree('codex-runs-');
-  const runDir = path.join(runsRoot, 'build-alive');
-  fs.mkdirSync(runDir);
-  writeStatus(runDir, { state: 'running', pid: process.pid, repo: '/repo/a', agent: 'codex-build' });
-
-  assert.equal(activeRun(runsRoot, '/repo/a'), 'build-alive');
-});
-
-// Two writing runs in one worktree is the 2026-08-05 incident. A stalled run still owns the
-// tree while its process can wake up; the operator ends it with `stop`, which kills it first.
-test('activeRun still refuses a second writing run while the pid lives', () => {
-  const runsRoot = makeTempTree('codex-runs-');
-  const runDir = path.join(runsRoot, 'build-stalled');
-  fs.mkdirSync(runDir);
-  writeStatus(runDir, { state: 'running', pid: process.pid, repo: '/repo/a', agent: 'codex-build' });
-  setHeartbeatAge(runDir, HEARTBEAT_STALE_MS + 1_000);
-
-  assert.equal(activeRun(runsRoot, '/repo/a'), 'build-stalled');
-});
-
-test('activeRun ignores a live build run against a different repo', () => {
-  const runsRoot = makeTempTree('codex-runs-');
-  const runDir = path.join(runsRoot, 'build-alive');
-  fs.mkdirSync(runDir);
-  writeStatus(runDir, { state: 'running', pid: process.pid, repo: '/repo/a', agent: 'codex-build' });
-
-  assert.equal(activeRun(runsRoot, '/repo/zzz'), null);
-});
-
-test('activeRun ignores a live scout run when asked about a build', () => {
-  const runsRoot = makeTempTree('codex-runs-');
-  const runDir = path.join(runsRoot, 'scout-alive');
-  fs.mkdirSync(runDir);
-  writeStatus(runDir, { state: 'running', pid: process.pid, repo: '/repo/a', agent: 'codex-scout' });
-
-  assert.equal(activeRun(runsRoot, '/repo/a'), null);
-});
-
-test('activeRun ignores a running entry whose pid is dead', () => {
-  const runsRoot = makeTempTree('codex-runs-');
-  const runDir = path.join(runsRoot, 'build-dead');
-  fs.mkdirSync(runDir);
-  writeStatus(runDir, { state: 'running', pid: DEAD_PID, repo: '/repo/b', agent: 'codex-build' });
-
-  assert.equal(activeRun(runsRoot, '/repo/b'), null);
-});
-
-// One abandoned pass of a build run against /repo/a, which is the only shape this check
-// looks at. `state` goes through the fixture rather than a second status.json written on
-// top of it: a test that rewrites the fixture's own artifact stops testing the fixture.
-const abandonedRoot = (runs) =>
-  makeChainRoot(runs.map((run) => ({ repo: '/repo/a', ...run, state: 'abandoned' })));
-
-test('abandoned detached run reports the recorded branch', () => {
-  const root = abandonedRoot([{ name: 'abandoned', branchBefore: 'master' }]);
-  assert.deepEqual(abandonedBranchDrift(root, '/repo/a', ''), { run: 'abandoned', branch: 'master' });
-});
-
-test('abandoned branch drift clears when the repository is back on the branch', () => {
-  const root = abandonedRoot([{ name: 'abandoned', branchBefore: 'master' }]);
-  assert.equal(abandonedBranchDrift(root, '/repo/a', 'master'), null);
-});
-
-test('abandoned branch drift ignores normal work on another branch', () => {
-  const root = abandonedRoot([{ name: 'abandoned', branchBefore: 'master' }]);
-  assert.equal(abandonedBranchDrift(root, '/repo/a', 'feature'), null);
-});
-
-test('abandoned run with an empty branch snapshot is ignored', () => {
-  const root = abandonedRoot([{ name: 'abandoned', branchBefore: '' }]);
-  assert.equal(abandonedBranchDrift(root, '/repo/a', ''), null);
-});
-
-test('finished run with branch artifacts is ignored', () => {
-  const root = makeChainRoot([{ name: 'finished', repo: '/repo/a', branchBefore: 'master' }]);
-  assert.equal(abandonedBranchDrift(root, '/repo/a', ''), null);
-});
-
-test('abandoned run from another repository is ignored', () => {
-  const root = abandonedRoot([{ name: 'other', repo: '/repo/b', branchBefore: 'master' }]);
-  assert.equal(abandonedBranchDrift(root, '/repo/a', ''), null);
-});
-
-test('newest abandoned run wins', () => {
-  const root = abandonedRoot([
-    { name: 'older', branchBefore: 'master', at: '2026-08-01' },
-    { name: 'newer', branchBefore: 'feature', at: '2026-08-02' },
-  ]);
-  assert.deepEqual(abandonedBranchDrift(root, '/repo/a', ''), { run: 'newer', branch: 'feature' });
 });

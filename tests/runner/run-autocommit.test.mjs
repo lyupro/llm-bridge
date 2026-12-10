@@ -247,17 +247,65 @@ test('Git exceptions, timeout errors and unwritable diagnostics never escape', (
   });
 });
 
-// Plan_80 E17/O5e: the worker now answers for two attempts (parent and automatic child) through
-// its dependency seams; every one of its five replies still comes before autocommit and exit.
+// Plan_80 E17/O5e: parent and automatic child replies still come before autocommit and exit.
+// OW-098 7.4e7: each reply goes through the attempt closer, which publishes it; a direct
+// emitReply in the worker would bypass the settlement close.
+// OW-098 D22: autocommit must also wait for the attempt gate's release.
 test('every worker reply precedes autocommit and process exit (Plan_77 B6 ordering)', () => {
-  const source = fs.readFileSync(new URL('../../src/home/lib/runner/worker.mjs', import.meta.url), 'utf8');
-  const replies = [...source.matchAll(/emitReply\([^;]*\);/g)];
-  assert.equal(replies.length, 5);
-  for (const reply of replies) {
-    const tail = source.slice(reply.index + reply[0].length);
-    assert.match(tail, /^\s*(\/\/[^\n]*\n\s*)?deps\.commitRunRecord\(\{ runDir(: childDir)? \}\);/);
-    assert.ok(tail.indexOf('deps.commitRunRecord(') < tail.indexOf('deps.exit('));
+  const [worker, terminal, refusal] = ['worker.mjs', 'worker-terminal.mjs', 'owned-refusal.mjs'].map((file) =>
+    fs.readFileSync(new URL(`../../src/home/lib/runner/${file}`, import.meta.url), 'utf8'));
+  const closeCalls = /deps\.closeWorkerAttempt\([^;]*\);/g;
+  const comments = /\/\/[^\n]*\n\s*/;
+  assert.doesNotMatch(worker, /\bcloseWorkerAttempt\(/);
+  const preStartReplies = [...worker.matchAll(/const \{ written \} = await writeOwnedRefusal\(\{[^]*?\n\s*\}\);/g)];
+  // OW-098 D30: a task body integrity mismatch is the third pre-start reply.
+  assert.equal(preStartReplies.length, 3);
+  assert.match(preStartReplies[0][0], /failure: \{ action: 'run-in-progress'/);
+  assert.match(preStartReplies[1][0], /failure: \{ action: 'fail-no-result'/);
+  assert.match(preStartReplies[2][0], /reason: 'task body integrity mismatch in task\.md'[^]*failure: \{ action: 'fail-no-result'/);
+  assert.equal([...worker.matchAll(/deps\.commitRunRecord\(/g)].length, 3);
+  for (const reply of preStartReplies) {
+    const tail = worker.slice(reply.index + reply[0].length);
+    assert.match(reply[0], /route: 'file', deps/);
+    assert.match(tail, /^\s*(\/\/[^\n]*\n\s*)?if \(written\) deps\.commitRunRecord\(\{ runDir(: childDir)? \}\);/);
+    // OW-098 D30: the integrity refusal sits in runPass, which returns null and leaves the exit
+    // to both callers (`parent === null` / `child === null` lead to EXIT.FAIL).
+    const exitAt = tail.indexOf('deps.exit(');
+    if (exitAt === -1) assert.match(tail, /^\s*if \(written\) deps\.commitRunRecord\(\{ runDir \}\);\s*return null;/);
+    else assert.ok(tail.indexOf('deps.commitRunRecord(') < exitAt);
   }
+  assert.match(refusal, /const close = route === 'console' \? deps\.closeOwnedConsoleAttempt : deps\.closeWorkerAttempt;/);
+  assert.match(refusal, /close\(runDir, \{ reply, observations: \{[^]*?\}, \.\.\.gateInput \}\);\s*return \{ written: true \};/);
+  assert.match(refusal, /return publish\(\{ gate: authority\.gate \}\);\s*\} finally \{\s*await authority\.release\(\);/);
+  assert.doesNotMatch(worker + terminal + refusal, /\bemitReply\b/);
+
+  const replies = [...terminal.matchAll(closeCalls)];
+  assert.equal(replies.length, 1);
+  const intentApplies = [...terminal.matchAll(/await deps\.applySettlementIntent\(runDir, authority\.gate, intent\);/g)];
+  assert.equal(intentApplies.length, 1);
+  assert.equal([...terminal.matchAll(/deps\.commitRunRecord\(/g)].length, 1);
+  const [reply] = replies;
+  const [intentApply] = intentApplies;
+  assert.ok(intentApply.index < reply.index);
+  const beforeClose = terminal.slice(0, reply.index);
+  assert.match(beforeClose, /const authority = marked \? await deps\.acquireTerminalAuthority\(/);
+  assert.match(beforeClose, /const gateInput = authority \? \{ gate: authority\.gate \} : \{\};[^]*\btry \{/);
+  assert.match(terminal.slice(intentApply.index + intentApply[0].length),
+    /^\s*verdict = \{ meta: intent\.verdict \};\s*\} else \{/);
+  assert.match(reply[0], /\}, \.\.\.gateInput \}\);$/);
+  const afterClose = terminal.slice(reply.index + reply[0].length);
+  assert.match(afterClose, new RegExp(
+    String.raw`^\s*\}\s*\} catch \(error\) \{[^}]*\} finally \{\s*if \(authority\) await authority\.release\(\);\s*\}\s*` +
+    String.raw`if \(refusal !== undefined\) return terminalRefusal\(refusal\);\s*(?:${comments.source})?` +
+    String.raw`deps\.commitRunRecord\(\{ runDir \}\);\s*return \{ meta: verdict\.meta, child \};`,
+  ));
+  assert.doesNotMatch(terminal, /\b(?:deps|process)\.exit\(/);
+
+  // Both post-Codex routes await the terminal close, release and commit before they can exit.
+  assert.match(worker, /return finishWorkerPass\(\{ runDir, cfg, run, credential, allowRecovery, writeReport \}, deps\);/);
+  assert.equal([...worker.matchAll(/await runPass\(/g)].length, 2);
+  assert.match(worker, /const parent = await runPass\(runDir,[^;]*;\s*if \(!parent\?\.child\) \{\s*deps\.exit\(/);
+  assert.match(worker, /const child = await runPass\(childDir,[^;]*;\s*deps\.exit\(/);
 });
 
 test('an exhausted diff lock is a failure even with the normal dirty-diff exit code', () => {

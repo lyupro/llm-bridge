@@ -9,6 +9,8 @@ const RETENTION_KEY = 'retention';
 const RETENTION_FIELDS = ['enabled', 'days'];
 // Plan_88 D1: the fallback for an absent file or retention block must match the shipped seed.
 const DEFAULT_RETENTION = { enabled: true, days: 90 };
+// OW-098 D25 keeps settlement marking out of the switches that become Codex flags.
+const SETTLEMENT_MARKING_KEY = 'settlementMarking';
 
 /**
  * Files the surrounding tooling writes on its own, in any repository a run touches.
@@ -51,6 +53,7 @@ export const DEFAULTS = {
   models: {},
   budgets: resolveBudgets('agent registry'),
   retention: DEFAULT_RETENTION,
+  settlementMarking: false,
   environmentPaths: DEFAULT_ENVIRONMENT_PATHS,
   environmentNewFilePaths: DEFAULT_ENVIRONMENT_NEW_FILE_PATHS,
   answerLanguage: 'English',
@@ -75,7 +78,7 @@ const PROFILE_KEYS = ['model', 'effort', 'speed', 'family'];
  * two languages. English is the default because the package is read by strangers.
  */
 const STRING_KEYS = ['answerLanguage'];
-const KEYS = [...SWITCH_KEYS, ...LIST_KEYS, ...OBJECT_KEYS, ...STRING_KEYS, BUDGET_KEY, RETENTION_KEY];
+const KEYS = [...SWITCH_KEYS, ...LIST_KEYS, ...OBJECT_KEYS, ...STRING_KEYS, BUDGET_KEY, RETENTION_KEY, SETTLEMENT_MARKING_KEY];
 
 function readRetention(file, value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -219,7 +222,8 @@ export function validateRunConfig(file, parsed) {
       continue;
     }
     if (typeof value !== 'boolean') {
-      throw new Error(`${file}: key “${key}” must be true or false, not ${JSON.stringify(value)}`);
+      const removalHint = key === SETTLEMENT_MARKING_KEY ? '. Remove the key to keep marking off.' : '';
+      throw new Error(`${file}: key “${key}” must be true or false, not ${JSON.stringify(value)}${removalHint}`);
     }
     config[key] = value;
   }

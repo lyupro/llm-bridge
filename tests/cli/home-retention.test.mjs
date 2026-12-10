@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { loadHomeRetention } from '../../cli/home-retention.mjs';
 import * as packageRetention from '../../src/home/lib/retention.mjs';
 import { makeHomeImage } from '../home-image.mjs';
@@ -15,6 +16,9 @@ test('loads retention rules from the installed home image', async (t) => {
   assert.notEqual(retention.TRANSPORT_FILES, packageRetention.TRANSPORT_FILES);
   assert.equal(typeof retention.runIsOlderThan, 'function');
   assert.notEqual(retention.runIsOlderThan, packageRetention.runIsOlderThan);
+  assert.equal(typeof retention.settlementCleanupProtection, 'function');
+  const installedProtection = await import(pathToFileURL(path.join(home, 'lib', 'meta', 'settlement-protection.mjs')).href);
+  assert.equal(retention.settlementCleanupProtection, installedProtection.settlementCleanupProtection);
 });
 
 const brokenRules = [
@@ -24,6 +28,8 @@ const brokenRules = [
   ['have a non-string transport entry', `export const TRANSPORT_FILES = [1];
     export function runIsOlderThan() {}`, /^TRANSPORT_FILES must be a non-empty array of strings$/],
   ['have no age rule', "export const TRANSPORT_FILES = ['events.jsonl'];", /^runIsOlderThan is not a function$/],
+  ['have no settlement protection rule', `export const TRANSPORT_FILES = ['events.jsonl'];
+    export function runIsOlderThan() {}`, /^settlementCleanupProtection is not a function$/],
 ];
 
 for (const [condition, source, expectedReason] of brokenRules) {

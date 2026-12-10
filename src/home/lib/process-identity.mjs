@@ -5,6 +5,7 @@
  * that it is this run's process, so a stale or missing heartbeat falls through to the OS start
  * time probe. `foreign` is a known-dead diagnostic for callers that need to explain pid reuse;
  * readers treat it like `dead`, while `unverified` remains fail-open.
+ * The OS start-time probe is bounded because callers hold the attempt gate (OW-098 7.4g7).
  */
 import { spawnSync } from 'node:child_process';
 import { heartbeatAge, HEARTBEAT_STALE_MS } from './heartbeat.mjs';
@@ -14,12 +15,17 @@ export const IDENTITY_DEAD = 'dead';
 export const IDENTITY_FOREIGN = 'foreign';
 export const IDENTITY_UNVERIFIED = 'unverified';
 export const PROCESS_START_TOLERANCE_MS = 1_000;
+export const PROCESS_START_PROBE_TIMEOUT_MS = 10_000;
 export const LEGACY_START_GRACE_MS = 30_000;
 
 const signalZero = (pid) => process.kill(pid, 0);
 
 function defaultCommandRunner(command, args) {
-  return spawnSync(command, args, { encoding: 'utf8', windowsHide: true });
+  return spawnSync(command, args, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: PROCESS_START_PROBE_TIMEOUT_MS,
+  });
 }
 
 function timestamp(value) {
@@ -73,14 +79,57 @@ function optionsFor(input) {
   return input && typeof input === 'object' ? input : {};
 }
 
+function validPid(pid) {
+  return Number.isInteger(pid) && pid > 0 && pid <= 0x7fff_ffff;
+}
+
 export function processAlive(pid, kill = signalZero) {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fff_ffff) return false;
+  if (!validPid(pid)) return false;
   try {
     kill(pid, 0);
     return true;
   } catch (error) {
     return error?.code === 'EACCES' || error?.code === 'EPERM';
   }
+}
+
+function signalIdentity(pid, kill, invalidSignalIdentity) {
+  try {
+    kill(pid, 0);
+  } catch (error) {
+    if (error?.code === 'ESRCH') return IDENTITY_DEAD;
+    if (error?.code === 'EINVAL') return invalidSignalIdentity;
+    if (error?.code !== 'EACCES' && error?.code !== 'EPERM') return IDENTITY_UNVERIFIED;
+  }
+  return IDENTITY_ALIVE;
+}
+
+function readStartTime(pid, probe, options) {
+  try {
+    return timestamp(probe ? probe(pid, options) : commandStartTime(pid, options.commandRunner));
+  } catch {
+    return null;
+  }
+}
+
+function compareStartTimes(actualStart, recordedStart) {
+  return Math.abs(actualStart - recordedStart) <= PROCESS_START_TOLERANCE_MS
+    ? IDENTITY_ALIVE
+    : IDENTITY_FOREIGN;
+}
+
+// D22 requires OS identity evidence before an external closer can act on its recorded owner.
+export function ownerDeparture(options) {
+  const { pid, processStartedAt, kill = signalZero, probe } = options;
+  if (!validPid(pid) || !Number.isFinite(processStartedAt) || processStartedAt <= 0) {
+    return IDENTITY_UNVERIFIED;
+  }
+  const signal = signalIdentity(pid, kill, IDENTITY_UNVERIFIED);
+  if (signal !== IDENTITY_ALIVE) return signal;
+
+  const actualStart = readStartTime(pid, probe, options);
+  if (!Number.isFinite(actualStart)) return IDENTITY_UNVERIFIED;
+  return compareStartTimes(actualStart, processStartedAt);
 }
 
 /**
@@ -93,30 +142,18 @@ export function processIdentity(input = {}) {
   const options = optionsFor(input);
   const status = options.status && typeof options.status === 'object' ? options.status : options;
   const pid = options.pid ?? status.pid;
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fff_ffff) return IDENTITY_DEAD;
+  if (!validPid(pid)) return IDENTITY_DEAD;
 
   const kill = options.kill || options.signalZero || signalZero;
-  try {
-    kill(pid, 0);
-  } catch (error) {
-    if (error?.code === 'ESRCH') return IDENTITY_DEAD;
-    if (error?.code === 'EINVAL') return IDENTITY_DEAD;
-    if (error?.code !== 'EACCES' && error?.code !== 'EPERM') return IDENTITY_UNVERIFIED;
-  }
+  const signal = signalIdentity(pid, kill, IDENTITY_DEAD);
+  if (signal !== IDENTITY_ALIVE) return signal;
 
   const now = options.now ?? Date.now();
   if (!options.ignoreHeartbeat && heartbeatIsFreshForIdentity(options.runDir, now)) {
     return IDENTITY_ALIVE;
   }
 
-  const probe = options.probe || options.processStartProbe
-    || ((value) => commandStartTime(value, options.commandRunner));
-  let processStartedAt;
-  try {
-    processStartedAt = timestamp(probe(pid, options));
-  } catch {
-    processStartedAt = null;
-  }
+  const processStartedAt = readStartTime(pid, options.probe || options.processStartProbe, options);
   if (processStartedAt === null) return IDENTITY_UNVERIFIED;
 
   const hasRecordedStart = Object.prototype.hasOwnProperty.call(status, 'process_started_at')
@@ -125,9 +162,7 @@ export function processIdentity(input = {}) {
   if (hasRecordedStart) {
     const recordedStart = timestamp(status.process_started_at);
     if (recordedStart === null) return IDENTITY_UNVERIFIED;
-    return Math.abs(processStartedAt - recordedStart) <= PROCESS_START_TOLERANCE_MS
-      ? IDENTITY_ALIVE
-      : IDENTITY_FOREIGN;
+    return compareStartTimes(processStartedAt, recordedStart);
   }
 
   const startedAt = timestamp(status.started_at);

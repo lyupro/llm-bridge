@@ -1,9 +1,13 @@
 /** Builds a read-only prune plan from run inventory data and folder-name ages. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProjectRunDetails, listProjects, recursiveSize } from './runs-inventory.mjs';
+import {
+  inspectPurgeFootprint, listProjectRunDetails, listProjects, projectDirectory, recursiveSize,
+} from './runs-inventory.mjs';
 import { parseOlderThan } from './prune-args.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
+
+export const PROJECT_PURGE_REFUSAL = 'Whole-project purge is disabled because a run can register during deletion and be deleted with the project.';
 
 function safeFolderName(value) {
   return typeof value === 'string'
@@ -47,24 +51,41 @@ function sumBytes(items) {
     : null;
 }
 
-function gentleAction(root, project, run, retention) {
-  const runDir = path.join(root, project, run.run);
-  const files = fileDetails(runDir, retention);
-  if (!files.length) return null;
+function gentleRunPlan(project, run, retention) {
+  const files = fileDetails(run.path, retention);
+  if (!files.length) return {};
+  // OW-098 7.4i keeps all transport evidence for an attempt until settlement is final.
+  const decision = retention.settlementCleanupProtection(run.path);
+  if (decision.protected) {
+    return { protected: { project, run: run.run, reason: decision.reason } };
+  }
   return {
-    kind: 'run',
-    strategy: 'gentle',
-    project,
-    run: run.run,
-    path: runDir,
-    files,
-    targets: files.map((file) => file.path),
-    bytes: sumBytes(files),
+    action: {
+      kind: 'run',
+      strategy: 'gentle',
+      project,
+      run: run.run,
+      path: run.path,
+      files,
+      targets: files.map((file) => file.path),
+      bytes: sumBytes(files),
+    },
   };
 }
 
-function runPurgeAction(root, project, run) {
-  const runDir = path.join(root, project, run.run);
+function purgeRefusal(target, protection) {
+  const footprint = inspectPurgeFootprint(target, protection);
+  const reasons = [];
+  if (footprint.protected.length) {
+    const [first] = footprint.protected;
+    reasons.push(`${footprint.protected.length} protected attempt(s), first at "${first.path}" (${first.reason})`);
+  }
+  if (!footprint.complete) reasons.push(`unreadable path "${footprint.unreadable[0]}"`);
+  return reasons.length ? { error: `llm-bridge prune: cannot purge "${target}": ${reasons.join('; ')}` } : null;
+}
+
+function runPurgeAction(project, run) {
+  const runDir = run.path;
   return {
     kind: 'run',
     strategy: 'purge',
@@ -77,8 +98,7 @@ function runPurgeAction(root, project, run) {
   };
 }
 
-function projectPurgeAction(root, project, runs) {
-  const projectDir = path.join(root, project);
+function projectPurgeAction(projectDir, project, runs) {
   return {
     kind: 'project',
     strategy: 'purge',
@@ -124,11 +144,19 @@ function broadProjectPlan(root, project, args, age, now, home) {
         note: `${runs.length - selected.length} of ${runs.length} runs in "${project}" are newer than the age filter, so the whole-project purge is refused; drop --older-than to purge the folder, or prune the old runs one by one`,
       };
     }
-    return { actions: [projectPurgeAction(root, project, runs)] };
+    const target = path.join(root, project);
+    const refusal = purgeRefusal(target, home.retention.settlementCleanupProtection);
+    if (refusal) return refusal;
+    return { actions: [projectPurgeAction(target, project, runs)] };
   }
-  return {
-    actions: selected.map((run) => gentleAction(root, project, run, home.retention)).filter(Boolean),
-  };
+  const actions = [];
+  const protectedRuns = [];
+  for (const run of selected) {
+    const result = gentleRunPlan(project, run, home.retention);
+    if (result.action) actions.push(result.action);
+    if (result.protected) protectedRuns.push(result.protected);
+  }
+  return { actions, protected: protectedRuns };
 }
 
 function namedRunPlan(root, project, runName, args, age, now, home) {
@@ -144,9 +172,17 @@ function namedRunPlan(root, project, runName, args, age, now, home) {
     };
   }
   if (age && !home.retention.runIsOlderThan(run.run, age, now)) return { actions: [] };
-  const action = args.purge
-    ? runPurgeAction(root, project, run)
-    : gentleAction(root, project, run, home.retention);
+  if (args.purge) {
+    const refusal = purgeRefusal(run.path, home.retention.settlementCleanupProtection);
+    if (refusal) return refusal;
+    return { actions: [runPurgeAction(project, run)] };
+  }
+  const { action, protected: protectedRun } = gentleRunPlan(project, run, home.retention);
+  if (protectedRun) {
+    return {
+      error: `llm-bridge prune: run "${runName}" in project "${project}" is protected (${protectedRun.reason}); its settlement is not final yet`,
+    };
+  }
   return { actions: action ? [action] : [] };
 }
 
@@ -161,6 +197,9 @@ export function prunePlan(args = {}, options) {
   }
   if (typeof home.retention.runIsOlderThan !== 'function') {
     throw new TypeError('options.home.retention.runIsOlderThan must be a function');
+  }
+  if (typeof home.retention.settlementCleanupProtection !== 'function') {
+    throw new TypeError('options.home.retention.settlementCleanupProtection must be a function');
   }
   if (!args.allProjects && !safeFolderName(args.projectName)) {
     return { error: 'llm-bridge prune: a bare project folder name is required' };
@@ -180,16 +219,17 @@ export function prunePlan(args = {}, options) {
   if (scope !== 'run' && !args.purge && !age) {
     return { error: 'llm-bridge prune: broad gentle cleanup requires a valid --older-than.' };
   }
-
   const root = path.resolve(options.runsRootPath || args.runsRootPath || runsRoot());
   const now = options.now ?? Date.now();
   let actions = [];
   let note = null;
+  let protectedRuns = [];
   if (args.allProjects) {
     for (const { project } of listProjects(root, home.judge)) {
       const result = broadProjectPlan(root, project, { ...args, purge: false }, age, now, home);
       if (result.error) return result;
       actions.push(...result.actions);
+      protectedRuns.push(...result.protected);
     }
   } else if (args.runName) {
     if (!safeFolderName(args.runName)) {
@@ -198,11 +238,20 @@ export function prunePlan(args = {}, options) {
     const result = namedRunPlan(root, args.projectName, args.runName, args, age, now, home);
     if (result.error) return result;
     actions = result.actions;
+  } else if (args.purge) {
+    if (projectDirectory(root, args.projectName) === null) {
+      return { error: `llm-bridge prune: unknown project "${args.projectName}"` };
+    }
+    return {
+      error: `llm-bridge prune: ${PROJECT_PURGE_REFUSAL} `
+        + 'Use llm-bridge prune <project> <run> --purge for one eligible run or llm-bridge prune <project> for gentle cleanup.',
+    };
   } else {
     const result = broadProjectPlan(root, args.projectName, args, age, now, home);
     if (result.error) return result;
     actions = result.actions;
     note = result.note ?? null;
+    protectedRuns = result.protected ?? [];
   }
 
   return {
@@ -215,5 +264,6 @@ export function prunePlan(args = {}, options) {
     actions,
     note,
     bytes: sumBytes(actions),
+    ...(protectedRuns.length ? { protected: protectedRuns } : {}),
   };
 }

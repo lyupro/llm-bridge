@@ -106,13 +106,17 @@ function assertRefusalObject(properties) {
   propertyValue(properties, 'exit');
 }
 
-function assertAction(args, name = 'die') {
-  const index = name === 'die' || name === 'deny' ? 1 : 3;
-  assert.equal(args.length, index + 1, `${name} needs an action object`);
-  const options = args[index];
+function objectProperties(options) {
   assert.equal(options[0]?.value, '{', 'options argument must be an object');
   assert.equal(options.at(-1)?.value, '}');
-  const properties = splitArguments(options.slice(1, -1));
+  return splitArguments(options.slice(1, -1));
+}
+
+function assertAction(args, name = 'die') {
+  const index = { die: 1, deny: 1, writeFailure: 3, writeOwnedRefusal: 0 }[name];
+  assert.equal(args.length, index + 1, `${name} needs an action object`);
+  const options = name === 'writeOwnedRefusal' ? propertyValue(objectProperties(args[index]), 'failure') : args[index];
+  const properties = objectProperties(options);
   const value = propertyValue(properties, 'action');
   // OW-098 D14: handoff-refusal.mjs validates the action against the next-action variants at import.
   if (name === 'die' && ['availability.action', 'handoff.action'].includes(value.map((token) => token.value).join(''))) {
@@ -326,20 +330,38 @@ test('die rejects missing, numeric and actionless options before printing', (t) 
   assert.equal(printed.mock.callCount(), 0);
 });
 
-test('every writeFailure call under src/home/lib passes an explicit known literal action', (t) => {
+test('every failure caller under src/home/lib passes an explicit known literal action to writeFailure', (t) => {
   const root = fileURLToPath(new URL('../../src/home/lib/', import.meta.url));
   const files = fs.readdirSync(root, { recursive: true }).filter((file) => file.endsWith('.mjs'));
-  let count = 0;
+  const writer = path.join('runner', 'owned-refusal.mjs');
+  let directCount = 0;
+  let ownedCount = 0;
+  let forwardingCount = 0;
   for (const file of files) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     for (const { args, offset } of dieCalls(source, 'writeFailure')) {
-      count += 1;
+      if (file === writer) {
+        // OW-098 7.4g5d: the caller's failure object must reach the writer unchanged.
+        forwardingCount += 1;
+        assert.match(source, /\bfunction writeOwnedRefusal\(\{\s*runDir,\s*agent,\s*reason,\s*failure,/);
+        assert.deepEqual(args.map((arg) => arg.map((token) => token.value)),
+          [['runDir'], ['agent'], ['reason'], ['failure']], 'owned refusal must forward the failure object');
+        continue;
+      }
+      directCount += 1;
       assert.doesNotThrow(() => assertAction(args, 'writeFailure'),
         file + ':' + source.slice(0, offset).split('\n').length);
     }
+    for (const { args, offset } of dieCalls(source, 'writeOwnedRefusal')) {
+      ownedCount += 1;
+      assert.doesNotThrow(() => assertAction(args, 'writeOwnedRefusal'),
+        file + ':' + source.slice(0, offset).split('\n').length);
+    }
   }
-  assert.ok(count >= 6, 'scanner found only ' + count + ' writeFailure calls');
-  t.diagnostic('validated ' + count + ' writeFailure calls in ' + files.length + ' modules');
+  assert.equal(forwardingCount, 1, 'owned refusals must forward through one writeFailure call');
+  assert.ok(directCount >= 2, `scanner found only ${directCount} direct writeFailure calls`);
+  assert.ok(ownedCount >= 5, `scanner found only ${ownedCount} writeOwnedRefusal calls`);
+  t.diagnostic(`validated ${directCount} direct and ${ownedCount} forwarded failure callers in ${files.length} modules`);
 });
 
 test('writeFailure scanner rejects positional, missing, nested, unknown and computed actions', () => {
@@ -350,6 +372,20 @@ test('writeFailure scanner rejects positional, missing, nested, unknown and comp
     const calls = dieCalls('writeFailure(dir, agent, reason' + options + ');', 'writeFailure');
     assert.equal(calls.length, 1);
     assert.throws(() => assertAction(calls[0].args, 'writeFailure'), { name: 'AssertionError' });
+  }
+});
+
+test('owned refusal scanner requires a failure object with an explicit known literal action', () => {
+  const name = 'writeOwnedRefusal';
+  const [valid] = dieCalls("writeOwnedRefusal({ failure: { action: 'usage' } });", name);
+  assert.doesNotThrow(() => assertAction(valid.args, name));
+  for (const options of ["{ action: 'usage' }", "{ nested: { failure: { action: 'usage' } } }",
+    '{ failure: options }', '{ failure: {} }', "{ failure: { nested: { action: 'usage' } } }",
+    '{ failure: { action: chosen } }', "{ failure: { action: 'unknown' } }",
+    "{ failure: { action: 'usage' }, failure: {} }"]) {
+    const calls = dieCalls(`writeOwnedRefusal(${options});`, name);
+    assert.equal(calls.length, 1);
+    assert.throws(() => assertAction(calls[0].args, name), { name: 'AssertionError' });
   }
 });
 

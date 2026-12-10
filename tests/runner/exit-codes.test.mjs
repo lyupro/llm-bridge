@@ -22,6 +22,7 @@ test('runner modules use EXIT instead of bare numeric exit codes', () => {
   const files = [
     'src/home/lib/runner/launcher.mjs',
     'src/home/lib/runner/attach.mjs',
+    'src/home/lib/runner/attach-marked.mjs',
     'src/home/lib/runner/args.mjs',
     'src/home/lib/runner/advise-carry.mjs',
     'src/home/lib/runner/run-env.mjs',

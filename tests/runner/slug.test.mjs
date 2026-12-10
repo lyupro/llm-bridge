@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { chainRuns, taskFingerprint } from '../../src/home/lib/meta/chain.mjs';
-import { makeRunDir, runDirPath } from '../../src/home/lib/runner/launcher.mjs';
+import { makeRunDir, runDirPath } from '../../src/home/lib/runner/run-dir.mjs';
 import { makeChainRoot, CHAIN_REPO } from '../meta/test-fixtures.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';

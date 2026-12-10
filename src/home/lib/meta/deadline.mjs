@@ -7,8 +7,7 @@
 import path from 'node:path';
 import { readJson } from './paths.mjs';
 
-export function deadlineReason(runDir) {
-  const status = readJson(path.join(runDir, 'status.json'));
+export function deadlineReason(runDir, status = readJson(path.join(runDir, 'status.json'))) {
   if (status?.stopped_on_deadline !== true) return null;
   // How long the run lived, not the budget it was given: a field named for the budget and
   // holding the elapsed time is read wrong by whoever opens the folder months later.

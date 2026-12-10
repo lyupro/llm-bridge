@@ -195,17 +195,33 @@ complete job before detaching from the launcher.
    its folder first, and inside `~/.claude`, where run folders live in the worktree, the live writer's
    witness spent every tool call demanding the orchestrator revert a directory the tool itself had
    created. The module is given no run directory at all, so a check added there cannot leave one.
-10. A unique `<date_time>_<slug>` directory is created; on a name collision, `-2`, `-3`, and so on is
-    appended.
-11. The first artifact written is `status.json` with `state=running` and the launcher pid. Stdout then
-    receives the line `RUN=<directory> order-id=<id>`. The id travels with the folder because a
-    reply naming a run cannot otherwise be checked against the order that was placed.
-12. An argument `cmd.exe` cannot carry, or a worker that fails to spawn, is closed through `meta.json`
-    and `status.json` with status `FAIL` and state `aborted_pre_start`; no paid call has occurred. These
-    two are the only launcher refusals left after registration: by then the tree snapshot and the worker order
-    are already in the folder, so the folder can explain itself. The separate state is not cosmetic: it
-    lets the next startup distinguish an empty directory from a run backed by spent quota. A busy tree
-    and an unavailable CLI are refused earlier, in step 9, and leave nothing behind.
+10. The launcher calls `readSettlementMarking()` to reread the installed home's `config.json`
+    before reserving the run directory. Invalid configuration refuses the launch before the folder
+    exists. The launcher creates a unique `<date_time>.rid1_<slug>` directory and appends `-2`, `-3`
+    and so on on a name collision. The `runDirPath` helper still builds the legacy
+    `<date_time>_<slug>` name for older callers.
+11. The launcher passes the setting to `registerAttempt()`. With marking off, `registerRunAttempt()`
+    writes the startup `status.json` with `state=running` and the launcher pid, publishes
+    `run-id.json`, then captures and publishes `repository-identity.json`. With marking on,
+    `registerMarkedRunAttempt()` checks host and volume support and falls back to
+    `registerRunAttempt()` if either is unsupported. On a supported host and volume, it writes
+    startup status, publishes `run-registration.json` with the repository identity and records
+    the initial owner under the attempt gate before publishing `run-id.json` and
+    `repository-identity.json`.
+    Refusals before the folder exists do no Git work for this capture. A failure to publish a
+    registration record stops the launch before the `RUN=` line or worker order. After registration,
+    stdout receives the line `RUN=<directory> order-id=<id>`. The order id travels with the folder
+    so a reply naming a run can be checked against the order that was placed.
+12. On an unmarked attempt, the launcher records an unsafe `cmd.exe` argument, a handoff refusal,
+    or a worker spawn failure through `meta.json` and `status.json` with status `FAIL` and state
+    `aborted_pre_start`, then prints the reply. The state lets the next startup distinguish a free
+    refusal from a run backed by spent quota.
+
+    For a marked attempt, an owned refusal writes only under terminal authority. Without an owner
+    credential (currently an unsafe argument, handoff refusal, claim timeout, or refused child), it
+    emits a diagnostic and leaves the attempt to its closer without writing. After a spawn failure,
+    the launcher first withdraws its own pending handoff under the gate, then writes the FAIL verdict
+    and records the close with `reply: null` before printing the reply and sealing.
 13. For review, the diff area selected by header `changeset:` (default `uncommitted`) is computed and
     written to `scope.txt`. For scout, subquestions parsed from `## Questions` in the task body are
     written to `questions.json` in the same order (`Q1..Qn`); the verdict reads this saved list rather
@@ -223,17 +239,49 @@ complete job before detaching from the launcher.
     captured. The launcher also copies start-dirty tracked and untracked files into `flags-baseline/`
     and writes `flags-baseline.json` before the run starts, so earlier uncommitted work is not
     attributed to this run. An empty `branch-before.txt` means detached HEAD, not missing data.
-16. argv for `codex exec` is assembled; an argument unsafe for `cmd.exe` produces an artifacted `FAIL`
-    before Codex is invoked.
+16. argv for `codex exec` is assembled; an argument unsafe for `cmd.exe` takes the pre-start refusal
+    path in step 12.
     A resume uses `codex exec resume <thread>` with the frozen worker profile and
     `-c sandbox_mode=read-only`, without `--sandbox` or `-C`; process cwd is the repository.
     The same unsafe-argument refusal applies. Its budget is the full phase budget, and its
     silence policy is resolved exactly as for an ordinary launch.
 17. `worker.json` is written — the complete job for the second half.
+
+    For a marked attempt, the launcher first records itself as owner with a pending worker handoff
+    under the attempt gate. If it cannot prepare the handoff, it refuses before writing `worker.json`
+    or spawning the worker.
 18. Detachment point: the launcher creates a detached worker with `stdio: ignore`, calls `unref()`, and
     updates `status.json`, replacing the active `pid` with the worker pid and adding `runner_pid`.
 19. The launcher prints a `STARTED` line with the mode, slug, job label, and worker pid, followed by
     instructions for returning for the verdict, then exits with code `0`. It no longer waits here.
+
+### Turning settlement marking on and off
+
+After the live checklist, confirm that every CLI and runner copy that can reach the same run
+store can read both receipt versions. Before enabling marking in a shared store, list the marked
+attempts without a `settlement-seal.json`. These attempts first-seal as v2 under the new writer,
+including on repair from a frozen close. An existing seal retains its version (OW-098 D32).
+
+Set `"settlementMarking": true` in the home `config.json` to enable marking for new attempts
+on supported hosts and volumes (OW-098 D25). `settlementMarking` is the only gate for v2 receipts
+through the attempt's recorded mark.
+
+A manual resume or automatic recovery child that encounters a conflicting `delivery-origin.json`
+is refused before Codex starts with diagnostic `delivery-origin-conflict` (OW-098 D31).
+An origin record with `not_proven` allows the continuation to proceed.
+
+Supported hosts are Windows and Linux. macOS has an attempt-gate backend (an `O_EXLOCK` lock
+file in the run folder), but it is not admitted until a check on a real Mac proves contention,
+reacquisition after a hard kill and a stable lock file for the recorded Node version and run
+volume. Until then a macOS host registers new attempts unmarked even with the setting on, and
+both attempt-gate entry points refuse a marked attempt, including one created on another host,
+without opening a lock file (OW-098 D28).
+
+To roll back, set `"settlementMarking": false` in every home where it was enabled. Wait for
+registrations that already read `true` to finish, then confirm that a new registration is
+unmarked. An unsealed marked attempt can still receive its first v2 seal after rollback.
+Existing marked attempts remain readable and retain their
+[cleanup protection](#cleanup-protection).
 
 ## Attaching by job label
 
@@ -286,6 +334,13 @@ directory creation, immediately after finding the chain and before the missing-g
 When attach returns a saved non-OK reply, it appends ready grant lines, including a `retry:` line
 when the failed last run has an order id. A CAPACITY last run gets only capacity guidance,
 with no ready `continue:` or `retry:` line.
+
+Attach prints any available crash note as a separate diagnostic immediately after the live or saved
+reply, and a call that already returned learns of a later crash only by reading the same run again.
+
+For a marked attempt, attach checks for an unfinished settlement before using a saved reply and
+again after waiting. When repair completes, attach prints the reply once and answers with the
+recorded verdict's exit code.
 
 ## Continuation authorization
 
@@ -443,12 +498,23 @@ a third pass. A scout run followed by failed and successful resumes still has it
 
 ## Manual stop
 
-`llm-bridge stop <run>` closes a hung run: it kills the recorded pid with its entire process tree and
+`llm-bridge stop <run>` closes a hung unmarked run: it kills the recorded pid with its entire process tree and
 closes the directory as abandoned — `meta.json` with status `FAIL` and a list of what the run left in
 the tree. A run with a completed verdict is untouched, and a nonexistent directory produces a clear
 error. Killing reuses the same function as the deadline: knowledge of `cmd.exe` and its grandchild on
 Windows must not live in two places.
 Stopping a parent with a recorded verdict names its valid automatic child and sends no signal.
+
+For a marked run, stop never signals a live owner by process number. It leaves a request for the
+owning worker to accept on its next heartbeat. The worker kills Codex through the same path as the
+deadline and records a `FAIL` verdict after observing the child exit. Descendant termination is
+unverified. No automatic recovery follows. If the owner has already left, stop closes the run
+without sending a signal. If the worker has not answered within 90 seconds, stop reports that the
+request is still unanswered.
+
+If a marked run has an unfinished settlement, stop sends no stop request. It reports whether repair
+completed, the owner is still closing the run, the writer could not be verified, or the verdict has
+no close facts. On refusal, nothing is changed.
 
 The indication that “the run has not responded yet” is the absence of `reply.txt`, not `meta.json`.
 Artifact ordering writes `meta.json` before `reply.txt`, leaving a window where the verdict exists but
@@ -489,6 +555,11 @@ no file list. This is deliberate: `stop` closes one named run and knows its repo
 all storage would run `git` in every repository at once, and the list would describe today's tree rather
 than the work of a long-dead run. If a file list is needed, close the run through `stop` while it is fresh.
 
+`unlock` lists repaired settlements of already finished marked attempts in a separate table with
+`project`, `run`, `state`, and `settlement` columns. An attempt that was still running appears among
+the closed records. Under `Marked attempts left untouched:`, refusals and deferrals include the
+reason when available and the stage when recorded.
+
 ## Point of no return
 
 In practical terms, the boundary comes after the detached worker is admitted under the claim. Before
@@ -514,6 +585,12 @@ pass occurred.”
    without Codex and without writing anything. A claim that stays busy produces `FAIL` with
    `run worker was not admitted: the order claim stayed busy`, naming the holder's answer; the worker
    exits with code 1, Codex was not started and quota was not spent.
+
+   A marked attempt is admitted only if the launcher owner still holds a pending handoff with the
+   same `handoff_token` when the worker checks under the attempt gate. If the handoff is fenced,
+   the gate stays busy or is unsupported, or marker integrity cannot be established, the worker
+   exits with code 1 without writing anything. An automatic recovery child receives its handoff
+   from the worker process that registered it.
 3. `runCodex()` receives the full `task.md` through stdin. The run uses `--json`, so stdout is a JSONL
    event stream written to `events.jsonl`, while stderr goes to `stderr.log`; each file has its own
    256 MiB limit, and exceeding it truncates the file rather than killing the run. `events.jsonl` is
@@ -529,39 +606,67 @@ pass occurred.”
    process tree, the killing is recorded as `stopped_on_deadline` in `status.json`, and the worker closes
    the directory with a normal verdict. What Codex has already said survives because it is streamed to
    disk rather than accumulated in memory.
-4. Immediately after `runCodex()` returns, the worker appends `stopped_on_deadline` and `elapsed_ms` to
-   `status.json` — before `collect()` computes the verdict. The log line remains for people, but the
-   verdict uses these fields: `status.json` is outside the repository covered by `workspace-write`, so
-   Codex cannot forge it.
+4. On an unmarked attempt, the worker appends `stopped_on_deadline` and `elapsed_ms` to `status.json`
+   immediately after `runCodex()` returns and before `collect()` computes the verdict. The verdict
+   uses these fields because `status.json` is outside the repository covered by `workspace-write`.
 5. After Codex finishes, build writes `head-after.txt`, `branch-after.txt`, `git-after.txt`,
    `state-after.txt`, `diff.stat`, `flags.txt`, and `flags-coverage.txt`, in that order. Flags judge
    lines added since the start baseline; coverage gaps name files that could not be judged. The
    worker removes the `flags-baseline/` copies immediately after the scan, leaving the manifest.
-6. For scout and build, the worker reads the structured result and, if `report_markdown` is present,
-   writes `report.md`. Review leaves its report in `review.json`.
-7. `collect()` reads the artifacts, computes the verdict, and writes `meta.json`.
-8. After `meta.json`, the same `collect()` updates `status.json` to `state=finished`.
-9. `emitReply()` creates `reply.txt`. This is the final required file: its presence means that
-   `meta.json` and the final state are already on disk.
+6. For unmarked scouts and builds, the worker reads the structured result and writes `report.md`
+   if `report_markdown` is present. Review leaves its report in `review.json`.
+7. Verdict preparation reads the artifacts and computes the verdict without writing anything.
+
+   For a marked attempt, the worker prepares the verdict with the stop fields in memory after any
+   build snapshots, then takes terminal authority by acquiring the gate and re-checking the owner.
+   A denial exits without writing terminal records. Under the gate, the worker writes the stop
+   fields, `report.md` when applicable, the verdict, final status, the recovery link or refusal,
+   and the attempt close. It releases the gate before autocommit and before starting recovery.
+   An admitted marked child repeats the sequence under its own gate.
+8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
+   then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
+   marked attempts. The marked close and the recovery reservation accept a held attempt gate
+   and refuse to write if a supplied gate fails validation.
+9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
+   only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
+   An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,
+   reply bytes and exit code. The close uses the verdict's `finished_at` and maps the first stop
+   trigger `exit` to `completed`, `deadline` to `deadline_stop`, and `stream-error` or `spawn-error`
+   to `infrastructure_failure`. A missing or unknown trigger gives null. A claim timeout or denied
+   child admission gives `pre_start_refusal`.
 10. The worker exits with the code corresponding to the verdict.
 
-Steps 3–8 form one `runPass`, shared by both attempts. After the parent's `collect()`,
+Both attempts use `runPass` for steps 3–9. After the parent's verdict is published,
 Plan_80 E17/O5e adds this bounded path in the same worker process:
 
 1. Unless recorded `meta.continuation_eligibility.automatic.allowed` is exactly `true`, publish
    the collected parent reply, commit its run record, and exit by its verdict as before.
-2. Otherwise call `reserveRecoveryChild({ parentDir, meta })`. A refusal records only
+2. Otherwise call `reserveRecoveryChild` with the parent directory and verdict, plus the held gate
+   for a marked attempt. Before reserving the child's folder, `readSettlementMarking()` rereads the
+   installed home's `config.json`. The child uses the current marking setting and still inherits
+   the parent's frozen worker environment. Invalid configuration gives `config-invalid` before
+   the child's folder exists. A refusal other than `authority-refused` records only
    `status.json#recovery_refused: { reason, at }` (ISO timestamp), preserving `meta.json`,
-   then follows the ordinary parent reply, commit and exit path.
+   then follows the ordinary parent reply, commit and exit path. An `authority-refused` result on
+   the marked path releases the gate and exits `FAIL` before closing or autocommitting.
 3. A reservation writes the child folder and frozen order before the parent's
-   `status.json#recovery: { child, reserved_at, automatic: true }` pointer. Only after that
-   pointer is on disk, re-render the recorded parent reply, publish it and commit its run record.
+   `status.json#recovery` pointer with `{ child, child_run_id, reserved_at, automatic: true }`.
+   Older pointers without `child_run_id` remain valid under the existing checks. A pointer
+   with `child_run_id` is valid only when it equals the child's recorded run ID.
+   Once the pointer is on disk, re-render the recorded parent reply, close the parent attempt and commit its run record.
    The child's `status.json#recovery` records `{ automatic: true, attempt: 2, parent, reserved_at }`.
+   The child folder carries the `.rid1_` name marker. The worker awaits `registerAttempt()` before
+   writing the child's environment, resume inputs and worker order. The shared registrar uses
+   `registerRunAttempt()` with marking off and `registerMarkedRunAttempt()` with marking on,
+   with the same fallback to unmarked registration on an unsupported host or volume. It writes
+   the child's startup status, run ID and repository identity using the parent's
+   `worker.json#repo` as the repository.
 4. Call `adoptRun(childDir, agent)` once to move the reply target, current run and crash identity together.
-5. Admit the child under its saved `order_id`. Any refusal writes a pre-start failure with
+5. Admit the child under its saved `order_id`. A refusal on the unmarked path writes a pre-start failure with
    `automatic continuation was not admitted: <reason>` and `Codex was not started; quota was not spent`,
    publishes the child reply, commits its run record and exits `FAIL`. Its state is
    `aborted_pre_start`, so it cannot make a manual `resume:` of the parent fail `not-last` (A15).
+   A marked child's refusal leaves its run records to its closer and exits `FAIL`.
 6. If admitted, run the child pass using its frozen order, publish its reply, commit its run record,
    and exit by the child's verdict. There is no third attempt or loop: `resumed_from` blocks the
    child's eligibility with `recovery-attempt-spent`. The parent reply remains unchanged.
@@ -590,14 +695,46 @@ and does not change verdict or reply logic.
 
 ## Crashes and abandoned runs
 
+For a marked attempt, the crash handler publishes terminal artifacts only with terminal authority.
+It borrows and rechecks the gate its process already holds or takes the gate once using the
+credential the process recorded. It never waits on its own gate. If authority is denied, it
+logs a diagnostic and leaves the verdict, close, and reply to repair or the attempt's closer.
+The crash path accepts its own close record so it can replay the frozen reply.
+
 The crash handler lives in `run-codex.mjs` and applies to both halves. If the directory is already known,
 it appends the error to `stderr.log` — the file specifically for events outside the CLI protocol —
 and, when no verdict is recorded, creates `meta.json`, closes `status.json` as `failed`, and forms the
-response. A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical and
-re-renders the recorded reply, appending `Runner crashed after the verdict was recorded: <error>` and
-`Log: llm-bridge read <run>`. The recorded verdict also determines the exit code, preserving the stop
-assessment and ready resume grant (Plan_80 E17, A14/A15). The worker writes the response to a file;
-the launcher writes it to stdout.
+response. Before answering with that fresh FAIL, a process that owns a marked attempt records its
+close with the reply text for `reply.txt` or `null` for a console reply. Later repair seals the attempt.
+A crash after the verdict is recorded keeps `meta.json` and `status.json` byte-identical,
+and the recorded verdict determines the exit code, preserving the stop assessment and ready resume
+grant (Plan_80 E17, A14/A15). What happens to the reply depends on whether this worker already
+proved its own reply published (OW-098 D21):
+
+- **Reply proven published** (this process saw `published` or an identical `existing`): `reply.txt`
+  is final and stays byte-identical, because the launcher may already have printed it. The crash is
+  recorded once in `runner-crash.json` with phase `after_reply`, the error (whitespace collapsed, at
+  most 150 characters) and a pointer to `stderr.log`, which holds the stack.
+- **No proven reply and no usable close record**: the handler re-renders the recorded reply, appends
+  `Runner crashed after the verdict was recorded: <error>` and `Log: llm-bridge read <run>`, and
+  publishes it once. If that publication fails (for example a reply written by someone else is
+  already there), the existing file stays untouched and `runner-crash.json` records phase
+  `reply_not_published`.
+
+With no proven reply and a valid `settlement-close.json` containing text for the recorded run ID,
+the handler publishes the frozen text as is with the usual trailing newline and records phase
+`before_reply` on success or `reply_not_published` on failure. If the close record is unusable, it
+stays untouched, the handler appends `settlement close record unusable: <kind>` to `stderr.log`,
+and the reply follows the E17 path above. The crash handler never seals or settles the attempt.
+
+`runner-crash.json` is a diagnostic only: it is not part of the verdict, the close record or the
+settlement, and failing to write it changes neither the reply nor the exit code. A file that merely
+exists never counts as proof of publication. The worker writes the response to a file; the launcher
+writes it to stdout.
+
+The note appears as a separate diagnostic after the reply in attach and after the output of
+`llm-bridge read` even if the event stream is missing or empty, and a call that already returned
+learns of a later crash only by reading the same run again.
 
 A run closed as FAIL before a verdict carries a `No recount` line pointing to the run folder and
 `git status` for manual inspection. The scan evidence is incomplete, and a later check would
@@ -611,3 +748,65 @@ A launcher killed between spawning the worker and recording its pid frees the ke
 claims it first decides the run's fate: a contender that closes the run as abandoned makes the late
 worker exit without Codex and without writing anything; a worker that admits itself first records its
 own identity, and the contender attaches to that live run instead of launching another paid one.
+
+## Repairing an interrupted settlement
+
+The shared closer repairs marked attempts under the attempt gate. `stop`, attach by job label, and
+the abandonment sweep at launch all use it. `unlock` uses the same sweep. There is no separate
+repair command.
+
+A quick check looks for the receipt, seal, saved intent, close record, and verdict by file presence.
+The closer rechecks the marker and reads the records it needs under the gate.
+
+- **Seal without a receipt.** The first valid seal is final (OW-098 D20). The closer copies its exact
+  bytes into the receipt and returns `receipted`. A matching receipt already in place gives
+  `already_receipted`.
+- **Close record without a seal or saved intent.** The closer checks that the close, verdict, and
+  final status agree and proves that the writer has left. It uses the reply route from the close
+  record, publishing or verifying `reply.txt` for saved text and expecting no reply file for the
+  console route. It writes the first seal, then the receipt, and returns `settled`.
+- **Verdict without close facts.** Repair returns `refused` with `close-facts-missing`. Nothing is
+  written and the verdict stands.
+- **Saved intent without a seal.** The intent is bound to the recorded owner generation. The closer
+  proves departure of the writer, which is the closer for a v1 intent and the worker named by the
+  `owner_stop_observed` proof for v2. Before the first write, it checks the whole existing prefix
+  from verdict and status through close, reply, seal, and receipt. It applies only missing stages
+  and returns `settled`.
+
+Where writer departure is required, a live writer gives `deferred` with `writer-alive`, and a writer
+whose identity cannot be verified gives `deferred` with `writer-unverified`. Contradictory records
+give `refused`. A refusal or deferral writes nothing.
+
+A fresh external close of a gone owner records the end cause `abandoned` with proof `owner_gone`.
+The crash handler's `infrastructure_failure` and older records keep their recorded values.
+
+These repair paths apply to existing marked attempts even after settlement marking is turned off.
+
+### Cleanup protection
+
+Cleanup keeps a marked attempt whole until its receipt is verified for the registered run ID and
+matches the verified seal byte for byte. The cleanup rule gives one of these reasons.
+
+- `unreceipted` — the receipt is missing.
+- `receipt-invalid` — the receipt cannot be validated for this run ID.
+- `seal-invalid` — the seal is missing or cannot be validated for this run ID.
+- `receipt-mismatch` — the verified receipt and seal differ in bytes.
+- `marker-integrity` — the marker records cannot establish a valid marker or prove its absence.
+- `uninspectable` — the protection check could not complete its inspection.
+- `legacy` — the absence of a marker is proven, so settlement protection does not apply.
+- `settled` — the verified receipt matches the seal byte for byte, so protection is lifted.
+
+For an unmarked folder, a damaged or unreadable `status.json` or a dangling registration entry
+prevents proof that the marker is absent, so the folder is protected.
+
+Automatic retention skips protected folders. Gentle `prune` skips and lists protected runs that
+would otherwise have transport removed. If you name such a run directly, `prune` refuses with its
+reason. `llm-bridge prune <project> <run> --purge` inspects the run's deletion footprint without
+following links and refuses if it finds a protected attempt or cannot inspect the whole footprint.
+After confirmation, `prune` checks protection again just before deleting. If the installed home
+is too old to supply the protection rule, `prune` refuses to run.
+
+`llm-bridge prune <project> --purge` is refused until prune and registration share a project lock
+(OW-098 D26). A new run could otherwise register during deletion and be removed with the project.
+Named-run purge and gentle project cleanup (`llm-bridge prune <project>`) still work under the
+existing protection checks.

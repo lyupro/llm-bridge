@@ -1,18 +1,25 @@
 /** Verifies projects command levels, JSON output, refusal, and table rendering. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { projects } from '../../cli/projects.mjs';
 import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
 import * as runRows from '../../src/home/lib/meta/run-rows.mjs';
 import { STOP_COMMAND_TEMPLATE } from '../../src/home/lib/stop-contract.mjs';
+import { makeHomeImage } from '../home-image.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+
+const BIN = fileURLToPath(new URL('../../bin/llm-bridge.mjs', import.meta.url));
+const SAMPLE_RUN = '2026-08-06_090000_sample';
+const ORDER_ARGS = ['sample', '--json', '--order', 'OW-098'];
 
 function fixture(t) {
   const root = makeTempTree('projects-command-');
   const project = path.join(root, 'sample');
-  const run = path.join(project, '2026-08-06_090000_sample');
+  const run = path.join(project, SAMPLE_RUN);
   fs.mkdirSync(run, { recursive: true });
   fs.writeFileSync(path.join(run, 'meta.json'), JSON.stringify({
     agent: 'sample-agent',
@@ -22,6 +29,12 @@ function fixture(t) {
   }));
   t.after(() => removeTempTree(root));
   return root;
+}
+
+function writeStatus(root, run, statusText) {
+  const dir = path.join(root, 'sample', run);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'status.json'), statusText, 'utf8');
 }
 
 test('projects without a name renders a project summary table', async (t) => {
@@ -187,4 +200,146 @@ test('projects prints an inventory exception on one line', async (t) => {
   const result = await projects(['--json'], { runsRootPath: root, judge });
 
   assert.deepEqual(result, { exitCode: 1, output: 'Inventory failed' });
+});
+
+const invalidOrderArgs = [
+  ['missing value', ['sample', '--json', '--order'], /--order requires a non-blank value/],
+  ['empty value', ['sample', '--json', '--order', ''], /--order requires a non-blank value/],
+  ['whitespace-only value', ['sample', '--json', '--order', ' \t '], /--order requires a non-blank value/],
+  ['option-like value', ['sample', '--order', '--json'], /does not start with "-"/],
+  ['duplicate flag with the same value', [...ORDER_ARGS, '--order', 'OW-098'], /--order may only be given once/],
+  ['no project', ['--json', '--order', 'OW-098'], /--order requires a project name/],
+  ['no --json', ['sample', '--order', 'OW-098'], /--order requires --json/],
+  ['equals spelling', ['sample', '--json', '--order=x'], /unknown option "--order=x"/],
+];
+
+for (const [description, args, diagnostic] of invalidOrderArgs) {
+  test(`projects rejects --order with ${description}`, async () => {
+    const result = await projects(args, { judge: runRows });
+
+    assert.equal(result.exitCode, 2);
+    assert.match(result.output, diagnostic);
+    assert.match(result.output, /\nRun llm-bridge projects -h for usage\.$/);
+  });
+}
+
+test('projects requires the --order spelling and refuses the retired flag as unknown', async () => {
+  const retiredFlag = ['--order', 'id'].join('-');
+  const result = await projects(['sample', '--json', retiredFlag, 'OW-098'], { judge: runRows });
+
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.output, `llm-bridge projects: unknown option "${retiredFlag}"\nRun llm-bridge projects -h for usage.`);
+});
+
+test('--order passes the ID verbatim and lists all matches and unknowns in folder order', async (t) => {
+  const root = fixture(t);
+  writeStatus(root, 'd-retry', '{"order_id":"OW-098"}');
+  writeStatus(root, 'c-broken', '{');
+  writeStatus(root, 'b-foreign', '{"order_id":"ow-098"}');
+  writeStatus(root, 'a-match', '{"order_id":"OW-098"}');
+  const projectOrderRunRows = t.mock.fn(runRows.projectOrderRunRows);
+  const judge = {
+    ...runRows,
+    projectRunRows: () => assert.fail('Filtered lookup called the unfiltered judge'),
+    projectOrderRunRows,
+  };
+  const id = ' OW-098 ';
+
+  const result = await projects(['sample', '--order', id, '--json'], { runsRootPath: root, judge });
+
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(projectOrderRunRows.mock.calls.map((call) => call.arguments), [[path.join(root, 'sample'), id]]);
+  const rows = JSON.parse(result.output);
+  assert.deepEqual(rows.map(({ run, order_id }) => [run, order_id]), [
+    [SAMPLE_RUN, null], ['a-match', 'OW-098'], ['c-broken', null], ['d-retry', 'OW-098'],
+  ]);
+  for (const row of rows) assert.deepEqual(Object.keys(row), runRows.RUN_ROW_KEYS);
+});
+
+// OW-098 D13 keeps unknown membership visible to a caller that reads only stdout.
+test('--order prints an unknown row to stdout when there are no matches', async (t) => {
+  const root = fixture(t);
+  const home = await makeHomeImage(t);
+  const result = spawnSync(process.execPath, [BIN, 'projects', ...ORDER_ARGS], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: root },
+  });
+
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(result.stderr, '');
+  const rows = JSON.parse(result.stdout);
+  assert.deepEqual(rows.map(({ run, order_id }) => [run, order_id]), [[SAMPLE_RUN, null]]);
+});
+
+test('--order prints an empty array when every folder has a readable foreign ID', async (t) => {
+  const root = fixture(t);
+  writeStatus(root, SAMPLE_RUN, '{"order_id":"OW-099"}');
+
+  const result = await projects(ORDER_ARGS, { runsRootPath: root, judge: runRows });
+
+  assert.deepEqual(result, { exitCode: 0, output: '[]' });
+});
+
+test('--order requires an updated home while both unfiltered JSON outputs stay exact', async (t) => {
+  const root = fixture(t);
+  const judge = { ...runRows, projectOrderRunRows: null };
+  const options = { runsRootPath: root, judge };
+
+  const filtered = await projects(ORDER_ARGS, options);
+  assert.equal(filtered.exitCode, 1);
+  assert.match(filtered.output, /llm-bridge update/);
+  assert.throws(() => JSON.parse(filtered.output), SyntaxError);
+
+  const runPath = JSON.stringify(path.join(root, 'sample', SAMPLE_RUN));
+  assert.deepEqual(await projects(['sample', '--json'], options), {
+    exitCode: 0,
+    output: `[
+  {
+    "run": "${SAMPLE_RUN}",
+    "path": ${runPath},
+    "agent": "sample-agent",
+    "verdict": "PASS",
+    "tokens": 21,
+    "size": 93,
+    "live": false,
+    "order_id": null,
+    "phase": null
+  }
+]`,
+  });
+  assert.deepEqual(await projects(['--json'], options), {
+    exitCode: 0,
+    output: `[
+  {
+    "project": "sample",
+    "runs": 1,
+    "size": 93,
+    "totalTokens": 21,
+    "liveNow": 0,
+    "lastRun": "2026-08-06T09:00:00.000Z"
+  }
+]`,
+  });
+});
+
+test('--order prints a home exception on one line without a JSON array', async (t) => {
+  const root = fixture(t);
+  const judge = {
+    ...runRows,
+    projectOrderRunRows() { throw new Error('Cannot list\r\nproject directory'); },
+  };
+
+  const result = await projects(ORDER_ARGS, { runsRootPath: root, judge });
+
+  assert.deepEqual(result, { exitCode: 1, output: 'Cannot list project directory' });
+  assert.throws(() => JSON.parse(result.output), SyntaxError);
+});
+
+test('--order preserves the unknown project diagnostic', async (t) => {
+  const root = fixture(t);
+  const result = await projects(['missing', ...ORDER_ARGS.slice(1)], { runsRootPath: root, judge: runRows });
+
+  assert.deepEqual(result, { exitCode: 1, output: 'llm-bridge projects: unknown project "missing"' });
 });

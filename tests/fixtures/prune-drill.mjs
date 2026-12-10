@@ -14,11 +14,18 @@
  *
  *   node tests/fixtures/prune-drill.mjs
  *
- * Creates `cb-drill` (three runs) and `cb-drill-purge` (one) under the run store. Both are removed
- * by the last steps of the checklist itself:
+ * Creates `cb-drill` (three runs) and `cb-drill-purge` (one) under the run store. OW-098 D26
+ * makes both whole-project commands return exit 1 without prompting or deleting anything:
  *
  *   node bin/llm-bridge.mjs prune cb-drill --purge -f
  *   node bin/llm-bridge.mjs prune cb-drill-purge --purge -f
+ *
+ * To clean up the fixture runs, purge them by name:
+ *
+ *   node bin/llm-bridge.mjs prune cb-drill 2026-06-01_101010_gentle-target --purge -f
+ *   node bin/llm-bridge.mjs prune cb-drill 2026-06-02_101010_answer-no --purge -f
+ *   node bin/llm-bridge.mjs prune cb-drill 2026-06-03_101010_no-tty --purge -f
+ *   node bin/llm-bridge.mjs prune cb-drill-purge 2026-06-04_101010_probe --purge -f
  */
 import fs from 'node:fs';
 import path from 'node:path';

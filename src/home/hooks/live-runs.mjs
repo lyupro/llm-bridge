@@ -77,6 +77,20 @@ function readStatus(runDir) {
   }
 }
 
+function scanRunDirs(dirs, options, statusByDir) {
+  const result = [];
+  for (const dir of dirs) {
+    const status = statusByDir?.has(dir) ? statusByDir.get(dir) : readStatus(dir);
+    if (recognizedStatus(dir, status, options)) result.push({ dir, status });
+  }
+  return result;
+}
+
+/** Judge only the supplied run folders. The statusByDir map can include failed reads as null. */
+export function liveRunsAmong(dirs, options = {}) {
+  return scanRunDirs(dirs, options, options.statusByDir);
+}
+
 /** Scan one project's direct run folders; unreadable or unfamiliar entries are ignored. */
 export function liveRuns(runsDir, options = {}) {
   if (typeof runsDir !== 'string' || !runsDir.trim()) return [];
@@ -86,14 +100,9 @@ export function liveRuns(runsDir, options = {}) {
   } catch {
     return [];
   }
-  const result = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(runsDir, entry.name);
-    const status = readStatus(dir);
-    if (recognizedStatus(dir, status, options)) result.push({ dir, status });
-  }
-  return result;
+  const dirs = entries.filter((entry) => entry.isDirectory())
+    .map(({ name }) => path.join(runsDir, name));
+  return scanRunDirs(dirs, options);
 }
 
 /** Scan every project under the configured runs root for worktree ownership. */

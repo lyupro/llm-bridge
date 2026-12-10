@@ -1,18 +1,24 @@
-/** Answers a repeated launcher call from an existing run, waiting for its verdict if needed. */
+/** Answers a repeated launcher call, settling unfinished marked attempts and waiting for their verdict if needed. */
 import { EXIT } from './exit-codes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { arbiterReportMismatch } from '../meta/arbiter-report-hash.mjs';
+import { automaticChildMarker, startedRuns } from '../meta/pre-start.mjs';
 import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
+import { runnerCrashNoteLines } from '../meta/runner-crash-note.mjs';
 import { processAlive } from '../process-identity.mjs';
-import { exitCodeFor, writeFailure, noRecountLine, renderCapacitySilenceReply } from '../write-meta.mjs';
-import { readyGrantLines } from './continuation.mjs';
+import { chainRuns, exitCodeFor, writeFailure, noRecountLine, renderCapacitySilenceReply } from '../write-meta.mjs';
+import { readyGrantLines, sameRun } from './continuation.mjs';
 import { inspectAttachTarget, readJsonFile } from './attach-target.mjs';
+import { runsForOrder, conflictingOrderOwner, orderOwnerConflictText } from './order-owner.mjs';
+import { orderRuleMessage } from '../order-rules.mjs';
+import { normalizeRepoPath } from './project-dir.mjs';
 import { withActionRow } from './args.mjs';
 import { folderCheckRow, postRunActionVariant } from '../meta/reply.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
+import { answerMarkedAttempt, hasPendingSettlementRepair, isMarkedAttempt } from './attach-marked.mjs';
 import { RECORDED_STATUS } from './recorded-statuses.mjs';
 import {
   attachLine, savedReplyNotice, liveAttachNotice, pendingNotice, noRunNotice, continuedLine, continuationNotice,
@@ -24,6 +30,15 @@ export { readJsonFile };
 // wait here leaves the launcher free to return before a caller's time ceiling kills it.
 const POLL_MS = 500;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const WORKER_DEATH_REASON = 'run worker process died without recording a verdict';
+
+function workerDeathExtraLines(runDir) {
+  return [
+    `Log: llm-bridge read ${runDir}`,
+    'Any Codex changes remain in the tree — check them with git status',
+    noRecountLine(runDir),
+  ];
+}
 
 // The 2026-08-10_220535_plan25-2-install-table-two-roots incident showed that ATTACH alone
 // can be mistaken for this pass. Distinguish a saved answer from a live run whose verdict is
@@ -83,12 +98,54 @@ export async function waitForReply(runDir, workerPid, status) {
 }
 
 /**
- * Attach to the run this order already has, returning null when this call must start one.
+ * The read-only inspector covers saved and live runs. A dead marked anchor can still be settled.
  */
+function inspectRepeatTarget(input) {
+  const { runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue } = input;
+  const runs = chain || chainRuns(runsRoot, repo, agent, slug, taskHash, orderId);
+  const target = inspectAttachTarget({ ...input, chain: runs });
+  // OW-098 D22: a dead marked anchor is still attachable even with no reply or meta.
+  const records = runs.map((run) => ({ run, status: readJsonFile(path.join(runsRoot, run, 'status.json')) }))
+    .filter(({ status }) => status);
+  const marked = runsForOrder(records, orderId).findLast(({ run, status }) => {
+    if (automaticChildMarker(status) || !isMarkedAttempt(path.join(runsRoot, run))) return false;
+    if (!isContinue) return true;
+    if (retryRun) return status.retry_of && sameRun(runsRoot, status.retry_of, retryRun);
+    if (resumeRun) return status.resumed_from && sameRun(runsRoot, status.resumed_from, resumeRun);
+    return grantRun && status.continued_from && sameRun(runsRoot, status.continued_from, grantRun);
+  });
+  if (!marked || (target.kind === 'target' && runs.indexOf(target.entry.run) >= runs.indexOf(marked.run))) return target;
+  const owner = isContinue ? null : conflictingOrderOwner(records, orderId, taskHash);
+  if (owner) {
+    const text = orderOwnerConflictText(owner, path.join(runsRoot, owner.run), orderId);
+    return { kind: 'refusal', refusal: { text, action: 'usage', exit: EXIT.USAGE } };
+  }
+  // A newer ordinary anchor can refuse a changed ledger before the inspector returns its entry.
+  if (target.kind === 'refusal' &&
+      inspectAttachTarget({ ...input, chain: runs.slice(runs.indexOf(marked.run) + 1) }).kind === 'refusal') {
+    return target;
+  }
+  if (marked.status.agent === 'codex-advisor' && !(resumeRun && decisions == null)) {
+    const ownerDir = path.join(runsRoot, marked.run);
+    const frozen = readJsonFile(path.join(ownerDir, 'advisor-task.json'))?.decisions;
+    const runDecisions = frozen == null ? null : normalizeRepoPath(frozen);
+    const orderDecisions = decisions == null ? null : normalizeRepoPath(decisions);
+    if (runDecisions !== orderDecisions) {
+      const text = orderRuleMessage('order-id-owner', {
+        violation: 'ledger-changed', orderId, ownerDir, runDecisions, orderDecisions,
+      });
+      return { kind: 'refusal', refusal: { text, action: 'usage', exit: EXIT.USAGE } };
+    }
+  }
+  return { kind: 'target', entry: marked, started: startedRuns(runsRoot, runs) };
+}
+
+/** Attach to the run this order already has, returning null when this call must start one. */
 export async function attach({
   runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
+  closer,
 } = {}) {
-  const target = inspectAttachTarget({
+  const target = inspectRepeatTarget({
     runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
   });
   if (target.kind === 'miss') return null;
@@ -106,21 +163,31 @@ export async function attach({
   let releasedBeforeWait = false;
   return answerRun(entry, true);
 
+  async function startWaiting(entry, runDir) {
+    if (!releasedBeforeWait) {
+      releasedBeforeWait = true;
+      await beforeWait?.();
+    }
+    announceLiveAttach(runDir, orderId, entry.status.started_at);
+  }
+
   async function answerRun(entry, followSuccessor) {
     const runDir = path.join(runsRoot, entry.run);
     const replyPath = path.join(runDir, 'reply.txt');
-    if (fs.existsSync(replyPath)) {
+    const hasReply = fs.existsSync(replyPath);
+    if (hasPendingSettlementRepair(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
+    if (hasReply) {
       announceSavedReply(runDir, orderId, entry.status.started_at);
       const reply = fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
       return afterReply(entry, followSuccessor, true, reply);
     }
     if (entry.metadataOnly) {
       announceSavedReply(runDir, orderId, entry.status.started_at);
-      return answerDeath(entry, runDir);
+      return answerDeath(entry, runDir, followSuccessor);
     }
-    // A successor can already be dead when the anchor's saved answer is read.
-    if (!followSuccessor && !workerMayBeAlive({ runDir, status: entry.status })) {
-      return answerDeath(entry, runDir);
+    // A successor or marked anchor can already be dead when we attach to it.
+    if ((!followSuccessor || isMarkedAttempt(runDir)) && !workerMayBeAlive({ runDir, status: entry.status })) {
+      return answerDeath(entry, runDir, followSuccessor);
     }
     // On 2026-08-13 a killed waiting call became an invented FAIL over a run already finished OK.
     // A distinct call outcome lets the dispatcher inspect disk without mistaking pending for failure.
@@ -128,16 +195,31 @@ export async function attach({
       announcePending(runDir, orderId, entry.status.started_at);
       return EXIT.PENDING;
     }
-    if (!releasedBeforeWait) {
-      releasedBeforeWait = true;
-      await beforeWait?.();
-    }
-    announceLiveAttach(runDir, orderId, entry.status.started_at);
+    await startWaiting(entry, runDir);
     const replyText = await waitForReply(runDir, entry.status.pid, entry.status);
+    if (hasPendingSettlementRepair(runDir)) {
+      return answerExternalClose(entry, runDir, followSuccessor);
+    }
     if (replyText !== null) {
       return afterReply(entry, followSuccessor, false, replyText);
     }
-    return answerDeath(entry, runDir);
+    return answerDeath(entry, runDir, followSuccessor);
+  }
+
+  function answerExternalClose(entry, runDir, followSuccessor) {
+    return answerMarkedAttempt(runDir, {
+      agent: entry.status.agent, reason: WORKER_DEATH_REASON,
+      action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir), noWait,
+      closer,
+      announcePending: () => announcePending(runDir, orderId, entry.status.started_at),
+      startWaiting: () => startWaiting(entry, runDir),
+      waitForPoll: () => sleep(POLL_MS),
+      answerReply: (reply) => afterReply(entry, followSuccessor, false, reply),
+      answerRecordedDeath: () => {
+        const meta = readJsonFile(path.join(runDir, 'meta.json'));
+        return meta ? answerRecordedDeath(runDir, meta, entry.status.agent) : null;
+      },
+    });
   }
 
   function reportRejected(runDir, meta) {
@@ -153,6 +235,7 @@ export async function attach({
     if (cached && reportRejected(runDir, meta)) return EXIT.FAIL;
     const updatedReply = renderCapacitySilenceReply(runDir, meta?.agent ?? entry.status.agent, meta);
     console.log(updatedReply ?? (cached ? savedAdviseReply(reply, runDir, entry.status) : reply));
+    for (const line of runnerCrashNoteLines(runDir)) console.log(line);
     const code = exitCodeFor(meta?.status);
     if (followSuccessor) {
       // Plan_80 E18: the worker publishes the pointer before reply.txt, possibly during our wait.
@@ -176,38 +259,37 @@ export async function attach({
     return code;
   }
 
-  function answerDeath(entry, runDir) {
-    // Preserve the existing outcome if a worker dies after this attach begins. Dead anchors are
-    // excluded above; assigning an abandoned verdict is pass 2 of Plan_11 and remains separate.
+  function answerDeath(entry, runDir, followSuccessor) {
+    // Preserve the verdict if a worker dies after recording it but before saving its reply.
     const meta = readJsonFile(path.join(runDir, 'meta.json'));
-    if (meta) {
-      if (reportRejected(runDir, meta)) return EXIT.FAIL;
-      const updatedReply = renderCapacitySilenceReply(runDir, meta.agent ?? entry.status.agent, meta);
-      if (updatedReply !== null) {
-        console.log(updatedReply);
-        return exitCodeFor(meta.status);
-      }
-      const variant = postRunActionVariant(meta);
-      // OW-092 D4: the first published meta.json already contains the folder measurement.
-      const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
-      console.log(
-        [
-          `${meta.status} — ${meta.reason || 'verdict recorded, worker process response not saved'}`,
-          ...(variant ? [orderDiagnosticMessage('next-action', { variant })] : []),
-          ...(folderCheck !== null ? [folderCheck] : []),
-          `Run: ${runDir}`,
-        ].join('\n'),
-      );
-      return exitCodeFor(meta.status);
-    }
-    const { reply } = writeFailure(runDir, entry.status.agent, 'run worker process died without recording a verdict', {
-      action: 'fail-no-result', extraLines: [
-        `Log: llm-bridge read ${runDir}`,
-        'Any Codex changes remain in the tree — check them with git status',
-        noRecountLine(runDir),
-      ],
+    if (meta) return answerRecordedDeath(runDir, meta, entry.status.agent);
+    if (isMarkedAttempt(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
+    const { reply } = writeFailure(runDir, entry.status.agent, WORKER_DEATH_REASON, {
+      action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir),
     });
     console.log(reply);
     return EXIT.FAIL;
+  }
+
+  function answerRecordedDeath(runDir, meta, agent) {
+    if (reportRejected(runDir, meta)) return EXIT.FAIL;
+    const updatedReply = renderCapacitySilenceReply(runDir, meta.agent ?? agent, meta);
+    if (updatedReply !== null) {
+      console.log(updatedReply);
+      for (const line of runnerCrashNoteLines(runDir)) console.log(line);
+      return exitCodeFor(meta.status);
+    }
+    const variant = postRunActionVariant(meta);
+    // OW-092 D4: the first published meta.json already contains the folder measurement.
+    const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
+    console.log(
+      [
+        `${meta.status} — ${meta.reason || 'verdict recorded, worker process response not saved'}`,
+        ...(variant ? [orderDiagnosticMessage('next-action', { variant })] : []),
+        ...(folderCheck !== null ? [folderCheck] : []),
+        `Run: ${runDir}`,
+      ].join('\n'),
+    );
+    return exitCodeFor(meta.status);
   }
 }

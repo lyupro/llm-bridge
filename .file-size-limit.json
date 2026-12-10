@@ -11,7 +11,10 @@
   ],
   "exclude": [
     "**/node_modules/**",
-    ".git/**"
+    ".git/**",
+    "tests/runner/die-action-guard.test.mjs"
   ],
-  "exclusionRationale": {}
+  "exclusionRationale": {
+    "tests/runner/die-action-guard.test.mjs": "401 lines: merging wt2/run-contract into master on 2026-12-10 combined test cases added on both branches. Splitting it by responsibility is the first step of the next session (open-work OW-127 log); temporary documented exception until 2026-12-14, must not grow."
+  }
 }

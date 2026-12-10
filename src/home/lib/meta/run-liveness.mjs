@@ -13,6 +13,7 @@ import {
   IDENTITY_DEAD,
   IDENTITY_FOREIGN,
   IDENTITY_UNVERIFIED,
+  ownerDeparture,
   processIdentity,
 } from '../process-identity.mjs';
 import { readJson } from './paths.mjs';
@@ -22,6 +23,10 @@ import { readJson } from './paths.mjs';
 // the same tree (the 2026-08-05 incident). Only a known-dead writer permits either.
 function identityMayBeAlive(identity) {
   return identity === IDENTITY_ALIVE || identity === IDENTITY_UNVERIFIED;
+}
+
+export function attemptOwnerDeparture({ pid, processStartedAt }, identityOptions) {
+  return ownerDeparture({ ...identityOptions, pid, processStartedAt });
 }
 
 export function runLiveness({ runDir, status, ...identityOptions }) {

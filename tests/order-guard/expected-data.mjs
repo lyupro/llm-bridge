@@ -18,7 +18,7 @@ export const expectedData = {
   'advice-value-shape': [],
   'grant-value-shape': [],
   'header-metadata-placement': ['label', 'violation'],
-  'run-not-created': [],
+  'run-not-created': [], 'delivery-origin-conflict': [],
   'agent-accepted-labels': ['label', 'agent'],
   'order-value-placeholder': ['label'],
   'header-shell-safety': ['labelName', 'sequence'],

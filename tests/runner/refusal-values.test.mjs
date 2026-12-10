@@ -32,8 +32,8 @@ function mockTaskFile(t, input) {
   // Use an existing path for repository discovery and serve the order bytes in memory.
   const readFileSync = fs.readFileSync;
   mockBuiltin(t, fs, 'readFileSync', (file, ...args) => {
-    if (file === 0) return '';
-    if (file === taskFile) return input;
+    if (file === 0) return Buffer.alloc(0);
+    if (file === taskFile) return Buffer.from(input, 'utf8');
     return readFileSync(file, ...args);
   });
 }
@@ -188,6 +188,7 @@ test('settleTaskDocument returns all settled options and leaves applying them to
   assert.deepEqual(decision, {
     task: body,
     header: document.header,
+    taskBody: document.taskBody,
     settled: {
       orderId: 'plan-85-scout-20261204',
       decisions: null,
@@ -201,7 +202,9 @@ test('settleTaskDocument returns all settled options and leaves applying them to
       verify: 'node --version',
     },
   });
-  assert.deepEqual(settleTaskInput(opts), { task: decision.task, header: decision.header });
+  assert.deepEqual(settleTaskInput(opts), {
+    task: decision.task, header: decision.header, taskBody: decision.taskBody,
+  });
   assert.deepEqual(opts, { ...original, ...decision.settled });
 });
 

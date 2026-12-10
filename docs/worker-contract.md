@@ -51,6 +51,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
     "effort": "max",
     "effort_source": "config"
   },
+  "task_body": null,
   "resume": null,
   "args": ["exec", "--disable", "hooks", "--disable", "plugins"]
 }
@@ -70,8 +71,10 @@ The file is created after all task/schema/snapshot artifacts and before the work
 | `recovery_policy` | always | Recovery policy resolved by the launcher before worker spawn (Plan_80 E15/O2a): `version`, `role`, `phase`, `budget_ms` (positive milliseconds or `null` when uncalibrated), `enabled` (the package switch), `calibration` (evidence record or `null`), `brake` (`key`, `value`, `source`), and `watchdog` (below). Since Plan_80 E25, watchdog `arming` is only `off` or `shadow`, the shadow reason is `stopping-retired`, and `armed_switch` is always `false`, retained only for record compatibility. Copied verbatim into `meta.json`; the worker reads `watchdog.arming` for the silence watchdog, without changing verdict or reply logic. |
 | `scope_new` | always (an empty list if the flag was absent) | Paths from `--scope-new`: files that do not exist at startup and that the run creates. Only for `codex-build`. They are recorded so that months later it remains clear which missing paths were declared intentionally rather than accepted by mistake. |
 | `profile` | always | The worker that was ordered: `model` (empty when nothing is pinned and Codex chooses), `model_source` (`config` or `codex default`), `effort`, and `effort_source` (`request`, `config`, or `fallback`). Recorded apart from `args` because an absent `-m` says nothing on its own — a run that was never given the operator's configured model looked exactly like a run for which none was configured, which is how a pinned profile went unnoticed for three releases (2026-08-26). `meta.json` and the dispatcher reply both read it from here. |
-| `args` | always | Full argv for the Codex command, including the sandbox, output schema, and result path. |
+| `task_body` | always | For a fresh task-file run, `{ "sha256": "<hex digest>", "offset": 29, "length": 104 }` locates the original task body in `task.md`. The offset is zero-based, and both offset and length are in bytes. The digest covers exactly that slice. Stdin orders, manual resumes, and automatic recoveries store `null`. |
 | `resume` | always | `null` for a fresh run. For a resume run, `{ "thread_id": "<UUID>", "resumed_from": "<failed run folder>", "sandbox_mode": "read-only" }` freezes the thread id, the run folder it continues, and the literal sandbox mode carried by `args`. Only `codex-scout`, `codex-review`, and `codex-advisor` can resume. The worker does not read it; `meta.json` will. |
+| `handoff_token` | marked attempts only | Token issued by the launcher under the attempt gate for worker admission. |
+| `args` | always | Full argv for the Codex command, including the sandbox, output schema, and result path. |
 
 `args` already contains the decisions about `hooks` and `plugins`, `effort`, directory, schema, and
 result file. The worker never rebuilds `args` from configuration. For an automatic continuation,
@@ -111,12 +114,15 @@ The runner never reads the watchdog's answer (Plan_80 E28).
 
 ## What the worker reads
 
-The current implementation reads the following fields:
+The worker reads the fields below.
 
 - `repo` — for post-execution snapshots;
 - `agent` — to select build artifacts and the result;
 - `args` — to start Codex;
+- `task_body` — to check the raw body slice's bounds and digest in the `task.md` buffer before
+  passing that same buffer to Codex. A mismatch refuses the attempt before Codex starts;
 - `order_id` — to admit each attempt under the exact-order claim;
+- `handoff_token` — to accept the launcher's pending handoff during admission for a marked attempt;
 - `silence_policy.threshold_ms` — the frozen silence threshold (`null` for older orders);
 - `recovery_policy.watchdog.arming` — the frozen `off` or `shadow` state since Plan_80 E25 (`off` for older orders);
 - `is_git_repo` — to decide whether to read HEAD after build;
@@ -137,6 +143,8 @@ owned the run. The chain link and active worker pid come from `status.json`, not
 `worker.json` does not contain the task text or schema. The worker reads `task.md` separately, while
 the paths to `schema.json`, `result.json`, or `review.json` are already inside `args`. Process state
 lives in `status.json`; environment settings live in `env.json`.
+The worker publishes [`send-evidence.json`](artifact-formats.md#send-evidencejson) once per
+attempt when `runCodex` reports the stdin write outcome, before collecting the verdict.
 
 ## Format change rules
 

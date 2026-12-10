@@ -11,7 +11,7 @@ import { DIAGNOSTICS as HOST_DIAGNOSTICS } from '../src/home/lib/order-diagnosti
 import { DIAGNOSTICS as RUN_DIAGNOSTICS } from '../src/home/lib/order-diagnostics/run-state.mjs';
 import { orderInputName } from '../src/home/lib/order-schema.mjs';
 import { validateScope } from '../src/home/lib/runner/scope-check.mjs';
-import { makeRunDir, runDirPath } from '../src/home/lib/runner/launcher.mjs';
+import { makeRunDir, runDirPath } from '../src/home/lib/runner/run-dir.mjs';
 import { staleOverrideRefusal } from '../src/home/lib/runner/runs-root.mjs';
 import { checkOutgoingRefusal } from '../src/home/lib/order-text-record.mjs';
 import { ADMISSION_FILES } from './order-guard/admission-files.mjs';
@@ -147,7 +147,31 @@ test('launcher is admitted without pending migration, recording or guard opt-out
   assert.ok(ADMISSION_FILES.includes(file));
   assert.deepEqual(checkRefusalSites(source, file), { violations: [], optOuts: [] });
   assert.doesNotMatch(source, /recordOrderText|pending producer/);
-  assert.ok(source.trimEnd().split(/\r?\n/).length <= 400);
+  assert.ok(source.trimEnd().split(/\r?\n/).length <= 381);
+  const worker = fs.readFileSync(new URL('../src/home/lib/runner/worker.mjs', import.meta.url), 'utf8');
+  assert.ok(worker.trimEnd().split(/\r?\n/).length < 400);
+});
+
+test('launcher refusal reasons reach the shared console close while the launcher owns the attempt', () => {
+  const read = (file) => fs.readFileSync(new URL(`../src/home/lib/runner/${file}`, import.meta.url), 'utf8');
+  const launcher = read('launcher.mjs');
+  const handoff = read('launcher-handoff.mjs');
+  const refusal = read('owned-refusal.mjs');
+  const unsafe = launcher.slice(launcher.indexOf('if (unsafe)'), launcher.indexOf('const origin = recordDeliveryOrigin'));
+  const originConflict = launcher.slice(launcher.indexOf('if (!origin.ok)'), launcher.indexOf('const handoff = await'));
+  const spawn = launcher.slice(launcher.indexOf("worker.once('error'"), launcher.indexOf('releaseAttempt(runDir);'));
+  assert.match(unsafe, /await writeOwnedRefusal\(\{[^]*route: 'console',[^]*reason: orderDiagnosticMessage\('cmd-argument-transport'/);
+  assert.match(originConflict, /await writeOwnedRefusal\(\{[^]*route: 'console',[^]*reason: orderDiagnosticMessage\('delivery-origin-conflict'\),\s*failure: \{ action: 'runner-fault', preStart: true \}/);
+  assert.doesNotMatch(originConflict, /\b(?:writeFailure|closeOwnedConsoleAttempt|console\.log)\(/);
+  assert.match(spawn, /writeOwnedRefusal\(\{[^]*route: 'console', credential: handoff.credential, withdrawHandoff: true,[^]*reason: orderDiagnosticMessage\('run-worker-start-failure'/);
+  assert.match(handoff, /return writeOwnedRefusal\(\{[^]*reason: refusal, route: 'console'/);
+  const failureOptions = /failure: \{ action: 'runner-fault', extraLines: \[orderDiagnosticMessage\('codex-not-started'\)\], preStart: true \}/;
+  for (const branch of [unsafe, spawn, handoff]) {
+    assert.match(branch, failureOptions);
+    assert.doesNotMatch(branch, /\b(?:writeFailure|closeOwnedConsoleAttempt|console\.log)\(/);
+  }
+  assert.match(refusal, /const close = route === 'console' \? deps\.closeOwnedConsoleAttempt : deps\.closeWorkerAttempt;/);
+  assert.match(refusal, /deps\.writeFailure\(runDir, agent, reason, failure\);\s*close\(runDir, \{ reply, observations:/);
 });
 
 // Plan_79 B4f D5: non-refusal path composition must pass the guard without an exemption or a behavior change.
@@ -182,6 +206,7 @@ test('D6 launcher probe journals handwritten reason text in a separate child mar
       ['run-worker-start-failure', { message: 'arbitrary system error' }],
       ['repository-detached-after-abandoned-run', { run: 'arbitrary run', branch: 'arbitrary branch' }],
       ['codex-not-started', {}],
+      ['delivery-origin-conflict', {}],
     ]) checkOutgoingRefusal(orderDiagnosticMessage(key, values), 'launcher-probe');
     const text = orderRuleMessage('scope-pattern-refusal', {
       pattern: '/a.mjs', reason: 'hand-written launcher refusal', action,
