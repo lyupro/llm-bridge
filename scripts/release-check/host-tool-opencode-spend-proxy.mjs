@@ -23,11 +23,15 @@ const consumeFailures = new Set([
   'permit-replayed', 'permit-unknown', 'request-mismatch',
 ]);
 
-function endToEndHeaders(headers) {
+function connectionFields(headers) {
   // Connection can designate additional hop-specific fields on either side of the proxy.
-  const connectionFields = new Set((headers.connection ?? '').toLowerCase().split(',').map((name) => name.trim()));
+  return new Set((headers.connection ?? '').toLowerCase().split(',').map((name) => name.trim()));
+}
+
+function endToEndHeaders(headers) {
+  const nominated = connectionFields(headers);
   return Object.fromEntries(Object.entries(headers)
-    .filter(([name]) => !hopByHop.has(name) && !name.startsWith('proxy-') && !connectionFields.has(name)));
+    .filter(([name]) => !hopByHop.has(name) && !name.startsWith('proxy-') && !nominated.has(name)));
 }
 
 function upstreamTarget(upstream, manifest) {
@@ -147,6 +151,12 @@ export async function startSpendProxy({ ledger, manifest, upstream, maxBodyBytes
     if (bodyBytes === null) {
       response.setHeader('connection', 'close');
       return refuse(response, decision, 'body-too-large');
+    }
+    // Plan_84 D15, arbiter pre-mortem item 2: hop filtering would remove a nominated bound field
+    // after consumption. Refuse nominations of bound fields and the permit before that charge.
+    const nominated = connectionFields(request.headers);
+    if (nominated.has(permitHeader) || boundHeaderNames.some((name) => nominated.has(name))) {
+      return refuse(response, decision, 'connection-binds-header');
     }
     const permit = request.headers[permitHeader];
     if (permit === undefined) return refuse(response, decision, 'permit-missing');
