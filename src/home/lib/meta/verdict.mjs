@@ -31,6 +31,7 @@ import { sandboxWitnessGap } from './sandbox-witness.mjs';
 import { reasonFrom } from './reason.mjs';
 import { adviceGap } from './advice-status.mjs';
 import { arbitrationGap } from './arbiter-status.mjs';
+import { reviewGitProofGap } from './review-git-proof.mjs';
 import { branchDuringRun, commitDuringRun } from './history-during-run.mjs';
 import { contextOnlyGap } from './context-only.mjs';
 import { webResearchGap } from './web-research.mjs';
@@ -226,7 +227,9 @@ export function resolveStatus(input) {
   return { rule: null, ...resolveVerdict({ ...input, writeRefusal }), ...(writeRefusal && { writeRefusal }) };
 }
 
-function resolveVerdict({ resultOk, exit, agent, result, runDir, events, execution, writeRefusal, lastEventLine, launched }) {
+function resolveVerdict({
+  resultOk, exit, agent, result, runDir, events, execution, writeRefusal, lastEventLine, launched, gitReadEvidence,
+}) {
   const eventData = events ?? readEvents(runDir);
   execution ??= readExecutionFact(runDir, eventData);
   // First, as the empty raw.log check was before it: a run that never started cannot be graded
@@ -371,6 +374,10 @@ function resolveVerdict({ resultOk, exit, agent, result, runDir, events, executi
     // Work found in the chain but not in this run's delta is done work, not a lie: the
     // second pass of a task legitimately has little left to change.
     if (verdict.carried) return { status: RECORDED_STATUS.OK, reason: null, carried: true };
+  }
+  if (agent === 'codex-review') {
+    const gap = reviewGitProofGap(gitReadEvidence);
+    if (gap) return { status: RECORDED_STATUS.FAIL, reason: gap.reason, rule: gap.key };
   }
   return { status: RECORDED_STATUS.OK, reason: null };
 }

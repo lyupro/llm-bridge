@@ -232,6 +232,8 @@ export function failActionVariant(meta) {
     if (level === 'not-measured') return 'fail-build-write-refusal-unmeasured';
     return 'fail-build-write-refusal';
   }
+  // Plan_85 D41: an unproven review keeps partial findings; an unchanged repeat cannot prove more.
+  if (meta.agent === 'codex-review' && meta.reason_rule === 'git-evidence-unavailable') return 'fail-review-git-evidence';
   if (meta.result_ok) return 'fail-result';
   return meta.situation?.kind === 'output-limit' ? 'fail-output-limit' : 'fail-no-result';
 }

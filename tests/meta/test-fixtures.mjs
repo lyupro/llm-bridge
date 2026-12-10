@@ -40,6 +40,11 @@ export const buildResult = (changes, extra = {}) => ({
   ...extra,
 });
 
+/** A synthetic runner summary representing accepted delivery for both required calls. */
+export function provenReviewEvidence() {
+  return { version: 1, required: ['status', 'diff-head'], missing: [], capture_lost: null, delivery: 'verified' };
+}
+
 // One task, addressed the way run-codex.mjs writes it into status.json.
 export const CHAIN_REPO = '/repo/task';
 export const CHAIN_SLUG = 'plan6-b1';

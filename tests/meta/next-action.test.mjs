@@ -12,6 +12,9 @@ const variants = [
   ['limit', 'the ChatGPT quota window is spent; do not retry or resume through this bridge, hand the order to the next executor; for a build, check the Worktree row first'],
   ['unavailable', 'Codex is signed out on this host; do not retry this bridge, hand the order to the next executor and ask the operator to run codex login'],
   ['fail-result', 'the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant'],
+  ['fail-review-git-evidence', 'The findings are partial because the runner could not prove the review received its Git data. '
+    + 'Do not repeat the order unchanged. This outcome is expected until key delivery is enabled after slice 6 acceptance. '
+    + 'Review the change yourself or with the fallback reviewer.'],
   ['fail-scout-web-unmarked', "the report is filled and readable; the scout answered from web searches but the questions were not marked [web-research]; an unchanged repeat fails the same way; read the report, and if the questions really are about outside sources, have the orderer mark them [web-research] and send a new order under a new order id"],
   ['fail-build-encoding', 'the run finished but replaced existing lines with their mojibake image, named in the reason and encoding.json; the edits are kept in the worktree; do not repeat the order unchanged, a repeat starts from the corrupted text; repair the named lines (re-read the file as UTF-8) in a new pass under a continue: grant, or accept the work as it stands if that text was intended'],
   ['fail-build-write-refusal', 'keep the partial edits in the worktree. Do not repeat the order unchanged. '

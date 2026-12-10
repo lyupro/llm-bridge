@@ -11,9 +11,10 @@ const checks = {
   'codex-arbiter': arbiterProducerProblems,
   'codex-scout': scoutProducerProblems,
   'codex-build': buildProducerProblems,
+  'codex-review': reviewProducerProblems,
 };
 const judgedAgents = JUDGED_AGENTS.map((judge) => ({ ...judge, check: checks[judge.agent] }));
-const [advisor, arbiter, scout, build] = judgedAgents;
+const [advisor, arbiter, scout, build, review] = judgedAgents;
 const source = advisor.files[0].source + '\n' + fs.readFileSync(
   new URL('../src/home/lib/meta/already-decided.mjs', import.meta.url), 'utf8');
 const catalogKeys = advisor.catalogKeys;
@@ -179,6 +180,25 @@ function buildProducerProblems(files, catalogKeys) {
   return problems;
 }
 
+function reviewProducerProblems([{ source }], catalogKeys) {
+  const problems = [];
+  const missing = new Set(catalogKeys);
+  const body = functionBody(tokensOf(source), 'reviewGitProofGap');
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] !== 'return' || body.slice(index + 1, index + 3).join(' ') === 'null ;') continue;
+    const [opening, , , keyToken] = body.slice(index + 1, index + 5);
+    const key = /^(['"])([a-z][a-z0-9-]*)\1$/.exec(keyToken ?? '')?.[2];
+    const fields = `key : ${keyToken} , reason : answerRuleMessage ( 'codex-review' , ${keyToken} , { cause } )`;
+    const returned = opening === '{' ? body.slice(index + 2, closingToken(body, index + 1)) : [];
+    if (returned.at(-1) === ',') returned.pop();
+    if (!key || returned.join(' ') !== fields) problems.push('review return bypasses catalog');
+    else if (!catalogKeys.includes(key)) problems.push(`unknown catalog key: ${key}`);
+    else missing.delete(key);
+  }
+  for (const key of missing) problems.push(`missing producer: ${key}`);
+  return problems;
+}
+
 function mutated(before, after) {
   assert.ok(source.includes(before), `mutation anchor missing: ${before}`);
   return source.replace(before, after);
@@ -195,6 +215,17 @@ for (const judge of judgedAgents) {
     assert.deepEqual(judge.check(input, judge.catalogKeys), []);
   });
 }
+
+test('review producer guard rejects handwritten reasons and unregistered keys', () => {
+  const [entry] = review.files;
+  for (const [source, problem] of [
+    [entry.source.replace("answerRuleMessage('codex-review', 'git-evidence-unavailable', { cause })", 'cause'),
+      'review return bypasses catalog'],
+    [entry.source.replaceAll("'git-evidence-unavailable'", "'review-unknown'"), 'unknown catalog key: review-unknown'],
+  ]) {
+    assert.ok(review.check([{ ...entry, source }], review.catalogKeys).includes(problem));
+  }
+});
 
 test('producer guard rejects unknown literal emitter and citation keys', () => {
   for (const key of ['advisor-commands-run', 'advisor-citation-path', 'advisor-already-decided-shape']) {

@@ -38,6 +38,12 @@ export const JUDGED_AGENTS = [
     entries: ['commitDuringRun', 'branchDuringRun', 'outcomeGap', 'encodingGap', 'writeRefusalGap', 'reportVersusWork'],
     emitter: 'buildReason',
   },
+  {
+    agent: 'codex-review',
+    files: [{ file: 'review-git-proof.mjs' }],
+    entries: ['reviewGitProofGap'],
+    emitter: null,
+  },
 ].map((judge) => ({
   ...judge,
   catalogKeys: Object.keys(ANSWER_RULES[judge.agent]),

@@ -4,7 +4,7 @@ import { advisorRunFacts, validScope } from './advisor-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { AGENTS, collect } from '../../src/home/lib/write-meta.mjs';
 import { readEvents } from '../../src/home/lib/meta/events.mjs';
-import { buildResult, COMPLETED_COMMAND, makeRun } from './test-fixtures.mjs';
+import { buildResult, COMPLETED_COMMAND, makeRun, provenReviewEvidence } from './test-fixtures.mjs';
 
 const noCommands = [
   { type: 'thread.started', thread_id: 'scout-commands' },
@@ -148,7 +148,8 @@ for (const [agent, result] of [
     });
 
     assert.equal(readEvents(dir).commands_executed, 0);
-    const { meta } = await collect(dir, agent, 0);
+    const { meta } = await collect(dir, agent, 0,
+      agent === 'codex-review' ? { gitReadEvidence: provenReviewEvidence() } : undefined);
 
     assert.equal(meta.status, 'OK', meta.reason);
   });

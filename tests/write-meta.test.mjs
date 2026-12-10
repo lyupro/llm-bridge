@@ -46,7 +46,7 @@ import {
   expandDeclared,
   reportVersusWork,
 } from '../src/home/lib/write-meta.mjs';
-import { buildResult as build, COMPLETED_COMMAND, makeChainRoot, makeRun } from './meta/test-fixtures.mjs';
+import { buildResult as build, COMPLETED_COMMAND, makeChainRoot, makeRun, provenReviewEvidence } from './meta/test-fixtures.mjs';
 
 // substanceLength ≈ 227 — clears MIN_SINGLE_SUBSTANCE_CHARS (200), so a scout run below
 // clears the bar collect() judges it by, independent of the build mismatch check.
@@ -229,7 +229,7 @@ test('review is not subject to the build mismatch check', async () => {
     result: { verdict: 'approve', summary: 'ok', findings: [], next_steps: [] },
     file: 'review.json',
   });
-  const { meta } = await collect(dir, 'codex-review', 0);
+  const { meta } = await collect(dir, 'codex-review', 0, { gitReadEvidence: provenReviewEvidence() });
   assert.equal(meta.status, 'OK');
 });
 

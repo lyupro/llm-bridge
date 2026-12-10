@@ -243,7 +243,9 @@ startup-context coordinate, and advisor command-evidence checks now use `chain` 
 ### Git-read evidence summary (`git_read_evidence`)
 
 Plan_85 D41 records this summary in `meta.json` for `codex-review` passes that carry a Git-read
-binding, including passes where the binding key was withheld.
+binding, including passes where the binding key was withheld. An otherwise successful
+`codex-review` needs the current attempt's runner summary to prove every required operation,
+with intact capture and verified delivery. [Verdict order](verdict.md#resolvestatus-order)
 
 | Field | Value |
 | --- | --- |
@@ -252,7 +254,7 @@ binding, including passes where the binding key was withheld.
 | `credited` | Calls with `operation`, `item_id`, `output_bytes`, and `output_sha256` computed from the exact UTF-8 captured output, including any final newline. |
 | `uncredited` | Git-read mentions with `operation` (or `null`), `item_id`, and a short `refused` reason code. |
 | `capture_lost` | First capture loss reason (`event-log-budget`, `unterminated-tail`, `observer-error`, or `stdio-not-drained`), or `null`. Further calls earn no credit after a loss. |
-| `delivery` | Always `unverified` in version 1. Completeness of the model-facing response remains unproven until live transport acceptance. |
+| `delivery` | Currently `unverified`. After slice 6 live transport acceptance, `verified` will mean that the accepted Codex transport lets the runner establish that the model received the complete response for each required call. |
 
 A call earns credit only when a completed Codex command item exits zero and invokes the configured CLI
 with the attempt binding key and the exact operands for the whole grant. A `--paths` override or extra

@@ -170,10 +170,10 @@ test('resolveStatus agent branches obtain every failure reason through registere
 });
 
 test('branch guard rejects a new agent without catalog or judge rows', () => {
-  const edited = mutated(scoutBranch, "if (agent === 'codex-review') { return { status: 'FAIL', reason: 'x' }; }\n" + scoutBranch);
+  const edited = mutated(scoutBranch, "if (agent === 'codex-unjudged') { return { status: 'FAIL', reason: 'x' }; }\n" + scoutBranch);
   const problems = problemsOf(edited);
-  assert.ok(problems.includes('agent branch without answer rules: codex-review'));
-  assert.ok(problems.includes('agent branch without judge row: codex-review'));
+  assert.ok(problems.includes('agent branch without answer rules: codex-unjudged'));
+  assert.ok(problems.includes('agent branch without judge row: codex-unjudged'));
 });
 
 test('branch guard rejects a handwritten scout template reason', () => {
@@ -231,8 +231,8 @@ test('branch guard checks catalog and judge table membership independently', () 
   assert.ok(branchProblems(source, JUDGED_AGENTS, rules).includes('agent branch without answer rules: codex-scout'));
   const table = JUDGED_AGENTS.filter(({ agent }) => agent !== 'codex-scout');
   assert.ok(branchProblems(source, table, ANSWER_RULES).includes('agent branch without judge row: codex-scout'));
-  assert.ok(branchProblems(source, JUDGED_AGENTS, { ...ANSWER_RULES, 'codex-review': {} })
-    .includes('judged agent without branch: codex-review'));
+  assert.ok(branchProblems(source, JUDGED_AGENTS, { ...ANSWER_RULES, 'codex-unjudged': {} })
+    .includes('judged agent without branch: codex-unjudged'));
 });
 
 test('branch guard accepts only registered bindings, their reason property and interpolation-only templates', () => {

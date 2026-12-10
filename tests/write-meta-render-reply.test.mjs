@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { collect, exitCodeFor, renderReply, writeStatus } from '../src/home/lib/write-meta.mjs';
-import { buildResult, COMPLETED_COMMAND, makeRun } from './meta/test-fixtures.mjs';
+import { buildResult, COMPLETED_COMMAND, makeRun, provenReviewEvidence } from './meta/test-fixtures.mjs';
 
 const cliPath = fileURLToPath(new URL('../src/home/lib/write-meta.mjs', import.meta.url));
 const scoutAnswer = 'The reply points the operator at the structured read command so the run can be inspected '
@@ -28,6 +28,7 @@ const cases = [
     options: { result: { answer: scoutAnswer, findings: [], unknowns: [],
       report_markdown: '# report' } } },
   { name: 'OK review', agent: 'codex-review', exit: 0, status: 'OK',
+    gitReadEvidence: provenReviewEvidence(),
     options: { file: 'review.json', result: { verdict: 'approve', findings: [] } } },
 ];
 
@@ -37,11 +38,11 @@ function recordedFiles(runDir) {
   return { meta, status, finishedAt: JSON.parse(status.toString('utf8')).finished_at };
 }
 
-for (const { name, agent, exit, status, options } of cases) {
+for (const { name, agent, exit, status, options, gitReadEvidence } of cases) {
   test(`renderReply preserves ${name} reply and recorded files before and after recovery`, async () => {
     const runDir = makeRun({ args: ['exec', '--json'],
       events: [{ type: 'thread.started', thread_id: 'reply-render' }, COMPLETED_COMMAND], ...options });
-    const { meta, reply } = await collect(runDir, agent, exit);
+    const { meta, reply } = await collect(runDir, agent, exit, { gitReadEvidence });
     assert.equal(meta.status, status);
     if (name === 'FAIL without result') {
       assert.match(reply, /^Situation: /m);
@@ -64,11 +65,14 @@ for (const { name, agent, exit, status, options } of cases) {
     assert.deepEqual(recordedFiles(runDir), withRecovery);
   });
 
-  test(`direct CLI preserves ${name} reply including console.log newline`, async () => {
+  const cliStatus = gitReadEvidence ? 'FAIL' : status;
+  const cliCase = gitReadEvidence ? 'review without live runner proof' : name;
+  test(`direct CLI preserves ${cliCase} reply including console.log newline`, async () => {
     const runDir = makeRun({ args: ['exec', '--json'],
       events: [{ type: 'thread.started', thread_id: 'reply-render' }, COMPLETED_COMMAND], ...options });
     const { meta, reply } = await collect(runDir, agent, exit);
-    assert.equal(meta.status, status);
+    assert.equal(meta.status, cliStatus);
+    if (gitReadEvidence) assert.equal(meta.reason_rule, 'git-evidence-unavailable');
     const child = spawnSync(process.execPath, [cliPath, runDir, agent, String(exit)], { encoding: 'utf8' });
     assert.ifError(child.error);
     assert.equal(child.status, exitCodeFor(meta.status), child.stderr);

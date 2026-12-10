@@ -9,13 +9,13 @@ import { renderAttachExample, REPLY_EXAMPLES } from '../src/home/lib/reply-examp
 import { collect, renderReply } from '../src/home/lib/write-meta.mjs';
 import { installedExample, promptSource } from './agent-reply-examples-fixtures.mjs';
 import { validAdvice, validScope } from './meta/advisor-fixtures.mjs';
-import { buildResult, COMPLETED_COMMAND, makeRun } from './meta/test-fixtures.mjs';
+import { buildResult, COMPLETED_COMMAND, makeRun, provenReviewEvidence } from './meta/test-fixtures.mjs';
 
 const profile = { model: '<model>', effort: 'medium', effort_source: 'request' };
 const successfulEvents = [{ type: 'thread.started', thread_id: 'fixture' }, COMPLETED_COMMAND];
 
-async function expectedExample(agent, runDir) {
-  const { meta, reply: collectedReply } = await collect(runDir, agent, 0);
+async function expectedExample(agent, runDir, options) {
+  const { meta, reply: collectedReply } = await collect(runDir, agent, 0, options);
   assert.equal(meta.status, 'OK', `${agent} fixture must represent a successful run\n${collectedReply}`);
   const exampleDir = REPLY_EXAMPLES[agent].runDir;
   const reply = renderReply(runDir, agent, { ...meta, profile })
@@ -152,7 +152,9 @@ test('codex-review Correct block matches runner output', async () => {
     ],
   };
   const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
-  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir));
+  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir, {
+    gitReadEvidence: provenReviewEvidence(),
+  }));
 });
 
 test('codex-scout Correct block matches runner output', async () => {

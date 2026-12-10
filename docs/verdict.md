@@ -176,7 +176,11 @@ the first matching branch determines the status. The order is therefore part of 
     run's delta. If there are no matches, service paths are rejected before examining the chain. The
     declared files are then searched in the accumulated diff from the chain's first `state-before.txt`
     through the current `state-after.txt`.
-19. **Success.** A match only with accumulated work returns `OK` and `carried: true`; normal completion
+19. **Review Git proof (Plan_85 D41).** A `codex-review` that cleared the earlier checks requires a
+    version 1 runner summary with required operations, no missing operations, intact capture, and
+    verified delivery. Absent or invalid evidence, capture loss, missing calls, and unverified delivery
+    produce `FAIL` with `reason_rule: git-evidence-unavailable`. The `codex-review` answer-rules catalog supplies the reason text. The review artifact retains its findings.
+20. **Success.** A match only with accumulated work returns `OK` and `carried: true`; normal completion
     returns `OK` without a reason.
 
 ## Transport and data
@@ -362,6 +366,11 @@ A result-carrying `FAIL` with `reason_rule: build-encoding-corrupted` selects `f
 (OW-089 D1). The edits remain in the tree; do not repeat the order unchanged, since a repeat starts
 from the corrupted text. Repair the named lines by re-reading the file as UTF-8 in a new pass under
 a `continue:` grant, or accept the work as it stands if that text was intended.
+
+A `codex-review` `FAIL` with `reason_rule: git-evidence-unavailable` selects
+`fail-review-git-evidence`. Treat the findings as partial work and avoid repeating the same order.
+This outcome is expected until key delivery is enabled after slice 6 acceptance. Review the
+change directly or with the fallback reviewer.
 
 A `FAIL` with `reason_rule: build-scope-write-refused` selects its third-row `Action:` from
 `meta.json#write_refusal.measurement.classification.level`, even when the result is unusable

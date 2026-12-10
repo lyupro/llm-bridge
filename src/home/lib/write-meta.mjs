@@ -123,6 +123,7 @@ export async function collect(runDir, agent, exitCode, {
     execution: executionFact,
     lastEventLine,
     launched,
+    gitReadEvidence,
   });
   const { carried, stopFact } = verdict;
   let { writeRefusal } = verdict;

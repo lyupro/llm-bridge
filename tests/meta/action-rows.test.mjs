@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
-import { collect } from '../../src/home/lib/write-meta.mjs';
+import { collect, renderReply } from '../../src/home/lib/write-meta.mjs';
 import { failActionVariant, failReply, limitReply, unavailableReply, postRunActionVariant } from '../../src/home/lib/meta/reply.mjs';
 import { unavailableRows } from '../../src/home/lib/meta/unavailable-rows.mjs';
 import { buildResult, COMPLETED_COMMAND, makeRun } from './test-fixtures.mjs';
@@ -83,6 +83,18 @@ test('shared UNAVAILABLE rows place exactly one registry Action between signal a
   assert.equal(rows[1], 'Signal: Not logged in');
   assert.equal(rows[3], 'Operator check: codex --version; codex login status (sign in with codex login)');
   assert.equal(rows.length, 4);
+});
+
+test('a review with unproven Git evidence renders exactly one specific third-row Action', async () => {
+  const dir = makeRun({ file: 'review.json', result: { verdict: 'approve', findings: [] } });
+  const { meta, reply } = await collect(dir, 'codex-review', 0);
+  assert.equal(meta.status, 'FAIL');
+  assert.equal(meta.reason_rule, 'git-evidence-unavailable');
+  assertAction(reply.split('\n'), 'fail-review-git-evidence');
+  assert.equal(renderReply(dir, 'codex-review', meta), reply);
+  // The shared selector reads the agent recorded in meta.json, so every producer agrees.
+  assert.equal(failActionVariant(meta), 'fail-review-git-evidence');
+  assert.equal(failActionVariant({ ...meta, agent: 'codex-build' }), 'fail-result');
 });
 
 for (const result_ok of [undefined, null, 0, '', 1, 'filled']) {

@@ -2,6 +2,7 @@
 import { RULES as ADVISOR_RULES } from './answer-rules/advisor.mjs';
 import { RULES as ARBITER_RULES } from './answer-rules/arbiter.mjs';
 import { RULES as BUILD_RULES } from './answer-rules/build.mjs';
+import { RULES as REVIEW_RULES } from './answer-rules/review.mjs';
 import { RULES as SCOUT_RULES } from './answer-rules/scout.mjs';
 import { QUESTION_KIND } from './runner/question-kind.mjs';
 
@@ -10,6 +11,7 @@ export const ANSWER_RULES = Object.freeze({
   'codex-arbiter': ARBITER_RULES,
   'codex-scout': SCOUT_RULES,
   'codex-build': BUILD_RULES,
+  'codex-review': REVIEW_RULES,
 });
 // The phases each judged agent runs in; an agent added to ANSWER_RULES without a row here is refused at load.
 const AGENT_PHASES = Object.freeze({
@@ -17,6 +19,7 @@ const AGENT_PHASES = Object.freeze({
   'codex-arbiter': Object.freeze(['default']),
   'codex-scout': Object.freeze(['default']),
   'codex-build': Object.freeze(['default']),
+  'codex-review': Object.freeze(['default']),
 });
 // Conditional rules follow the ordered question kind (Plan_60 D1 and OW-084 R1).
 const WHEN = Object.freeze({

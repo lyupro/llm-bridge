@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AGENTS, collect } from '../../src/home/lib/write-meta.mjs';
 import { encodeSnapshot } from '../../src/home/lib/meta/snapshot-format.mjs';
-import { buildResult, COMPLETED_COMMAND, makeRun } from './test-fixtures.mjs';
+import { buildResult, COMPLETED_COMMAND, makeRun, provenReviewEvidence } from './test-fixtures.mjs';
 
 const events = [{ type: 'thread.started', thread_id: 'reply-snapshot' }, COMPLETED_COMMAND];
 const scoutAnswer = 'The reply points the operator at the structured read command so the run can be inspected '
   + 'without guessing artifact paths. The command reads the retained events and diagnostic output, '
   + 'and the same link remains available after a successful scout has explained the requested code.';
 
-async function snapshot(agent, options, exit, expectedStatus, expected) {
+async function snapshot(agent, options, exit, expectedStatus, expected, collectOptions) {
   const dir = makeRun({ args: ['exec', '--json'], events, ...options });
   if (options.advisorPhase) {
     fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ state: 'running', repo: dir, phase: options.advisorPhase }));
@@ -21,7 +21,7 @@ async function snapshot(agent, options, exit, expectedStatus, expected) {
       ...(options.advisorPhase === 'advise' ? { scope: { predicted_risks: [], missing_paths: [] } } : {}),
     }));
   }
-  const { meta, reply } = await collect(dir, agent, exit);
+  const { meta, reply } = await collect(dir, agent, exit, collectOptions);
   assert.equal(meta.status, expectedStatus);
   // Only the temporary run path varies; preserve every other byte, including artifact sizes.
   const normalized = reply.replaceAll(dir, '<run>').replaceAll(path.join('<run>', 'report.md'), '<run>/report.md')
@@ -85,7 +85,7 @@ test('OK review reply snapshot', async () => {
     'OK — verdict approve\n'
     + 'Findings: critical 0 · high 0 · medium 0 · low 0\n'
     + 'Top: no critical or high findings\n'
-    + 'Report: <run>/review.json · Log: llm-bridge read <run>');
+    + 'Report: <run>/review.json · Log: llm-bridge read <run>', { gitReadEvidence: provenReviewEvidence() });
 });
 
 test('OK advisor scope reply snapshot', async () => {

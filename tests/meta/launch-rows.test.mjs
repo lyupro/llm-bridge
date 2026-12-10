@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AGENTS, collect, writeFailure } from '../../src/home/lib/write-meta.mjs';
 import { launchRows, withLaunchRows } from '../../src/home/lib/meta/launch-rows.mjs';
-import { buildResult, COMPLETED_COMMAND, makeRun } from './test-fixtures.mjs';
+import { buildResult, COMPLETED_COMMAND, makeRun, provenReviewEvidence } from './test-fixtures.mjs';
 import { advisorRunFacts, validScope } from './advisor-fixtures.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 
@@ -107,7 +107,8 @@ for (const [agent, result] of agents) {
       });
       if (agent === 'codex-advisor') advisorRunFacts(dir);
 
-      const { meta, reply } = await collect(dir, agent, status === 'OK' ? 0 : 1);
+      const { meta, reply } = await collect(dir, agent, status === 'OK' ? 0 : 1,
+        agent === 'codex-review' && status === 'OK' ? { gitReadEvidence: provenReviewEvidence() } : undefined);
       const rows = reply.split('\n');
       const logAt = rows.findIndex((row) => row.includes('Log: '));
 

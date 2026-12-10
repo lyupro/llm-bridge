@@ -98,6 +98,10 @@ async function runPass(t, f, { deliver = false, drained = true } = {}) {
       assert.equal(prompt, task + gitReadAttemptNotice(deliver ? token : null));
       assert.equal(Object.hasOwn(options, 'lineObserver'), hasWitness);
       const run = runCodex(args, prompt, eventsPath, budget, { ...options, graceMs: 5 });
+      if (hasWitness) {
+        fs.writeFileSync(path.join(f.runDir, 'review.json'),
+          JSON.stringify({ verdict: 'approve', findings: [] }), 'utf8');
+      }
       if (deliver) {
         child.stdout.write(`${JSON.stringify({ type: 'item.completed', item: {
           type: 'command_execution', id: 'item_1', command: `${CLI_NAMES[0]} git-read status --binding ${token}`,
@@ -150,6 +154,9 @@ test('a live review credits a receipt before scrubbing and publishes the summary
     uncredited: [], missing: ['diff-head'], capture_lost: null, delivery: 'unverified',
   });
   assert.equal(published.status, 'FAIL');
+  assert.equal(published.result_ok, true);
+  assert.equal(published.reason_rule, 'git-evidence-unavailable');
+  assert.equal(published.reason, 'git-evidence-unavailable: unproven diff-head');
 });
 
 test('a review with a withheld key records undrained stdio and no credited calls', async (t) => {
@@ -158,6 +165,9 @@ test('a review with a withheld key records undrained stdio and no credited calls
   assert.equal(published.git_read_evidence.capture_lost, 'stdio-not-drained');
   assert.deepEqual(published.git_read_evidence.credited, []);
   assert.deepEqual(published.git_read_evidence.missing, required);
+  assert.equal(published.result_ok, true);
+  assert.equal(published.reason_rule, 'git-evidence-unavailable');
+  assert.match(published.reason, /^git-evidence-unavailable: capture lost \(stdio-not-drained\)/);
 });
 
 test('a bound scout uses the existing collect signature and publishes no summary', async (t) => {
