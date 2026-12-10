@@ -171,6 +171,13 @@ one line to `stderr.log` before Codex starts. A bound pass still activates and s
 from `events.jsonl` and `stderr.log`. When delivery is permitted, the worker supplies the key
 in an in-memory prompt suffix. The pass retires its launch in `finally` (Plan_85 D32/D33/D39).
 
+For automatic recovery, the parent's verified delivery permission is the ceiling. An absent,
+disabled, or malformed parent permission leaves delivery off for the child. An enabled parent
+requires a fresh child preflight with the parent's binding home ID. A failed or mismatched
+preflight produces `git-read-preflight` before the child folder is created and preserves the
+parent's verdict. Publication checks the same home ID against the child's new binding. A manual
+`resume:` decides delivery in its own launcher (Plan_85 D39).
+
 ## Related files
 
 `worker.json` does not contain the task text or schema. The worker reads `task.md` separately, while

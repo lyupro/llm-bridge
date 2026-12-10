@@ -12,6 +12,7 @@ import { disableFlags } from '../run-config.mjs';
 import { writeFailure } from '../write-meta.mjs';
 import { makeRunDir, runDirPath } from './launcher.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
+import { gitReadDeliveryPermission, readGitReadDelivery } from './git-read-delivery.mjs';
 import { inheritGitReadGrant } from './git-read-inherit.mjs';
 import { publishGitReadBinding } from './git-read-publish.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
@@ -22,9 +23,14 @@ import { workerOrder, writeWorkerOrder } from './worker-order.mjs';
 const refuse = (reason, details) => ({ reserved: false, reason, details });
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function shortPreflightDetail(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  return String(value).slice(0, 160).replace(/\s+/g, ' ').trim();
+}
+
 export function reserveRecoveryChild({
   parentDir, meta, readSession, platform = process.platform, now = () => new Date(),
-  homeRoot = BRAND_HOME.root,
+  homeRoot = BRAND_HOME.root, childPreflight,
 }) {
   if (meta?.continuation_eligibility?.automatic?.allowed !== true) return refuse('not-allowed');
 
@@ -77,10 +83,34 @@ export function reserveRecoveryChild({
 
   // D32 verifies the frozen parent grant before registering a continuation.
   let grant;
+  let homeId;
+  let deliver;
   try {
-    ({ grant } = inheritGitReadGrant(parentDir));
+    ({ grant, homeId } = inheritGitReadGrant(parentDir));
+    deliver = parentOrder.git_read != null && readGitReadDelivery(parentOrder, { homeId }).deliver;
   } catch (error) {
     return refuse('git-read-unusable', { message: error.message });
+  }
+
+  // D39 caps child delivery at the parent's permission and requires the child's own preflight.
+  let delivery;
+  if (deliver) {
+    delivery = gitReadDeliveryPermission({ delivery: true, preflight: childPreflight });
+    const outcome = delivery.preflight_outcome;
+    if (!delivery.enabled) {
+      return refuse('git-read-preflight', {
+        outcome,
+        cause: shortPreflightDetail(childPreflight?.cause),
+        expected: shortPreflightDetail(childPreflight?.expected),
+        observed: shortPreflightDetail(childPreflight instanceof Error ? childPreflight.message : childPreflight?.observed),
+      });
+    }
+    if (delivery.preflight_home_id !== homeId) {
+      return refuse('git-read-preflight', {
+        outcome, cause: 'home-id-mismatch',
+        expected: shortPreflightDetail(homeId), observed: shortPreflightDetail(delivery.preflight_home_id),
+      });
+    }
   }
 
   const childDir = makeRunDir(planned);
@@ -116,7 +146,9 @@ export function reserveRecoveryChild({
       gitRead = publishGitReadBinding({
         runDir: childDir, grant, agent: parentOrder.agent, phase: parentOrder.phase ?? null,
         repoRoot: parentOrder.repo, budgetMinutes: budgetMs / 60000, now: now(), homeRoot,
+        ...(delivery ? { expectedHomeId: delivery.preflight_home_id } : {}),
       });
+      if (delivery) gitRead.delivery = delivery;
     }
   } catch (error) {
     const { message } = error;

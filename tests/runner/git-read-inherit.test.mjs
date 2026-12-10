@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { GIT_READ_PROTOCOL } from '../../src/home/lib/runner/git-binding.mjs';
+import { decodeBindingRecord, GIT_READ_PROTOCOL } from '../../src/home/lib/runner/git-binding.mjs';
 import { inheritGitReadGrant } from '../../src/home/lib/runner/git-read-inherit.mjs';
 import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { withTempTree } from '../temp-tree.mjs';
@@ -36,16 +36,17 @@ function assertInheritanceError(parentDir, reason) {
   });
 }
 
-test('D32 inherits the published grant and launch ID even after expiry', () => withTempTree('git-inherit-parent-', (parentDir) => {
+test('D32/D39 inherit the published grant, launch ID and home ID even after expiry', () => withTempTree('git-inherit-parent-', (parentDir) => {
   const binding = publishParent(parentDir);
   writeWorker(parentDir, { git_read: binding });
-  assert.deepEqual(inheritGitReadGrant(parentDir), { grant, parentLaunchId: binding.launch_id });
+  const record = decodeBindingRecord(fs.readFileSync(binding.record_file), binding.digest);
+  assert.deepEqual(inheritGitReadGrant(parentDir), { grant, parentLaunchId: binding.launch_id, homeId: record.homeId });
 }));
 
 test('D32 accepts null and absent worker bindings', () => withTempTree('git-inherit-legacy-', (parentDir) => {
   for (const worker of [{ git_read: null }, {}]) {
     writeWorker(parentDir, worker);
-    assert.deepEqual(inheritGitReadGrant(parentDir), { grant: null, parentLaunchId: null });
+    assert.deepEqual(inheritGitReadGrant(parentDir), { grant: null, parentLaunchId: null, homeId: null });
   }
 }));
 

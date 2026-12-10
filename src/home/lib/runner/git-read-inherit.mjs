@@ -9,7 +9,7 @@ import { GIT_READ_RECORD_FILE } from './git-read-publish.mjs';
 export function inheritGitReadGrant(parentDir) {
   try {
     const { git_read: binding } = readJsonFileSync(path.join(parentDir, 'worker.json'));
-    if (binding === undefined || binding === null) return { grant: null, parentLaunchId: null };
+    if (binding === undefined || binding === null) return { grant: null, parentLaunchId: null, homeId: null };
 
     const recordFile = path.resolve(parentDir, GIT_READ_RECORD_FILE);
     if (typeof binding.record_file !== 'string' || path.resolve(binding.record_file) !== recordFile) {
@@ -22,7 +22,7 @@ export function inheritGitReadGrant(parentDir) {
     const record = decodeBindingRecord(fs.readFileSync(recordFile), binding.digest);
     if (typeof record === 'string') throw new Error(record);
     if (record.launchId !== binding.launch_id) throw new Error('launch id mismatch');
-    return { grant: record.grant, parentLaunchId: record.launchId };
+    return { grant: record.grant, parentLaunchId: record.launchId, homeId: record.homeId };
   } catch (error) {
     const reason = error.code === 'ENOENT' ? `missing file: ${error.path}` : error.message;
     throw new Error(`Cannot inherit git-read grant from ${parentDir}: ${reason}`, { cause: error });

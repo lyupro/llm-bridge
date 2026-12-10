@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree } from '../temp-tree.mjs';
+import { BRAND_HOME } from '../../src/home/lib/brand-home.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
+import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
+import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
 import { setWorkerDir, getRun } from '../../src/home/lib/runner/run-context.mjs';
 import { AGENTS, exitCodeFor, renderReply } from '../../src/home/lib/write-meta.mjs';
@@ -14,13 +18,15 @@ import { stop } from '../../cli/stop.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 
 const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
-const json = (dir, name) => JSON.parse(read(dir, name));
+const json = (dir, name) => readJsonFileSync(path.join(dir, name));
 const writeJson = (dir, name, value) =>
-  fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`);
+  fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 
 function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
-  refusal = null, parentRefusal = null, childRefusal = null, beforeChildAdmission = () => {} } = {}) {
+  refusal = null, parentRefusal = null, childRefusal = null, beforeChildAdmission = () => {},
+  deliveryEnabled, preflightResult } = {}) {
   const root = makeTempTree('worker-continuation-');
+  const stateDir = path.join(root, 'state');
   const parentDir = path.join(root, 'parent');
   const childDir = path.join(root, 'child');
   const cfg = {
@@ -31,6 +37,18 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
   const order = { ...cfg, args: ['exec', 'resume', 'fixture-thread'],
     repo: path.join(root, 'child-repo'), budget_minutes: 2, order_id: 'child-order' };
   fs.mkdirSync(parentDir);
+  if (deliveryEnabled !== undefined) {
+    fs.mkdirSync(cfg.repo);
+    const { recordFile, digest, launchId, expiresAt } = publishGitReadBinding({
+      runDir: parentDir, homeRoot: root, agent: cfg.agent, phase: null, repoRoot: cfg.repo,
+      budgetMinutes: cfg.budget_minutes, now: new Date(),
+      grant: { paths: { kind: 'whole' }, operations: ['status'], target: { kind: 'uncommitted' }, history: null },
+    });
+    cfg.git_read = {
+      record_file: recordFile, digest, launch_id: launchId, expires_at: expiresAt,
+      delivery: { enabled: deliveryEnabled, preflight_outcome: 'ok', preflight_home_id: directoryDigest(root) },
+    };
+  }
   writeJson(parentDir, 'worker.json', cfg);
   writeStatus(parentDir, { state: 'running', agent: cfg.agent, repo: cfg.repo });
   fs.writeFileSync(path.join(parentDir, 'task.md'), 'parent frozen task\n');
@@ -39,6 +57,7 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
   const runs = [];
   const exits = [];
   const records = [];
+  const reservations = [];
   const metas = new Map();
   const metaBytes = new Map();
   const sentinel = new Error('worker exit');
@@ -92,8 +111,16 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
       metaBytes.set(runDir, read(runDir, 'meta.json'));
       return { meta, reply: child ? 'child collected reply' : 'parent collected reply' };
     },
-    reserveRecoveryChild({ parentDir: dir, meta }) {
+    async checkGitReadCommand(args) {
+      calls.push('preflight');
+      assert.deepEqual(args, { agent: cfg.agent, repo: cfg.repo });
+      if (preflightResult instanceof Error) throw preflightResult;
+      return preflightResult;
+    },
+    reserveRecoveryChild(request) {
       calls.push('reserve');
+      reservations.push(request);
+      const { parentDir: dir, meta } = request;
       assert.equal(dir, parentDir);
       assert.equal(meta, metas.get(parentDir));
       assert.equal(json(parentDir, 'status.json').state, 'finished');
@@ -120,10 +147,16 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
       throw sentinel;
     },
   };
-  return { parentDir, childDir, cfg, order, calls, runs, exits, records, metas, metaBytes,
+  return { parentDir, childDir, cfg, order, calls, runs, exits, records, reservations, metas, metaBytes,
     async execute() {
+      const previousStateDir = BRAND_HOME.stateDir;
+      if (cfg.git_read) BRAND_HOME.stateDir = stateDir;
       setWorkerDir(parentDir);
-      await assert.rejects(worker(parentDir, deps), (error) => error === sentinel);
+      try {
+        await assert.rejects(worker(parentDir, deps), (error) => error === sentinel);
+      } finally {
+        BRAND_HOME.stateDir = previousStateDir;
+      }
       assert.equal(exits.length, 1);
     } };
 }
@@ -177,6 +210,28 @@ for (const childStatus of ['OK', 'FAIL', 'LIMIT', 'UNAVAILABLE']) {
     assert.deepEqual(f.metas.get(f.childDir).continuation_eligibility.automatic,
       { allowed: false, reasons: ['recovery-attempt-spent'] });
     assert.equal(f.calls.filter((call) => call === 'reserve').length, 1);
+  });
+}
+
+for (const [label, deliveryEnabled, preflightResult] of [
+  ['enabled', true, { outcome: 'ok', homeId: 'preflight-home' }],
+  ['enabled with a rejected preflight', true, new Error('test preflight rejection')],
+  ['disabled', false, undefined],
+]) {
+  test(`D39 runs child preflight only when parent delivery is ${label}`, async () => {
+    const f = fixture({ allowed: true, deliveryEnabled, preflightResult, refusal: 'git-read-preflight' });
+    await f.execute();
+    assert.equal(f.reservations.length, 1);
+    assert.equal(f.calls.filter((call) => call === 'preflight').length, deliveryEnabled ? 1 : 0);
+    const [request] = f.reservations;
+    assert.equal(Object.hasOwn(request, 'childPreflight'), deliveryEnabled);
+    if (deliveryEnabled) {
+      assert.equal(request.childPreflight, preflightResult);
+      assert.equal(f.calls.indexOf('preflight'), f.calls.indexOf('reserve') - 1);
+    }
+    assert.equal(f.runs.length, 1);
+    assert.equal(read(f.parentDir, 'meta.json'), f.metaBytes.get(f.parentDir));
+    assert.equal(read(f.parentDir, 'reply.txt'), 'parent collected reply\n');
   });
 }
 

@@ -1,4 +1,4 @@
-/** Plan_85 D32: automatic continuation inherits the parent's frozen Git-read grant. */
+/** Plan_85 D32/D39: automatic continuation inherits the grant and verifies its own delivery permission. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +22,8 @@ const GRANT = {
 };
 
 const json = (dir, name) => readJsonFileSync(path.join(dir, name));
+const readRecord = (binding) => decodeBindingRecord(fs.readFileSync(binding.record_file), binding.digest);
+const enabledDelivery = (homeId) => ({ enabled: true, preflight_outcome: 'ok', preflight_home_id: homeId });
 
 function parentRun(root, grant) {
   const parentDir = path.join(root, 'parent');
@@ -66,6 +68,30 @@ function parentRun(root, grant) {
   };
 }
 
+function setParentDelivery({ parentDir }, deliveryFor) {
+  const order = json(parentDir, 'worker.json');
+  const { homeId } = readRecord(order.git_read);
+  const delivery = deliveryFor(homeId);
+  if (delivery === undefined) delete order.git_read.delivery;
+  else order.git_read.delivery = delivery;
+  fs.writeFileSync(path.join(parentDir, 'worker.json'), JSON.stringify(order), 'utf8');
+  return homeId;
+}
+
+function assertRefusedBeforeReservation(root, options, reason) {
+  const folders = fs.readdirSync(root).sort();
+  const readParent = (file) => fs.readFileSync(path.join(options.parentDir, file), 'utf8');
+  const status = readParent('status.json');
+  const meta = readParent('meta.json');
+  const result = reserveRecoveryChild(options);
+  assert.equal(result.reserved, false);
+  assert.equal(result.reason, reason);
+  assert.deepEqual(fs.readdirSync(root).sort(), folders);
+  assert.equal(readParent('status.json'), status);
+  assert.equal(readParent('meta.json'), meta);
+  return result.details;
+}
+
 test('D32 publishes the same grant with a fresh child launch id, digest and expiry', () =>
   withTempTree('recovery-git-read-', (root) => {
     const options = parentRun(root, GRANT);
@@ -96,6 +122,73 @@ test('D32 reserves an ungranted child without a binding record', () =>
     assert.equal(fs.existsSync(path.join(result.childDir, GIT_READ_RECORD_FILE)), false);
   }));
 
+for (const [label, deliveryFor] of [
+  ['absent', () => undefined],
+  ['disabled', (homeId) => ({ ...enabledDelivery(homeId), enabled: false })],
+  ['malformed', () => ({ enabled: true, preflight_outcome: 'ok', preflight_home_id: null })],
+]) {
+  test(`D39 reserves a child without preflight or delivery when parent permission is ${label}`, () =>
+    withTempTree('recovery-delivery-off-', (root) => {
+      const options = parentRun(root, GRANT);
+      setParentDelivery(options, deliveryFor);
+      const result = reserveRecoveryChild(options);
+      assert.equal(result.reserved, true, JSON.stringify(result));
+      assert.equal(json(result.childDir, 'worker.json').git_read.delivery, null);
+      assert.equal(result.order.git_read.delivery, null);
+    }));
+}
+
+test('D39 freezes successful child delivery against the shared binding home ID', () =>
+  withTempTree('recovery-delivery-ok-', (root) => {
+    const options = parentRun(root, GRANT);
+    const homeId = setParentDelivery(options, enabledDelivery);
+    const result = reserveRecoveryChild({ ...options, childPreflight: { outcome: 'ok', homeId } });
+    assert.equal(result.reserved, true, JSON.stringify(result));
+    const binding = json(result.childDir, 'worker.json').git_read;
+    assert.deepEqual(binding.delivery, enabledDelivery(homeId));
+    assert.deepEqual(result.order.git_read, binding);
+    assert.equal(readRecord(binding).homeId, homeId);
+  }));
+
+for (const [label, childPreflight, outcome] of [
+  ['refused', { outcome: 'refused', cause: 'exit-status', expected: 0, observed: 1 }, 'refused'],
+  ['skipped', { outcome: 'skipped' }, 'skipped'],
+  ['exception', new Error('preflight failed\n' + 'x'.repeat(200)), 'exception'],
+  ['missing', undefined, 'unknown'],
+  ['successful without a home ID', { outcome: 'ok' }, 'ok'],
+]) {
+  test(`D39 refuses before reserving a child when its required preflight is ${label}`, () =>
+    withTempTree('recovery-delivery-refused-', (root) => {
+      const options = parentRun(root, GRANT);
+      setParentDelivery(options, enabledDelivery);
+      const details = assertRefusedBeforeReservation(root, { ...options, childPreflight }, 'git-read-preflight');
+      assert.equal(details.outcome, outcome);
+      if (outcome === 'refused') {
+        assert.deepEqual(details, { outcome, cause: 'exit-status', expected: '0', observed: '1' });
+      } else if (outcome === 'exception') {
+        assert.equal(details.observed, `preflight failed ${'x'.repeat(143)}`);
+      }
+    }));
+}
+
+test('D39 refuses before reserving a child if preflight finds a different home', () =>
+  withTempTree('recovery-delivery-home-', (root) => {
+    const options = parentRun(root, GRANT);
+    const homeId = setParentDelivery(options, enabledDelivery);
+    const childPreflight = { outcome: 'ok', homeId: 'other-home' };
+    const details = assertRefusedBeforeReservation(root, { ...options, childPreflight }, 'git-read-preflight');
+    assert.deepEqual(details, { outcome: 'ok', cause: 'home-id-mismatch', expected: homeId, observed: 'other-home' });
+  }));
+
+test('D39 refuses before reserving a child if the parent permission names a different home', () =>
+  withTempTree('recovery-delivery-parent-', (root) => {
+    const options = parentRun(root, GRANT);
+    const homeId = setParentDelivery(options, () => enabledDelivery('other-home'));
+    const childPreflight = { outcome: 'ok', homeId };
+    const details = assertRefusedBeforeReservation(root, { ...options, childPreflight }, 'git-read-unusable');
+    assert.match(details.message, /delivery home id mismatch/);
+  }));
+
 test('D32 refuses a corrupt parent binding before creating a child', () =>
   withTempTree('recovery-git-read-corrupt-', (root) => {
     const options = parentRun(root, GRANT);
@@ -123,6 +216,22 @@ test('D32 records a pre-start failure when the child binding cannot be published
     const verdict = json(childDir, 'meta.json');
     assert.equal(verdict.status, 'FAIL');
     assert.equal(verdict.reason, orderDiagnosticMessage('git-read-binding-publication', { message }));
+    assert.equal(fs.existsSync(path.join(childDir, 'worker.json')), false);
+    assert.equal(Object.hasOwn(json(options.parentDir, 'status.json'), 'recovery'), false);
+  }));
+
+test('D39 aborts publication if the on-disk binding home differs from successful preflight', () =>
+  withTempTree('recovery-delivery-publication-', (root) => {
+    const options = parentRun(root, GRANT);
+    const homeId = setParentDelivery(options, enabledDelivery);
+    const result = reserveRecoveryChild({
+      ...options, childPreflight: { outcome: 'ok', homeId }, homeRoot: root,
+    });
+    assert.equal(result.reserved, false);
+    assert.equal(result.reason, 'git-read-publication');
+    assert.match(result.details.message, /binding home id mismatch/);
+    const childDir = path.join(root, result.details.child);
+    assert.equal(json(childDir, 'status.json').state, 'aborted_pre_start');
     assert.equal(fs.existsSync(path.join(childDir, 'worker.json')), false);
     assert.equal(Object.hasOwn(json(options.parentDir, 'status.json'), 'recovery'), false);
   }));

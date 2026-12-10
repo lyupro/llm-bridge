@@ -28,11 +28,12 @@ import { orderClaimHolderText } from './order-claim.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
+import { checkGitReadCommand } from './git-read-preflight.mjs';
 import { gitReadPromptSuffix, startGitRead } from './worker-git-read.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
-  admitWorker, runCodex, collect, reserveRecoveryChild, commitRunRecord,
+  admitWorker, runCodex, collect, checkGitReadCommand, reserveRecoveryChild, commitRunRecord,
   exit: (code) => process.exit(code),
 });
 
@@ -64,7 +65,15 @@ export async function worker(runDir, deps = WORKER_DEPS) {
 
   const { meta, reply } = await runPass(runDir, cfg, deps);
   if (meta.continuation_eligibility?.automatic?.allowed === true) {
-    const reservation = deps.reserveRecoveryChild({ parentDir: runDir, meta });
+    const request = { parentDir: runDir, meta };
+    if (cfg.git_read?.delivery?.enabled === true) {
+      try {
+        request.childPreflight = await deps.checkGitReadCommand({ agent: cfg.agent, repo: cfg.repo });
+      } catch (error) {
+        request.childPreflight = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    const reservation = deps.reserveRecoveryChild(request);
     if (reservation.reserved) {
       // A12/A15: reservation publishes the parent's pointer before its reply can be seen.
       emitReply(renderReply(runDir, cfg.agent, meta));
