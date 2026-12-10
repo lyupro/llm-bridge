@@ -656,22 +656,125 @@ An ordinary worker or owned console close writes the close record before deliver
 
 `sealRunSettlement` publishes the first seal without replacement. D20 makes that seal final, so
 the closer keeps it even if the underlying evidence changes. `settleRun` publishes its exact bytes
-without replacement as `settlement.json`, the final receipt. Both files have the same v1 shape.
+without replacement as `settlement.json`, the final receipt. Version 1 is the historical format.
+The current writer builds v2 at every first seal of a marked attempt, including repair from a
+frozen close. The writer of the first seal decides the version. An existing v1 or v2 seal is
+validated and replayed byte for byte.
 See [Repairing an interrupted settlement](run-lifecycle.md#repairing-an-interrupted-settlement) and
 [Cleanup protection](run-lifecycle.md#cleanup-protection).
 
 | Field | Value |
 | --- | --- |
-| `version` | `1`, the record format version. |
+| `version` | `1` or `2`, the record format version. |
 | `runId` | Recorded attempt UUIDv4 copied from registration. |
 | `orderId`, `phase`, `agent`, `repositoryIdentity`, `registeredAt` | Values frozen in `run-registration.json`, including the full D17 v1 identity. |
 | `finishedAt`, `endCause`, `endCauseReason`, `recoveryDecision` | Finish and recovery facts with the shapes described in `settlement-close.json`. |
 | `lifecycle` | `terminal`. |
 | `outcome` | Recorded `meta.json#status` (`OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`) when usable and consistent with any readable `status.json#status`. Otherwise `null`. |
-| `outcomeReason` | `null` when the outcome is established. The collector uses `absent`, `unreadable`, `invalid`, `unrecognized`, or `conflict` otherwise. The v1 schema also recognizes `not_terminal` and `closure_unproven` as outcome gaps. |
+| `outcomeReason` | `null` when the outcome is established. The collector uses `absent`, `unreadable`, `invalid`, `unrecognized`, or `conflict` otherwise. Both versions also recognize `not_terminal` and `closure_unproven` as outcome gaps. |
 | `artifacts` | Object with `task` for `task.md` and `report` for `report.md` (`review.json` for `codex-review`). Each has `path` (bare attempt-relative file name or `null`), `sha256` (64 lowercase hex digits over the raw bytes or `null`), and `reason` (`null` with a hash, otherwise `not_captured`, `not_attempted`, `not_reported`, `absent`, `unreadable`, or `not_proven`). The collector reports `absent` or `unreadable` when it cannot read the file. |
-| `delivery` | Object with `stdinSha256`, `taskBodySha256`, `bodyIncludedAndWriteCompleted`, and `resumedFromRunId`, all `null` in v1. `reason` is `not_captured` in current output, with `not_attempted` also valid. |
-| `model` | Object with `served` and `servedSource` both `null` in v1. `servedReason` is `not_reported` in current output, with `not_captured` also valid. `requested` comes from `requestedModel` and `requestedSource` comes from `requestedModelSource` when a model was pinned. Both are `null` when unpinned. |
+| `delivery` | In v1, `stdinSha256`, `taskBodySha256`, `bodyIncludedAndWriteCompleted`, and `resumedFromRunId` are all `null`, and `reason` is `not_captured` or `not_attempted`. The v2 fields are listed below. |
+| `model` | `requested` and `requestedSource` come from registration when a model was pinned. Both are `null` when unpinned. The writer records `served` and `servedSource` as `null` with `servedReason: "not_reported"` because no known event identifies the model that served the final turn. Both versions also accept `not_captured` with a null served model and source. The v2 schema also accepts non-empty `served` and `servedSource` strings together with a null `servedReason`. |
+
+### Version 2 delivery
+
+The keys below appear in this order. A SHA-256 digest is 64 lowercase hex digits.
+
+| Field | Value |
+| --- | --- |
+| `stdinSha256` | Digest of this attempt's exact stdin buffer after the write completes, or `null`. For a continuation this covers its own continuation prompt. |
+| `taskBodySha256` | Digest of the verified raw file body slice, or `null`. A fresh file order can retain this digest after a failed or unknown write. Stdin orders and continuations have a null body digest. The artifact digest for `task.md` covers the whole rendered file. |
+| `bodyIncludedAndWriteCompleted` | `true` when the raw body slice matched its digest and the write completed, requiring both digests. Otherwise `null`. |
+| `resumedFromRunId` | Recorded UUIDv4 of the attempt that delivered the original task body, or `null`. The origin can be earlier than the immediate predecessor. |
+| `resumeLinkReason` | `null` for a proven origin or a fresh attempt with no origin witness. `not_proven` means a continuation has no local origin record or it records an unproven link. `integrity_rejected` means the local origin witness was rejected. Both gap values require a null `resumedFromRunId`. |
+| `reason` | `null` exactly when `stdinSha256` is present. `not_captured` means the send witness is missing or records a failed or unknown write. `not_attempted` requires a missing send witness and a recorded `pre_start_refusal` from the closer. `integrity_rejected` means the send witness was rejected. |
+
+First seal and repair from a frozen close judge each attempt-local witness on its own (D31, D33).
+Unreadable or malformed witnesses and recorded or malformed publication conflicts reject the
+affected witness. The send witness must match the registered run ID and may carry a body digest
+only on a fresh attempt. An origin witness belongs to a continuation and must match its registered
+run ID, order and repository identity, plus its frozen worker thread when readable. An unreadable
+worker thread adds a diagnostic while allowing an otherwise valid origin. Rejection clears only
+the claims from that witness and the seal can still be written. `integrity_rejected` is valid only
+in `delivery.reason` and `delivery.resumeLinkReason` in v2.
+
+## `send-evidence.json`
+
+The admitted worker publishes this once per attempt from the stdin write outcome, before verdict
+collection, using the recorded ID in `run-id.json` (D29, D30). Publication also runs for unmarked
+attempts. A missing or invalid ID skips publication. A worker that dies before publication can
+leave the file absent even after a completed write.
+
+The compact UTF-8 JSON record ends with LF. Its exact key order is
+`version`, `runId`, `outcome`, `stdinSha256`, `stdinBytes`, `taskBodySha256`,
+`bodyIncludedAndWriteCompleted`, `error`. The version is `1`.
+
+- `completed` requires both a successful write callback and the stdin stream's `finish` event.
+  It carries the digest and byte length of the exact buffer. A later Codex exit leaves that
+  outcome intact.
+- `failed` records a spawn or write failure and carries an error string. `unknown` covers an
+  unavailable stdin or an early close or exit before completion was established. Both leave
+  `stdinSha256`, `stdinBytes` and `bodyIncludedAndWriteCompleted` null. `error` is null
+  except on failure.
+- `taskBodySha256` carries the verified file body digest or `null`. The inclusion flag is
+  `true` only for `completed` with a body digest and is `null` otherwise.
+
+Publication repeats with identical bytes. Different bytes conflict, leave the first record in
+place and trigger a conflict record. First seal and repair read it through `readSendEvidence`.
+The continuation launcher also reads a fresh predecessor's send evidence to establish origin.
+
+## `delivery-origin.json`
+
+The launcher for a manual resume and the worker reserving an automatic recovery child publish
+this in the continuation's folder after registration and before worker handoff. Recovery also
+writes it before publishing the child pointer in the parent's status (D31).
+
+The compact UTF-8 JSON record ends with LF. Its exact key order is
+`version`, `runId`, `predecessorRunId`, `originRunId`, `resumeLinkReason`, `orderId`,
+`repositoryIdentity`, `threadId`, `originSendEvidenceSha256`. The version is `1`. The D17
+`repositoryIdentity` keys are `version`, `gitCommonDir`, `rootCommits`, `reason`.
+
+The resolver requires a recorded predecessor ID and matching order, captured repository identity
+and Codex thread. It reads registration when present, or the predecessor's status and historical
+repository identity otherwise. A fresh predecessor proves delivery with a matching event thread
+and send evidence for its run ID with `completed`, both hashes and the inclusion flag set to
+`true`. A predecessor with a proven, matching origin record passes along the original attempt ID
+and the digest of that attempt's exact `send-evidence.json` bytes. A proven record has the
+predecessor ID, origin ID and digest with a null `resumeLinkReason`. Otherwise it records `not_proven`
+with null origin ID and digest, retaining the predecessor ID when known.
+
+Publication repeats with identical bytes. Different bytes conflict, leave the first record in
+place and refuse the continuation before Codex starts. Later continuations read the predecessor's
+record through `readDeliveryOrigin`. First seal and repair read only the current attempt's record,
+so archiving the original attempt after the link is recorded leaves the proof available.
+
+## `<file>.conflict.json`
+
+The send and origin publishers try to record a dispute here when different bytes conflict with
+an existing publication (D33). The attempt-local file name is `send-evidence.json.conflict.json`
+or `delivery-origin.json.conflict.json`. The compact UTF-8 JSON record ends with LF and has keys
+in this exact order: `version`, `runId`, `file`, `existingSha256`, `rejectedSha256`. The version
+is `1`, the run ID is recorded or null if unavailable, and the two digests cover the existing and
+rejected bytes respectively.
+
+Identical bytes repeat and different bytes conflict. Both leave the first dispute in place.
+The publishers append the conflict to `stderr.log` when possible, including any failure to save
+the dispute. First seal and repair use `readEvidenceConflict` to distinguish an absent entry
+from a recorded or invalid one. Either a recorded or an invalid entry rejects its witness,
+even when the witness itself parses.
+
+## `delivery-integrity.json`
+
+The first-seal writer, including repair from a frozen close, publishes this diagnostic when it
+rejects either local witness (D33). The compact UTF-8 JSON ends with LF. The keys in exact order
+are `version`, `runId`, `rejected`, with version `1` and the registered run ID. The array
+contains objects with keys `file`, `reason`, in that order. If both witnesses were rejected,
+`send-evidence.json` appears before `delivery-origin.json`.
+
+Identical bytes repeat and different bytes conflict, preserving the first diagnostic. Publication
+failures and an unreadable frozen worker thread are logged to `stderr.log` when possible.
+This file is for operator inspection. The seal derives its claims directly from the witnesses
+and their conflict records.
 
 ## `resume-note.md`
 

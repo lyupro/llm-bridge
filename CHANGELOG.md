@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Delivery evidence records the completed Codex stdin write and, for continuations, the proven
+  task-body origin. With `settlementMarking` enabled, newly marked attempts get a v2 receipt at
+  first seal with the witnessed digests, original attempt ID, or explicit gaps for each witness.
+  Existing seals retain their bytes and version (OW-098 D29, D31–D33).
+
 - The home `config.json` setting `settlementMarking` defaults to `false`. After the live checklist,
   set it to `true` to register new launches and automatic recovery children as marked attempts
   on supported hosts and volumes. To roll back, set it to `false` in every home where it was
@@ -32,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (run contract 512354a87f42; OW-098)
 
 ### Changed
+
+- Fresh task-file runs send the task body to Codex as raw file bytes. The runner's scout
+  sub-question instructions and Verify guidance sit outside the verbatim block (OW-098 D30).
 
 - `llm-bridge prune <project> --purge` is refused until prune and registration share a project
   lock. Named-run purge and gentle project cleanup remain available (OW-098 D26).
