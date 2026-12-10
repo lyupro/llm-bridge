@@ -10,6 +10,7 @@ import { readRunSettlementRegistration } from '../meta/run-registration-reader.m
 import { IDENTITY_KEYS, isRepositoryIdentityV1, readRunRepositoryIdentity } from '../meta/run-repository-identity.mjs';
 import { copyFields, isNullableSha256, parseRecordJsonBytes } from '../meta/run-settlement.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../publish-once.mjs';
+import { noteEvidencePublicationConflict } from './evidence-conflict.mjs';
 import { isRunId } from './run-id.mjs';
 
 const FILE = 'delivery-origin.json';
@@ -147,8 +148,9 @@ export function publishDeliveryOrigin({ runDir, record }) {
   try {
     return publishRunBytesOnce(path.join(runDir, FILE), bytes);
   } catch (error) {
-    if (error.code === PUBLISH_CONFLICT) return { outcome: 'conflict' };
-    throw error;
+    if (error.code !== PUBLISH_CONFLICT) throw error;
+    noteEvidencePublicationConflict({ runDir, file: FILE, rejectedBytes: bytes, error });
+    return { outcome: 'conflict' };
   }
 }
 

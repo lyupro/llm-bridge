@@ -14,6 +14,7 @@ import { withTempTree } from '../temp-tree.mjs';
 const RUN_ID = '12345678-9abc-4def-8abc-123456789abc';
 const CHILD_ID = '23456789-abcd-4efa-9bcd-23456789abcd';
 const FILE = 'send-evidence.json';
+const CONFLICT_FILE = 'send-evidence.json.conflict.json';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const completed = (bytes) => ({ status: 'completed', stdinSha256: sha256(bytes), bytes: bytes.length });
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8');
@@ -56,7 +57,7 @@ for (const [status, error] of [['failed', 'EPIPE'], ['unknown', null]]) {
     }));
 }
 
-test('an identical repeat is existing and a conflicting repeat preserves the first bytes', () =>
+test('an identical repeat leaves no send conflict and later conflicts preserve the first witness and dispute', () =>
   withTempTree('send-evidence-', (runDir) => {
     publishRunId(runDir, RUN_ID);
     const input = { runDir, send: completed(task), taskBodySha256: null };
@@ -64,9 +65,37 @@ test('an identical repeat is existing and a conflicting repeat preserves the fir
     const first = read(runDir, FILE);
     assert.equal(publishSendEvidence(input).outcome, 'existing');
     assert.equal(exists(runDir, 'stderr.log'), false);
+    assert.equal(exists(runDir, CONFLICT_FILE), false);
     assert.equal(publishSendEvidence({ ...input, send: { status: 'unknown' } }).outcome, 'conflict');
     assert.equal(read(runDir, FILE), first);
+    const rejected = { ...JSON.parse(first), outcome: 'unknown', stdinSha256: null, stdinBytes: null };
+    const dispute = read(runDir, CONFLICT_FILE);
+    assert.deepEqual(JSON.parse(dispute), {
+      version: 1, runId: RUN_ID, file: FILE,
+      existingSha256: sha256(first), rejectedSha256: sha256(`${JSON.stringify(rejected)}\n`),
+    });
     assert.match(read(runDir, 'stderr.log'), /send-evidence\.json: Publication conflict/);
+    assert.equal(publishSendEvidence({ ...input, send: { status: 'failed', error: 'EPIPE' } }).outcome, 'conflict');
+    assert.equal(read(runDir, FILE), first);
+    assert.equal(read(runDir, CONFLICT_FILE), dispute);
+  }));
+
+test('send conflict recording failure is noted and preserves the conflict result', (t) =>
+  withTempTree('send-evidence-', (runDir) => {
+    publishRunId(runDir, RUN_ID);
+    const input = { runDir, send: completed(task), taskBodySha256: null };
+    assert.equal(publishSendEvidence(input).outcome, 'published');
+    const first = read(runDir, FILE);
+    const linkSync = fs.linkSync;
+    t.mock.method(fs, 'linkSync', (source, destination) => {
+      if (destination === path.join(runDir, CONFLICT_FILE)) throw new Error('injected conflict write failure');
+      return linkSync(source, destination);
+    });
+    assert.equal(publishSendEvidence({ ...input, send: { status: 'unknown' } }).outcome, 'conflict');
+    assert.equal(read(runDir, FILE), first);
+    const stderr = read(runDir, 'stderr.log');
+    assert.match(stderr, /send-evidence\.json: Publication conflict/);
+    assert.match(stderr, /could not record publication conflict: injected conflict write failure/);
   }));
 
 for (const [label, invalid] of [['missing', null], ['invalid', { version: 1, runId: 'invalid' }]]) {

@@ -8,6 +8,7 @@ import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/
 import {
   SETTLEMENT_INTENT_FILE, settlementIntentBytes,
 } from '../../src/home/lib/meta/run-settlement-intent.mjs';
+import { INTEGRITY_REJECTED } from '../../src/home/lib/meta/run-settlement-v2.mjs';
 import {
   parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
 } from '../../src/home/lib/meta/run-settlement.mjs';
@@ -118,6 +119,37 @@ test('v2 accepts observed stdin with partial evidence and an unproven resume lin
   assert.deepEqual(parseSettlementBytes(settlementBytes(facts)), facts);
 });
 
+test('v2 round-trips a rejected send while retaining a proven resume link', () => {
+  const facts = factsV2();
+  Object.assign(facts.delivery, {
+    stdinSha256: null, bodyIncludedAndWriteCompleted: null, reason: INTEGRITY_REJECTED,
+  });
+  const bytes = settlementBytes(facts);
+  assert.equal(JSON.parse(bytes).delivery.reason, 'integrity_rejected');
+  assert.deepEqual(parseSettlementBytes(bytes), facts);
+});
+
+test('v2 round-trips a rejected resume link while retaining observed stdin', () => {
+  const facts = factsV2();
+  Object.assign(facts.delivery, { resumedFromRunId: null, resumeLinkReason: INTEGRITY_REJECTED });
+  const bytes = settlementBytes(facts);
+  assert.equal(JSON.parse(bytes).delivery.resumeLinkReason, 'integrity_rejected');
+  assert.deepEqual(parseSettlementBytes(bytes), facts);
+});
+
+for (const [field, select] of [
+  ['delivery.reason', (facts) => facts.delivery],
+  ['artifacts.task.reason', (facts) => facts.artifacts.task],
+]) {
+  test(`v1 refuses integrity_rejected in ${field} in both encoding and decoding`, () => {
+    const facts = factsV1();
+    select(facts).reason = 'integrity_rejected';
+    const error = { name: 'TypeError', message: new RegExp(`^${RegExp.escape(field)} `) };
+    assert.throws(() => settlementBytes(facts), error);
+    assert.throws(() => parseSettlementBytes(canonicalBytes(facts)), error);
+  });
+}
+
 const invalidCases = [
   ['version 3', 'version', (f) => { f.version = 3; }, 'must be 1 or 2$'],
   ['the v1-only shape labeled v2', 'delivery.resumeLinkReason', (f) => {
@@ -136,6 +168,7 @@ const invalidCases = [
   }],
   ['completion with no body hash', 'delivery.bodyIncludedAndWriteCompleted', (f) => { f.delivery.taskBodySha256 = null; }],
   ['a gap reason with observed stdin', 'delivery.reason', (f) => { f.delivery.reason = 'not_captured'; }],
+  ['a rejected send with observed stdin', 'delivery.reason', (f) => { f.delivery.reason = INTEGRITY_REJECTED; }],
   ['no reason with unobserved stdin', 'delivery.reason', (f) => {
     Object.assign(f.delivery, { stdinSha256: null, bodyIncludedAndWriteCompleted: null });
   }],
@@ -147,6 +180,9 @@ const invalidCases = [
     Object.assign(f.delivery, { resumedFromRunId: null, resumeLinkReason: 'not_captured' });
   }],
   ['an unproven link with a resume ID', 'delivery.resumeLinkReason', (f) => { f.delivery.resumeLinkReason = 'not_proven'; }],
+  ['a rejected link with a resume ID', 'delivery.resumeLinkReason', (f) => {
+    f.delivery.resumeLinkReason = INTEGRITY_REJECTED;
+  }],
   ['an extra model key', 'model.extra', (f) => { f.model.extra = null; }],
   ['a missing model key', 'model.servedReason', (f) => { delete f.model.servedReason; }, 'is required$'],
   ['an empty served model', 'model.served', (f) => { f.model.served = ''; }],

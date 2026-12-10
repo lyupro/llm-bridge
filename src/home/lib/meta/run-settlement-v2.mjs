@@ -5,6 +5,8 @@ import {
 } from './run-settlement.mjs';
 
 export const SETTLEMENT_VERSION_V2 = 2;
+// OW-098 D33 limits witness rejection to v2 delivery. The shared gaps also govern v1 artifacts.
+export const INTEGRITY_REJECTED = 'integrity_rejected';
 export const DELIVERY_V2_KEYS = Object.freeze([
   'stdinSha256', 'taskBodySha256', 'bodyIncludedAndWriteCompleted', 'resumedFromRunId', 'resumeLinkReason', 'reason',
 ]);
@@ -21,14 +23,15 @@ function validateDelivery(delivery) {
     'delivery.bodyIncludedAndWriteCompleted', 'must be true or null');
   requireField(bodyIncludedAndWriteCompleted === null || (stdinSha256 !== null && taskBodySha256 !== null),
     'delivery.bodyIncludedAndWriteCompleted', 'requires both hashes when true');
-  requireField(stdinSha256 === null ? reason === GAP_REASON.not_captured || reason === GAP_REASON.not_attempted
-    : reason === null, 'delivery.reason', 'must be not_captured or not_attempted without a stdin hash and null otherwise');
+  requireField(stdinSha256 === null
+    ? reason === GAP_REASON.not_captured || reason === GAP_REASON.not_attempted || reason === INTEGRITY_REJECTED
+    : reason === null, 'delivery.reason', 'must be not_captured, not_attempted or integrity_rejected without a stdin hash and null otherwise');
   requireField(resumedFromRunId === null || isRunId(resumedFromRunId),
     'delivery.resumedFromRunId', 'must be a run ID or null');
-  requireField(resumeLinkReason === null || resumeLinkReason === GAP_REASON.not_proven,
-    'delivery.resumeLinkReason', 'must be not_proven or null');
+  requireField(resumeLinkReason === null || resumeLinkReason === GAP_REASON.not_proven || resumeLinkReason === INTEGRITY_REJECTED,
+    'delivery.resumeLinkReason', 'must be not_proven, integrity_rejected or null');
   requireField(resumeLinkReason === null || resumedFromRunId === null,
-    'delivery.resumeLinkReason', 'requires a null resumedFromRunId when not_proven');
+    'delivery.resumeLinkReason', 'requires a null resumedFromRunId when a reason is set');
 }
 
 function validateModel(model) {

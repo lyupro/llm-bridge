@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readRecordFact } from '../meta/record-fact.mjs';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../publish-once.mjs';
+import { noteEvidencePublicationConflict } from './evidence-conflict.mjs';
 import { isRunId, RUN_ID_FILE, RUN_ID_VERSION } from './run-id.mjs';
+
+const FILE = 'send-evidence.json';
 
 function note(runDir, message) {
   try {
-    fs.appendFileSync(path.join(runDir, 'stderr.log'), `\nrun-codex: send-evidence.json: ${message}\n`, 'utf8');
+    fs.appendFileSync(path.join(runDir, 'stderr.log'), `\nrun-codex: ${FILE}: ${message}\n`, 'utf8');
   } catch {
     // D29 makes the evidence independent of the verdict, even if its diagnostic cannot be saved.
   }
@@ -31,11 +34,16 @@ export function publishSendEvidence({ runDir, send, taskBodySha256 }) {
     bodyIncludedAndWriteCompleted: completed && taskBodySha256 !== null ? true : null,
     error: send.status === 'failed' ? send.error : null,
   };
+  let bytes;
   try {
-    return publishRunBytesOnce(path.join(runDir, 'send-evidence.json'), Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'));
+    bytes = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
+    return publishRunBytesOnce(path.join(runDir, FILE), bytes);
   } catch (error) {
-    // The first observation wins. A repeat with different bytes leaves the original intact.
+    if (error.code === PUBLISH_CONFLICT) {
+      noteEvidencePublicationConflict({ runDir, file: FILE, rejectedBytes: bytes, error });
+      return { outcome: 'conflict' };
+    }
     note(runDir, error.message);
-    return { outcome: error.code === PUBLISH_CONFLICT ? 'conflict' : 'failed' };
+    return { outcome: 'failed' };
   }
 }

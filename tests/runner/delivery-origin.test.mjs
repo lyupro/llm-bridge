@@ -12,12 +12,14 @@ import { publishRunBytesOnce } from '../../src/home/lib/publish-once.mjs';
 import {
   deliveryOriginRecord, publishDeliveryOrigin, readDeliveryOrigin, resolveDeliveryOrigin,
 } from '../../src/home/lib/runner/delivery-origin.mjs';
+import { readEvidenceConflict } from '../../src/home/lib/runner/evidence-conflict.mjs';
 import { publishRepositoryIdentity } from '../../src/home/lib/runner/repository-identity.mjs';
 import { newRunId, publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { publishSendEvidence } from '../../src/home/lib/runner/send-evidence.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const ORIGIN_FILE = 'delivery-origin.json';
+const CONFLICT_FILE = 'delivery-origin.json.conflict.json';
 const SEND_FILE = 'send-evidence.json';
 const THREAD_ID = '12345678-9abc-4def-8abc-123456789abc';
 const OTHER_THREAD = '23456789-abcd-4efa-9bcd-23456789abcd';
@@ -244,8 +246,10 @@ for (const [label, change] of [
   });
 }
 
-test('publication writes compact ordered JSON, repeats identical bytes, and keeps the first file on conflict', () => {
+test('publication writes compact ordered JSON, repeats identical bytes, and preserves the first origin and dispute', () => {
   const runDir = makeTempTree('delivery-origin-publish-');
+  const runId = newRunId();
+  publishRunId(runDir, runId);
   const record = makeProvenRecord();
   assert.equal(publishDeliveryOrigin({ runDir, record }).outcome, 'published');
   const file = path.join(runDir, ORIGIN_FILE);
@@ -256,10 +260,31 @@ test('publication writes compact ordered JSON, repeats identical bytes, and keep
     'orderId', 'repositoryIdentity', 'threadId', 'originSendEvidenceSha256',
   ]);
   assert.equal(publishDeliveryOrigin({ runDir, record: { ...record } }).outcome, 'existing');
-  assert.equal(publishDeliveryOrigin({ runDir, record: { ...record, threadId: OTHER_THREAD } }).outcome, 'conflict');
+  const conflictFile = path.join(runDir, CONFLICT_FILE);
+  assert.equal(fs.existsSync(conflictFile), false);
+  const rejected = { ...record, threadId: OTHER_THREAD };
+  assert.equal(publishDeliveryOrigin({ runDir, record: rejected }).outcome, 'conflict');
   assert.equal(fs.readFileSync(file, 'utf8'), first);
+  const dispute = fs.readFileSync(conflictFile, 'utf8');
+  assert.deepEqual(JSON.parse(dispute), {
+    version: 1, runId, file: ORIGIN_FILE,
+    existingSha256: sha256(first), rejectedSha256: sha256(`${JSON.stringify(rejected)}\n`),
+  });
+  assert.equal(publishDeliveryOrigin({ runDir, record: { ...record, orderId: 'OW-099' } }).outcome, 'conflict');
+  assert.equal(fs.readFileSync(file, 'utf8'), first);
+  assert.equal(fs.readFileSync(conflictFile, 'utf8'), dispute);
   assert.deepEqual(readDeliveryOrigin(runDir), record);
   assert.throws(() => publishDeliveryOrigin({ runDir: path.join(runDir, 'missing'), record }), { code: 'ENOENT' });
+});
+
+test('an origin dispute without a readable recorded run ID carries a null ID', () => {
+  const runDir = makeTempTree('delivery-origin-publish-');
+  const record = makeProvenRecord();
+  assert.equal(publishDeliveryOrigin({ runDir, record }).outcome, 'published');
+  assert.equal(publishDeliveryOrigin({ runDir, record: { ...record, threadId: OTHER_THREAD } }).outcome, 'conflict');
+  const conflict = readEvidenceConflict({ runDir, file: ORIGIN_FILE });
+  assert.equal(conflict.kind, 'recorded');
+  assert.equal(conflict.record.runId, null);
 });
 
 test('reader accepts an exact not_proven record with no predecessor UUID', () => {
