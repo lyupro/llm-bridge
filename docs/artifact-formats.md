@@ -242,7 +242,8 @@ startup-context coordinate, and advisor command-evidence checks now use `chain` 
 
 ### Git-read evidence summary (`git_read_evidence`)
 
-Plan_85 D41 defines this summary for `meta.json`. Slice 5c1b will attach it to the record.
+Plan_85 D41 records this summary in `meta.json` for `codex-review` passes that carry a Git-read
+binding, including passes where the binding key was withheld.
 
 | Field | Value |
 | --- | --- |
@@ -250,7 +251,7 @@ Plan_85 D41 defines this summary for `meta.json`. Slice 5c1b will attach it to t
 | `required`, `missing` | Operation names required by the frozen review grant and those with no credited call. |
 | `credited` | Calls with `operation`, `item_id`, `output_bytes`, and `output_sha256` computed from the exact UTF-8 captured output, including any final newline. |
 | `uncredited` | Git-read mentions with `operation` (or `null`), `item_id`, and a short `refused` reason code. |
-| `capture_lost` | First capture loss reason, or `null`. Further calls earn no credit after a loss. |
+| `capture_lost` | First capture loss reason (`event-log-budget`, `unterminated-tail`, `observer-error`, or `stdio-not-drained`), or `null`. Further calls earn no credit after a loss. |
 | `delivery` | Always `unverified` in version 1. Completeness of the model-facing response remains unproven until live transport acceptance. |
 
 A call earns credit only when a completed Codex command item exits zero and invokes the configured CLI

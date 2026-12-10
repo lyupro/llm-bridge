@@ -88,7 +88,9 @@ export const projectFolder = (repoRoot) => path.basename(repoRoot).replace(/^\.+
  * exact text a dispatcher is allowed to return. Async because a refused build awaits the
  * folder-rights measurement before meta.json is published (OW-092 D4).
  */
-export async function collect(runDir, agent, exitCode, { measureWriteRefusal: measureFn = measureWriteRefusal } = {}) {
+export async function collect(runDir, agent, exitCode, {
+  measureWriteRefusal: measureFn = measureWriteRefusal, gitReadEvidence,
+} = {}) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
 
@@ -147,6 +149,7 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
 
   const before = readText(path.join(runDir, 'state-before.txt'));
   const after = readText(path.join(runDir, 'state-after.txt'));
+  const evidencePrototype = gitReadEvidence == null ? undefined : Object.getPrototypeOf(gitReadEvidence);
   const meta = {
     agent,
     // D2: old runs have no phase fact; do not invent one from today's registry.
@@ -194,6 +197,8 @@ export async function collect(runDir, agent, exitCode, { measureWriteRefusal: me
     ).environment,
     result_ok: resultOk,
     events_bytes: eventsBytes,
+    ...(evidencePrototype === Object.prototype || evidencePrototype === null
+      ? { git_read_evidence: gitReadEvidence } : {}),
     pass_output: passOutput,
     stderr_bytes: stderrBytes,
     tokens: events.tokens,

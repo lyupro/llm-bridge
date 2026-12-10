@@ -16,6 +16,7 @@ import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { codexEnv } from './codex-env.mjs';
 import { createSecretScrubber } from './secret-scrub.mjs';
+import { createEventLineBuffer } from './event-line-buffer.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
 // last, and that tail carries `item.completed` — the result the verdict is read from. A quarter
@@ -164,7 +165,9 @@ export function spawnCaptured(command, args, options) {
  * own bounded file because text outside the JSONL protocol must remain distinguishable from
  * protocol events, and a line cut in half cannot be parsed back safely.
  */
-export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, secrets = [] } = {}) {
+export function runCodex(args, taskText, eventsPath, budgetMinutes, {
+  graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, secrets = [], lineObserver,
+} = {}) {
   const onWindows = process.platform === 'win32';
   const scrubber = createSecretScrubber(secrets);
   const deadlineMs =
@@ -201,48 +204,7 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
     };
   };
   const appendStderr = appendTo(stderrLog, 'stderr log');
-  const appendEvents = (() => {
-    let pending = Buffer.alloc(0);
-    let pendingReceivedAt;
-    let written = 0;
-    let cut = false;
-    const append = (chunk) => {
-      const receivedAt = new Date().toISOString();
-      stampHeartbeat();
-      if (cut) return;
-      const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
-      if (incoming.length) pendingReceivedAt = receivedAt;
-      pending = pending.length ? Buffer.concat([pending, incoming]) : incoming;
-      let newline = pending.indexOf(0x0a);
-      while (newline !== -1) {
-        const line = pending.subarray(0, newline + 1);
-        pending = pending.subarray(newline + 1);
-        if (written + line.length > MAX_LOG) {
-          cut = true;
-          arrivals.recordTruncation(receivedAt, written);
-          pending = Buffer.alloc(0);
-          return;
-        }
-        eventsLog.write(scrubber.line(line));
-        arrivals.recordLine(written, line.length, receivedAt);
-        written += line.length;
-        newline = pending.indexOf(0x0a);
-      }
-      if (pending.length > MAX_LOG - written) {
-        cut = true;
-        arrivals.recordTruncation(receivedAt, written);
-        pending = Buffer.alloc(0);
-      }
-    };
-    const finish = () => {
-      if (!cut && pending.length && written + pending.length <= MAX_LOG) {
-        eventsLog.write(scrubber.line(pending));
-        arrivals.recordFragment(written, pending.length, pendingReceivedAt);
-      }
-      pending = Buffer.alloc(0);
-    };
-    return { append, finish };
-  })();
+  const appendEvents = createEventLineBuffer({ eventsLog, arrivals, scrubber, lineObserver });
 
   if (onWindows) {
     // Thrown rather than died: in the worker a bare exit would leave the run open, while a
@@ -280,7 +242,11 @@ export function runCodex(args, taskText, eventsPath, budgetMinutes, { graceMs = 
         watchdog.check();
       }, watchdog.intervalMs);
     }
-    child.stdout.on('data', appendEvents.append);
+    child.stdout.on('data', (chunk) => {
+      const receivedAt = new Date().toISOString();
+      stampHeartbeat();
+      appendEvents.append(chunk, receivedAt);
+    });
     child.stdout.on('end', appendEvents.finish);
     child.stderr.on('data', (chunk) => {
       appendStderr(scrubber.chunk(chunk));

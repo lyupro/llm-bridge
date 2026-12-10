@@ -129,13 +129,16 @@ async function runPass(runDir, cfg, deps) {
     if (gitRead.note) fs.appendFileSync(path.join(runDir, 'stderr.log'), `${gitRead.note}\n`, 'utf8');
     const task = fs.readFileSync(path.join(runDir, 'task.md'), 'utf8');
     const notice = AGENTS[cfg.agent].writes ? '' : gitReadAttemptNotice(gitRead.deliver ? gitRead.token : null);
+    const { witness } = gitRead;
     const run = await deps.runCodex(
       cfg.args,
       task + notice,
       path.join(runDir, 'events.jsonl'),
       cfg.budget_minutes,
-      { cwd: cfg.repo, watchdog, secrets: gitRead.token ? [gitRead.token] : [] },
+      { cwd: cfg.repo, watchdog, secrets: gitRead.token ? [gitRead.token] : [],
+        ...(witness ? { lineObserver: witness } : {}) },
     );
+    if (run.stdioDrained === false) witness?.noteCaptureLoss('stdio-not-drained');
     // This runner-owned fact cannot be forged through events.jsonl, which Codex can write.
     // Written even when no deadline fired: `false` is the marker that a runner was watching,
     // and an archived run with no field at all must stay distinguishable from a run that lived.
@@ -164,6 +167,7 @@ async function runPass(runDir, cfg, deps) {
 
     // collect() writes meta.json and closes status.json; reply.txt comes last, so the launcher
     // seeing a reply is proof the verdict behind it is already on disk.
+    if (witness) return await deps.collect(runDir, cfg.agent, run.exit, { gitReadEvidence: witness.summary() });
     return await deps.collect(runDir, cfg.agent, run.exit);
   } finally {
     // D33: an unretired launch still dies at its expiry and is swept in pass 7; a failed
