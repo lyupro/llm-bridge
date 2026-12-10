@@ -44,6 +44,7 @@ import { codexArgs, runProfile } from './codex-args.mjs';
 import { prepareLauncherHandoff, refuseLauncherHandoff } from './launcher-handoff.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
 import { resumeSituationKind, writeResumeArtifacts, resumeWorkerFields } from './resume-launch.mjs';
+import { recordDeliveryOrigin } from './delivery-origin.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
 import { resolveProjectRunsDir } from './project-dir.mjs';
@@ -172,7 +173,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     // `pid` is the launcher's only until the worker exists, and the worker's from then on:
     // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
     // death means this unmarked run is abandoned", and after the spawn that process is the worker.
-    await registerAttempt({
+    const { runId } = await registerAttempt({
       marking, runDir, repoRoot, status: {
         state: 'running',
         pid: process.pid,
@@ -281,6 +282,21 @@ export async function launcher(argv = process.argv.slice(2)) {
         failure: { action: 'runner-fault', extraLines: [orderDiagnosticMessage('codex-not-started')], preStart: true },
       });
       return EXIT.FAIL;
+    }
+    // D31 binds the registered resume to the frozen thread before any worker handoff.
+    if (resumedFrom) {
+      const origin = recordDeliveryOrigin({
+        runDir, predecessorDir: path.join(projectRunsRoot, resumedFrom),
+        expected: { runId, orderId: opts.orderId, threadId: resumeInputs.thread_id },
+      });
+      if (!origin.ok) {
+        await writeOwnedRefusal({
+          runDir, agent: opts.agent, route: 'console',
+          reason: orderDiagnosticMessage('delivery-origin-conflict'),
+          failure: { action: 'runner-fault', preStart: true },
+        });
+        return EXIT.FAIL;
+      }
     }
     const handoff = await prepareLauncherHandoff(runDir);
     if (handoff.refused) {

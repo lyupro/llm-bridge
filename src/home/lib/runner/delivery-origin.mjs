@@ -151,3 +151,23 @@ export function publishDeliveryOrigin({ runDir, record }) {
     throw error;
   }
 }
+
+export function recordDeliveryOrigin({ runDir, predecessorDir, expected }) {
+  // D31 uses the continuation's historical identity from registration or its own identity file.
+  const statusFact = readRecordFact(path.join(runDir, 'status.json'));
+  const { markerFact, registration } = readRunSettlementRegistration({
+    runDir, statusFact, runIdFact: readRunAttemptId({ runDir }),
+  });
+  if (markerFact.kind !== 'absent' && registration === null) {
+    throw new Error(`Cannot bind delivery origin to continuation registration: ${markerFact.kind}`);
+  }
+  const evidence = {
+    ...expected,
+    repositoryIdentity: registration?.repositoryIdentity ?? readRunRepositoryIdentity({ runDir, statusFact }),
+  };
+  const resolution = resolveDeliveryOrigin({ predecessorDir, expected: evidence });
+  const record = deliveryOriginRecord({ expected: evidence, predecessorRunId: resolution.predecessorRunId, resolution });
+  const { outcome } = publishDeliveryOrigin({ runDir, record });
+  if (outcome === 'conflict') return { ok: false, reason: 'conflict' };
+  return { ok: true, record, outcome };
+}

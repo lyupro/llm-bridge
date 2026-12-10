@@ -75,6 +75,7 @@ test('launcher owns its registered attempt through pre-start refusals until succ
   const refusals = [...source.matchAll(/\bwriteOwnedRefusal\(/g)];
   const unsafeBranch = source.indexOf('if (unsafe) {');
   const unsafeBranchEnd = source.indexOf('\n    }', unsafeBranch);
+  const origin = source.indexOf('const origin = recordDeliveryOrigin({');
   const spawnPromise = source.indexOf('const started = await new Promise(');
   const spawnError = source.indexOf("worker.once('error',", spawnPromise);
   const spawnErrorEnd = source.indexOf('\n      });', spawnError);
@@ -85,23 +86,28 @@ test('launcher owns its registered attempt through pre-start refusals until succ
 
   // OW-098 7.4f1: registration grants the mark, and successful spawn transfers responsibility.
   assert.ok(registration >= 0 && registration < registrationEnd && registrationEnd < own);
-  assert.equal(refusals.length, 2);
+  assert.equal(refusals.length, 3);
   assert.doesNotMatch(source, /\bwriteFailure\(/);
   assert.ok(own < unsafeBranch && unsafeBranch < refusals[0].index);
-  assert.ok(spawnPromise < spawnError && spawnError < refusals[1].index);
+  assert.ok(unsafeBranchEnd < origin && origin < refusals[1].index);
+  assert.ok(spawnPromise < spawnError && spawnError < refusals[2].index);
   assert.ok(spawnPromiseEnd < successfulSpawn && successfulSpawn < release && release < unref);
 
   // OW-098 7.4f2: wait for the shared refusal writer while the launcher still owns the attempt.
   const unsafeExit = source.indexOf('return EXIT.FAIL;', refusals[0].index);
-  const spawnRefused = source.indexOf('resolve(false)', refusals[1].index);
+  const originExit = source.indexOf('return EXIT.FAIL;', refusals[1].index);
+  const spawnRefused = source.indexOf('resolve(false)', refusals[2].index);
   assert.ok(refusals[0].index < unsafeExit && unsafeExit < unsafeBranchEnd);
-  assert.ok(refusals[1].index < spawnRefused && spawnRefused < spawnErrorEnd && spawnErrorEnd < spawnPromiseEnd);
+  assert.ok(refusals[1].index < originExit && originExit < spawnPromise);
+  assert.ok(refusals[2].index < spawnRefused && spawnRefused < spawnErrorEnd && spawnErrorEnd < spawnPromiseEnd);
   const unsafe = source.slice(unsafeBranch, unsafeBranchEnd);
+  const originConflict = source.slice(origin, originExit);
   const spawnFailure = source.slice(spawnError, spawnErrorEnd);
   const directReplyPrint = /\b(?:console\.\w+|process\.(?:stdout|stderr)\.write|deps\.writeStderr)\(\s*reply\b/;
   assert.match(unsafe, /\bawait\s+writeOwnedRefusal\(/);
+  assert.match(originConflict, /\bawait\s+writeOwnedRefusal\(/);
   assert.match(spawnFailure, /\}\)\.then\(\(\) => resolve\(false\), reject\)/);
-  for (const branch of [unsafe, spawnFailure]) {
+  for (const branch of [unsafe, originConflict, spawnFailure]) {
     assert.match(branch, /\bwriteOwnedRefusal\(\{\s*runDir,\s*agent: opts\.agent,\s*route: 'console',/);
     assert.doesNotMatch(branch, directReplyPrint);
   }
@@ -115,6 +121,6 @@ test('launcher owns its registered attempt through pre-start refusals until succ
   const handoffRefusal = source.indexOf('refuseLauncherHandoff(');
   const handoffExit = source.indexOf('return EXIT.FAIL;', handoffRefusal);
   const orderWrite = source.indexOf('writeWorkerOrder(');
-  assert.ok(unsafeBranchEnd < handoff && handoff < handoffRefusal);
+  assert.ok(originExit < handoff && handoff < handoffRefusal);
   assert.ok(handoffRefusal < handoffExit && handoffExit < orderWrite && orderWrite < spawnPromise);
 });

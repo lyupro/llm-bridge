@@ -1,7 +1,7 @@
 /**
  * Reserves the single automatic continuation child of a closed parent run in a fixed
  * write order (Plan_80 E15/E17, arbiters A12/A15, OW-098 D17/D18): child status, run ID,
- * repository identity, environment and resume artifacts, worker order, then parent link.
+ * repository identity, delivery origin, environment and resume artifacts, worker order, then parent link.
  * Worker startup belongs to the caller.
  */
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { disableFlags } from '../run-config.mjs';
 import { requireHeldAttemptGate } from './attempt-gate.mjs';
 import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { unsafeForCmd } from './codex-cmd.mjs';
+import { recordDeliveryOrigin } from './delivery-origin.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
 import { resumeWorkerFields, writeResumeArtifacts } from './resume-launch.mjs';
 import { markRunDirPath } from './run-id.mjs';
@@ -24,7 +25,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 
 export async function reserveRecoveryChild({
   parentDir, meta, readSession, platform = process.platform, now = () => new Date(), gate,
-}) {
+}, { recordOrigin = recordDeliveryOrigin } = {}) {
   if (gate !== undefined) {
     try {
       requireHeldAttemptGate(parentDir, gate);
@@ -115,6 +116,12 @@ export async function reserveRecoveryChild({
     },
     owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
   });
+  // D31 requires an undisputed origin record before the child can be advertised.
+  const origin = recordOrigin({
+    runDir: childDir, predecessorDir: parentDir,
+    expected: { runId: childRunId, orderId: parentOrder.order_id, threadId: inputs.thread_id },
+  });
+  if (!origin.ok) return refuse('delivery-origin-conflict');
   fs.writeFileSync(path.join(childDir, 'env.json'), envBytes);
   const kind = meta.situation?.kind;
   const situationKind = typeof kind === 'string' && /^[a-z][a-z-]*$/.test(kind)

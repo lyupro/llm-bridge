@@ -33,6 +33,7 @@ test('writes child status, run ID and fresh repository identity before inputs an
     const parentOrder = json(options.parentDir, 'worker.json');
     const write = fs.writeFileSync;
     const rename = fs.renameSync;
+    const link = fs.linkSync;
     const writes = [];
     const recording = mock.method(fs, 'writeFileSync', (file, ...args) => {
       if (path.basename(file) === 'worker.json') {
@@ -52,6 +53,10 @@ test('writes child status, run ID and fresh repository identity before inputs an
       writes.push(String(to));
       return rename(from, to);
     });
+    const originPublishing = mock.method(fs, 'linkSync', (from, to) => {
+      if (path.basename(to) === 'delivery-origin.json') writes.push(to);
+      return link(from, to);
+    });
     let result;
     const previousCwd = process.cwd();
     try {
@@ -61,10 +66,11 @@ test('writes child status, run ID and fresh repository identity before inputs an
       process.chdir(previousCwd);
       recording.mock.restore();
       publishing.mock.restore();
+      originPublishing.mock.restore();
     }
     assert.equal(result.reserved, true);
     const { childDir, order } = result;
-    assert.deepEqual(writes, ['status.json', RUN_ID_FILE, IDENTITY, 'env.json', 'task-original.md', 'schema.json',
+    assert.deepEqual(writes, ['status.json', RUN_ID_FILE, IDENTITY, 'delivery-origin.json', 'env.json', 'task-original.md', 'schema.json',
       'advisor-task.json', 'task.md', 'resume-note.md', 'worker.json'].map((name) => path.join(childDir, name))
       .concat(path.join(options.parentDir, 'status.json')));
     const child = json(childDir, 'status.json');

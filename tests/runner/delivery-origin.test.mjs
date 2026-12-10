@@ -135,7 +135,7 @@ for (const [label, prepare] of [
   ['body hash without the inclusion claim', ({ runDir }) => {
     const bytes = sendBody(runDir);
     const record = { ...JSON.parse(bytes), bodyIncludedAndWriteCompleted: null };
-    fs.rmSync(path.join(runDir, SEND_FILE));
+    fs.unlinkSync(path.join(runDir, SEND_FILE));
     publishRunBytesOnce(path.join(runDir, SEND_FILE), Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'));
   }],
   ['foreign send UUID with valid-looking hashes', ({ runDir }, root) => {

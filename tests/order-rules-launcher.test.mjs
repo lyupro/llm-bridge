@@ -157,9 +157,12 @@ test('launcher refusal reasons reach the shared console close while the launcher
   const launcher = read('launcher.mjs');
   const handoff = read('launcher-handoff.mjs');
   const refusal = read('owned-refusal.mjs');
-  const unsafe = launcher.slice(launcher.indexOf('if (unsafe)'), launcher.indexOf('const handoff = await'));
+  const unsafe = launcher.slice(launcher.indexOf('if (unsafe)'), launcher.indexOf('const origin = recordDeliveryOrigin'));
+  const originConflict = launcher.slice(launcher.indexOf('if (!origin.ok)'), launcher.indexOf('const handoff = await'));
   const spawn = launcher.slice(launcher.indexOf("worker.once('error'"), launcher.indexOf('releaseAttempt(runDir);'));
   assert.match(unsafe, /await writeOwnedRefusal\(\{[^]*route: 'console',[^]*reason: orderDiagnosticMessage\('cmd-argument-transport'/);
+  assert.match(originConflict, /await writeOwnedRefusal\(\{[^]*route: 'console',[^]*reason: orderDiagnosticMessage\('delivery-origin-conflict'\),\s*failure: \{ action: 'runner-fault', preStart: true \}/);
+  assert.doesNotMatch(originConflict, /\b(?:writeFailure|closeOwnedConsoleAttempt|console\.log)\(/);
   assert.match(spawn, /writeOwnedRefusal\(\{[^]*route: 'console', credential: handoff.credential, withdrawHandoff: true,[^]*reason: orderDiagnosticMessage\('run-worker-start-failure'/);
   assert.match(handoff, /return writeOwnedRefusal\(\{[^]*reason: refusal, route: 'console'/);
   const failureOptions = /failure: \{ action: 'runner-fault', extraLines: \[orderDiagnosticMessage\('codex-not-started'\)\], preStart: true \}/;
@@ -203,6 +206,7 @@ test('D6 launcher probe journals handwritten reason text in a separate child mar
       ['run-worker-start-failure', { message: 'arbitrary system error' }],
       ['repository-detached-after-abandoned-run', { run: 'arbitrary run', branch: 'arbitrary branch' }],
       ['codex-not-started', {}],
+      ['delivery-origin-conflict', {}],
     ]) checkOutgoingRefusal(orderDiagnosticMessage(key, values), 'launcher-probe');
     const text = orderRuleMessage('scope-pattern-refusal', {
       pattern: '/a.mjs', reason: 'hand-written launcher refusal', action,

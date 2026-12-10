@@ -162,7 +162,9 @@ test('D23 falls back to unmarked recovery on a volume that rejects marking', (t)
       return link(from, to);
     });
     const { reserved, reason, childDir, childRunId } = await reserveRecoveryChild(options);
-    assert.equal(probe.mock.callCount(), 1);
+    assert.deepEqual(probe.mock.calls.map(({ arguments: [from, to] }) =>
+      path.basename(from).startsWith('.settlement-probe-') ? 'settlement probe' : path.basename(to)),
+    ['settlement probe', 'delivery-origin.json']);
     assert.equal(reserved, true, reason);
     assertUnmarked(childDir);
     assert.equal(json(options.parentDir, 'status.json').recovery.child_run_id, childRunId);
