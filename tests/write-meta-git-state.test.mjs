@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
 import { collect } from '../src/home/lib/write-meta.mjs';
 import { worktreeSnapshot, reviewScope } from '../src/home/lib/runner/git-state.mjs';
 import { compareSnapshots, decodeSnapshot, SNAPSHOT_V2_HEADER } from '../src/home/lib/meta/snapshot-format.mjs';
@@ -251,7 +252,7 @@ test('reviewScope lists both exact names of a staged Cyrillic rename', (t) => {
   run('mv', '--', oldName, newName);
   assert.deepEqual(reviewScope(repo, 'uncommitted'), {
     label: 'uncommitted changes (staged, unstaged, untracked)',
-    diffCommand: 'git status --porcelain && git diff HEAD',
+    diffCommand: `${CLI_NAMES[0]} git-read status --binding <key>\n${CLI_NAMES[0]} git-read diff-head --binding <key>`,
     files: [newName, oldName],
     unmeasuredSubmodules: [],
     submoduleCoverage: 'complete',
@@ -270,13 +271,15 @@ test('reviewScope keeps commit and base labels while decoding exact names', (t) 
   commit();
   const sha = run('rev-parse', 'HEAD').trim();
   assert.deepEqual(reviewScope(repo, `base:${base}`), {
-    label: `branch changes against base ${base}`, diffCommand: `git diff ${base}...HEAD`, files: [file],
+    label: `branch changes against base ${base}`, diffCommand: `${CLI_NAMES[0]} git-read diff-base --binding <key>`, files: [file],
     unmeasuredSubmodules: [], submoduleCoverage: 'complete',
   });
-  assert.deepEqual(reviewScope(repo, `commit:${sha}`), {
-    label: `commit ${sha}`, diffCommand: `git show ${sha}`, files: [file],
-    unmeasuredSubmodules: [], submoduleCoverage: 'complete',
-  });
+  for (const ref of [sha, sha.slice(0, 12)]) {
+    assert.deepEqual(reviewScope(repo, `commit:${ref}`), {
+      label: `commit ${ref}`, diffCommand: `${CLI_NAMES[0]} git-read show --binding <key> --commit ${sha}`, files: [file],
+      unmeasuredSubmodules: [], submoduleCoverage: 'complete',
+    });
+  }
 });
 
 test('decoded Cyrillic run-folder names are excluded from snapshots and untracked scans', (t) => {

@@ -29,7 +29,8 @@ import { EXIT } from './exit-codes.mjs';
 import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
 import { checkGitReadCommand } from './git-read-preflight.mjs';
-import { gitReadPromptSuffix, startGitRead } from './worker-git-read.mjs';
+import { gitReadAttemptNotice } from './git-read-prompt.mjs';
+import { startGitRead } from './worker-git-read.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 const WORKER_DEPS = Object.freeze({
@@ -127,9 +128,10 @@ async function runPass(runDir, cfg, deps) {
   try {
     if (gitRead.note) fs.appendFileSync(path.join(runDir, 'stderr.log'), `${gitRead.note}\n`, 'utf8');
     const task = fs.readFileSync(path.join(runDir, 'task.md'), 'utf8');
+    const notice = AGENTS[cfg.agent].writes ? '' : gitReadAttemptNotice(gitRead.deliver ? gitRead.token : null);
     const run = await deps.runCodex(
       cfg.args,
-      task + (gitRead.deliver && gitRead.token ? gitReadPromptSuffix(gitRead.token) : ''),
+      task + notice,
       path.join(runDir, 'events.jsonl'),
       cfg.budget_minutes,
       { cwd: cfg.repo, watchdog, secrets: gitRead.token ? [gitRead.token] : [] },

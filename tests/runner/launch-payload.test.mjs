@@ -6,6 +6,7 @@ import { before, test } from 'node:test';
 import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
 import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { renderConventions } from '../../src/home/lib/runner/conventions.mjs';
+import { reviewGitReadCommands } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
 import { INSTRUCTIONS, resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { resumeWorkerFields } from '../../src/home/lib/runner/resume-launch.mjs';
@@ -23,7 +24,7 @@ const noQuestions = [];
 const scoutQuestions = [{ id: 'Q1', text: 'What is handed to Codex?', kind: 'startup-context' }];
 const reviewScope = {
   label: 'uncommitted changes (staged, unstaged, untracked)',
-  diffCommand: 'git status --porcelain && git diff HEAD',
+  diffCommand: reviewGitReadCommands({ kind: 'uncommitted' }),
   files: ['source.mjs', '.codex-conventions.md'],
   unmeasuredSubmodules: [],
   submoduleCoverage: 'complete',

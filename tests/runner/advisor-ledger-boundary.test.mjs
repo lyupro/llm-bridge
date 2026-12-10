@@ -43,7 +43,7 @@ for (const phase of ['scope', 'advise']) {
     const prompt = INSTRUCTIONS['codex-advisor']({ phase, decisions: ledger });
     assert.ok(prompt.includes('under `## Decision ledger`'));
     const original = INSTRUCTIONS['codex-advisor']({ phase });
-    assert.ok(original.includes('- Read ONLY the paths listed under `## Paths` and, in the advise phase, under `## Scope phase results`, plus `git log` / `git show` on those paths.'));
+    assert.ok(original.split('\n').includes('- Read ONLY the paths listed under `## Paths` and, in the advise phase, under `## Scope phase results`.'));
     for (const artifact of [null, {}, { decisions: null }, { decisions: 42 }]) {
       assert.equal(decisionLedgerSection(artifact), '');
       assert.equal(INSTRUCTIONS['codex-advisor']({ phase, decisions: artifact?.decisions }), original);

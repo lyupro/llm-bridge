@@ -261,7 +261,9 @@ test('both prompt phases preserve the read boundary, independent evidence and la
   for (const phase of ['scope', 'advise']) {
     const prompt = INSTRUCTIONS['codex-advisor']({ phase });
     for (const text of ['DESIGN before code exists', 'ONLY the paths listed under `## Paths`',
-      '`git log` / `git show` on those paths', 'Write nothing', 'do not spawn or delegate',
+      'and only if this attempt supplies a key.', 'and `show --commit` for history within the listed paths.',
+      'In advise, record it in `assumptions` or `open_questions`.', 'In scope, record it in `taken_on_trust`',
+      'Write nothing', 'do not spawn or delegate',
       'Prose fields cite code as `path:line`', 'ONE location per object', 'never a list inside `file`',
       'Locations are machine-checked for existence',
       'task carries no preference on purpose', 'agreeing without independent checks',

@@ -57,9 +57,11 @@ for (const [name, questions, hasWeb] of orders) {
 
 // OW-084 W4: non-web orders must retain their pre-change prompt bytes. Normalize only
 // the configured answer language so this regression guard is independent of host settings.
+// Baselines re-pinned for Plan_85 D29 (OW-120 slice 5a): the scout prompt deliberately gained the
+// shared git-read rules; web rules still stay out of non-web orders.
 for (const [kind, baseline] of [
-  [QUESTION_KIND.CODE_REQUIRED, 'cdf817cc89c6476eb04ac2c679fa3a584c09173e5b3eede4b9235416bdefe6a1'],
-  [QUESTION_KIND.STARTUP_CONTEXT, '389aaf2b7d533b41665d08c826b4f743d31a2c83c9895c08f4f15539fe2994a3'],
+  [QUESTION_KIND.CODE_REQUIRED, '916a898f775c8ded988f230d4581d06a7da9e1bac121427c9f6df254b52d7432'],
+  [QUESTION_KIND.STARTUP_CONTEXT, '4f4ff0ba4586ae46d8e74fe29eac1f0c5ec17d19a9326485bad17dc2ce9c576d'],
 ]) {
   test(`${kind} scout prompt is byte-identical to the pre-W4 baseline`, () => {
     const prompt = INSTRUCTIONS[AGENT]({}, undefined, [question(kind)]);

@@ -42,21 +42,6 @@ const allowedSites = [
     line: "fs.writeFileSync(path.join(runDir, 'diff.stat'), git(repoRoot, ['-c', 'core.quotepath=false', 'diff', '--stat']).stdout || '');",
     reason: 'Plan_73 D1: diff.stat is human-readable only (docs/artifact-formats.md).',
   },
-  {
-    file: 'src/home/lib/runner/git-state.mjs', literal: 'git status --porcelain && git diff HEAD',
-    line: "diffCommand: 'git status --porcelain && git diff HEAD',",
-    reason: 'diffCommand is a reviewer label, never executed.',
-  },
-  {
-    file: 'src/home/lib/runner/git-state.mjs', literal: 'git diff ${base}...HEAD',
-    line: 'diffCommand: `git diff ${base}...HEAD`,',
-    reason: 'diffCommand is a reviewer label, never executed.',
-  },
-  {
-    file: 'src/home/lib/runner/git-state.mjs', literal: 'git show ${sha}',
-    line: 'diffCommand: `git show ${sha}`,',
-    reason: 'diffCommand is a reviewer label, never executed.',
-  },
 ];
 
 function withoutComments(source) {

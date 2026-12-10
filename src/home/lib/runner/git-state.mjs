@@ -15,6 +15,7 @@ import { runsRoot } from './runs-root.mjs';
 import { commitNames, diffNames, listIndexedGitlinks, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
 import { submoduleContentRows } from './submodule-content.mjs';
 import { encodeSnapshot } from '../meta/snapshot-format.mjs';
+import { reviewGitReadCommands } from './git-read-prompt.mjs';
 
 export const MAX_LOG = 256 * 1024 * 1024;
 
@@ -124,7 +125,7 @@ export function reviewScope(repo, changeset) {
     const base = changeset.slice(5);
     return {
       label: `branch changes against base ${base}`,
-      diffCommand: `git diff ${base}...HEAD`,
+      diffCommand: reviewGitReadCommands({ kind: 'base' }),
       files: diffNames(repo, `${base}...HEAD`) ?? [],
       unmeasuredSubmodules: [],
       submoduleCoverage: 'complete',
@@ -132,10 +133,16 @@ export function reviewScope(repo, changeset) {
   }
   if (changeset.startsWith('commit:')) {
     const sha = changeset.slice(7);
+    const pinned = git(repo, ['rev-parse', '--verify', '--end-of-options', `${sha}^{commit}`]);
+    if (pinned.error || pinned.status !== 0) {
+      const detail = pinned.error?.message || pinned.stderr?.trim() || pinned.signal || `Git exited with status ${pinned.status}`;
+      throw new Error(`Cannot resolve commit review target ${JSON.stringify(sha)}: ${detail}`);
+    }
+    const commit = pinned.stdout.trim();
     return {
       label: `commit ${sha}`,
-      diffCommand: `git show ${sha}`,
-      files: commitNames(repo, sha) ?? [],
+      diffCommand: reviewGitReadCommands({ kind: 'commit', commit }),
+      files: commitNames(repo, commit) ?? [],
       unmeasuredSubmodules: [],
       submoduleCoverage: 'complete',
     };
@@ -145,7 +152,7 @@ export function reviewScope(repo, changeset) {
   const gitlinks = listIndexedGitlinks(repo);
   return {
     label: 'uncommitted changes (staged, unstaged, untracked)',
-    diffCommand: 'git status --porcelain && git diff HEAD',
+    diffCommand: reviewGitReadCommands({ kind: 'uncommitted' }),
     files,
     unmeasuredSubmodules: gitlinks ?? [],
     submoduleCoverage: gitlinks === null ? 'incomplete' : 'complete',

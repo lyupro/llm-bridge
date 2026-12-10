@@ -7,6 +7,7 @@ import { makeTempTree } from '../temp-tree.mjs';
 import { BRAND_HOME } from '../../src/home/lib/brand-home.mjs';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
+import { gitReadAttemptNotice } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
 import { setWorkerDir, getRun } from '../../src/home/lib/runner/run-context.mjs';
@@ -172,7 +173,7 @@ for (const status of ['OK', 'FAIL', 'LIMIT', 'UNAVAILABLE']) {
     assert.deepEqual(f.records, [f.parentDir]);
     assert.equal(read(f.parentDir, 'report.md'), 'parent report\n');
     assert.deepEqual(f.runs[0].args, f.cfg.args);
-    assert.equal(f.runs[0].task, 'parent frozen task\n');
+    assert.equal(f.runs[0].task, 'parent frozen task\n' + gitReadAttemptNotice(null));
     assert.equal(f.runs[0].budget, f.cfg.budget_minutes);
     assert.equal(f.runs[0].options.cwd, f.cfg.repo);
     assert.ok(f.runs[0].options.watchdog);
@@ -199,7 +200,7 @@ for (const childStatus of ['OK', 'FAIL', 'LIMIT', 'UNAVAILABLE']) {
     assert.equal(f.runs[1].options.cwd, f.order.repo);
     assert.ok(f.runs[1].options.watchdog);
     assert.equal(f.runs[1].budget, f.order.budget_minutes);
-    assert.equal(f.runs[1].task, 'child frozen task\n');
+    assert.equal(f.runs[1].task, 'child frozen task\n' + gitReadAttemptNotice(null));
     assert.equal(f.runs[1].eventsPath, path.join(f.childDir, 'events.jsonl'));
     assert.equal(read(f.parentDir, 'reply.txt'), `${renderReply(f.parentDir, f.cfg.agent, f.metas.get(f.parentDir))}\n`);
     assert.equal(read(f.childDir, 'reply.txt'), 'child collected reply\n');

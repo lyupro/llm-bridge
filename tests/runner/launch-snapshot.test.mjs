@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
+import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
 import { ENV_KEYS } from '../../src/home/lib/package-identity.mjs';
 import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
@@ -150,7 +151,8 @@ for (const [name, agent, fields, names] of [
   ['build', 'codex-build', { opts: { scopePatterns: ['src/a.mjs', 'src/b.mjs'], scopeNewPatterns: ['src/b.mjs'] } },
     ['scope.txt', ...baseFiles]],
   ['review', 'codex-review', { reviewScope: {
-    label: 'uncommitted changes', diffCommand: 'git diff HEAD', files: ['src/a.mjs'],
+    label: 'uncommitted changes', files: ['src/a.mjs'],
+    diffCommand: ['status', 'diff-head'].map((op) => `${CLI_NAMES[0]} git-read ${op} --binding <key>`).join('\n'),
     unmeasuredSubmodules: ['modules/child'], submoduleCoverage: 'complete',
   } }, ['scope.txt', ...baseFiles]],
   ['advisor', 'codex-advisor', { opts: { phase: 'advise' }, advisorTask: { decisions: 'Keep the résumé.' } },
@@ -180,6 +182,9 @@ for (const [name, agent, fields, names] of [
       const scopeText = snapshot.files.find((file) => file.name === 'scope.txt').bytes.toString('utf8');
       const taskMarkdown = snapshot.files.find((file) => file.name === 'task.md').bytes.toString('utf8');
       assert.equal(scopeText, [label, diffCommand, ...files, ''].join('\n'));
+      assert.doesNotMatch(scopeText, /\bgit (?:status|diff|log|show)\b/);
+      for (const call of diffCommand.split('\n')) assert.ok(taskMarkdown.includes(`  - \`${call}\``));
+      assert.match(taskMarkdown, /git-evidence-unavailable.*the review is incomplete/);
       assert.match(taskMarkdown, /Submodules \(internal changes unmeasured\):\n[^\n]+\n- modules\/child\n/);
     }
 

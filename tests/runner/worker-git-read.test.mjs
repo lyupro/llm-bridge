@@ -10,25 +10,20 @@ import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { gitReadRegistryDir, launchIdHash, resolveBinding, tokenKey } from '../../src/home/lib/runner/git-binding.mjs';
 import { disarmGitReadLaunch, markArmedGitReadLaunches } from '../../src/home/lib/runner/git-read-crash-target.mjs';
+import { gitReadAttemptNotice } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { launchRetirementMarked } from '../../src/home/lib/runner/git-read-retire-marker.mjs';
 import { setWorkerDir } from '../../src/home/lib/runner/run-context.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
-import { GIT_READ_KEY_DELIVERY, gitReadPromptSuffix, startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
+import { GIT_READ_KEY_DELIVERY, startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
 import { exitCodeFor } from '../../src/home/lib/write-meta.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const now = () => new Date('2026-12-06T20:00:00.000Z');
 const agent = Object.keys(AGENTS).find((name) => !AGENTS[name].writes);
 
-test('D33 keeps delivery off and the prompt suffix explains the run key', () => {
-  const token = 'fixture-git-read-key';
-  const suffix = gitReadPromptSuffix(token);
+test('D40 keeps key delivery off', () => {
   assert.equal(GIT_READ_KEY_DELIVERY, false);
-  assert.ok(suffix.includes(token));
-  assert.match(suffix, /--binding <key> to llm-bridge git-read <operation>/);
-  assert.match(suffix, /valid only for this run/);
-  assert.match(suffix, /must not be written into files or reports/);
 });
 
 function fixture() {
@@ -224,6 +219,27 @@ test('a pass with failed activation records a pre-start failure without calling 
   assert.equal(exit, exitCodeFor('FAIL'));
 });
 
+test('every read-only role gets the no-key notice on resume, and build gets no notice', async () => {
+  for (const [agentName, { writes }] of Object.entries(AGENTS)) {
+    const runDir = makeTempTree('worker-git-read-resume-');
+    const task = 'Resume the frozen task\n';
+    const args = ['exec', 'resume', 'fixture-thread'];
+    fs.writeFileSync(path.join(runDir, 'worker.json'), JSON.stringify({ agent: agentName, repo: runDir, args }), 'utf8');
+    fs.writeFileSync(path.join(runDir, 'task.md'), task, 'utf8');
+    setWorkerDir(runDir);
+    const stop = new Error('Fixture stops after capturing the prompt');
+    await assert.rejects(worker(runDir, {
+      admitWorker: async () => ({ admitted: true }),
+      async runCodex(passedArgs, prompt, _eventsPath, _budget, { secrets }) {
+        assert.deepEqual(passedArgs, args);
+        assert.deepEqual(secrets, []);
+        assert.equal(prompt, task + (writes ? '' : gitReadAttemptNotice(null)), agentName);
+        throw stop;
+      },
+    }), (error) => error === stop);
+  }
+});
+
 test('a pass logs malformed delivery before Codex, scrubs the withheld key and retires it when Codex throws', async (t) => {
   const f = fixture();
   const previousStateDir = BRAND_HOME.stateDir;
@@ -246,13 +262,14 @@ test('a pass logs malformed delivery before Codex, scrubs the withheld key and r
     admitWorker: async () => ({ admitted: true }),
     async runCodex(passedArgs, passedTask, eventsPath, budget, options) {
       assert.deepEqual(passedArgs, args);
-      assert.equal(passedTask, task);
+      assert.equal(passedTask, task + gitReadAttemptNotice(null));
       assert.match(fs.readFileSync(stderrLog, 'utf8'), /^Existing runner line\n[^\r\n]*git_read\.delivery\.enabled[^\r\n]*\n$/);
       assert.equal(eventsPath, path.join(f.runDir, 'events.jsonl'));
       assert.equal(budget, order.budget_minutes);
       assert.deepEqual(Object.keys(options).sort(), ['cwd', 'secrets', 'watchdog']);
       assert.equal(options.cwd, order.repo);
       assert.equal(options.secrets.length, 1);
+      assert.ok(!passedTask.includes(options.secrets[0]));
       liveFiles = fs.readdirSync(registry);
       assert.equal(liveFiles.length, 2);
       assert.ok(liveFiles.includes(`${tokenKey(options.secrets[0])}.json`));
@@ -285,7 +302,7 @@ test('a pass uses enabled order permission to deliver the same key it supplies f
     admitWorker: async () => ({ admitted: true }),
     async runCodex(_args, prompt, _eventsPath, _budget, { secrets }) {
       assert.equal(secrets.length, 1);
-      assert.equal(prompt, task + gitReadPromptSuffix(secrets[0]));
+      assert.equal(prompt, task + gitReadAttemptNotice(secrets[0]));
       assert.equal(fs.existsSync(path.join(f.runDir, 'stderr.log')), false);
       throw failure;
     },

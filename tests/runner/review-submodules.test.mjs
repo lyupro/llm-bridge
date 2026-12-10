@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 import { gitEnv, gitExecutable } from '../../src/home/lib/runner/git-exec.mjs';
 import { reviewScope } from '../../src/home/lib/runner/git-state.mjs';
@@ -98,7 +99,7 @@ test('an uncommitted review with no gitlinks keeps the original empty prompt lin
     const scope = reviewScope(repo, 'uncommitted');
     assert.deepEqual(scope, {
       label: 'uncommitted changes (staged, unstaged, untracked)',
-      diffCommand: 'git status --porcelain && git diff HEAD',
+      diffCommand: `${CLI_NAMES[0]} git-read status --binding <key>\n${CLI_NAMES[0]} git-read diff-head --binding <key>`,
       files: [],
       ...noSubmodules,
     });

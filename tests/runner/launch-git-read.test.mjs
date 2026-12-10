@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { runGit } from '../../src/home/lib/runner/git-exec.mjs';
+import { reviewGitReadCommands } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { prepareGitRead } from '../../src/home/lib/runner/launch-git-read.mjs';
 import { withTempTree } from '../temp-tree.mjs';
@@ -61,7 +62,7 @@ test('D32 keeps the historical scope and grant pinned after the base branch move
   assert.notEqual(git(repoRoot, 'rev-parse', 'review-base'), base);
   assert.deepEqual(prepareReview(repoRoot, 'base:review-base').reviewScope.files, []);
   assert.equal(reviewScope.label, `branch changes against base ${base}`);
-  assert.equal(reviewScope.diffCommand, `git diff ${base}...HEAD`);
+  assert.equal(reviewScope.diffCommand, reviewGitReadCommands({ kind: 'base' }));
   assert.deepEqual(reviewScope.files, ['changed.txt']);
   assert.deepEqual(gitReadGrant, {
     paths: { kind: 'listed', list: ['changed.txt'] },
@@ -76,7 +77,7 @@ test('D32 expands a short commit ID for the review scope and grant', () => withT
   const commit = git(repoRoot, 'rev-parse', 'HEAD');
   const { reviewScope, gitReadGrant } = prepareReview(repoRoot, `commit:${commit.slice(0, 12)}`);
   assert.equal(reviewScope.label, `commit ${commit}`);
-  assert.equal(reviewScope.diffCommand, `git show ${commit}`);
+  assert.equal(reviewScope.diffCommand, reviewGitReadCommands({ kind: 'commit', commit }));
   assert.deepEqual(reviewScope.files, ['changed.txt']);
   assert.deepEqual(gitReadGrant.target, { kind: 'commit', commit });
   assert.deepEqual(gitReadGrant.operations, ['show']);

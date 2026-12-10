@@ -11,6 +11,7 @@ import { parseJsonText, readJsonFileSync } from '../../src/home/lib/json-file.mj
 import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
 import { GIT_READ_PROTOCOL, gitReadRegistryDir, tokenKey } from '../../src/home/lib/runner/git-binding.mjs';
 import { inheritGitReadGrant } from '../../src/home/lib/runner/git-read-inherit.mjs';
+import { gitReadAttemptNotice } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import {
   GIT_READ_EXPIRY_GRACE_MINUTES,
   publishGitReadBinding,
@@ -18,9 +19,7 @@ import {
 import { markLaunchRetiring } from '../../src/home/lib/runner/git-read-retire-marker.mjs';
 import { retireRunGitRead } from '../../src/home/lib/runner/git-read-retire-run.mjs';
 import { gitRead } from '../../src/home/lib/runner/git-read.mjs';
-import {
-  GIT_READ_KEY_DELIVERY, gitReadPromptSuffix, startGitRead,
-} from '../../src/home/lib/runner/worker-git-read.mjs';
+import { GIT_READ_KEY_DELIVERY, startGitRead } from '../../src/home/lib/runner/worker-git-read.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { NOW, refused } from './git-binding-fixture.mjs';
 
@@ -66,14 +65,14 @@ function rolloutKeys(token) {
   const codexHome = makeTempTree('d33-codex-home-');
   const file = path.join(codexHome, 'rollout-d33.jsonl');
   const entries = [
-    { type: 'user_message', text: `Review the change.${gitReadPromptSuffix(token)}` },
+    { type: 'user_message', text: `Review the change.${gitReadAttemptNotice(token)}` },
     { type: 'shell_command', command: `llm-bridge git-read status --binding ${token}` },
   ];
   fs.writeFileSync(file, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`, 'utf8');
   const [prompt, shell] = fs.readFileSync(file, 'utf8').trimEnd().split('\n')
     .map((line) => parseJsonText(file, line));
   return [
-    ['prompt', extractKey(prompt.text, /The git-read key for this run is (\S+?)\./)],
+    ['prompt', extractKey(prompt.text, /The git-read key for this attempt is (\S+?)\./)],
     ['shell command', extractKey(shell.command, /^llm-bridge git-read status --binding (\S+)$/)],
   ];
 }
