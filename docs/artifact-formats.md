@@ -240,6 +240,26 @@ count and its predecessors (keeping `chain = null` when `run` is `null`); the sc
 startup-context coordinate, and advisor command-evidence checks now use `chain` (see
 [verdict checks 12–13](verdict.md#resolvestatus-order)).
 
+### Git-read evidence summary (`git_read_evidence`)
+
+Plan_85 D41 defines this summary for `meta.json`. Slice 5c1b will attach it to the record.
+
+| Field | Value |
+| --- | --- |
+| `version`, `launch_id`, `digest` | Summary format version (`1`), attempt launch ID, and frozen binding record digest. |
+| `required`, `missing` | Operation names required by the frozen review grant and those with no credited call. |
+| `credited` | Calls with `operation`, `item_id`, `output_bytes`, and `output_sha256` computed from the exact UTF-8 captured output, including any final newline. |
+| `uncredited` | Git-read mentions with `operation` (or `null`), `item_id`, and a short `refused` reason code. |
+| `capture_lost` | First capture loss reason, or `null`. Further calls earn no credit after a loss. |
+| `delivery` | Always `unverified` in version 1. Completeness of the model-facing response remains unproven until live transport acceptance. |
+
+A call earns credit only when a completed Codex command item exits zero and invokes the configured CLI
+with the attempt binding key and the exact operands for the whole grant. A `--paths` override or extra
+shell syntax disqualifies the call. Its output must be a single successful JSON response for that operation,
+with a string result and a receipt matching the launch ID, binding digest, and protocol version.
+`credited` keeps the first proven call per operation; `uncredited` keeps the first 32 refused calls, so a
+run of failed attempts never hides a later proven one. The summary excludes the binding key and raw command and output text.
+
 ### Per-pass model output
 
 OW-066 B1 records `pass_output` independently of verdicts, grants, replies and Action rows.
