@@ -1,7 +1,9 @@
 /** Computes what one launch hands Codex without writing run artifacts or creating a run folder. */
+import { AGENTS } from '../agents.mjs';
 import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
 import { arbiterInputSection } from './arbiter-launch.mjs';
 import { codexArgs, runProfile } from './codex-args.mjs';
+import { READ_PROMPT_PROTOCOL } from './git-read-prompt.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
 import { questionsFromTexts, questionListLines } from './question-kind.mjs';
 import { resumeLaunchBytes, resumeWorkerFields } from './resume-launch.mjs';
@@ -22,6 +24,7 @@ export function buildLaunchPayload({
       schemaText: resumeBytes.schemaText,
       codexArgv: resumedWorker.args,
       profile: resumedWorker.profile,
+      readPromptProtocol: resumeInputs.read_prompt_protocol,
       resumedWorker,
       resumeBytes,
     };
@@ -79,6 +82,7 @@ export function buildLaunchPayload({
     taskMarkdown: `${sections.join('\n\n')}\n`,
     schemaText: `${JSON.stringify(schemaFor(opts.agent, opts.phase), null, 2)}\n`,
     profile,
+    readPromptProtocol: AGENTS[opts.agent].writes === false ? READ_PROMPT_PROTOCOL : null,
     codexArgv: codexArgs(launchOpts, runDir, isGitRepo, profile, isolationFlags),
   };
 }

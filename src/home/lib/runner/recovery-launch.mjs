@@ -163,6 +163,7 @@ export function reserveRecoveryChild({
     repo: parentOrder.repo, isGitRepo: parentOrder.is_git_repo, launcherPid: process.pid,
     phase: parentOrder.phase, budgetMinutes: budgetMs / 60000,
     silencePolicy: parentOrder.silence_policy, recoveryPolicy: parentOrder.recovery_policy,
+    readPromptProtocol: parentOrder.read_prompt_protocol,
     scopeNew: parentOrder.scope_new, ...fields, gitRead,
   };
   writeWorkerOrder(childDir, orderFields);

@@ -19,6 +19,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
   "phase": "default",
   "budget_minutes": 25,
   "git_read": null,
+  "read_prompt_protocol": null,
   "silence_policy": {
     "version": 1,
     "role": "build",
@@ -68,6 +69,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
 | `phase` | always | The resolved run phase. It travels with the job so the recorded run and its verdict retain the phase the launcher selected. |
 | `budget_minutes` | always | Run time limit in minutes, resolved once from the configured budget map by `(role, phase)` and frozen into this order. `budgets.mjs` normalizes the role's phase map; the worker uses this value and never rereads the config. When it expires, the worker kills Codex and writes the verdict itself. |
 | `git_read` | binding reference or `null` | Key-free reference to the launch's verified binding record (Plan_85 D32). A missing or `null` value skips activation. |
+| `read_prompt_protocol` | always on fresh launches | The launcher records `READ_PROMPT_PROTOCOL` when it renders a fresh read-only task and `null` for `codex-build` (Plan_85 D29). Manual resumes and automatic recovery children carry the parent's field unchanged. A read-only parent with a missing, invalid, or non-current value is refused before a child folder is created. Start a protected run with a new order id or a `retry:` grant. |
 | `silence_policy` | always | Versioned policy and calibration evidence resolved from the package-owned agent registry before spawn (Plan_80 S2/E12). Copied verbatim into `meta.json`; the worker reads `threshold_ms` for the silence watchdog, without changing verdict or reply logic. A `null` threshold means not calibrated. See [artifact formats](artifact-formats.md#silence-policy). |
 | `recovery_policy` | always | Recovery policy resolved by the launcher before worker spawn (Plan_80 E15/O2a): `version`, `role`, `phase`, `budget_ms` (positive milliseconds or `null` when uncalibrated), `enabled` (the package switch), `calibration` (evidence record or `null`), `brake` (`key`, `value`, `source`), and `watchdog` (below). Since Plan_80 E25, watchdog `arming` is only `off` or `shadow`, the shadow reason is `stopping-retired`, and `armed_switch` is always `false`, retained only for record compatibility. Copied verbatim into `meta.json`; the worker reads `watchdog.arming` for the silence watchdog, without changing verdict or reply logic. |
 | `scope_new` | always (an empty list if the flag was absent) | Paths from `--scope-new`: files that do not exist at startup and that the run creates. Only for `codex-build`. They are recorded so that months later it remains clear which missing paths were declared intentionally rather than accepted by mistake. |

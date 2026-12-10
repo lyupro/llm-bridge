@@ -1072,6 +1072,7 @@ and other identities are never returned.
 - `status.json` answers “is the process running, and how did it end?”
 - `meta.json` answers “why was this verdict reached, and what supports it?”
 - `git-read-preflight.json` records the launcher's D38 handshake outcome for a read-only run.
+- `worker.json#read_prompt_protocol` records the protocol of the frozen read-only task prompt (Plan_85 D29). Fresh build orders carry `null`. Read-only replays require the current version and preserve the parent's stamp. See [the worker contract](worker-contract.md#what-the-launcher-writes).
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
   refusals from a live run. If temporary flag evidence cannot be removed, the runner appends

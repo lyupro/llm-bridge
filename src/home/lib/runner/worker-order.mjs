@@ -5,7 +5,7 @@
  * worker never re-reads the CLI or the configuration — a run that consulted config.json twice could
  * end up honouring two different limits. It carries `agent`, `slug`, `order_id`, `repo`,
  * `is_git_repo`, `launcher_pid`, `phase`, `budget_minutes`, `silence_policy`, `recovery_policy`,
- * `scope_new`, `profile`, `resume`, `args` and `git_read`. worker.mjs reads `repo`, `agent`, `args`,
+ * `scope_new`, `profile`, `read_prompt_protocol`, `resume`, `args` and `git_read`. worker.mjs reads `repo`, `agent`, `args`,
  * `is_git_repo` and `budget_minutes`. It reads `git_read` to verify the binding (Plan_85 D32)
  * and its `delivery` permission (D39) before activation. The rest is deliberate: those
  * fields are what a run folder read back months later needs in order to explain itself — which
@@ -32,6 +32,7 @@ export function workerOrder({
   recoveryPolicy,
   scopeNew,
   profile,
+  readPromptProtocol,
   resume,
   args,
   gitRead,
@@ -54,6 +55,7 @@ export function workerOrder({
     // whose configured model had never been read, which is how a pinned profile went unnoticed for
     // three releases (2026-08-26).
     profile,
+    read_prompt_protocol: readPromptProtocol,
     resume: resume ?? null,
     args,
     git_read: gitRead == null ? null : {

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { decodeBindingRecord } from '../../src/home/lib/runner/git-binding.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { GIT_READ_RECORD_FILE, publishGitReadBinding } from '../../src/home/lib/runner/git-read-publish.mjs';
 import { reserveRecoveryChild } from '../../src/home/lib/runner/recovery-launch.mjs';
 import { writeWorkerOrder } from '../../src/home/lib/runner/worker-order.mjs';
@@ -60,6 +61,7 @@ function parentRun(root, grant) {
   writeWorkerOrder(parentDir, {
     agent, phase, slug: status.slug, orderId: status.order_id, repo: root, isGitRepo: true,
     budgetMinutes: 25, recoveryPolicy: { budget_ms: 12 * 60_000 }, gitRead,
+    readPromptProtocol: READ_PROMPT_PROTOCOL,
     profile: { model: 'frozen-test-model', effort: 'high', speed: 'fast' }, args: ['old'],
   });
   return {

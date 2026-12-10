@@ -7,6 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { makeTempTree } from '../temp-tree.mjs';
 import { validScope } from '../meta/advisor-fixtures.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { passGate } from '../../src/home/lib/runner/pass-gate.mjs';
 import { orderRuleMessage } from '../../src/home/lib/order-rules.mjs';
 
@@ -52,7 +53,10 @@ function run(tree, name, outcome, extra = {}) {
       stop: { trigger: 'deadline', tree_stop: { state: 'stopped' },
         session: { state: 'observed', last_record_at: STOP } },
     }),
-    'worker.json': JSON.stringify({ profile: { model: 'fixture-model', effort: 'high' } }),
+    'worker.json': JSON.stringify({
+      profile: { model: 'fixture-model', effort: 'high' },
+      read_prompt_protocol: READ_PROMPT_PROTOCOL,
+    }),
     'events.jsonl': `${JSON.stringify({ type: 'thread.started', thread_id: tree.thread })}\n`,
     'task-original.md': TASK,
     'schema.json': '{"type":"object"}\n',

@@ -135,3 +135,5 @@ export const expectedArbiterRules = {
     'At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. ' +
     'For disagreement, at least one must recommend a different option from Position.',
 };
+
+export const expectedReadPromptProtocolReasons = ['prompt-predates-git-read'];

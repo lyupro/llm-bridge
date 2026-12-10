@@ -6,6 +6,7 @@ import { before, test } from 'node:test';
 import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
 import { ENV_KEYS } from '../../src/home/lib/package-identity.mjs';
 import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 let fixtureRoot;
@@ -99,6 +100,7 @@ function legacyOrderFields(input, payload, launcherPid) {
     },
     scopeNew: opts.scopeNewPatterns,
     profile: payload.profile,
+    readPromptProtocol: payload.readPromptProtocol,
     ...(payload.resumedWorker ? { resume: payload.resumedWorker.resume } : {}),
     args: payload.codexArgv,
   };
@@ -106,6 +108,7 @@ function legacyOrderFields(input, payload, launcherPid) {
 
 const resumeInputs = {
   agent: 'codex-advisor',
+  read_prompt_protocol: READ_PROMPT_PROTOCOL,
   thread_id: '98f08771-3b73-416c-9af7-823807779859',
   profile: {
     model: '', model_source: 'codex default',

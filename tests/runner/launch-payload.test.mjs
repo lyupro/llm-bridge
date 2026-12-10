@@ -6,7 +6,7 @@ import { before, test } from 'node:test';
 import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
 import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { renderConventions } from '../../src/home/lib/runner/conventions.mjs';
-import { reviewGitReadCommands } from '../../src/home/lib/runner/git-read-prompt.mjs';
+import { READ_PROMPT_PROTOCOL, reviewGitReadCommands } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
 import { INSTRUCTIONS, resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { resumeWorkerFields } from '../../src/home/lib/runner/resume-launch.mjs';
@@ -247,6 +247,7 @@ test('builds a resume payload using frozen inputs without a prior run folder', (
     agent: 'codex-scout',
     thread_id: '11111111-2222-4333-8444-555555555555',
     profile: { effort: 'high' },
+    read_prompt_protocol: READ_PROMPT_PROTOCOL,
     files,
   };
   const resumedWorker = resumeWorkerFields({
@@ -264,6 +265,7 @@ test('builds a resume payload using frozen inputs without a prior run folder', (
     schemaText,
     codexArgv: resumedWorker.args,
     profile: input.resumeInputs.profile,
+    readPromptProtocol: READ_PROMPT_PROTOCOL,
     resumedWorker,
     resumeBytes: { files, taskMarkdown, schemaText, note: taskText },
   });

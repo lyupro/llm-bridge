@@ -8,6 +8,7 @@ import { arbiterInputDecision, arbiterInputOrRefuse } from '../../src/home/lib/r
 import { RunnerUsageError, withActionRow } from '../../src/home/lib/runner/args.mjs';
 import { attach } from '../../src/home/lib/runner/attach.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { inspectAttachTarget } from '../../src/home/lib/runner/attach-target.mjs';
 import { passDecision, passGate } from '../../src/home/lib/runner/pass-gate.mjs';
 import { TASK_HASH_SCHEME } from '../../src/home/lib/meta/chain.mjs';
@@ -137,7 +138,7 @@ test('a stopped arbitration with frozen inputs offers resume and accepts a plain
   const repeat = { ...input, attachAt: () => null };
   assert.doesNotMatch((await passDecision(repeat)).refusal.text, /resume:/);
   for (const [name, raw] of Object.entries({
-    'worker.json': '{"profile":{}}',
+    'worker.json': JSON.stringify({ profile: {}, read_prompt_protocol: READ_PROMPT_PROTOCOL }),
     'events.jsonl': JSON.stringify({ type: 'thread.started', thread_id: thread }) + '\n',
     'task-original.md': arbiterBrief,
     'schema.json': '{"type":"object"}',

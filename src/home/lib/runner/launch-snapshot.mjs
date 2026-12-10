@@ -32,7 +32,8 @@ export function buildLaunchSnapshot({
 }) {
   if (typeof platform !== 'string' || platform.length === 0) throw new TypeError('Launch snapshot requires a platform.');
   const {
-    reviewScope, questions, taskMarkdown, schemaText, codexArgv, profile: payloadProfile, resumedWorker, resumeBytes,
+    reviewScope, questions, taskMarkdown, schemaText, codexArgv, profile: payloadProfile, readPromptProtocol,
+    resumedWorker, resumeBytes,
   } = buildLaunchPayload({
     opts: { ...opts, models: opts.models || runEnv.models },
     taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,
@@ -78,6 +79,7 @@ export function buildLaunchSnapshot({
     },
     scopeNew: structuredClone(opts.scopeNewPatterns),
     profile,
+    readPromptProtocol,
     ...(resumedWorker ? { resume: resumedWorker.resume } : {}),
     args: codexArgv,
   };

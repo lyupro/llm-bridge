@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { expectedReadPromptProtocolReasons } from '../order-guard/expected-data.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
 
 const profile = {
@@ -34,7 +36,7 @@ function fixture(root, overrides = {}) {
     continued_from: 'earlier-run', retry_of: 'failed-sibling', ...overrides,
   };
   writeJson(runDir, 'status.json', status);
-  writeJson(runDir, 'worker.json', { profile, agent: status.agent });
+  writeJson(runDir, 'worker.json', { profile, agent: status.agent, read_prompt_protocol: READ_PROMPT_PROTOCOL });
   write(runDir, 'events.jsonl', `${JSON.stringify({ type: 'thread.started', thread_id: 'frozen-thread' })}\n`);
   writeJson(runDir, 'meta.json', { session_id: 'frozen-thread' });
   write(runDir, 'task.md', task);
@@ -62,7 +64,7 @@ test('worker repository accepts platform-equivalent case and separators', async 
   await withTempTree('resume-inputs-', (root) => {
     const { runDir } = fixture(root);
     const repo = process.platform === 'win32' ? 'c:\\FROZEN\\REPO\\' : 'C:/frozen/repo/';
-    writeJson(runDir, 'worker.json', { profile, repo });
+    writeJson(runDir, 'worker.json', { profile, repo, read_prompt_protocol: READ_PROMPT_PROTOCOL });
     assert.equal(readResumeInputs(runDir).ok, true);
   });
 });
@@ -70,7 +72,7 @@ test('worker repository accepts platform-equivalent case and separators', async 
 test('worker repository differing from status refuses frozen replay', async () => {
   await withTempTree('resume-inputs-', (root) => {
     const { runDir } = fixture(root);
-    writeJson(runDir, 'worker.json', { profile, repo: 'C:/another/repo' });
+    writeJson(runDir, 'worker.json', { profile, repo: 'C:/another/repo', read_prompt_protocol: READ_PROMPT_PROTOCOL });
     expectReasons(runDir, ['repo-mismatch']);
   });
 });
@@ -79,7 +81,7 @@ for (const repo of [undefined, '', '   ']) {
   test(`worker without a non-empty repository adds no reason (${String(repo)})`, async () => {
     await withTempTree('resume-inputs-', (root) => {
       const { runDir } = fixture(root);
-      writeJson(runDir, 'worker.json', { profile, repo });
+      writeJson(runDir, 'worker.json', { profile, repo, read_prompt_protocol: READ_PROMPT_PROTOCOL });
       assert.equal(readResumeInputs(runDir).ok, true);
     });
   });
@@ -94,6 +96,7 @@ test('complete advisor advise run returns every frozen field and exact original 
       inputs: {
         agent: status.agent, phase: status.phase, slug: status.slug, order_id: status.order_id,
         repo: status.repo, task_hash: status.task_hash, task_hash_scheme: status.task_hash_scheme,
+        read_prompt_protocol: READ_PROMPT_PROTOCOL,
         continued_from: status.continued_from, profile, thread_id: 'frozen-thread',
         files: { 'task-original.md': task, 'schema.json': schema, 'advisor-task.json': advisorTask },
       },
@@ -179,8 +182,9 @@ for (const content of [undefined, '{broken']) {
 }
 
 for (const key of ['agent', 'order_id', 'phase', 'repo', 'task_hash']) {
-  for (const value of [undefined, '', '   ']) {
-    test(`status-incomplete alone for ${key} = ${String(value)}`, async () => {
+  const invalidValues = key === 'agent' ? [undefined, '', '   ', { toString: null }] : [undefined, '', '   '];
+  for (const value of invalidValues) {
+    test(`status-incomplete alone for ${key} = ${JSON.stringify(value)}`, async () => {
       await withTempTree('resume-inputs-', (root) => {
         const { runDir } = fixture(root, { [key]: value });
         expectReasons(runDir, ['status-incomplete']);
@@ -214,7 +218,7 @@ for (const value of [undefined, null, [], 'model', 1, false]) {
   test(`profile-missing alone for non-object profile ${JSON.stringify(value)}`, async () => {
     await withTempTree('resume-inputs-', (root) => {
       const { runDir } = fixture(root);
-      writeJson(runDir, 'worker.json', { profile: value });
+      writeJson(runDir, 'worker.json', { profile: value, read_prompt_protocol: READ_PROMPT_PROTOCOL });
       expectReasons(runDir, ['profile-missing']);
     });
   });
@@ -284,7 +288,10 @@ for (const [agent, name, content] of [
 }
 
 // Plan_80 E13/O3 fixes this order so callers receive all applicable diagnostics deterministically.
-for (const worker of ['{broken', '{}']) {
+for (const [worker, orderReasons] of [
+  ['{broken', ['worker-order-unreadable']],
+  ['{}', ['profile-missing', ...expectedReadPromptProtocolReasons]],
+]) {
   test(`all applicable reasons retain the fixed order with worker ${worker}`, async () => {
     await withTempTree('resume-inputs-', (root) => {
       const { runDir } = fixture(root, { order_id: '' });
@@ -294,7 +301,7 @@ for (const worker of ['{broken', '{}']) {
       write(runDir, 'schema.json', '{broken');
       fs.unlinkSync(path.join(runDir, 'advisor-task.json'));
       expectReasons(runDir, [
-        'status-incomplete', worker === '{}' ? 'profile-missing' : 'worker-order-unreadable',
+        'status-incomplete', ...orderReasons,
         'thread-unavailable', 'thread-mismatch', 'artifact-missing:task.md',
         'artifact-malformed:schema.json', 'artifact-missing:advisor-task.json',
       ]);
@@ -306,7 +313,7 @@ test('BOM JSON boundaries, truncated events and current configuration preserve t
   await withTempTree('resume-inputs-', (root) => {
     const { runDir, status } = fixture(root);
     write(runDir, 'status.json', `\ufeff${JSON.stringify(status)}`);
-    write(runDir, 'worker.json', `\ufeff${JSON.stringify({ profile })}`);
+    write(runDir, 'worker.json', `\ufeff${JSON.stringify({ profile, read_prompt_protocol: READ_PROMPT_PROTOCOL })}`);
     write(runDir, 'meta.json', '\ufeff{"session_id":"frozen-thread"}');
     write(runDir, 'advisor-task.json', `\ufeff${advisorTask}`);
     fs.appendFileSync(path.join(runDir, 'events.jsonl'), '{"type":');

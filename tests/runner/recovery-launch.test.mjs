@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { mock } from 'node:test';
+import { expectedReadPromptProtocolReasons } from '../order-guard/expected-data.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { CONFIG_PATH, disableFlags } from '../../src/home/lib/run-config.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { writeResumeArtifacts } from '../../src/home/lib/runner/resume-launch.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
 import { reserveRecoveryChild } from '../../src/home/lib/runner/recovery-launch.mjs';
@@ -13,7 +16,7 @@ const THREAD = '12345678-1234-1234-1234-123456789abc';
 const STOPPED_AT = '2026-10-16T10:00:00.000Z';
 const RESERVED_AT = '2026-10-17T12:00:00.000Z';
 const PROFILE = { model: 'frozen-test-model', effort: 'high', speed: 'fast' };
-const json = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+const json = (dir, name) => readJsonFileSync(path.join(dir, name));
 const put = (dir, name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value), 'utf8');
 const patch = (dir, name, value) => put(dir, name, { ...json(dir, name), ...value });
 const directories = (root) => fs.readdirSync(root, { withFileTypes: true })
@@ -40,6 +43,7 @@ function parentRun(root, name = 'parent') {
     is_git_repo: true, launcher_pid: 100, phase: 'advise', budget_minutes: 25,
     silence_policy: { enabled: true, frozen: 'silence' },
     recovery_policy: { budget_ms: 1102000, frozen: 'recovery' },
+    read_prompt_protocol: READ_PROMPT_PROTOCOL,
     scope_new: ['frozen/path'], profile: PROFILE, args: ['old'],
   });
   put(parentDir, 'meta.json', meta);
@@ -118,7 +122,7 @@ test('writes child status first, frozen artifacts and order next, parent link la
     assert.deepEqual(order, json(childDir, 'worker.json'));
     assert.equal(order.budget_minutes * 60000, 1102000);
     for (const key of ['agent', 'slug', 'order_id', 'repo', 'is_git_repo', 'phase',
-      'silence_policy', 'recovery_policy', 'scope_new', 'profile']) {
+      'silence_policy', 'recovery_policy', 'scope_new', 'profile', 'read_prompt_protocol']) {
       assert.deepEqual(order[key], parentOrder[key], key);
     }
     assert.equal(order.launcher_pid, process.pid);
@@ -171,6 +175,8 @@ const refusals = [
     { reasons: ['artifact-malformed:schema.json'] }],
   ['inputs-unusable', (o) => patch(o.parentDir, 'worker.json', { repo: path.join(o.parentDir, 'other-repo') }),
     { reasons: ['repo-mismatch'] }],
+  ['inputs-unusable', (o) => patch(o.parentDir, 'worker.json', { read_prompt_protocol: undefined }),
+    { reasons: expectedReadPromptProtocolReasons }],
   ['thread-not-fresh', (o) => { o.readSession = () => ({ state: 'missing', reason: 'test' }); },
     { violation: 'thread-unreadable', values: { state: 'missing', reason: 'test' } }],
   ['thread-not-fresh', (o) => { o.readSession = () => ({ state: 'observed', last_record_at: RESERVED_AT }); },

@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree } from '../temp-tree.mjs';
 import { validScope } from '../meta/advisor-fixtures.mjs';
+import { expectedReadPromptProtocolReasons } from '../order-guard/expected-data.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { passGate } from '../../src/home/lib/runner/pass-gate.mjs';
 import { orderRuleMessage } from '../../src/home/lib/order-rules.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
@@ -47,7 +49,10 @@ function run(tree, name, status, meta, artifacts = {}) {
     ...meta,
   })}\n`);
   const files = {
-    'worker.json': JSON.stringify({ profile: { model: 'fixture-model' } }),
+    'worker.json': JSON.stringify({
+      profile: { model: 'fixture-model' },
+      read_prompt_protocol: READ_PROMPT_PROTOCOL,
+    }),
     'events.jsonl': `${JSON.stringify({ type: 'thread.started', thread_id: THREAD })}\n`,
     'task-original.md': TASK,
     'schema.json': '{"type":"object"}\n',
@@ -232,8 +237,9 @@ test('retry retains its original scope and advisor task and has no resume proven
 for (const [artifacts, reasons] of [
   [{ 'advisor-task.json': null }, ['artifact-missing:advisor-task.json']],
   [{ 'schema.json': null }, ['artifact-missing:schema.json']],
-  [{ 'worker.json': '{}' }, ['profile-missing']],
-  [{ 'schema.json': null, 'worker.json': '{}' }, ['profile-missing', 'artifact-missing:schema.json']],
+  [{ 'worker.json': '{}' }, ['profile-missing', ...expectedReadPromptProtocolReasons]],
+  [{ 'schema.json': null, 'worker.json': '{}' },
+    ['profile-missing', ...expectedReadPromptProtocolReasons, 'artifact-missing:schema.json']],
 ]) {
   test(`resume refuses unusable frozen inputs before creating a folder: ${reasons.join(', ')}`, async () => {
     const tree = fixture();

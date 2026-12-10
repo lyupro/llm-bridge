@@ -6,6 +6,7 @@ import test, { before, mock } from 'node:test';
 import { withTempTree } from '../temp-tree.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
 import { resumeArgs } from '../../src/home/lib/runner/codex-args.mjs';
+import { READ_PROMPT_PROTOCOL } from '../../src/home/lib/runner/git-read-prompt.mjs';
 import { resumePrompt } from '../../src/home/lib/runner/prompts.mjs';
 import { loadRunEnv, RUN_ENV, CLEAN_ENV } from '../../src/home/lib/runner/run-env.mjs';
 import { CONFIG_PATH } from '../../src/home/lib/run-config.mjs';
@@ -41,7 +42,8 @@ function recordRun(runDir, agent, phase) {
     ...(agent === 'codex-arbiter' ? { source_revision: null } : {}),
   };
   fs.writeFileSync(path.join(runDir, 'status.json'), JSON.stringify(status), 'utf8');
-  fs.writeFileSync(path.join(runDir, 'worker.json'), JSON.stringify({ profile: PROFILE }), 'utf8');
+  fs.writeFileSync(path.join(runDir, 'worker.json'),
+    JSON.stringify({ profile: PROFILE, read_prompt_protocol: READ_PROMPT_PROTOCOL }), 'utf8');
   fs.writeFileSync(path.join(runDir, 'events.jsonl'),
     JSON.stringify({ type: 'thread.started', thread_id: THREAD_ID }) + '\n', 'utf8');
   fs.writeFileSync(path.join(runDir, 'meta.json'),

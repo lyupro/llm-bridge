@@ -4,9 +4,11 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { AGENTS } from '../agents.mjs';
 import { isGitCommitId } from '../git-commit-id.mjs';
 import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { readEvents } from '../meta/events.mjs';
+import { READ_PROMPT_PROTOCOL } from './git-read-prompt.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -25,7 +27,9 @@ export function readResumeInputs(runDir) {
     reasons.push('status-incomplete');
   }
 
+  const isReadOnly = typeof status?.agent === 'string' && AGENTS[status.agent]?.writes === false;
   let profile;
+  let readPromptProtocol;
   try {
     const worker = readJsonFileSync(path.join(runDir, 'worker.json'));
     profile = worker?.profile;
@@ -34,6 +38,13 @@ export function readResumeInputs(runDir) {
     if (nonEmpty(worker?.repo) && nonEmpty(status?.repo) &&
         normalizeRepoPath(worker.repo) !== normalizeRepoPath(status.repo)) reasons.push('repo-mismatch');
     if (!isObject(profile)) reasons.push('profile-missing');
+    // Plan_85 D29: replay must keep the original prompt's protocol or an old task can ask for bare git.
+    readPromptProtocol = worker?.read_prompt_protocol;
+    if (isReadOnly && (!Number.isInteger(readPromptProtocol) || readPromptProtocol <= 0 ||
+        readPromptProtocol !== READ_PROMPT_PROTOCOL)) {
+      // A reason is a code: the refusal text around it already names retry: as the way out.
+      reasons.push('prompt-predates-git-read');
+    }
   } catch {
     reasons.push('worker-order-unreadable');
   }
@@ -103,6 +114,7 @@ export function readResumeInputs(runDir) {
       task_hash: status.task_hash,
       task_hash_scheme: status.task_hash_scheme,
       ...(isArbiter ? { source_revision: status.source_revision } : {}),
+      ...(isReadOnly ? { read_prompt_protocol: readPromptProtocol } : {}),
       continued_from: status.continued_from ?? null,
       profile,
       thread_id,
