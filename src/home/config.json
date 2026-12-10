@@ -3,6 +3,6 @@
   "plugins": false,
   "retention": {
     "enabled": true,
-    "days": 30
+    "days": 90
   }
 }

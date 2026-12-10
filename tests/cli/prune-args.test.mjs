@@ -11,14 +11,12 @@ test('accepts duration and exact-date older-than forms', () => {
   assert.equal(parseOlderThan('0d').error.includes('positive duration'), true);
 });
 
-test('defaults age only for broad scopes and accepts both force spellings', () => {
-  assert.deepEqual(parsePruneArgs(['alpha']).olderThan, {
-    kind: 'duration', amount: 30, unit: 'd',
-  });
-  assert.equal(parsePruneArgs(['alpha', 'run']).olderThan, null);
-  assert.deepEqual(parsePruneArgs(['--all-projects']).olderThan, {
-    kind: 'duration', amount: 30, unit: 'd',
-  });
+test('leaves age unset without --older-than and accepts both force spellings', () => {
+  for (const argv of [['alpha'], ['alpha', 'run'], ['--all-projects'], ['alpha', '--purge']]) {
+    const parsed = parsePruneArgs(argv);
+    assert.equal(parsed.olderThan, null);
+    assert.equal(parsed.olderThanExplicit, false);
+  }
   assert.equal(parsePruneArgs(['alpha', 'run', '-f']).force, true);
   assert.equal(parsePruneArgs(['alpha', 'run', '--force']).force, true);
 });
@@ -26,6 +24,7 @@ test('defaults age only for broad scopes and accepts both force spellings', () =
 test('supports equals syntax for older-than and refuses all-projects purge', () => {
   const parsed = parsePruneArgs(['--all-projects', '--older-than=12h', '--json']);
   assert.deepEqual(parsed.olderThan, { kind: 'duration', amount: 12, unit: 'h' });
+  assert.equal(parsed.olderThanExplicit, true);
   assert.equal(parsed.json, true);
 
   const refused = parsePruneArgs(['--all-projects', '--purge']);

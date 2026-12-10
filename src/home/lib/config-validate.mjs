@@ -7,7 +7,8 @@ const BUDGET_KEY = 'budgets';
 export const ROLES = Object.values(AGENTS).map(({ role }) => role);
 const RETENTION_KEY = 'retention';
 const RETENTION_FIELDS = ['enabled', 'days'];
-const DEFAULT_RETENTION = { enabled: true, days: 30 };
+// Plan_88 D1: the fallback for an absent file or retention block must match the shipped seed.
+const DEFAULT_RETENTION = { enabled: true, days: 90 };
 
 /**
  * Files the surrounding tooling writes on its own, in any repository a run touches.

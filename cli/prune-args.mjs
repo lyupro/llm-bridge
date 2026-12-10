@@ -117,14 +117,8 @@ export function parsePruneArgs(argv = []) {
     if (invalid) return invalid;
   }
 
-  // The 30-day default belongs to the gentle cleanup, which searches history for weight to shed.
-  // A purge is never implicitly aged: `prune sbx2 --purge` means that folder, now. Defaulting it
-  // made the plan's own fourth scenario unreachable — a young project answered "nothing to
-  // remove", which reads as a broken command, not as a refusal.
-  if (!olderThan && !purge && (allProjects || !runName)) {
-    olderThan = { kind: 'duration', amount: 30, unit: 'd' };
-  }
-
+  // Plan_88 D1: the planner gets the default from the selected home's validated retention.days
+  // so broad gentle prune shares the automatic cleanup policy. Named runs and purges have no default age.
   return {
     allProjects,
     projectName,

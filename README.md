@@ -63,7 +63,7 @@ Run records in `~/.lyupro/.llm-bridge/runs/` (or `~/.claude/codex-runs/` before 
 - **Every run leaves an audit folder.** The verbatim task, scope, before/after git state, events, report, verdict, and reason remain together.
 - **Zero runtime dependencies and zero build steps.** The package is plain `.mjs` on the Node.js standard library.
 
-The current suite contains **9013 automated tests: 9004 passing and 9 skipped**.
+The current suite contains **9019 automated tests: 9010 passing and 9 skipped**.
 ## Verify
 
 ```bash
@@ -84,7 +84,7 @@ Output on a healthy host (trimmed):
 [ok] hook:PreToolUse: matcher Write|Edit|MultiEdit|NotebookEdit -> ~/.lyupro/.llm-bridge/hooks/worktree-lock.mjs
 [ok] hook:PreToolUse: matcher Bash|PowerShell -> ~/.lyupro/.llm-bridge/hooks/prune-guard.mjs
 [ok] hook:PreToolUse: matcher TaskStop -> ~/.lyupro/.llm-bridge/hooks/stop-guard.mjs
-[warn] retention: Automatic cleanup is ON — run transport older than 30 days is removed to reclaim disk space.
+[warn] retention: Automatic cleanup is ON — run transport older than 90 days is removed to reclaim disk space.
 [ok] conventions: ~/.lyupro/.llm-bridge/conventions.md (found)
 [ok] codex: codex-cli 0.146.1
 [ok] node: 24.18.0 (requires >=24)
@@ -134,7 +134,7 @@ llm-bridge update
 - **A writing run has a hard deadline; `llm-bridge guidance budget` shows its value on this host.** Work and artifacts survive a timeout, but the run may need an explicit continuation.
 - **A dispatcher verdict is not the work outcome.** Judge completion from the worktree and tests as well as the recorded verdict.
 
-Transport files from runs at least **30 days** old are pruned automatically when a new run starts. Configuration can change or disable that retention policy; reports, accounting, and worktree snapshots are retained.
+By default, transport files from runs older than **90 days** are pruned automatically when a new run starts. The selected home's `retention.days` also sets the default age for broad gentle `prune`. If retention is disabled, broad gentle pruning requires `--older-than`. Reports, accounting, and worktree snapshots are retained.
 
 ## Troubleshooting
 

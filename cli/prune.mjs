@@ -1,10 +1,10 @@
 /** Confirms, executes, and reports the destructive actions in a prune plan. */
 import fs from 'node:fs';
-import { loadHomeRetention } from './home-retention.mjs';
+import { loadHomeRetention, loadHomeRetentionConfig } from './home-retention.mjs';
 import { loadHomeRunRows } from './home-run-rows.mjs';
 import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
-import { prunePlan } from './prune-plan.mjs';
+import { needsHomeRetentionAge, prunePlan } from './prune-plan.mjs';
 import { listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
 import { askYesNo, isInteractive } from './terminal-question.mjs';
 
@@ -219,16 +219,20 @@ export async function prune(argv = [], options = {}) {
 
   const fail = (error) => result(1, output({ status: 'error', error }, args.json));
   let { home } = options;
-  if (home === undefined) {
-    const judge = await loadHomeRunRows('prune', { homeRoot: options.homeRoot });
-    if ('error' in judge) return fail(judge.error);
-    const retention = await loadHomeRetention('prune', { homeRoot: options.homeRoot });
-    if ('error' in retention) return fail(retention.error);
-    home = { judge: judge.judge, retention: retention.retention };
-  }
-
   let plan;
   try {
+    if (home === undefined) {
+      const judge = await loadHomeRunRows('prune', { homeRoot: options.homeRoot });
+      if ('error' in judge) return fail(judge.error);
+      const retention = await loadHomeRetention('prune', { homeRoot: options.homeRoot });
+      if ('error' in retention) return fail(retention.error);
+      home = { judge: judge.judge, retention: retention.retention };
+      if (needsHomeRetentionAge(args)) {
+        const config = await loadHomeRetentionConfig('prune', retention.root);
+        if ('error' in config) return fail(config.error);
+        home.retentionConfig = config.retentionConfig;
+      }
+    }
     plan = prunePlan(args, { ...options, home });
   } catch (error) {
     return fail(String(error?.message || error).replace(/[\r\n]+/g, ' '));

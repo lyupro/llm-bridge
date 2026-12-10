@@ -10,7 +10,7 @@ import * as retention from '../../src/home/lib/retention.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const NOW = Date.parse('2026-08-06T12:00:00.000Z');
-const home = { judge, retention };
+const home = { judge, retention, retentionConfig: { enabled: true, days: 30 } };
 const TRANSPORT = ['events.jsonl', 'stderr.log', 'raw.log'];
 const KEEP = ['meta.json', 'report.md', 'result.json', 'state-before.txt', 'state-after.txt', 'git-before.txt', 'git-after.txt', 'diff.stat', 'status.json', 'worker.json', 'schema.json', 'task.md', 'reply.txt'];
 
@@ -200,7 +200,7 @@ test('each action re-checks the project after the preceding action deletes its t
   const result = await prune(['alpha', '-f'], {
     ...options(root),
     home: {
-      retention,
+      ...home,
       judge: {
         ...judge,
         projectRunRows(project) {

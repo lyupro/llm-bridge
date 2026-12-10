@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { makeHomeImage } from '../home-image.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { prune } from '../../cli/prune.mjs';
 import { parsePruneArgs } from '../../cli/prune-args.mjs';
 import { prunePlan } from '../../cli/prune-plan.mjs';
 import { recursiveSize } from '../../cli/runs-inventory.mjs';
@@ -11,7 +13,7 @@ import * as judge from '../../src/home/lib/meta/run-rows.mjs';
 import * as retention from '../../src/home/lib/retention.mjs';
 
 const NOW = Date.parse('2026-08-06T12:00:00.000Z');
-const home = { judge, retention };
+const home = { judge, retention, retentionConfig: { enabled: true, days: 30 } };
 
 function fixture(t) {
   const root = makeTempTree('prune-plan-');
@@ -111,6 +113,104 @@ test('all-projects plan is gentle and excludes a recent or undated run', (t) => 
   assert.equal(fs.existsSync(path.join(root, 'gamma', 'manual-run', 'events.jsonl')), true);
 });
 
+test('both broad gentle scopes use injected home days as an elapsed duration', (t) => {
+  const root = fixture(t);
+  const old = '2026-04-01_090000_old';
+  const recent = '2026-06-01_090000_recent';
+  const now = new Date(2026, 7, 6, 12).getTime();
+  makeRun(root, 'alpha', old, { 'events.jsonl': 'old' });
+  makeRun(root, 'alpha', recent, { 'events.jsonl': 'recent' });
+
+  for (const scope of [['alpha'], ['--all-projects']]) {
+    const plan = prunePlan(parsePruneArgs(scope), {
+      runsRootPath: root, now, home: { ...home, retentionConfig: { enabled: true, days: 90 } },
+    });
+    assert.deepEqual(plan.olderThan, { kind: 'duration', amount: 90, unit: 'd' });
+    assert.deepEqual(plan.actions.map((action) => action.run), [old]);
+  }
+});
+
+test('broad gentle plans refuse disabled, missing, or invalid home ages before listing folders', (t) => {
+  const root = fixture(t);
+  const list = t.mock.method(fs, 'readdirSync');
+  const invalidDays = [undefined, null, 0, -1, '90', NaN, Infinity];
+  const cases = [
+    [{ enabled: false, days: 90 }, /retention is disabled.*Pass --older-than/],
+    [undefined, /requires valid home retention\.days/],
+    ...invalidDays.map((days) => [{ enabled: true, days }, /requires valid home retention\.days/]),
+  ];
+
+  for (const scope of [['alpha'], ['--all-projects']]) {
+    for (const [retentionConfig, reason] of cases) {
+      const plan = prunePlan(parsePruneArgs(scope), {
+        runsRootPath: root, home: { ...home, retentionConfig },
+      });
+      assert.match(plan.error, reason);
+    }
+  }
+  assert.equal(list.mock.callCount(), 0);
+});
+
+test('named runs and purges stay unaged when home retention is disabled', (t) => {
+  const root = fixture(t);
+  const run = 'manual-run';
+  makeRun(root, 'alpha', run, { 'events.jsonl': 'transport' });
+  const options = { runsRootPath: root, home: { ...home, retentionConfig: { enabled: false } } };
+
+  for (const argv of [['alpha', run], ['alpha', run, '--purge'], ['alpha', '--purge']]) {
+    const plan = prunePlan(parsePruneArgs(argv), options);
+    assert.equal(plan.olderThan, null);
+    assert.equal(plan.actions.length, 1);
+  }
+});
+
+test('prune takes its default age from the selected installed home', async (t) => {
+  const root = fixture(t);
+  const homeRoot = await makeHomeImage(t);
+  const config = path.join(homeRoot, 'config.json');
+  const run = '2026-06-01_090000_old_for_selected_home';
+  makeRun(root, 'alpha', run, { 'events.jsonl': 'transport' });
+  fs.writeFileSync(config, JSON.stringify({ retention: { enabled: true, days: 45 } }), 'utf8');
+
+  const result = await prune(['alpha', '--json'], { runsRootPath: root, homeRoot, now: NOW });
+  assert.equal(result.exitCode, 0, result.output);
+  const plan = JSON.parse(result.output);
+  assert.equal(plan.olderThan, '45d');
+  assert.deepEqual(plan.actions.map((action) => action.run), [run]);
+});
+
+test('prune refuses an invalid or unreadable home config before listing runs', async (t) => {
+  const root = fixture(t);
+  const homeRoot = await makeHomeImage(t);
+  const config = path.join(homeRoot, 'config.json');
+  const run = '2026-04-01_090000_old';
+  makeRun(root, 'alpha', run, { 'events.jsonl': 'transport' });
+  fs.writeFileSync(config, JSON.stringify({ retention: { enabled: true } }), 'utf8');
+  const list = t.mock.method(fs, 'readdirSync');
+  const options = { runsRootPath: root, homeRoot, now: NOW };
+
+  const invalid = await prune(['--all-projects'], options);
+  assert.equal(invalid.exitCode, 1);
+  assert.match(invalid.output, /retention\.days.*positive number/);
+
+  fs.renameSync(config, path.join(homeRoot, 'invalid-config.json'));
+  fs.mkdirSync(config);
+  const unreadable = await prune(['alpha'], options);
+  assert.equal(unreadable.exitCode, 1);
+  assert.match(unreadable.output, /config\.json cannot be read/);
+  assert.equal(list.mock.callCount(), 0);
+
+  const explicit = await prune(['alpha', '--older-than', '12h', '--json'], options);
+  assert.equal(explicit.exitCode, 0, explicit.output);
+  assert.equal(JSON.parse(explicit.output).olderThan, '12h');
+
+  for (const argv of [['alpha', run], ['alpha', '--purge']]) {
+    const result = await prune([...argv, '--json'], options);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(JSON.parse(result.output).olderThan, null);
+  }
+});
+
 test('a young project can still be purged: the age default belongs to gentle cleanup', (t) => {
   const root = fixture(t);
   makeRun(root, 'sbx2', '2026-08-06_010000_fresh', { 'meta.json': '{}', 'events.jsonl': 'e' });
@@ -198,7 +298,7 @@ test('a run the judge keeps may still be alive and is protected in every scope',
       return { ...row, keep: true };
     }),
   };
-  const options = { runsRootPath: root, now: NOW, home: { judge: keepingJudge, retention } };
+  const options = { runsRootPath: root, now: NOW, home: { ...home, judge: keepingJudge } };
 
   for (const scope of [['busy'], ['--all-projects']]) {
     assert.deepEqual(prunePlan(parsePruneArgs(scope), options).actions, []);

@@ -514,7 +514,7 @@ cleaned advice stays valid. `prune --purge` removes the folder; the check then r
 ```bash
 llm-bridge prune <project> <run>            # remove transport weight from one run
 llm-bridge prune <project> <run> --purge    # remove the entire run directory
-llm-bridge prune <project>                  # remove weight from all runs older than 30 days
+llm-bridge prune <project>                  # remove weight from runs older than the home retention age
 llm-bridge prune <project> --purge          # remove the project directory
 llm-bridge prune --all-projects             # remove weight everywhere; forbidden with --purge
 ```
@@ -533,16 +533,17 @@ There are three barriers before deletion, and no flag bypasses any of them:
   intentionally no bypass flag: that would be the very loophole being closed.
 
 Age (`--older-than 30d`, `12h`, `2026-07-01`) is read **from the directory name**: a copied or
-restored directory lies about its date in the file system, but its name does not. The 30-day
-default belongs to gentle cleanup; `--purge` never adds an implicit age—`prune sbx2 --purge` means
-that directory, now.
+restored directory lies about its date in the file system, but its name does not. For broad
+gentle cleanup, the selected home's validated `retention.days` supplies the default age
+(90 days by default). If retention is disabled, pass `--older-than` to choose an age explicitly.
+A named run and `--purge` have no implicit age filter.
 
 ### Automatic cleanup
 
-The `retention` key in `config.json` (a host file, untouched by updates):
+The default `retention` block in `config.json` (a host file, untouched by updates) is shown below.
 
 ```json
-"retention": { "enabled": true, "days": 30 }
+"retention": { "enabled": true, "days": 90 }
 ```
 
 Before creating a new run directory, the runner removes transport from its runs older than the
@@ -557,7 +558,7 @@ process is even created. Your own terminal does not pass through the hook—`pru
 there. The guard does not affect `git prune` or `npm prune`.
 
 When triggered, automatic cleanup adds a line like
-`Retention: freed 41.2 MB from 12 runs older than 30 days` to the dispatcher's short response —
+`Retention: freed 41.2 MB from 12 runs older than 90 days` to the dispatcher's short response —
 every response of that run, whatever the verdict, including a runner failure. The
 event is rare, and silence about it would cost more than the line: someone who does not understand
 where the files went starts looking for a failure. Both `install` and `doctor` also warn about

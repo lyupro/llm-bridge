@@ -86,6 +86,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Run retention has one owner: the home's `retention.days`. New installs seed 90 days, and the fallback for a
+  missing config matches the seed. Broad gentle `prune` without `--older-than` now uses the same value instead of
+  its own 30 days, and refuses before walking any folder when retention is disabled or the value is unusable;
+  existing hosts keep their seeded `config.json` (Plan_88 S1, D1). Run-folder dates and `--older-than` dates are
+  read as host-local time.
+
 - Permission rules now grant only the installed `llm-bridge` command. The relative `node bin/llm-bridge.mjs` rules
   let any repository's `bin/llm-bridge.mjs` run without a prompt; they are kept as a literal catalog of retired
   pairs, and `uninstall` removes each one only from its own permission list, so an operator's stricter copy in

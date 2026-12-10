@@ -23,6 +23,11 @@ function normalizeOlderThan(value) {
   return value;
 }
 
+export function needsHomeRetentionAge(args) {
+  return !args.purge && (args.allProjects || !args.runName)
+    && !args.olderThanExplicit && !args.olderThan;
+}
+
 function fileDetails(runDir, retention) {
   return retention.TRANSPORT_FILES.flatMap((name) => {
     const target = path.join(runDir, name);
@@ -157,11 +162,27 @@ export function prunePlan(args = {}, options) {
   if (typeof home.retention.runIsOlderThan !== 'function') {
     throw new TypeError('options.home.retention.runIsOlderThan must be a function');
   }
+  if (!args.allProjects && !safeFolderName(args.projectName)) {
+    return { error: 'llm-bridge prune: a bare project folder name is required' };
+  }
+  const scope = args.allProjects ? 'all-projects' : args.runName ? 'run' : 'project';
+  let age = normalizeOlderThan(args.olderThan);
+  if (needsHomeRetentionAge(args)) {
+    const config = home.retentionConfig;
+    if (config?.enabled === false) {
+      return { error: 'llm-bridge prune: home retention is disabled. Pass --older-than for broad gentle cleanup.' };
+    }
+    if (config?.enabled !== true || !Number.isFinite(config.days) || config.days <= 0) {
+      return { error: 'llm-bridge prune: broad gentle cleanup requires valid home retention.days or --older-than.' };
+    }
+    age = { kind: 'duration', amount: config.days, unit: 'd' };
+  }
+  if (scope !== 'run' && !args.purge && !age) {
+    return { error: 'llm-bridge prune: broad gentle cleanup requires a valid --older-than.' };
+  }
+
   const root = path.resolve(options.runsRootPath || args.runsRootPath || runsRoot());
   const now = options.now ?? Date.now();
-  const scope = args.allProjects ? 'all-projects' : args.runName ? 'run' : 'project';
-  const age = normalizeOlderThan(args.olderThan);
-
   let actions = [];
   let note = null;
   if (args.allProjects) {
@@ -170,8 +191,6 @@ export function prunePlan(args = {}, options) {
       if (result.error) return result;
       actions.push(...result.actions);
     }
-  } else if (!safeFolderName(args.projectName)) {
-    return { error: 'llm-bridge prune: a bare project folder name is required' };
   } else if (args.runName) {
     if (!safeFolderName(args.runName)) {
       return { error: 'llm-bridge prune: a bare run folder name is required' };

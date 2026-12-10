@@ -157,6 +157,16 @@ test('disabled cleanup does nothing without reading its day count', (t) => {
   assert.equal(fs.existsSync(path.join(run, 'events.jsonl')), true);
 });
 
+test('the retention fallback matches the seed with no config file or no retention block', (t) => {
+  const root = fixture(t);
+  const file = path.join(root, 'config.json');
+  const seed = JSON.parse(fs.readFileSync(new URL('../src/home/config.json', import.meta.url), 'utf8'));
+
+  assert.deepEqual(readRunConfig(file).retention, seed.retention);
+  fs.writeFileSync(file, '{"hooks": true}', 'utf8');
+  assert.deepEqual(readRunConfig(file).retention, seed.retention);
+});
+
 test('retention configuration refuses malformed enabled values but ignores disabled days', (t) => {
   const root = fixture(t);
   const file = path.join(root, 'run-config.json');
