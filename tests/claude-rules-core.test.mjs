@@ -26,6 +26,11 @@ test('the rules core requires guidance order before every task file', () => {
   assert.doesNotMatch(core, /operator vote|smallest complete set of paths/i);
 });
 
+// OW-126 D1 requires the workflow even when a method poll comes before any order.
+test('the rules core loads workflow before bridge work or a method poll', () => {
+  assert.match(core, /^- Before working with any bridge or polling the operator on a method, run `llm-bridge guidance workflow` and follow it\.$/m);
+});
+
 // OW-075 A6a: readiness refusals now carry their next step in the runner's Action row.
 test('the rules core follows the single Action row for every non-OK outcome', () => {
   assert.match(core,

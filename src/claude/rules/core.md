@@ -8,12 +8,11 @@ and `codex-arbiter` (read-only third opinion in one pass for `disagreement`, `ir
 
 - Call with one line, `task file: <absolute path>`. Put labels in the header and free text in the body.
   Pre-start refusals spend no quota.
+- Before working with any bridge or polling the operator on a method, run `llm-bridge guidance workflow` and follow it.
 - Before every task file, run `llm-bridge guidance order` and follow it as the sole source of order rules.
   See File boundary for who chooses `scope`. Never copy order rules into your own rules files.
-  Other topics via `llm-bridge guidance <topic>`: `advisor` (two phases, `continue:` grant), `arbiter` (one design
-  fork), `troubleshooting` (failures by case id),
-  `budget` (run deadline, slicing), `records` (finding and reading runs), `concurrency` (parallel and writing
-  runs); `llm-bridge guidance` lists them. If it fails, stop and show its output to the operator — never guess
+  Other topics via `llm-bridge guidance <topic>`: `advisor`, `arbiter`, `troubleshooting`, `budget`, `records`,
+  `concurrency`. `llm-bridge guidance` lists them. If it fails, stop and show its output to the operator — never guess
   the contract.
 - Every `codex-build` task file carries exactly one `advice:` line.
 - Writing runs have a hard deadline. Slice before launch. After a deadline `FAIL`, check `git status` before acting.

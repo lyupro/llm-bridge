@@ -63,6 +63,48 @@ for (const topic of topics) {
   });
 }
 
+// OW-126 D1 puts bridge procedure in the package while the host owns routing and decision checks.
+test('workflow guidance assigns roles, bridge routes and independent acceptance', () => {
+  const text = readTopic('workflow').replace(/\s+/g, ' ');
+  for (const required of [
+    'Use the assignment to determine the role, regardless of model.',
+    'session that received the task from the operator is the orchestrator',
+    'whether a bridge agent or subagent, does its own work and never re-delegates',
+    'scout for reading and diagnosis, build for writing, review for a second opinion on a diff',
+    'advisor before a design choice, and arbiter for one disputed or irreversible fork',
+    'As orchestrator, do only trivial edits, acceptance and commits yourself',
+    'Review and accept the work in a separate pass. Never ask an executor to accept its own work.',
+  ]) assert.ok(text.includes(required), required);
+});
+
+test('workflow guidance follows runner recovery before host fallback', () => {
+  const text = readTopic('workflow').replace(/\s+/g, ' ');
+  assert.match(text, /On `LIMIT` or `UNAVAILABLE`, check `git status` first after a writing run\. Keep the verdict and any partial work\. Follow the runner's single `Action:` row, then hand the planned steps to the next bridge the host allows or to the host's fallback executor\./);
+  for (const required of [
+    "separate fallback executor on the orchestrator's current model with the needed permissions and file boundary",
+    'If no route is available, tell the operator what blocks progress',
+    'Name every skipped bridge in the final summary',
+    'The host owns its general policy, bridge order and fallback binding',
+  ]) assert.ok(text.includes(required), required);
+});
+
+test('workflow guidance records advice and names who checks it', () => {
+  const source = readTopic('workflow');
+  const text = source.replace(/\s+/g, ' ');
+  for (const required of [
+    "Before a writing order that lets the executor choose the implementation approach. Name the advise run or a reason label in the order's `advice:` line.",
+    'Before asking the operator to choose a method or design the orchestrator recommends.',
+    "After the operator rejects the orchestrator's recommendation.",
+    'Record one `advice:` line for each new decision in the owning plan.',
+    'The runner checks the task-file header, including `advice:` on build orders.',
+    'The host alone checks polls, advice timing before a poll, and the `advice:` line in the plan.',
+  ]) assert.ok(text.includes(required), required);
+  for (const topic of ['order', 'advisor', 'arbiter']) {
+    assert.ok(text.includes(`\`llm-bridge guidance ${topic}\``), topic);
+  }
+  assert.ok(source.length < readTopic('order').length / 2, 'workflow should stay brief');
+});
+
 test('budget guidance reflects the edited config in the installed home', async (t) => {
   const { home, renderGuidance } = await installedHome(t);
   const configPath = path.join(home, 'config.json');
