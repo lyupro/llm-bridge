@@ -200,6 +200,9 @@ complete job before detaching from the launcher.
 11. The first artifact written is `status.json` with `state=running` and the launcher pid. Stdout then
     receives the line `RUN=<directory> order-id=<id>`. The id travels with the folder because a
     reply naming a run cannot otherwise be checked against the order that was placed.
+    For read-only agents, the launcher then records the pre-probe git-read preflight in
+    `git-read-preflight.json`. D38 records `enforcement` as `observe` while key delivery is off and
+    `enforce` while delivery is on.
 12. An argument `cmd.exe` cannot carry, or a worker that fails to spawn, is closed through `meta.json`
     and `status.json` with status `FAIL` and state `aborted_pre_start`; no paid call has occurred. These
     two are the only launcher refusals left after registration: by then the tree snapshot and the worker order

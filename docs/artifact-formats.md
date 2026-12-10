@@ -115,6 +115,31 @@ first PID and process start time, and an older index without `worker` retains th
 Lookup requires a verified generation to prevent a reused PID from reviving a key (Plan_85 D35).
 Retirement records `retiredAt` before removing the token registration (Plan_85 D33).
 
+## `git-read-preflight.json`
+
+The launcher writes this D38 evidence once, atomically, in each read-only run folder after the first
+`status.json` write and the `RUN` receipt. The file is UTF-8 JSON with two-space indentation and a
+trailing LF. A missing file means evidence is unavailable and cannot be taken as approval. A write
+failure produces a launcher stderr warning. The file and any write failure leave authorization and
+the verdict unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Evidence format version, currently `1`. |
+| `enforcement` | `observe` when key delivery is off, or `enforce` when it is on. |
+| `outcome` | `ok`, `skipped` (unverified platform), `refused`, `exception` (an error escaped the check), or `unknown` (unrecognized result). A refused handshake stays `refused` when an observed launch continues. |
+| `cause` | Handshake refusal reason, when supplied. |
+| `platform` | Node.js platform of the launcher. |
+| `elapsed_ms` | Elapsed time of the preflight call in milliseconds. |
+| `command` | Handshake command reported by the check, when supplied. |
+| `expected` | Value expected by the failed comparison, when supplied. |
+| `observed` | Value returned for that comparison, when supplied. |
+| `stderr_tail` | Trailing stderr reported by the check, when supplied. |
+
+Strings are limited to 300 characters. Comparison values retain finite numbers, booleans and
+`null`. Other non-string comparison values are recorded as bounded JSON strings when serializable.
+Missing optional fields are omitted. The handshake carries no bearer key.
+
 ## The `heartbeat` file
 
 `heartbeat` is a regular file in the run directory that the worker updates when data arrives from Codex
@@ -1037,6 +1062,7 @@ and other identities are never returned.
 
 - `status.json` answers “is the process running, and how did it end?”
 - `meta.json` answers “why was this verdict reached, and what supports it?”
+- `git-read-preflight.json` records the launcher's D38 handshake outcome for a read-only run.
 - `events.jsonl` is the CLI event stream under `--json`, the only source for the `LIMIT` verdict, usage,
   and session identifier; `stderr.log` is what the CLI says outside the protocol, including execpolicy
   refusals from a live run. If temporary flag evidence cannot be removed, the runner appends

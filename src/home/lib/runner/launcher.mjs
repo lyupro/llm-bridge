@@ -36,6 +36,7 @@ import { reconcileGitReadLaunches } from './git-read-reconcile.mjs';
 import { retireRunGitRead } from './git-read-retire-run.mjs';
 import { prepareGitRead } from './launch-git-read.mjs';
 import { checkGitReadCommand } from './git-read-preflight.mjs';
+import { gitReadPreflightEvidence, writeGitReadPreflightEvidence } from './git-read-preflight-evidence.mjs';
 import { publishGitReadBinding } from './git-read-publish.mjs';
 import { GIT_READ_KEY_DELIVERY } from './worker-git-read.mjs';
 import { renderConventions } from './conventions.mjs';
@@ -204,9 +205,12 @@ export async function launcher(argv = process.argv.slice(2)) {
     const homeRootRefusal = await codexHomeRootRefusal({ agent: opts.agent, repoRoot });
     if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL });
     let gitReadPreflight;
+    let gitReadPreflightElapsedMs;
     if (AGENTS[opts.agent]?.writes === false) {
+      const start = performance.now();
       gitReadPreflight = await checkGitReadCommand({ agent: opts.agent, repo: repoRoot })
         .catch((error) => error instanceof Error ? error : new Error(String(error)));
+      gitReadPreflightElapsedMs = performance.now() - start;
       const decision = gitReadPreflightDecision({ result: gitReadPreflight, delivery: GIT_READ_KEY_DELIVERY });
       if (decision.refuse) die(decision.refuse, { action: 'git-read-preflight', exit: EXIT.FAIL });
       if (decision.warn) process.stderr.write(`${decision.warn}\n`);
@@ -283,6 +287,13 @@ export async function launcher(argv = process.argv.slice(2)) {
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
     console.log(runLine(runDir, opts.orderId));
+    if (gitReadPreflightElapsedMs !== undefined) {
+      const { warning } = writeGitReadPreflightEvidence(runDir, gitReadPreflightEvidence({
+        result: gitReadPreflight, delivery: GIT_READ_KEY_DELIVERY,
+        platform: process.platform, elapsedMs: gitReadPreflightElapsedMs,
+      }));
+      if (warning) process.stderr.write(`${warning}\n`);
+    }
 
     const situationKind = parentDir ? resumeSituationKind(parentDir) : undefined;
     const conventions = resumedFrom ? '' : renderConventions(repoRoot);

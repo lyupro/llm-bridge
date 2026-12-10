@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { withActionRow } from '../../src/home/lib/runner/args.mjs';
 import { gitReadPreflightDecision } from '../../src/home/lib/runner/launcher.mjs';
+import { GIT_READ_PREFLIGHT_EVIDENCE_FILE } from '../../src/home/lib/runner/git-read-preflight-evidence.mjs';
 import { SANDBOX_PROBE_MARKER } from '../../src/home/lib/runner/sandbox-probe.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
@@ -117,8 +118,9 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
     encoding: 'utf8', timeout: 20_000, windowsHide: true,
   });
   assert.equal(output.status, 0, output.error?.message ?? `${output.stdout}\n${output.stderr}`);
-  assert.match(output.stdout, /^RUN=/m);
-  return { stderr: output.stderr, steps: fs.readFileSync(traceFile, 'utf8').trimEnd().split('\n') };
+  const receipt = /^RUN=(.+) order-id=git-read-gate\r?$/m.exec(output.stdout);
+  assert.ok(receipt, output.stdout);
+  return { runDir: receipt[1], stderr: output.stderr, steps: fs.readFileSync(traceFile, 'utf8').trimEnd().split('\n') };
 }
 
 test('delivery off warns exactly once and continues from a refused handshake to the sandbox probe', () =>
@@ -142,3 +144,21 @@ test('codex-build reaches the sandbox probe without running the git-read handsha
     assert.equal(stderr, '');
     assert.deepEqual(steps, ['probe']);
   }));
+
+test('only the read-only run records the refused git-read preflight', async () => {
+  await withTempTree('git-read-evidence-review-', (root) => {
+    const { runDir } = launch({ root, agent: 'codex-review',
+      handshake: { status: 2, stdout: '', stderr: 'unknown command "git-read"\n' } });
+    const evidence = JSON.parse(fs.readFileSync(path.join(runDir, GIT_READ_PREFLIGHT_EVIDENCE_FILE), 'utf8'));
+    assert.equal(evidence.enforcement, 'observe');
+    assert.equal(evidence.outcome, 'refused');
+    assert.equal(evidence.cause, 'exit-status');
+    assert.equal(evidence.observed, 2);
+    assert.ok(Number.isFinite(evidence.elapsed_ms) && evidence.elapsed_ms >= 0);
+  });
+  await withTempTree('git-read-evidence-build-', (root) => {
+    const { runDir } = launch({ root, agent: 'codex-build' });
+    assert.ok(fs.existsSync(runDir));
+    assert.equal(fs.existsSync(path.join(runDir, GIT_READ_PREFLIGHT_EVIDENCE_FILE)), false);
+  });
+});
