@@ -14,21 +14,39 @@ export const TRANSPORT_FILES = Object.freeze([
   'raw.log',
 ]);
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function wallTimeAsUtc(timestamp) {
+  const local = new Date(timestamp);
+  const utc = new Date(0);
+  utc.setUTCFullYear(local.getFullYear(), local.getMonth(), local.getDate());
+  utc.setUTCHours(local.getHours(), local.getMinutes(), local.getSeconds());
+  return utc.getTime();
+}
+
+function firstLocalInstant(iso) {
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return null;
+  // Date.parse picks the first repeated instant and can normalize a gap or an invalid date.
+  return new Date(wallTimeAsUtc(timestamp)).toISOString() === `${iso}Z` ? timestamp : null;
+}
+
+// Plan_88 D1 uses host-local time because src/home/lib/runner/launcher.mjs:55-61 writes local digits.
 function ageDate(name) {
   const match = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})(?:_|$)/.exec(name);
   if (!match) return null;
   const [, year, month, day, hour, minute, second] = match;
-  const timestamp = Date.UTC(
-    Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second),
-  );
-  const date = new Date(timestamp);
-  if (date.getUTCFullYear() !== Number(year)
-    || date.getUTCMonth() !== Number(month) - 1
-    || date.getUTCDate() !== Number(day)
-    || date.getUTCHours() !== Number(hour)
-    || date.getUTCMinutes() !== Number(minute)
-    || date.getUTCSeconds() !== Number(second)) return null;
-  return timestamp;
+  const first = firstLocalInstant(`${year}-${month}-${day}T${hour}:${minute}:${second}.000`);
+  if (first === null) return null;
+
+  // Try the offsets around this wall time so a repeated run time cannot trigger early cleanup.
+  const wallTime = wallTimeAsUtc(first);
+  let latest = first;
+  for (const probe of [wallTime - DAY_MS, wallTime, wallTime + DAY_MS]) {
+    const candidate = wallTime + (probe - wallTimeAsUtc(probe));
+    if (candidate > latest && wallTimeAsUtc(candidate) === wallTime) latest = candidate;
+  }
+  return latest;
 }
 
 function nowTimestamp(value) {
@@ -41,17 +59,18 @@ function nowTimestamp(value) {
 function ageCutoff(olderThan, now) {
   if (!olderThan) return null;
   if (olderThan.kind === 'duration') {
-    const unit = olderThan.unit === 'h' ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const unit = olderThan.unit === 'h' ? 60 * 60 * 1000 : DAY_MS;
     return now - olderThan.amount * unit;
   }
-  return Date.parse(`${olderThan.date}T00:00:00.000Z`);
+  return firstLocalInstant(`${olderThan.date}T00:00:00.000`);
 }
 
 /** Returns whether a run is older than a parsed threshold, using only its folder name. */
 export function runIsOlderThan(runName, olderThan, now = Date.now()) {
   const timestamp = ageDate(runName);
   if (timestamp === null || !olderThan) return false;
-  return timestamp < ageCutoff(olderThan, nowTimestamp(now));
+  const cutoff = ageCutoff(olderThan, nowTimestamp(now));
+  return cutoff !== null && timestamp < cutoff;
 }
 
 /**

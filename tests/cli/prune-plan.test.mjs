@@ -59,19 +59,20 @@ test('gentle plans name only transport files and leave the rest outside targets'
 
 test('duration and exact-date age filters use folder names, never mtimes', (t) => {
   const root = fixture(t);
+  const now = new Date(2026, 7, 6, 12).getTime();
   const old = makeRun(root, 'alpha', '2026-08-05_230000_old', { 'events.jsonl': 'old' });
   const recent = makeRun(root, 'alpha', '2026-08-06_110000_recent', { 'events.jsonl': 'recent' });
   const undated = makeRun(root, 'alpha', 'manual-run', { 'events.jsonl': 'manual' });
   const oldTime = new Date('2020-01-01T00:00:00.000Z');
   fs.utimesSync(old, oldTime, oldTime);
 
-  assert.equal(retention.runIsOlderThan(path.basename(old), { kind: 'duration', amount: 12, unit: 'h' }, NOW), true);
-  assert.equal(retention.runIsOlderThan(path.basename(recent), { kind: 'date', date: '2026-08-06' }, NOW), false);
-  assert.equal(retention.runIsOlderThan(path.basename(undated), { kind: 'duration', amount: 1, unit: 'h' }, NOW), false);
+  assert.equal(retention.runIsOlderThan(path.basename(old), { kind: 'duration', amount: 12, unit: 'h' }, now), true);
+  assert.equal(retention.runIsOlderThan(path.basename(recent), { kind: 'date', date: '2026-08-06' }, now), false);
+  assert.equal(retention.runIsOlderThan(path.basename(undated), { kind: 'duration', amount: 1, unit: 'h' }, now), false);
 
   const plan = prunePlan(parsePruneArgs(['alpha', '--older-than', '12h']), {
     runsRootPath: root,
-    now: NOW,
+    now,
     home,
   });
   assert.deepEqual(plan.actions.map((action) => action.run), [path.basename(old)]);

@@ -1,6 +1,7 @@
 /** Verifies automatic cleanup is narrow, date-based, live-run safe, and best effort. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanupRetention } from '../src/home/lib/retention.mjs';
@@ -25,6 +26,75 @@ function makeRun(root, name, files = {}) {
 function status(runDir, value) {
   fs.writeFileSync(path.join(runDir, 'status.json'), `${JSON.stringify(value)}\n`);
 }
+
+function assertAgeInZone(tz, olderThan, cases) {
+  const moduleUrl = new URL('../src/home/lib/retention.mjs', import.meta.url);
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    const [moduleUrl, data] = process.argv.slice(1);
+    const { runIsOlderThan } = await import(moduleUrl);
+    const { olderThan, cases } = JSON.parse(data);
+    for (const [name, now, expected] of cases) {
+      assert.equal(runIsOlderThan(name, olderThan, now), expected, name + ' at ' + now);
+    }
+  `, moduleUrl.href, JSON.stringify({ olderThan, cases })], {
+    env: { ...process.env, TZ: tz },
+    encoding: 'utf8',
+  });
+  if (child.error) throw child.error;
+  assert.equal(child.status, 0, child.stderr);
+}
+
+test('duration cutoff is elapsed time across the spring transition', () => {
+  const now = '2026-03-29T03:00:00Z';
+  assertAgeInZone('Europe/Berlin', { kind: 'duration', amount: 1, unit: 'd' }, [
+    ['2026-03-28_035959_before', now, true],
+    ['2026-03-28_040000_at', now, false],
+    ['2026-03-28_040001_after', now, false],
+  ]);
+});
+
+test('exact dates use a strict local midnight cutoff', () => {
+  assertAgeInZone('Europe/Berlin', { kind: 'date', date: '2026-08-06' }, [
+    ['2026-08-05_235959', NOW, true],
+    ['2026-08-06_000000', NOW, false],
+  ]);
+});
+
+test('a run named in the spring-forward gap is never older', () => {
+  assertAgeInZone('Europe/Berlin', { kind: 'duration', amount: 1, unit: 'h' }, [
+    ['2026-03-29_023000', NOW, false],
+  ]);
+});
+
+test('a repeated fall-back run time uses the later instant', () => {
+  assertAgeInZone('Europe/Berlin', { kind: 'duration', amount: 1, unit: 'h' }, [
+    ['2026-10-25_023000', '2026-10-25T02:00:00Z', false],
+    ['2026-10-25_023000', '2026-10-25T02:30:00Z', false],
+    ['2026-10-25_023000', '2026-10-25T02:30:01Z', true],
+  ]);
+});
+
+test('a run named with an invalid calendar date is never older', () => {
+  assertAgeInZone('Europe/Berlin', { kind: 'duration', amount: 1, unit: 'h' }, [
+    ['2026-02-30_120000', NOW, false],
+  ]);
+});
+
+test('a skipped local midnight produces no age matches', () => {
+  assertAgeInZone('America/Sao_Paulo', { kind: 'date', date: '2018-11-04' }, [
+    ['1969-12-30_120000', NOW, false],
+    ['2018-11-03_120000', NOW, false],
+  ]);
+});
+
+test('a repeated local midnight uses the first instant as the cutoff', () => {
+  // The clock moved back into October 31 one minute after the first midnight.
+  assertAgeInZone('America/Goose_Bay', { kind: 'date', date: '2009-11-01' }, [
+    ['2009-10-31_225959', NOW, true],
+    ['2009-10-31_233000', NOW, false],
+  ]);
+});
 
 test('old runs lose only regular transport files and keep metadata and directories', (t) => {
   const root = fixture(t);
