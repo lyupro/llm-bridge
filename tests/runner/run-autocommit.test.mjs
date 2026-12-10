@@ -258,15 +258,21 @@ test('every worker reply precedes autocommit and process exit (Plan_77 B6 orderi
   const comments = /\/\/[^\n]*\n\s*/;
   assert.doesNotMatch(worker, /\bcloseWorkerAttempt\(/);
   const preStartReplies = [...worker.matchAll(/const \{ written \} = await writeOwnedRefusal\(\{[^]*?\n\s*\}\);/g)];
-  assert.equal(preStartReplies.length, 2);
+  // OW-098 D30: a task body integrity mismatch is the third pre-start reply.
+  assert.equal(preStartReplies.length, 3);
   assert.match(preStartReplies[0][0], /failure: \{ action: 'run-in-progress'/);
   assert.match(preStartReplies[1][0], /failure: \{ action: 'fail-no-result'/);
-  assert.equal([...worker.matchAll(/deps\.commitRunRecord\(/g)].length, 2);
+  assert.match(preStartReplies[2][0], /reason: 'task body integrity mismatch in task\.md'[^]*failure: \{ action: 'fail-no-result'/);
+  assert.equal([...worker.matchAll(/deps\.commitRunRecord\(/g)].length, 3);
   for (const reply of preStartReplies) {
     const tail = worker.slice(reply.index + reply[0].length);
     assert.match(reply[0], /route: 'file', deps/);
     assert.match(tail, /^\s*(\/\/[^\n]*\n\s*)?if \(written\) deps\.commitRunRecord\(\{ runDir(: childDir)? \}\);/);
-    assert.ok(tail.indexOf('deps.commitRunRecord(') < tail.indexOf('deps.exit('));
+    // OW-098 D30: the integrity refusal sits in runPass, which returns null and leaves the exit
+    // to both callers (`parent === null` / `child === null` lead to EXIT.FAIL).
+    const exitAt = tail.indexOf('deps.exit(');
+    if (exitAt === -1) assert.match(tail, /^\s*if \(written\) deps\.commitRunRecord\(\{ runDir \}\);\s*return null;/);
+    else assert.ok(tail.indexOf('deps.commitRunRecord(') < exitAt);
   }
   assert.match(refusal, /const close = route === 'console' \? deps\.closeOwnedConsoleAttempt : deps\.closeWorkerAttempt;/);
   assert.match(refusal, /close\(runDir, \{ reply, observations: \{[^]*?\}, \.\.\.gateInput \}\);\s*return \{ written: true \};/);

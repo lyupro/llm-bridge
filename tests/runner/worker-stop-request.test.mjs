@@ -149,7 +149,7 @@ test('an unmarked worker pass omits stopRequest', { timeout: 5000 }, (t) =>
   withWorker(t, async ({ root, parentDir, deps, execute }) => {
     await execute();
     const [options] = passOptions(deps);
-    assert.deepEqual(Object.keys(options), ['cwd', 'watchdog']);
+    assert.deepEqual(Object.keys(options), ['cwd', 'watchdog', 'onSendOutcome']);
     assert.equal(options.cwd, root);
     assert.equal(deps.exit.mock.calls[0].arguments[0], EXIT.OK, json(parentDir, 'meta.json').reason);
   }, { marked: false }));

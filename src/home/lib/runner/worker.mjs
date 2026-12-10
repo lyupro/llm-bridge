@@ -4,7 +4,7 @@
  * It takes its whole order from worker.json, written by launcher.mjs into the run folder —
  * after the split that file is the only connection between the two halves. Read here:
  * `repo`, `agent`, `args`, `is_git_repo`, `budget_minutes`, `order_id`, `silence_policy`,
- * `recovery_policy` and `handoff_token` (marked attempts only). Written there: those fields plus
+ * `recovery_policy`, `task_body` and `handoff_token` (marked attempts only). Written there: those fields plus
  * `phase`, `slug`, `launcher_pid` and `scope_new`, which nothing here needs but a run folder read back
  * months later does. The launcher must write the selected phase's budget into worker.json before
  * spawning this half, so the worker never re-reads config.json and one run cannot acquire two
@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { readJsonFileSync } from '../json-file.mjs';
 import { collect, prepareVerdict, publishVerdict, exitCodeFor, AGENTS } from '../write-meta.mjs';
 import { measureWriteRefusal } from '../meta/write-refusal-measurement.mjs';
@@ -31,6 +32,7 @@ import { commitRunRecord } from './run-autocommit.mjs';
 import { reserveRecoveryChild } from './recovery-launch.mjs';
 import { prepareLauncherHandoff } from './launcher-handoff.mjs';
 import { writeOwnedRefusal } from './owned-refusal.mjs';
+import { publishSendEvidence } from './send-evidence.mjs';
 
 // Plan_80 E17/O5e: these seams make two attempts testable without a real Codex.
 export const WORKER_DEPS = Object.freeze({
@@ -108,7 +110,29 @@ export async function worker(runDir, deps = WORKER_DEPS) {
   deps.exit(child === null ? EXIT.FAIL : exitCodeFor(child.meta.status));
 }
 
+function taskBodyMatches(task, { offset, length, sha256 }) {
+  if (!Number.isInteger(offset) || offset < 0 || offset > task.length ||
+      !Number.isInteger(length) || length < 0 || length > task.length - offset) return false;
+  return createHash('sha256').update(task.subarray(offset, offset + length)).digest('hex') === sha256;
+}
+
 async function runPass(runDir, cfg, credential, allowRecovery, deps) {
+  // OW-098 D29/D30 require the body witness and the stdin write to describe the same bytes.
+  const task = fs.readFileSync(path.join(runDir, 'task.md'));
+  const taskBody = cfg.task_body;
+  let taskBodySha256 = null;
+  if (taskBody !== null && typeof taskBody === 'object') {
+    if (!taskBodyMatches(task, taskBody)) {
+      const { written } = await writeOwnedRefusal({
+        runDir, agent: cfg.agent, route: 'file', deps, credential,
+        reason: 'task body integrity mismatch in task.md',
+        failure: { action: 'fail-no-result', extraLines: ['Codex was not started; quota was not spent'], preStart: true },
+      });
+      if (written) deps.commitRunRecord({ runDir });
+      return null;
+    }
+    taskBodySha256 = taskBody.sha256;
+  }
   const watchdog = createSilenceWatchdog({
     runDir,
     arming: cfg.recovery_policy?.watchdog?.arming ?? 'off',
@@ -116,10 +140,14 @@ async function runPass(runDir, cfg, credential, allowRecovery, deps) {
   });
   const run = await deps.runCodex(
     cfg.args,
-    fs.readFileSync(path.join(runDir, 'task.md'), 'utf8'),
+    task,
     path.join(runDir, 'events.jsonl'),
     cfg.budget_minutes,
-    { cwd: cfg.repo, watchdog, ...(credential === undefined ? {} : { stopRequest: { runDir, credential } }) },
+    {
+      cwd: cfg.repo, watchdog,
+      ...(credential === undefined ? {} : { stopRequest: { runDir, credential } }),
+      onSendOutcome: (send) => publishSendEvidence({ runDir, send, taskBodySha256 }),
+    },
   );
   return finishWorkerPass({ runDir, cfg, run, credential, allowRecovery, writeReport }, deps);
 }
