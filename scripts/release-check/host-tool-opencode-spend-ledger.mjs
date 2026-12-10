@@ -5,6 +5,24 @@ import {
 } from 'node:fs';
 import { resolve } from 'node:path';
 
+const reasonCodes = Object.freeze({
+  bodyInvalid: 'body-invalid',
+  costExhausted: 'cost-exhausted',
+  countExhausted: 'count-exhausted',
+  ledgerCorrupt: 'ledger-corrupt',
+  ledgerLocked: 'ledger-locked',
+  manifestMismatch: 'manifest-mismatch',
+  modelNotAllowed: 'model-not-allowed',
+  permitExpired: 'permit-expired',
+  permitInvalid: 'permit-invalid',
+  permitReplayed: 'permit-replayed',
+  permitUnknown: 'permit-unknown',
+  requestMismatch: 'request-mismatch',
+  reservationIdCollision: 'reservation-id-collision',
+  tokensOverBound: 'tokens-over-bound',
+});
+export const ledgerReasons = Object.freeze(Object.values(reasonCodes));
+
 const permitLifetimeMs = 30_000;
 // Plan_84 S4c4 order 1b acceptance found that overlapping OpenCode and proxy calls need time to serialize.
 const lockWaitBudgetMs = 2000;
@@ -76,11 +94,11 @@ export function createManifest(input) {
 
 function exactCost(manifest, model, maxTokens) {
   if (typeof model !== 'string' || !Object.hasOwn(manifest.models, model)) {
-    throw errorFor('model-not-allowed');
+    throw errorFor(reasonCodes.modelNotAllowed);
   }
   const { maxInputTokens, maxOutputTokens } = manifest.models[model];
-  if (!positiveInteger(maxTokens)) throw errorFor('body-invalid');
-  if (maxTokens > maxOutputTokens) throw errorFor('tokens-over-bound');
+  if (!positiveInteger(maxTokens)) throw errorFor(reasonCodes.bodyInvalid);
+  if (maxTokens > maxOutputTokens) throw errorFor(reasonCodes.tokensOverBound);
   const { inputMicrosPerMillion, outputMicrosPerMillion } = manifest.prices[model];
   // D14's price ceiling must round up even when the intermediate product exceeds Number precision.
   const roundUp = (tokens, price) => (BigInt(tokens) * BigInt(price) + tokensPerMillion - 1n) / tokensPerMillion;
@@ -89,7 +107,7 @@ function exactCost(manifest, model, maxTokens) {
 
 export function worstCaseCostMicros(manifest, { model, maxTokens }) {
   const cost = exactCost(manifest, model, maxTokens);
-  if (cost > BigInt(Number.MAX_SAFE_INTEGER)) throw errorFor('cost-exhausted');
+  if (cost > BigInt(Number.MAX_SAFE_INTEGER)) throw errorFor(reasonCodes.costExhausted);
   return Number(cost);
 }
 
@@ -117,7 +135,7 @@ function requestBody(bytes) {
   const source = utf8.decode(bytes);
   const body = JSON.parse(source);
   if (!isRecord(body) || typeof body.model !== 'string' || !positiveInteger(body.max_tokens)) {
-    throw errorFor('body-invalid');
+    throw errorFor(reasonCodes.bodyInvalid);
   }
   // A downstream parser could choose a different occurrence of a repeated billing field.
   const seen = new Set();
@@ -128,7 +146,7 @@ function requestBody(bytes) {
     if (depth !== 1 || !token.endsWith(':')) continue;
     const key = JSON.parse(token.slice(0, -1));
     if (key !== 'model' && key !== 'max_tokens') continue;
-    if (seen.has(key)) throw errorFor('body-invalid');
+    if (seen.has(key)) throw errorFor(reasonCodes.bodyInvalid);
     seen.add(key);
   }
   return body;
@@ -153,11 +171,11 @@ function withLock(file, operation) {
       break;
     } catch (error) {
       // Windows reports a lock file that is being deleted as EPERM or EACCES rather than EEXIST.
-      if (!['EEXIST', 'EPERM', 'EACCES'].includes(error.code)) return reject('ledger-locked');
+      if (!['EEXIST', 'EPERM', 'EACCES'].includes(error.code)) return reject(reasonCodes.ledgerLocked);
     }
     const remaining = deadline - performance.now();
     if (remaining > 0) Atomics.wait(lockWait, 0, 0, Math.min(lockRetryDelayMs, remaining));
-    if (performance.now() >= deadline) return reject('ledger-locked');
+    if (performance.now() >= deadline) return reject(reasonCodes.ledgerLocked);
   }
   // An interrupted or uncertain commit leaves the lock in place. The arbiter requires a stop
   // on uncertain consumption, so no age-based recovery can let another process forward.
@@ -166,13 +184,13 @@ function withLock(file, operation) {
     unlinkSync(lock);
     return result;
   } catch {
-    return reject('ledger-locked');
+    return reject(reasonCodes.ledgerLocked);
   }
 }
 
 function readLedger(file, manifest) {
   const source = readFileSync(file, 'utf8');
-  if (!source.endsWith('\n')) return reject('ledger-corrupt');
+  if (!source.endsWith('\n')) return reject(reasonCodes.ledgerCorrupt);
   const lines = source.slice(0, -1).split('\n');
   const reservations = new Map();
   const consumed = new Set();
@@ -180,35 +198,35 @@ function readLedger(file, manifest) {
   try {
     for (const [index, line] of lines.entries()) {
       const record = JSON.parse(line);
-      if (!isRecord(record) || JSON.stringify(record) !== line) return reject('ledger-corrupt');
+      if (!isRecord(record) || JSON.stringify(record) !== line) return reject(reasonCodes.ledgerCorrupt);
       if (index === 0) {
         if (!hasFields(record, ['type', 'manifestDigest']) || record.type !== 'manifest' ||
             typeof record.manifestDigest !== 'string' || !digestPattern.test(record.manifestDigest)) {
-          return reject('ledger-corrupt');
+          return reject(reasonCodes.ledgerCorrupt);
         }
-        if (record.manifestDigest !== manifest.digest) return reject('manifest-mismatch');
+        if (record.manifestDigest !== manifest.digest) return reject(reasonCodes.manifestMismatch);
       } else if (record.type === 'reservation') {
         if (!hasFields(record, ['type', 'id', 'attempt', 'kind', 'requestDigest', 'cost', 'expiresAt']) ||
             typeof record.id !== 'string' || !idPattern.test(record.id) || reservations.has(record.id) ||
             !validAttempt(record.attempt) || !label(record.kind) || typeof record.requestDigest !== 'string' ||
             !digestPattern.test(record.requestDigest) || !positiveInteger(record.expiresAt) ||
             !positiveInteger(record.cost) || record.cost > manifest.maxCostMicros - cost ||
-            reservations.size >= manifest.maxRequests) return reject('ledger-corrupt');
+            reservations.size >= manifest.maxRequests) return reject(reasonCodes.ledgerCorrupt);
         reservations.set(record.id, record);
         cost += record.cost;
       } else if (record.type === 'consumption') {
         const reservation = reservations.get(record.id);
         if (!hasFields(record, ['type', 'id', 'consumedAt']) || !reservation || consumed.has(record.id) ||
             !positiveInteger(record.consumedAt) || record.consumedAt >= reservation.expiresAt) {
-          return reject('ledger-corrupt');
+          return reject(reasonCodes.ledgerCorrupt);
         }
         consumed.add(record.id);
       } else {
-        return reject('ledger-corrupt');
+        return reject(reasonCodes.ledgerCorrupt);
       }
     }
   } catch {
-    return reject('ledger-corrupt');
+    return reject(reasonCodes.ledgerCorrupt);
   }
   return { ok: true, reservations, consumed, cost };
 }
@@ -218,7 +236,7 @@ export function openLedger(file, manifest, { secret }) {
   // Revalidate the canonical snapshot so each process enforces the limits named by the digest.
   const { digest, ...input } = manifest;
   manifest = createManifest(input);
-  if (manifest.digest !== digest) throw errorFor('manifest-mismatch');
+  if (manifest.digest !== digest) throw errorFor(reasonCodes.manifestMismatch);
   const key = Buffer.from(secret);
   file = resolve(file);
   const opened = withLock(file, () => {
@@ -235,7 +253,7 @@ export function openLedger(file, manifest, { secret }) {
     .update(JSON.stringify([id, request, digest, expiresAt])).digest();
   const transact = (operation) => withLock(file, () => {
     const state = readLedger(file, manifest);
-    if (!state.ok) return reject('ledger-corrupt');
+    if (!state.ok) return reject(reasonCodes.ledgerCorrupt);
     return operation(state);
   });
   const appendRecord = (record) => append(file, constants.O_WRONLY | constants.O_APPEND, record);
@@ -243,26 +261,28 @@ export function openLedger(file, manifest, { secret }) {
   return Object.freeze({
     reserve(request) {
       return transact(({ reservations, cost }) => {
-        if (reservations.size >= manifest.maxRequests) return reject('count-exhausted');
-        if (!isRecord(request)) return reject('body-invalid');
+        if (reservations.size >= manifest.maxRequests) return reject(reasonCodes.countExhausted);
+        if (!isRecord(request)) return reject(reasonCodes.bodyInvalid);
         const { attempt, kind, bodyBytes } = request;
         if (!validAttempt(attempt) || !label(kind) || !(bodyBytes instanceof Uint8Array)) {
-          return reject('body-invalid');
+          return reject(reasonCodes.bodyInvalid);
         }
         const bytes = Buffer.from(bodyBytes);
         const hash = requestDigest(request, bytes);
-        if (!hash) return reject('body-invalid');
+        if (!hash) return reject(reasonCodes.bodyInvalid);
         let needed;
         try {
           const body = requestBody(bytes);
           needed = exactCost(manifest, body.model, body.max_tokens);
         } catch (error) {
-          if (error.code === 'model-not-allowed' || error.code === 'tokens-over-bound') return reject(error.code);
-          return reject('body-invalid');
+          if (error.code === reasonCodes.modelNotAllowed || error.code === reasonCodes.tokensOverBound) {
+            return reject(error.code);
+          }
+          return reject(reasonCodes.bodyInvalid);
         }
-        if (needed > BigInt(manifest.maxCostMicros - cost)) return reject('cost-exhausted');
+        if (needed > BigInt(manifest.maxCostMicros - cost)) return reject(reasonCodes.costExhausted);
         const id = randomBytes(16).toString('hex');
-        if (reservations.has(id)) throw errorFor('reservation-id-collision');
+        if (reservations.has(id)) throw errorFor(reasonCodes.reservationIdCollision);
         const record = {
           type: 'reservation', id, attempt, kind, requestDigest: hash,
           cost: Number(needed), expiresAt: Date.now() + permitLifetimeMs,
@@ -274,18 +294,20 @@ export function openLedger(file, manifest, { secret }) {
     },
     consume(request) {
       return transact(({ reservations, consumed }) => {
-        if (!isRecord(request)) return reject('permit-invalid');
+        if (!isRecord(request)) return reject(reasonCodes.permitInvalid);
         const { permit, now, bodyBytes } = request;
         const parts = typeof permit === 'string' && /^([0-9a-f]{32})\.([0-9a-f]{64})$/u.exec(permit);
-        if (!parts || !positiveInteger(now)) return reject('permit-invalid');
+        if (!parts || !positiveInteger(now)) return reject(reasonCodes.permitInvalid);
         const [, id, hmac] = parts;
         const reservation = reservations.get(id);
-        if (!reservation) return reject('permit-unknown');
-        if (!timingSafeEqual(authenticate(reservation), Buffer.from(hmac, 'hex'))) return reject('permit-invalid');
-        if (consumed.has(id)) return reject('permit-replayed');
-        if (now >= reservation.expiresAt) return reject('permit-expired');
+        if (!reservation) return reject(reasonCodes.permitUnknown);
+        if (!timingSafeEqual(authenticate(reservation), Buffer.from(hmac, 'hex'))) {
+          return reject(reasonCodes.permitInvalid);
+        }
+        if (consumed.has(id)) return reject(reasonCodes.permitReplayed);
+        if (now >= reservation.expiresAt) return reject(reasonCodes.permitExpired);
         const hash = requestDigest(request, bodyBytes instanceof Uint8Array ? bodyBytes : null);
-        if (hash !== reservation.requestDigest) return reject('request-mismatch');
+        if (hash !== reservation.requestDigest) return reject(reasonCodes.requestMismatch);
         // The arbiter makes the synced append the commit point, before the proxy can forward.
         appendRecord({ type: 'consumption', id, consumedAt: now });
         return { ok: true };

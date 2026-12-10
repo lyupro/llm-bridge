@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  createManifest, openLedger, worstCaseCostMicros,
+  createManifest, ledgerReasons, openLedger, worstCaseCostMicros,
 } from '../../scripts/release-check/host-tool-opencode-spend-ledger.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
@@ -68,6 +68,20 @@ function reserve(ledger, wire = request()) {
 function deny(actual, reason) {
   assert.deepEqual(actual, { ok: false, reason });
 }
+
+test('every ledger refusal uses the exported reason registry', () => {
+  const file = new URL('../../scripts/release-check/host-tool-opencode-spend-ledger.mjs', import.meta.url);
+  const source = readFileSync(file, 'utf8');
+  const registry = source.match(/const reasonCodes = Object\.freeze\(\{([\s\S]+?)\}\);/u)[1];
+  const codes = new Map([...registry.matchAll(/^  (\w+): '([a-z-]+)',/gmu)].map(([, key, code]) => [key, code]));
+  const emitted = new Set();
+  for (const [, argument] of source.matchAll(/\b(?:reject|errorFor)\(([^)]+)\)/gu)) {
+    assert.match(argument, /^(?:reasonCodes\.\w+|opened\.reason|result\.reason|error\.code)$/u);
+    if (argument.startsWith('reasonCodes.')) emitted.add(codes.get(argument.split('.')[1]));
+  }
+  assert.ok(Object.isFrozen(ledgerReasons));
+  assert.deepEqual([...ledgerReasons].sort(), [...emitted].sort());
+});
 
 test('manifest digests are order-independent and cover every approved field', () => {
   const input = manifestInput();
