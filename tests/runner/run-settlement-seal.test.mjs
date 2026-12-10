@@ -311,6 +311,7 @@ test('a marked close seals and publishes registration facts', () => withAttempt(
   const bytes = fs.readFileSync(path.join(runDir, SETTLEMENT_FILE));
   assert.deepEqual(bytes, fs.readFileSync(path.join(runDir, SETTLEMENT_SEAL_FILE)));
   const settlement = parseSettlementBytes(bytes);
+  assert.equal(settlement.version, 2);
   for (const key of ['runId', 'orderId', 'phase', 'agent', 'repositoryIdentity', 'registeredAt']) {
     assert.deepEqual(settlement[key], settlementRegistration[key], key);
   }
@@ -323,7 +324,7 @@ test('a marked close seals and publishes registration facts', () => withAttempt(
   assert.equal(fs.readFileSync(path.join(runDir, SETTLEMENT_CLOSE_FILE), 'utf8'), '{');
 }));
 
-test('a repeat close ignores changed observations and never rereads meta', (t) => withAttempt((runDir) => {
+test('a repeat v2 close ignores changed observations and never rereads witnesses', (t) => withAttempt((runDir) => {
   markAttempt(runDir, settlementRegistration);
   const metaFile = path.join(runDir, 'meta.json');
   fs.writeFileSync(metaFile, '{"status":"OK"}', 'utf8');
@@ -331,15 +332,18 @@ test('a repeat close ignores changed observations and never rereads meta', (t) =
   const settlementFile = path.join(runDir, SETTLEMENT_FILE);
   const bytes = fs.readFileSync(settlementFile);
   fs.unlinkSync(metaFile);
+  const deliveryFiles = ['send-evidence.json', 'delivery-origin.json'].map((file) => path.join(runDir, file));
+  for (const file of deliveryFiles) fs.writeFileSync(file, '{', 'utf8');
 
   const readMock = t.mock.method(fs, 'readFileSync');
   const result = closeRunSettlement(runDir, { finishedAt: 'invalid but ignored', endCause: 'manual_stop' });
-  assert.ok(readMock.mock.calls.every(({ arguments: [file] }) => file !== metaFile), 'replay must skip facts collection');
+  assert.ok(readMock.mock.calls.every(({ arguments: [file] }) => file !== metaFile && !deliveryFiles.includes(file)), 'replay must skip facts collection');
   readMock.mock.restore();
   assert.deepEqual(result, { outcome: 'settled', seal: 'already_sealed', settlement: 'existing' });
   assert.ok(Object.isFrozen(result));
   assert.deepEqual(fs.readFileSync(settlementFile), bytes);
   assert.deepEqual(fs.readFileSync(path.join(runDir, SETTLEMENT_SEAL_FILE)), bytes);
+  assert.equal(fs.existsSync(path.join(runDir, 'delivery-integrity.json')), false);
 }));
 
 for (const [label, generation, registrationBytes] of [

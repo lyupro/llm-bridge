@@ -5,17 +5,18 @@ import path from 'node:path';
 import { AGENTS } from '../agents.mjs';
 import { readRecordFact } from '../meta/record-fact.mjs';
 import { LIFECYCLE, OUTCOME_REASON } from '../meta/run-classification.mjs';
-import { GAP_REASON, SETTLEMENT_VERSION } from '../meta/run-settlement.mjs';
+import { END_CAUSE, GAP_REASON } from '../meta/run-settlement.mjs';
+import { SETTLEMENT_VERSION_V2 } from '../meta/run-settlement-v2.mjs';
+import { collectDeliveryFacts } from './delivery-facts.mjs';
 import { isRecordedStatus } from './recorded-statuses.mjs';
 
-function outcomeFacts(runDir) {
+function outcomeFacts(runDir, statusFact) {
   const metaFact = readRecordFact(path.join(runDir, 'meta.json'));
   if (metaFact.kind !== 'present') return { outcome: null, outcomeReason: metaFact.kind };
 
   const outcome = metaFact.value.status;
   if (!isRecordedStatus(outcome)) return { outcome: null, outcomeReason: OUTCOME_REASON.UNRECOGNIZED };
 
-  const statusFact = readRecordFact(path.join(runDir, 'status.json'));
   if (statusFact.kind === 'present' && Object.hasOwn(statusFact.value, 'status') && statusFact.value.status !== outcome) {
     return { outcome: null, outcomeReason: OUTCOME_REASON.CONFLICT };
   }
@@ -37,9 +38,15 @@ export function collectRunSettlementFacts(runDir, { registration, finishedAt, en
   const {
     runId, orderId, phase, agent, repositoryIdentity, registeredAt, requestedModel, requestedModelSource,
   } = registration;
+  const statusFact = readRecordFact(path.join(runDir, 'status.json'));
+  const { delivery, rejected, threadUnreadable } = collectDeliveryFacts(runDir, {
+    registration,
+    continuation: typeof statusFact.value?.resumed_from === 'string' && statusFact.value.resumed_from.trim() !== '',
+    preStartRefused: endCause === END_CAUSE.pre_start_refusal,
+  });
 
   return {
-    version: SETTLEMENT_VERSION,
+    version: SETTLEMENT_VERSION_V2,
     runId,
     orderId,
     phase,
@@ -48,7 +55,7 @@ export function collectRunSettlementFacts(runDir, { registration, finishedAt, en
     registeredAt,
     finishedAt,
     lifecycle: LIFECYCLE.TERMINAL,
-    ...outcomeFacts(runDir),
+    ...outcomeFacts(runDir, statusFact),
     endCause,
     endCauseReason: endCause === null ? GAP_REASON.not_proven : null,
     recoveryDecision,
@@ -56,13 +63,7 @@ export function collectRunSettlementFacts(runDir, { registration, finishedAt, en
       task: artifactFact(runDir, 'task.md'),
       report: artifactFact(runDir, agent === 'codex-review' ? AGENTS[agent].result : 'report.md'),
     },
-    delivery: {
-      stdinSha256: null,
-      taskBodySha256: null,
-      bodyIncludedAndWriteCompleted: null,
-      resumedFromRunId: null,
-      reason: GAP_REASON.not_captured,
-    },
+    delivery,
     model: {
       served: null,
       servedSource: null,
@@ -70,5 +71,6 @@ export function collectRunSettlementFacts(runDir, { registration, finishedAt, en
       requested: requestedModel,
       requestedSource: requestedModel === null ? null : requestedModelSource,
     },
+    ...(rejected.length || threadUnreadable ? { deliveryDiagnostics: { rejected, threadUnreadable } } : {}),
   };
 }

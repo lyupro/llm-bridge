@@ -283,9 +283,11 @@ test('a valid v2 seal resolves a pending settlement intent', () => withAttempt((
   assert.equal(hasPendingIntent(dir), false);
 }));
 
-test('the first-seal writer still refuses v2 facts and publishes v1', () => withAttempt((dir) => {
-  assert.throws(() => sealRunSettlement(dir, factsV2()), { name: 'TypeError', message: 'version must be 1' });
+test('the first-seal writer validates and publishes canonical v2 facts', () => withAttempt((dir) => {
+  const facts = factsV2();
+  const invalid = { ...facts, delivery: { ...facts.delivery, reason: 'not_captured' } };
+  assert.throws(() => sealRunSettlement(dir, invalid), /delivery\.reason/);
   assert.equal(fs.existsSync(path.join(dir, SETTLEMENT_SEAL_FILE)), false);
-  assert.deepEqual(sealRunSettlement(dir, factsV1()), { outcome: 'sealed' });
-  assert.deepEqual(read(dir, SETTLEMENT_SEAL_FILE), canonicalBytes(factsV1()));
+  assert.deepEqual(sealRunSettlement(dir, facts), { outcome: 'sealed' });
+  assert.deepEqual(read(dir, SETTLEMENT_SEAL_FILE), canonicalBytes(facts));
 }));

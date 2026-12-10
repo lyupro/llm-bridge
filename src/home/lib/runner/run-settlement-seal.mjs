@@ -9,9 +9,10 @@ import {
   buildSettlementCloseV1, SETTLEMENT_CLOSE_FILE, SETTLEMENT_CLOSE_VERSION, settlementCloseBytes,
 } from '../meta/run-settlement-close.mjs';
 import {
-  buildSettlementV1, GAP_REASON, parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
+  buildSettlement, GAP_REASON, parseSettlementBytes, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE, settlementBytes,
 } from '../meta/run-settlement.mjs';
 import { publishRunBytesOnce } from '../publish-once.mjs';
+import { publishDeliveryDiagnostics } from './delivery-integrity.mjs';
 import { collectRunSettlementFacts } from './run-settlement-facts.mjs';
 
 export const SETTLEMENT_INTEGRITY = 'ESETTLEMENTINTEGRITY';
@@ -54,11 +55,12 @@ export function readValidatedSettlement(runDir, file) {
   }
 }
 
-export function sealRunSettlement(runDir, facts) {
+export function sealRunSettlement(runDir, { deliveryDiagnostics, ...facts }) {
   const runId = recordedRunId(runDir);
   if (facts.runId !== runId) throw new Error('facts.runId does not match the recorded run ID');
 
-  const bytes = settlementBytes(buildSettlementV1(facts));
+  const bytes = settlementBytes(buildSettlement(facts));
+  if (deliveryDiagnostics) publishDeliveryDiagnostics(runDir, runId, deliveryDiagnostics);
   const { outcome } = publishRunBytesOnce(path.join(runDir, SETTLEMENT_SEAL_FILE), bytes);
   return { outcome: outcome === 'published' ? 'sealed' : 'already_sealed' };
 }

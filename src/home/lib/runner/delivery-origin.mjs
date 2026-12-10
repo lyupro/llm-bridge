@@ -13,7 +13,7 @@ import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../publish-once.mjs';
 import { noteEvidencePublicationConflict } from './evidence-conflict.mjs';
 import { isRunId } from './run-id.mjs';
 
-const FILE = 'delivery-origin.json';
+export const DELIVERY_ORIGIN_FILE = 'delivery-origin.json';
 const SEND_EVIDENCE_FILE = 'send-evidence.json';
 const VERSION = 1;
 const NOT_PROVEN = 'not_proven';
@@ -46,7 +46,7 @@ function isValidRecord(record) {
 }
 
 export function readDeliveryOrigin(runDir) {
-  const file = path.join(runDir, FILE);
+  const file = path.join(runDir, DELIVERY_ORIGIN_FILE);
   let bytes;
   try {
     bytes = fs.readFileSync(file);
@@ -62,7 +62,7 @@ export function readDeliveryOrigin(runDir) {
     return invalid('unreadable');
   }
   try {
-    const record = parseRecordJsonBytes(bytes, FILE, 'Delivery origin');
+    const record = parseRecordJsonBytes(bytes, DELIVERY_ORIGIN_FILE, 'Delivery origin');
     return isValidRecord(record) ? record : invalid('shape');
   } catch {
     return invalid('json');
@@ -146,10 +146,10 @@ export function deliveryOriginRecord({ expected, predecessorRunId, resolution })
 export function publishDeliveryOrigin({ runDir, record }) {
   const bytes = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
   try {
-    return publishRunBytesOnce(path.join(runDir, FILE), bytes);
+    return publishRunBytesOnce(path.join(runDir, DELIVERY_ORIGIN_FILE), bytes);
   } catch (error) {
     if (error.code !== PUBLISH_CONFLICT) throw error;
-    noteEvidencePublicationConflict({ runDir, file: FILE, rejectedBytes: bytes, error });
+    noteEvidencePublicationConflict({ runDir, file: DELIVERY_ORIGIN_FILE, rejectedBytes: bytes, error });
     return { outcome: 'conflict' };
   }
 }

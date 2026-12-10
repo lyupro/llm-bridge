@@ -9,7 +9,6 @@ import { SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-cl
 import { buildSettlementV1, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE } from '../../src/home/lib/meta/run-settlement.mjs';
 import { PUBLISH_CONFLICT } from '../../src/home/lib/publish-once.mjs';
 import { publishRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
-import { collectRunSettlementFacts } from '../../src/home/lib/runner/run-settlement-facts.mjs';
 import { SETTLEMENT_INTEGRITY, settleRun } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { repairReceiptFromSeal } from '../../src/home/lib/runner/settlement-repair-seal.mjs';
 import { withTempTree } from '../temp-tree.mjs';
@@ -49,9 +48,25 @@ function withAttempt(work) {
   });
 }
 
-function fixtureSeal(runDir, runId = RUN_ID) {
-  const facts = collectRunSettlementFacts(runDir, { registration, ...observations });
-  return Buffer.from(` ${JSON.stringify(buildSettlementV1({ ...facts, runId }))}\r\n`, 'utf8');
+function fixtureSeal(runId = RUN_ID) {
+  const { orderId, phase, agent, repositoryIdentity, registeredAt, requestedModel, requestedModelSource } = registration;
+  const facts = buildSettlementV1({
+    version: 1, runId, orderId, phase, agent, repositoryIdentity, registeredAt, ...observations,
+    lifecycle: 'terminal', outcome: 'OK', outcomeReason: null, endCauseReason: null,
+    artifacts: {
+      task: { path: 'task.md', sha256: null, reason: 'absent' },
+      report: { path: 'report.md', sha256: null, reason: 'absent' },
+    },
+    delivery: {
+      stdinSha256: null, taskBodySha256: null, bodyIncludedAndWriteCompleted: null,
+      resumedFromRunId: null, reason: 'not_captured',
+    },
+    model: {
+      served: null, servedSource: null, servedReason: 'not_reported',
+      requested: requestedModel, requestedSource: requestedModelSource,
+    },
+  });
+  return Buffer.from(` ${JSON.stringify(facts)}\r\n`, 'utf8');
 }
 
 function snapshot(runDir) {
@@ -77,7 +92,7 @@ function assertOutcome(result, expected) {
 }
 
 test('repairs exact noncanonical seal bytes without reading drifted close evidence', (t) => withAttempt((runDir, gate) => {
-  const seal = fixtureSeal(runDir);
+  const seal = fixtureSeal();
   write(runDir, SETTLEMENT_SEAL_FILE, seal);
   for (const file of ['meta.json', 'status.json', SETTLEMENT_CLOSE_FILE, 'reply.txt']) write(runDir, file, '{');
   const before = snapshot(runDir);
@@ -99,10 +114,10 @@ test('repairs exact noncanonical seal bytes without reading drifted close eviden
 
 for (const [label, arrange, expected, settleExpected] of [
   ['neither artifact', () => {}, { outcome: 'unsealed' }, { outcome: 'unsealed' }],
-  ['a receipt without a seal', (dir) => write(dir, SETTLEMENT_FILE, fixtureSeal(dir)),
+  ['a receipt without a seal', (dir) => write(dir, SETTLEMENT_FILE, fixtureSeal()),
     { outcome: 'refused', reason: 'receipt-without-seal' }, { outcome: 'existing' }],
   ['a byte conflict', (dir) => {
-    const seal = fixtureSeal(dir);
+    const seal = fixtureSeal();
     write(dir, SETTLEMENT_SEAL_FILE, seal);
     write(dir, SETTLEMENT_FILE, seal.toString('utf8').trim());
   }, { outcome: 'refused', reason: 'receipt-conflict' }, { code: PUBLISH_CONFLICT }],
@@ -110,18 +125,18 @@ for (const [label, arrange, expected, settleExpected] of [
     { outcome: 'refused', reason: 'seal-invalid' }, { code: SETTLEMENT_INTEGRITY }],
   ['an invalid seal schema', (dir) => write(dir, SETTLEMENT_SEAL_FILE, JSON.stringify({ runId: RUN_ID })),
     { outcome: 'refused', reason: 'seal-invalid' }, { code: SETTLEMENT_INTEGRITY }],
-  ['a seal for another run', (dir) => write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal(dir, OTHER_RUN_ID)),
+  ['a seal for another run', (dir) => write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal(OTHER_RUN_ID)),
     { outcome: 'refused', reason: 'seal-invalid' }, { code: SETTLEMENT_INTEGRITY }],
   ['an unreadable seal', (dir) => fs.mkdirSync(path.join(dir, SETTLEMENT_SEAL_FILE)),
     { outcome: 'refused', reason: 'seal-invalid' }, { code: SETTLEMENT_INTEGRITY }],
   ['a dangling seal', (dir) => danglingLink(dir, SETTLEMENT_SEAL_FILE),
     { outcome: 'refused', reason: 'seal-invalid' }, { code: SETTLEMENT_INTEGRITY }],
   ['an unreadable receipt with a valid seal', (dir) => {
-    write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal(dir));
+    write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal());
     fs.mkdirSync(path.join(dir, SETTLEMENT_FILE));
   }, { outcome: 'refused', reason: 'receipt-invalid' }, { code: PUBLISH_CONFLICT }],
   ['a dangling receipt with a valid seal', (dir) => {
-    write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal(dir));
+    write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal());
     danglingLink(dir, SETTLEMENT_FILE);
   }, { outcome: 'refused', reason: 'receipt-invalid' }, { code: PUBLISH_CONFLICT }],
   ['a dangling receipt without a seal', (dir) => danglingLink(dir, SETTLEMENT_FILE),
@@ -140,7 +155,7 @@ for (const [label, arrange, expected, settleExpected] of [
 }
 
 test('settleRun still publishes then reuses the same fixture seal', () => withAttempt((runDir, gate) => {
-  const seal = fixtureSeal(runDir);
+  const seal = fixtureSeal();
   write(runDir, SETTLEMENT_SEAL_FILE, seal);
   const before = snapshot(runDir);
   assert.deepEqual(settleRun(runDir), { outcome: 'published' });
@@ -155,7 +170,7 @@ for (const [label, createReceipt, expected] of [
   ['dangling', (dir) => danglingLink(dir, SETTLEMENT_FILE), { outcome: 'refused', reason: 'receipt-invalid' }],
 ]) {
   test(`repair preserves a concurrent ${label} publication`, (t) => withAttempt((runDir, gate) => {
-    const seal = fixtureSeal(runDir);
+    const seal = fixtureSeal();
     write(runDir, SETTLEMENT_SEAL_FILE, seal);
     const before = snapshot(runDir);
     const linkSync = fs.linkSync;

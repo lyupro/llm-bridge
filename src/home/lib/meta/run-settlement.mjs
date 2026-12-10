@@ -216,6 +216,10 @@ function validateSettlement(value) {
   }
 }
 
+export function buildSettlement(facts) {
+  return snapshotSettlement(facts, validateSettlement(facts));
+}
+
 export function settlementBytes(record) {
   validateSettlement(record);
   return Buffer.from(`${JSON.stringify(record, null, 2)}\n`, 'utf8');
@@ -233,5 +237,5 @@ export function parseRecordJsonBytes(buffer, file, recordName) {
 
 export function parseSettlementBytes(buffer) {
   const record = parseRecordJsonBytes(buffer, SETTLEMENT_FILE, 'Settlement');
-  return snapshotSettlement(record, validateSettlement(record));
+  return buildSettlement(record);
 }

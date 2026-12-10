@@ -9,7 +9,6 @@ import { buildSettlementV1, SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE } from '../../
 import { settlementCleanupProtection } from '../../src/home/lib/meta/settlement-protection.mjs';
 import { decideAttemptMarker } from '../../src/home/lib/runner/run-attempt-close.mjs';
 import { publishRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
-import { collectRunSettlementFacts } from '../../src/home/lib/runner/run-settlement-facts.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 import { makeChainRoot } from './test-fixtures.mjs';
 
@@ -42,9 +41,25 @@ function withAttempt(work, { status = { state: 'finished', status: 'OK', [SETTLE
   });
 }
 
-function fixtureSeal(runDir, runId = RUN_ID) {
-  const facts = collectRunSettlementFacts(runDir, { registration, ...observations });
-  return Buffer.from(` ${JSON.stringify(buildSettlementV1({ ...facts, runId }))}\r\n`, 'utf8');
+function fixtureSeal(runId = RUN_ID) {
+  const { orderId, phase, agent, repositoryIdentity, registeredAt, requestedModel, requestedModelSource } = registration;
+  const facts = buildSettlementV1({
+    version: 1, runId, orderId, phase, agent, repositoryIdentity, registeredAt, ...observations,
+    lifecycle: 'terminal', outcome: 'OK', outcomeReason: null, endCauseReason: null,
+    artifacts: {
+      task: { path: 'task.md', sha256: null, reason: 'absent' },
+      report: { path: 'report.md', sha256: null, reason: 'absent' },
+    },
+    delivery: {
+      stdinSha256: null, taskBodySha256: null, bodyIncludedAndWriteCompleted: null,
+      resumedFromRunId: null, reason: 'not_captured',
+    },
+    model: {
+      served: null, servedSource: null, servedReason: 'not_reported',
+      requested: requestedModel, requestedSource: requestedModelSource,
+    },
+  });
+  return Buffer.from(` ${JSON.stringify(facts)}\r\n`, 'utf8');
 }
 
 function snapshot(dir) {
@@ -149,7 +164,7 @@ for (const [label, options, arrange] of [
   ['a dangling status', { registrationBytes: null, status: null }, (dir) => danglingLink(dir, 'status.json')],
 ]) {
   test(`${label} protects the attempt even with matching artifacts`, () => withAttempt((dir) => {
-    const seal = fixtureSeal(dir);
+    const seal = fixtureSeal();
     write(dir, SETTLEMENT_FILE, seal);
     write(dir, SETTLEMENT_SEAL_FILE, seal);
     arrange(dir);
@@ -162,53 +177,53 @@ test('a valid registration marks an attempt without a status marker', () => with
 }, { status: { state: 'finished' } }));
 
 test('a seal alone leaves the attempt unreceipted', () => withAttempt((dir) => {
-  write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal(dir));
+  write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal());
   assertUnchanged(dir, true, 'unreceipted');
 }));
 
 const invalidArtifacts = [
   ['malformed JSON', (dir, file) => write(dir, file, '{')],
   ['an invalid schema', (dir, file) => write(dir, file, '{}')],
-  ['another run ID', (dir, file) => write(dir, file, fixtureSeal(dir, OTHER_RUN_ID))],
+  ['another run ID', (dir, file) => write(dir, file, fixtureSeal(OTHER_RUN_ID))],
   ['an unreadable entry', (dir, file) => fs.mkdirSync(path.join(dir, file))],
   ['a dangling entry', danglingLink],
 ];
 
 for (const [label, arrange] of invalidArtifacts) {
   test(`a receipt with ${label} is invalid`, () => withAttempt((dir) => {
-    write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal(dir));
+    write(dir, SETTLEMENT_SEAL_FILE, fixtureSeal());
     arrange(dir, SETTLEMENT_FILE);
     assertUnchanged(dir, true, 'receipt-invalid');
   }));
 
   test(`a seal with ${label} is invalid`, () => withAttempt((dir) => {
-    write(dir, SETTLEMENT_FILE, fixtureSeal(dir));
+    write(dir, SETTLEMENT_FILE, fixtureSeal());
     arrange(dir, SETTLEMENT_SEAL_FILE);
     assertUnchanged(dir, true, 'seal-invalid');
   }));
 }
 
 test('a receipt without a seal keeps protection', () => withAttempt((dir) => {
-  write(dir, SETTLEMENT_FILE, fixtureSeal(dir));
+  write(dir, SETTLEMENT_FILE, fixtureSeal());
   assertUnchanged(dir, true, 'seal-invalid');
 }));
 
 test('equivalent settlement records with different bytes keep protection', () => withAttempt((dir) => {
-  const seal = fixtureSeal(dir);
+  const seal = fixtureSeal();
   write(dir, SETTLEMENT_SEAL_FILE, seal);
   write(dir, SETTLEMENT_FILE, seal.toString('utf8').trim());
   assertUnchanged(dir, true, 'receipt-mismatch');
 }));
 
 test('an exact noncanonical receipt and seal release settlement protection', () => withAttempt((dir) => {
-  const seal = fixtureSeal(dir);
+  const seal = fixtureSeal();
   write(dir, SETTLEMENT_SEAL_FILE, seal);
   write(dir, SETTLEMENT_FILE, seal);
   assertUnchanged(dir, false, 'settled');
 }));
 
 test('settlement artifacts must agree with the registration read before the run ID changed', (t) => withAttempt((dir) => {
-  const otherSeal = fixtureSeal(dir, OTHER_RUN_ID);
+  const otherSeal = fixtureSeal(OTHER_RUN_ID);
   write(dir, SETTLEMENT_FILE, otherSeal);
   write(dir, SETTLEMENT_SEAL_FILE, otherSeal);
   const before = snapshot(dir);

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildRunRegistrationV1 } from '../../src/home/lib/meta/run-registration-record.mjs';
-import { buildSettlementV1 } from '../../src/home/lib/meta/run-settlement.mjs';
+import { buildSettlement } from '../../src/home/lib/meta/run-settlement.mjs';
 import { collectRunSettlementFacts } from '../../src/home/lib/runner/run-settlement-facts.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -31,7 +31,7 @@ function collect(runDir, overrides) {
   const entries = fs.readdirSync(runDir).sort();
   const facts = collectRunSettlementFacts(runDir, { registration, ...observations, ...overrides });
   assert.deepEqual(fs.readdirSync(runDir).sort(), entries);
-  assert.deepEqual(buildSettlementV1(facts), facts);
+  assert.deepEqual(buildSettlement(facts), facts);
   return facts;
 }
 
@@ -61,13 +61,13 @@ test('uses registration and closer observations even when worker and meta disagr
     for (const [field, value] of Object.entries(observations)) {
       assert.deepEqual(facts[field], value, field);
     }
-    assert.equal(facts.version, 1);
+    assert.equal(facts.version, 2);
     assert.equal(facts.lifecycle, 'terminal');
     assert.equal(facts.endCauseReason, null);
     assert.equal(facts.outcome, 'FAIL');
     assert.deepEqual(facts.delivery, {
       stdinSha256: null, taskBodySha256: null, bodyIncludedAndWriteCompleted: null,
-      resumedFromRunId: null, reason: 'not_captured',
+      resumedFromRunId: null, resumeLinkReason: null, reason: 'not_captured',
     });
     assert.deepEqual(facts.model, {
       served: null, servedSource: null, servedReason: 'not_reported',

@@ -87,6 +87,7 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('src/home/lib/runner/run-autocommit.mjs', 'appendFileSync', 1, 'Appends an autocommit failure line to stderr.log inside the run folder (Plan_77 B6).'),
   outside('src/home/lib/runner/run-dir.mjs', 'mkdirSync', 2, 'Creates project and run folders under the runs root.'),
   outside('src/home/lib/runner/evidence-conflict.mjs', 'appendFileSync', 1, 'OW-098 D33 appends delivery witness conflict diagnostics to stderr.log inside the run folder.'),
+  outside('src/home/lib/runner/delivery-integrity.mjs', 'appendFileSync', 1, 'OW-098 D33 appends delivery diagnostic publication failures and unreadable thread notes to stderr.log inside the run folder.'),
   outside('src/home/lib/runner/send-evidence.mjs', 'appendFileSync', 1, 'Appends send-evidence publication diagnostics to stderr.log inside the run folder (OW-098 D29).'),
   outside('src/home/lib/runner/settlement-capability.mjs', 'openSync', 1, 'Exclusively creates the OW-098 D23 probe file inside the reserved run folder.'),
   outside('src/home/lib/runner/settlement-capability.mjs', 'linkSync', 1, 'Creates the OW-098 D23 hard-link probe destination inside the same run folder.'),

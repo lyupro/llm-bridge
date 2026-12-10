@@ -10,7 +10,6 @@ import {
 } from '../src/home/lib/meta/run-settlement.mjs';
 import { cleanupRetention, TRANSPORT_FILES } from '../src/home/lib/retention.mjs';
 import { publishRunId } from '../src/home/lib/runner/run-id.mjs';
-import { collectRunSettlementFacts } from '../src/home/lib/runner/run-settlement-facts.mjs';
 import { DEAD_PID, makeChainRoot } from './meta/test-fixtures.mjs';
 
 const NOW = Date.parse('2026-12-07T12:00:00.000Z');
@@ -53,12 +52,25 @@ test('retention removes transport from old settled and legacy runs and accounts 
   const dirs = names.map((name) => path.join(root, name));
   const [settled] = dirs;
   markAttempt(settled);
-  const facts = collectRunSettlementFacts(settled, {
-    registration,
+  const { runId, orderId, phase, agent, repositoryIdentity, registeredAt, requestedModel, requestedModelSource } = registration;
+  const facts = {
+    version: 1, runId, orderId, phase, agent, repositoryIdentity, registeredAt,
     finishedAt: '2026-11-01T09:15:00.000Z',
-    endCause: 'completed',
+    lifecycle: 'terminal', outcome: 'OK', outcomeReason: null, endCause: 'completed', endCauseReason: null,
     recoveryDecision: { disposition: 'not_applicable', childRunId: null, reason: null },
-  });
+    artifacts: {
+      task: { path: 'task.md', sha256: null, reason: 'absent' },
+      report: { path: 'report.md', sha256: null, reason: 'absent' },
+    },
+    delivery: {
+      stdinSha256: null, taskBodySha256: null, bodyIncludedAndWriteCompleted: null,
+      resumedFromRunId: null, reason: 'not_captured',
+    },
+    model: {
+      served: null, servedSource: null, servedReason: 'not_reported',
+      requested: requestedModel, requestedSource: requestedModelSource,
+    },
+  };
   const bytes = settlementBytes(buildSettlementV1(facts));
   fs.writeFileSync(path.join(settled, SETTLEMENT_FILE), bytes);
   fs.writeFileSync(path.join(settled, SETTLEMENT_SEAL_FILE), bytes);
