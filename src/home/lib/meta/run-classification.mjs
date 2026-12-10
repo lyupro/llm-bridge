@@ -1,4 +1,4 @@
-/** Classifies run attempts by their required closure evidence under OW-098 D16 or D19. */
+/** Classifies run attempts by their closure evidence under OW-098 D16, D19, and D35. */
 import { isRecordedStatus } from '../runner/recorded-statuses.mjs';
 import { RUN_ID_SOURCE } from './run-attempt-id.mjs';
 
@@ -59,6 +59,15 @@ function unsettledClassification(lifecycle, outcomeReason) {
 }
 
 export function classifyRunAttempt({ markerFact, runIdFact, settlementFact, statusFact, metaFact, liveness }) {
+  const settlementKind = settlementFact.kind;
+  if (settlementKind === 'present'
+    && runIdFact.source === RUN_ID_SOURCE.RECORDED
+    && settlementFact.value.runId === runIdFact.runId) {
+    // OW-098 D35 keeps published closure authoritative even if the marker is later damaged or lost.
+    const { outcome, outcomeReason, endCause } = settlementFact.value;
+    return Object.freeze({ evidence: 'settlement', lifecycle: LIFECYCLE.TERMINAL, outcome, outcomeReason, endCause });
+  }
+
   const markerKind = markerFact.kind;
   if (markerKind === 'absent') {
     return classifyLegacyRun({ statusFact, metaFact, liveness });
@@ -74,13 +83,8 @@ export function classifyRunAttempt({ markerFact, runIdFact, settlementFact, stat
   }
 
   // D19 requires a settlement bound to the registered run ID to establish closure.
-  const settlementKind = settlementFact.kind;
   if (settlementKind === 'present') {
-    const { runId, outcome, outcomeReason, endCause } = settlementFact.value;
-    if (runId !== runIdFact.runId) {
-      return unsettledClassification(LIFECYCLE.INDETERMINATE, OUTCOME_REASON.CONFLICT);
-    }
-    return Object.freeze({ evidence: 'settlement', lifecycle: LIFECYCLE.TERMINAL, outcome, outcomeReason, endCause });
+    return unsettledClassification(LIFECYCLE.INDETERMINATE, OUTCOME_REASON.CONFLICT);
   }
   if (settlementKind === 'unreadable' || settlementKind === 'invalid') {
     return unsettledClassification(LIFECYCLE.INDETERMINATE, settlementKind);
