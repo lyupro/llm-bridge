@@ -60,6 +60,7 @@ test('review orders the worker with the digest of the published Git-read binding
   const worker = readJsonFileSync(path.join(dir, 'worker.json'));
   assert.equal(worker.git_read.record_file, recordFile);
   assert.equal(worker.git_read.digest, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(worker.git_read.delivery.enabled, false);
 });
 
 test('scout has a null Git-read order and publishes no binding', () => {

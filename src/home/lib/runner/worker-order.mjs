@@ -6,8 +6,8 @@
  * end up honouring two different limits. It carries `agent`, `slug`, `order_id`, `repo`,
  * `is_git_repo`, `launcher_pid`, `phase`, `budget_minutes`, `silence_policy`, `recovery_policy`,
  * `scope_new`, `profile`, `resume`, `args` and `git_read`. worker.mjs reads `repo`, `agent`, `args`,
- * `is_git_repo` and `budget_minutes`. In pass 6 it will read `git_read` to verify the binding
- * before activation (Plan_85 D32). The rest is deliberate: those
+ * `is_git_repo` and `budget_minutes`. It reads `git_read` to verify the binding (Plan_85 D32)
+ * and its `delivery` permission (D39) before activation. The rest is deliberate: those
  * fields are what a run folder read back months later needs in order to explain itself — which
  * order it belonged to, which new paths it declared included, and which worker was actually
  * ordered. Nothing may be dropped from this shape without changing worker.mjs and saying so out
@@ -61,6 +61,7 @@ export function workerOrder({
       digest: gitRead.digest,
       record_file: gitRead.recordFile,
       expires_at: gitRead.expiresAt,
+      delivery: gitRead.delivery ?? null,
     },
   };
 }

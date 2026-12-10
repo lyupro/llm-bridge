@@ -51,15 +51,19 @@ for (const [label, order] of [['null', { git_read: null }], ['absent', {}]]) {
   test(`an order with git_read ${label} has no token and needs no retirement`, async () => {
     const binding = await startGitRead({ order });
     assert.equal(binding.token, null);
+    assert.equal(binding.deliver, false);
+    assert.equal(binding.note, undefined);
     await binding.finish();
   });
 }
 
-test('a live pass resolves its key and finish terminally retires the launch', async (t) => {
+test('a live pass without delivery permission activates its key and finish terminally retires it', async (t) => {
   const f = fixture();
   const launchId = f.order.git_read.launch_id;
   t.after(() => disarmGitReadLaunch(launchId));
-  const { token, finish } = await startGitRead(f);
+  const { token, deliver, note, finish } = await startGitRead(f);
+  assert.equal(deliver, false);
+  assert.equal(note, undefined);
   const lookup = {
     stateDir: f.stateDir, token, expectedHomeId: directoryDigest(f.homeRoot), now: now(),
     liveness: ({ runDir }) => {
@@ -89,6 +93,29 @@ test('a live pass resolves its key and finish terminally retires the launch', as
   assert.equal(fs.existsSync(registration), false);
   assert.equal(resolveBinding(lookup).ok, false);
   await assert.rejects(startGitRead(f), { message: 'retired-binding' });
+});
+
+test('D39 accepts enabled delivery when the binding home ID matches', async (t) => {
+  const f = fixture();
+  f.order.git_read.delivery = { enabled: true, preflight_outcome: 'ok', preflight_home_id: directoryDigest(f.homeRoot) };
+  const { token, deliver, note, finish } = await startGitRead(f);
+  t.after(finish);
+  assert.ok(token);
+  assert.equal(deliver, true);
+  assert.equal(note, undefined);
+});
+
+test('D39 rejects a mismatching preflight home ID before arming or activating the launch', async (t) => {
+  const f = fixture();
+  const launchId = f.order.git_read.launch_id;
+  t.after(() => disarmGitReadLaunch(launchId));
+  const homeId = directoryDigest(f.homeRoot);
+  const preflightHomeId = 'different-preflight-home';
+  f.order.git_read.delivery = { enabled: true, preflight_outcome: 'ok', preflight_home_id: preflightHomeId };
+  await assert.rejects(startGitRead(f), ({ message }) => message.includes(preflightHomeId) && message.includes(homeId));
+  assert.equal(fs.existsSync(gitReadRegistryDir(f.stateDir)), false);
+  assert.deepEqual(markArmedGitReadLaunches(now()), []);
+  assert.equal(launchRetirementMarked({ stateDir: f.stateDir, launchId }), false);
 });
 
 test('D35 arms the launch before activation publishes it', async (t) => {
@@ -197,7 +224,7 @@ test('a pass with failed activation records a pre-start failure without calling 
   assert.equal(exit, exitCodeFor('FAIL'));
 });
 
-test('a pass supplies its live key for scrubbing, keeps it out of the task and retires it when Codex throws', async (t) => {
+test('a pass logs malformed delivery before Codex, scrubs the withheld key and retires it when Codex throws', async (t) => {
   const f = fixture();
   const previousStateDir = BRAND_HOME.stateDir;
   BRAND_HOME.stateDir = f.stateDir;
@@ -205,8 +232,11 @@ test('a pass supplies its live key for scrubbing, keeps it out of the task and r
   const task = 'Frozen task\n';
   const args = ['exec'];
   const order = { ...f.order, args, budget_minutes: 5 };
+  order.git_read.delivery = { enabled: 'true', preflight_outcome: 'ok', preflight_home_id: directoryDigest(f.homeRoot) };
   fs.writeFileSync(path.join(f.runDir, 'worker.json'), JSON.stringify(order), 'utf8');
   fs.writeFileSync(path.join(f.runDir, 'task.md'), task, 'utf8');
+  const stderrLog = path.join(f.runDir, 'stderr.log');
+  fs.writeFileSync(stderrLog, 'Existing runner line\n', 'utf8');
   setWorkerDir(f.runDir);
 
   const registry = gitReadRegistryDir(f.stateDir);
@@ -217,6 +247,7 @@ test('a pass supplies its live key for scrubbing, keeps it out of the task and r
     async runCodex(passedArgs, passedTask, eventsPath, budget, options) {
       assert.deepEqual(passedArgs, args);
       assert.equal(passedTask, task);
+      assert.match(fs.readFileSync(stderrLog, 'utf8'), /^Existing runner line\n[^\r\n]*git_read\.delivery\.enabled[^\r\n]*\n$/);
       assert.equal(eventsPath, path.join(f.runDir, 'events.jsonl'));
       assert.equal(budget, order.budget_minutes);
       assert.deepEqual(Object.keys(options).sort(), ['cwd', 'secrets', 'watchdog']);
@@ -235,4 +266,28 @@ test('a pass supplies its live key for scrubbing, keeps it out of the task and r
   const launch = readJsonFileSync(path.join(registry, retiredFiles[0]));
   assert.equal(launch.launchId, f.order.git_read.launch_id);
   assert.ok(launch.retiredAt);
+});
+
+test('a pass uses enabled order permission to deliver the same key it supplies for scrubbing', async (t) => {
+  const f = fixture();
+  const previousStateDir = BRAND_HOME.stateDir;
+  BRAND_HOME.stateDir = f.stateDir;
+  t.after(() => { BRAND_HOME.stateDir = previousStateDir; });
+  const task = 'Frozen task\n';
+  const order = { ...f.order, args: ['exec'], budget_minutes: 5 };
+  order.git_read.delivery = { enabled: true, preflight_outcome: 'ok', preflight_home_id: directoryDigest(f.homeRoot) };
+  fs.writeFileSync(path.join(f.runDir, 'worker.json'), JSON.stringify(order), 'utf8');
+  fs.writeFileSync(path.join(f.runDir, 'task.md'), task, 'utf8');
+  setWorkerDir(f.runDir);
+
+  const failure = new Error('Codex runner threw');
+  await assert.rejects(worker(f.runDir, {
+    admitWorker: async () => ({ admitted: true }),
+    async runCodex(_args, prompt, _eventsPath, _budget, { secrets }) {
+      assert.equal(secrets.length, 1);
+      assert.equal(prompt, task + gitReadPromptSuffix(secrets[0]));
+      assert.equal(fs.existsSync(path.join(f.runDir, 'stderr.log')), false);
+      throw failure;
+    },
+  }), (error) => error === failure);
 });

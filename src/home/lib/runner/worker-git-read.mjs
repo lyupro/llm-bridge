@@ -4,6 +4,7 @@ import path from 'node:path';
 import { activateBinding, decodeBindingRecord, newBindingToken, retireLaunch } from './git-binding.mjs';
 import { currentWorkerGeneration } from './git-binding-worker.mjs';
 import { armGitReadLaunch, disarmGitReadLaunch } from './git-read-crash-target.mjs';
+import { readGitReadDelivery } from './git-read-delivery.mjs';
 import { GIT_READ_RECORD_FILE } from './git-read-publish.mjs';
 
 // D33: switch on only after passes 7–8.
@@ -15,7 +16,7 @@ export function gitReadPromptSuffix(token) {
 
 export async function startGitRead({ runDir, order, stateDir, now, worker }) {
   const { git_read: binding } = order;
-  if (binding == null) return { token: null, finish: async () => {} };
+  if (binding == null) return { token: null, deliver: false, note: undefined, finish: async () => {} };
 
   const { record_file: file, digest, launch_id: launchId, expires_at: expiresAt } = binding;
   const recordFile = path.resolve(runDir, file);
@@ -26,6 +27,7 @@ export async function startGitRead({ runDir, order, stateDir, now, worker }) {
   const record = decodeBindingRecord(fs.readFileSync(recordFile), digest);
   if (typeof record === 'string') throw new Error(record);
   if (record.launchId !== launchId) throw new Error('launch id mismatch');
+  const { deliver, note } = readGitReadDelivery(order, record);
 
   // D35 also covers activation that crashes after writing only part of the registry.
   armGitReadLaunch({ stateDir, launchId });
@@ -43,6 +45,8 @@ export async function startGitRead({ runDir, order, stateDir, now, worker }) {
 
   return {
     token,
+    deliver,
+    note,
     finish: async () => {
       const result = await retireLaunch({ stateDir, launchId, now: now() });
       disarmGitReadLaunch(launchId);

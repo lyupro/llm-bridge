@@ -37,6 +37,7 @@ import { retireRunGitRead } from './git-read-retire-run.mjs';
 import { prepareGitRead } from './launch-git-read.mjs';
 import { checkGitReadCommand } from './git-read-preflight.mjs';
 import { gitReadPreflightEvidence, writeGitReadPreflightEvidence } from './git-read-preflight-evidence.mjs';
+import { gitReadDeliveryPermission } from './git-read-delivery.mjs';
 import { publishGitReadBinding } from './git-read-publish.mjs';
 import { GIT_READ_KEY_DELIVERY } from './worker-git-read.mjs';
 import { renderConventions } from './conventions.mjs';
@@ -206,6 +207,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL });
     let gitReadPreflight;
     let gitReadPreflightElapsedMs;
+    let permission;
     if (AGENTS[opts.agent]?.writes === false) {
       const start = performance.now();
       gitReadPreflight = await checkGitReadCommand({ agent: opts.agent, repo: repoRoot })
@@ -214,6 +216,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       const decision = gitReadPreflightDecision({ result: gitReadPreflight, delivery: GIT_READ_KEY_DELIVERY });
       if (decision.refuse) die(decision.refuse, { action: 'git-read-preflight', exit: EXIT.FAIL });
       if (decision.warn) process.stderr.write(`${decision.warn}\n`);
+      permission = gitReadDeliveryPermission({ delivery: GIT_READ_KEY_DELIVERY, preflight: gitReadPreflight });
     }
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
@@ -331,7 +334,9 @@ export async function launcher(argv = process.argv.slice(2)) {
       gitRead = publishGitReadBinding({
         runDir, grant: gitReadGrant, agent: opts.agent, phase: opts.phase ?? null,
         repoRoot, budgetMinutes: snapshot.workerOrder.budgetMinutes, now: new Date(), homeRoot: BRAND_HOME.root,
+        ...(permission?.enabled ? { expectedHomeId: permission.preflight_home_id } : {}),
       });
+      if (gitRead && permission) gitRead.delivery = permission;
       // D32 retires the parent terminally once the child holds the same grant.
       if (parentLaunchId !== null) await retireLaunch({ stateDir: BRAND_HOME.stateDir, launchId: parentLaunchId, now: new Date() });
     } catch (error) {

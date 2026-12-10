@@ -54,7 +54,8 @@ test('a null grant leaves the allocated run folder empty', () => {
 
 test('D32 publishes canonical bytes and D33 includes the shutdown grace', () => {
   const input = { ...fixture(), phase: 'review' };
-  const published = publishGitReadBinding(input);
+  const expectedHomeId = directoryDigest(input.homeRoot);
+  const published = publishGitReadBinding({ ...input, expectedHomeId });
   const { launchId, digest, recordFile, expiresAt } = published;
   assert.match(launchId, /^[0-9a-f]{32}$/);
   assert.equal(GIT_READ_RECORD_FILE, 'git-evidence-binding.json');
@@ -66,13 +67,22 @@ test('D32 publishes canonical bytes and D33 includes the shutdown grace', () => 
   assert.deepEqual(decodeBindingRecord(bytes, digest), {
     protocolVersion: GIT_READ_PROTOCOL,
     launchId,
-    homeId: directoryDigest(input.homeRoot),
+    homeId: expectedHomeId,
     superproject: fs.realpathSync.native(input.repoRoot),
     role: REVIEW_AGENT,
     phase: input.phase,
     grant: GRANT,
     expiresAt,
   });
+});
+
+test('D39 rejects a different preflight home ID before writing a binding', () => {
+  const input = fixture();
+  const homeId = directoryDigest(input.homeRoot);
+  const expectedHomeId = 'different-preflight-home';
+  assert.throws(() => publishGitReadBinding({ ...input, expectedHomeId }),
+    ({ message }) => message.includes(expectedHomeId) && message.includes(homeId));
+  assert.deepEqual(fs.readdirSync(input.runDir), []);
 });
 
 test('D33 uses a finite expiry for absent or invalid budgets and each launch gets its own ID', () => {
@@ -106,17 +116,21 @@ test('D32 refuses publication when the bytes read back do not match the digest',
   assert.throws(() => publishGitReadBinding(input), /failed verification: corrupt-binding/);
 });
 
-test('D32 puts only the four binding fields in the serialized worker order', () => {
+test('the serialized worker order carries the binding reference and frozen delivery without the key', () => {
   const { launchId, digest, recordFile, expiresAt } = publishGitReadBinding(fixture());
-  const gitRead = { launchId, digest, recordFile, expiresAt, token: 'must-stay-out' };
+  const delivery = { enabled: false, preflight_outcome: 'skipped', preflight_home_id: null };
+  const gitRead = { launchId, digest, recordFile, expiresAt, delivery, token: 'must-stay-out' };
+  assert.equal(workerOrder({ agent: REVIEW_AGENT, gitRead }).git_read.delivery, delivery);
   const serialized = JSON.stringify(workerOrder({ agent: REVIEW_AGENT, gitRead }));
   assert.deepEqual(parseJsonText('worker.json', serialized).git_read, {
     launch_id: launchId,
     digest,
     record_file: recordFile,
     expires_at: expiresAt,
+    delivery,
   });
   assert.doesNotMatch(serialized, /"token"\s*:/);
+  assert.equal(workerOrder({ agent: REVIEW_AGENT, gitRead: { ...gitRead, delivery: undefined } }).git_read.delivery, null);
   assert.equal(workerOrder({ agent: REVIEW_AGENT }).git_read, null);
   assert.equal(workerOrder({ agent: REVIEW_AGENT, gitRead: null }).git_read, null);
 });

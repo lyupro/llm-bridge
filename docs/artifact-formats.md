@@ -97,6 +97,15 @@ verifies the bytes on disk, and gives the worker their SHA-256 digest in `worker
 | `grant` | `paths` is `{ kind: "whole" }` or `{ kind: "listed", list }` with repository-relative paths. `operations` lists the allowed operations from `status`, `diff-head`, `diff-base`, `show`, and `log`. `target` has kind `uncommitted`, `none`, `base`, or `commit`. The last two carry a pinned full commit ID in `commit`. `history` is `null` or `{ maxCount }`. |
 | `expiresAt` | Fixed ISO expiry timestamp (Plan_85 D33). |
 
+`worker.json#git_read` also carries the key-free `delivery` object (Plan_85 D39).
+It may be `null` or absent when no permission is supplied.
+
+| Delivery field | Meaning |
+| --- | --- |
+| `enabled` | Boolean permission to deliver the key in the prompt. `true` requires outcome `ok` and a non-empty home ID. |
+| `preflight_outcome` | Same-attempt result: `ok`, `skipped`, `refused`, `exception`, or `unknown`. |
+| `preflight_home_id` | Non-empty home ID from a successful preflight, or `null` when unavailable. |
+
 ### Installed-home registry
 
 The registry lives under the installed home's `state/git-read-bindings/`, outside the runs

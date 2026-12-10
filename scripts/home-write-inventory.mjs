@@ -96,5 +96,6 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('src/home/lib/runner/run-context.mjs', 'writeFileSync', 1, 'Writes a worker reply inside a run folder.'),
   outside('src/home/lib/runner/run-autocommit.mjs', 'appendFileSync', 1, 'Appends an autocommit failure line to stderr.log inside the run folder (Plan_77 B6).'),
   outside('src/home/lib/runner/worker-order.mjs', 'writeFileSync', 1, 'Writes worker.json inside a run folder.'),
+  outside('src/home/lib/runner/worker.mjs', 'appendFileSync', 1, 'Appends a D39 delivery warning to stderr.log inside a run folder.'),
   outside('src/home/lib/runner/worker.mjs', 'writeFileSync', 1, 'Writes report.md inside a run folder.'),
 ].map((entry) => Object.freeze(entry)));

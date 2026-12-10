@@ -122,6 +122,7 @@ The launcher publishes and verifies the binding before handing its fingerprint t
 | `digest` | SHA-256 digest of the canonical record bytes confirmed on disk. |
 | `launch_id` | Unique identifier for this launch. |
 | `expires_at` | Fixed ISO timestamp for the launch's expiry. |
+| `delivery` | Key-free permission frozen from the same attempt's preflight (Plan_85 D39). Contains `enabled`, `preflight_outcome`, and `preflight_home_id`. It can be `null` or absent. |
 
 ## What the worker reads
 
@@ -131,7 +132,7 @@ The current implementation reads the following fields:
 - `agent` — to select build artifacts and the result;
 - `args` — to start Codex;
 - `order_id` — to admit each attempt under the exact-order claim;
-- `git_read` — to verify and activate the binding for this pass;
+- `git_read` — to verify and activate the binding and decide prompt delivery for this pass;
 - `silence_policy.threshold_ms` — the frozen silence threshold (`null` for older orders);
 - `recovery_policy.watchdog.arming` — the frozen `off` or `shadow` state since Plan_80 E25 (`off` for older orders);
 - `is_git_repo` — to decide whether to read HEAD after build;
@@ -157,11 +158,18 @@ fresh in-memory key for the pass and binds it to the worker generation, the work
 process start time. A record check or activation failure is a pre-start runner fault, with
 no Codex invocation or quota spent (Plan_85 D32/D35).
 
-The package switch `GIT_READ_KEY_DELIVERY` is off. Activation still runs for a bound pass.
-Plan_85 D36 turns on prompt delivery together with the `llm-bridge git-read` command in slice 3.
-With delivery enabled, the worker supplies the key in an in-memory prompt suffix and scrubs
-key echoes from `events.jsonl` and `stderr.log` before writing them (Plan_85 D33). The pass
-retires its launch in `finally` so the key is usable only during that pass (Plan_85 D32/D33).
+The launcher sets `delivery.enabled` only when `GIT_READ_KEY_DELIVERY` is on and the same
+attempt's preflight succeeded with a home ID. The switch is currently off. For enabled
+delivery, publication compares the preflight home ID with the computed binding home ID.
+A mismatch causes a publication fault before worker spawn (Plan_85 D39).
+
+The worker decides prompt delivery solely from `git_read.delivery`. For an enabled, valid
+permission, it compares `preflight_home_id` with the decoded record's `homeId` before arming
+the launch or minting a key. A mismatch causes a pre-start runner fault. With absent, disabled,
+or malformed permission, the run proceeds without prompt delivery. Malformed permission adds
+one line to `stderr.log` before Codex starts. A bound pass still activates and scrubs key echoes
+from `events.jsonl` and `stderr.log`. When delivery is permitted, the worker supplies the key
+in an in-memory prompt suffix. The pass retires its launch in `finally` (Plan_85 D32/D33/D39).
 
 ## Related files
 
