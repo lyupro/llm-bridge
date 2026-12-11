@@ -263,6 +263,18 @@ with a string result and a receipt matching the launch ID, binding digest, and p
 `credited` keeps the first proven call per operation; `uncredited` keeps the first 32 refused calls, so a
 run of failed attempts never hides a later proven one. The summary excludes the binding key and raw command and output text.
 
+### Outbound request observation (dormant)
+
+The summary of a Codex Responses tool output contains `shape` (`string`, `parts`, or
+`unsupported`), `bytes` (the UTF-8 byte length), and `sha256` (the lowercase hex digest
+of those exact bytes). Text parts are joined without separators. An unsupported shape
+has no comparable output bytes. Its summary carries `bytes: null` and `sha256: null`, so it
+can never equal the summary of a genuine empty output.
+
+Only the shape, byte length, digest, and fixed reason codes may be persisted. Request
+bodies, tool output text, and call IDs stay in memory. Plan_85 D45 leaves this decoder
+dormant. No run uses it yet.
+
 ### Per-pass model output
 
 OW-066 B1 records `pass_output` independently of verdicts, grants, replies and Action rows.
