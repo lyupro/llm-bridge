@@ -135,6 +135,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   header shows an implementation file in `scope` and a new test in `scope new`, and the Claude rules core points
   to that section (OW-111 D1).
 
+- `RUN=` and `ATTACH=` lines end with ` run-id=<id>` when the attempt has a recorded ID. Earlier
+  fields and the folder path are unchanged. Clients that compare the whole line or read everything
+  after `started=` as the time must split off the ` run-id=` field (OW-098 D36).
+  (run contract 1cfbfd3db7ba; OW-098)
+
+- Run rows from `llm-bridge projects --json` now include `schema`, `runId`, `orderId`,
+  `lifecycle`, `outcome`, `outcomeReason`, `endCause`, and `repositoryIdentity`. Sealed rows
+  take `order_id` and order-filter membership from the stored record that `runs show` prints.
+  The row protocol is now 2, so a mismatched package and home print `Run llm-bridge update`.
+  (run contract 487979815df8; OW-098)
+
 - Fresh task-file runs send the task body to Codex as raw file bytes. The runner's scout
   sub-question instructions and Verify guidance sit outside the verbatim block (OW-098 D30).
 

@@ -215,7 +215,7 @@ export async function launcher(argv = process.argv.slice(2)) {
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
-    console.log(runLine(runDir, opts.orderId));
+    console.log(runLine(runDir, opts.orderId, runId));
 
     const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
     const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;

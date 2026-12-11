@@ -14,6 +14,10 @@ function loggedStdout(lines) {
   return lines.map((line) => `${line}\n`).join('');
 }
 
+function registeredRunId(runDir) {
+  return JSON.parse(fs.readFileSync(path.join(runDir, 'run-id.json'), 'utf8')).runId;
+}
+
 test('launch prints the run receipt and repeat hint while the worker is held', (t) => {
   const contract = runContractFixture(t);
   const { code, stdout, stderr } = contract.invoke();
@@ -23,7 +27,7 @@ test('launch prints the run receipt and repeat hint while the worker is held', (
   assert.equal(fs.existsSync(path.join(runDir, 'meta.json')), false);
   const { orderId, agent, slug, workerPid } = contract.receiptValues(runDir);
 
-  assert.equal(stdout, `RUN=${runDir} order-id=${orderId}
+  assert.equal(stdout, `RUN=${runDir} order-id=${orderId} run-id=${registeredRunId(runDir)}
 STARTED agent=${agent} slug=${slug} order-id=${orderId} worker-pid=${workerPid}
 To get the verdict, repeat the identical command with the same \`order id:\`; it will attach to this run and will not start a second run.
 `);
@@ -49,7 +53,7 @@ process.exit = (code = 0) => { process.exitCode = code; };
   assert.equal(statuses.length, 1, 'one run was registered');
   const runDir = path.dirname(path.join(runsRoot, statuses[0]));
   const lines = output.stdout.split(/\r?\n/);
-  assert.equal(lines[0], `RUN=${runDir} order-id=${orderId}`);
+  assert.equal(lines[0], `RUN=${runDir} order-id=${orderId} run-id=${registeredRunId(runDir)}`);
   assert.ok(lines.every((line) => !line.startsWith('STARTED')), output.stdout);
 });
 
@@ -65,7 +69,7 @@ test('a repeat prints the saved failure and its provenance', (t) => {
 
   const { code, stdout, stderr } = contract.invoke();
   assert.equal(code, exitCodeFor('FAIL'), stderr || stdout);
-  assert.equal(stdout, `ATTACH=${runDir} order-id=${orderId} started=${started}
+  assert.equal(stdout, `ATTACH=${runDir} order-id=${orderId} started=${started} run-id=${registeredRunId(runDir)}
 This is the answer of the previous run started at ${started}; no new work was started.
 FAIL — fixture worker completed
 Ready grant line: continue: ${runName} — reason not recorded. Ready retry line: retry: ${runName} — reason not recorded (repeats that pass under order ${orderId}).
@@ -122,11 +126,42 @@ Action: no run exists for this order and --no-wait never starts one; call again 
 `);
 });
 
+test('--no-wait prints a marked run ID only when it can be read', async (t) => {
+  const runId = '12345678-0000-4000-8000-000000000003';
+  const recordedIdFile = JSON.stringify({ version: 1, runId });
+  for (const [label, idFile, suffix] of [
+    ['recorded', recordedIdFile, ` run-id=${runId}`],
+    ['missing', null, ''],
+    ['invalid', '{}', ''],
+    ['thrown', recordedIdFile, ''],
+  ]) {
+    await t.test(label, async (t) => {
+      const runsRoot = fixture(t);
+      const repo = path.join(runsRoot, 'repo');
+      const status = running(repo);
+      const files = idFile === null ? {} : { 'run-id.json': idFile };
+      const dir = run(runsRoot, '2026-08-04_090000.rid1_async-start', status, files);
+      if (label === 'thrown') {
+        // D36 keeps the receipt when the reader throws even with a valid ID on disk.
+        const statSync = fs.statSync;
+        t.mock.method(fs, 'statSync', (file, ...args) => {
+          if (file === dir) throw new Error('cannot stat the run folder');
+          return statSync(file, ...args);
+        });
+      }
+
+      const { code, lines } = await attaching(order(runsRoot, repo, { noWait: true }));
+      assert.equal(code, EXIT.PENDING);
+      assert.equal(lines[0], `ATTACH=${dir} order-id=${status.order_id} started=${status.started_at}${suffix}`);
+    });
+  }
+});
+
 const PARENT = '2026-10-03_180000_advise';
 const CHILD = '2026-10-03_180200_automatic';
 const PARENT_REPLY = 'FAIL — parent stalled';
 
-function continuationParent(t) {
+function continuationParent(t, { parent = PARENT, child = CHILD, runIdFiles = {} } = {}) {
   const runsRoot = fixture(t);
   const repo = path.join(runsRoot, 'repo');
   const identity = { agent: 'codex-advisor', phase: 'advise', continued_from: 'scope-run' };
@@ -134,17 +169,18 @@ function continuationParent(t) {
     ...identity,
     state: 'finished',
     started_at: '2026-10-03T18:00:00.000Z',
-    recovery: { automatic: true, child: CHILD },
+    recovery: { automatic: true, child },
   });
-  const parentDir = run(runsRoot, PARENT, parentStatus, {
+  const parentDir = run(runsRoot, parent, parentStatus, {
     'meta.json': JSON.stringify({ status: 'FAIL' }),
     'reply.txt': `${PARENT_REPLY}\n`,
+    ...runIdFiles,
   });
   const childStatus = running(repo, {
     ...identity,
     started_at: '2026-10-03T18:02:00.000Z',
-    resumed_from: PARENT,
-    recovery: { automatic: true, attempt: 2, parent: PARENT },
+    resumed_from: parent,
+    recovery: { automatic: true, attempt: 2, parent },
   });
   return { runsRoot, repo, parentDir, parentStatus, childStatus };
 }
@@ -168,6 +204,28 @@ ATTACH=${childDir} order-id=${childStatus.order_id} started=${childStatus.starte
 This is the answer of the previous run started at ${childStatus.started_at}; no new work was started.
 ${childReply}
 `);
+});
+
+test('a repeat prints the recorded ID of each automatic continuation folder', async (t) => {
+  const parent = '2026-10-03_180000.rid1_advise';
+  const child = '2026-10-03_180200.rid1_automatic';
+  const parentId = '12345678-0000-4000-8000-000000000001';
+  const childId = '12345678-0000-4000-8000-000000000002';
+  const { runsRoot, repo, parentDir, parentStatus, childStatus } = continuationParent(t, {
+    parent, child, runIdFiles: { 'run-id.json': JSON.stringify({ version: 1, runId: parentId }) },
+  });
+  const childDir = run(runsRoot, child, { ...childStatus, state: 'finished' }, {
+    'meta.json': JSON.stringify({ status: 'OK' }),
+    'reply.txt': 'OK — child completed\n',
+    'run-id.json': JSON.stringify({ version: 1, runId: childId }),
+  });
+
+  const { code, lines } = await attaching(order(runsRoot, repo));
+  assert.equal(code, EXIT.OK);
+  assert.deepEqual(lines.filter((line) => line.startsWith('ATTACH=')), [
+    `ATTACH=${parentDir} order-id=${parentStatus.order_id} started=${parentStatus.started_at} run-id=${parentId}`,
+    `ATTACH=${childDir} order-id=${childStatus.order_id} started=${childStatus.started_at} run-id=${childId}`,
+  ]);
 });
 
 test('a repeat prints the automatic continuation failure and its repair grants', async (t) => {

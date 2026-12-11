@@ -17,8 +17,8 @@ import { collectRunSettlementFacts } from './run-settlement-facts.mjs';
 
 export const SETTLEMENT_INTEGRITY = 'ESETTLEMENTINTEGRITY';
 
-export function recordedRunId(runDir) {
-  const { runId, source, reason } = readRunAttemptId({ runDir });
+export function recordedRunId(runDir, names) {
+  const { runId, source, reason } = readRunAttemptId({ runDir, names });
   if (source !== RUN_ID_SOURCE.RECORDED) {
     throw new Error(`Recorded run ID required for ${runDir} (${reason ?? source})`);
   }
@@ -41,12 +41,12 @@ export function recordSettlementClose(runDir, observations) {
   return { outcome: outcome === 'published' ? 'recorded' : 'already_recorded' };
 }
 
-export function readValidatedSettlement(runDir, file) {
+export function readValidatedSettlement(runDir, file, names) {
   try {
     if (!fs.lstatSync(file, { throwIfNoEntry: false })) return null;
     const bytes = fs.readFileSync(file);
     const { runId } = parseSettlementBytes(bytes);
-    if (runId !== recordedRunId(runDir)) throw new Error('runId does not match the recorded run ID');
+    if (runId !== recordedRunId(runDir, names)) throw new Error('runId does not match the recorded run ID');
     return bytes;
   } catch (error) {
     throw Object.assign(new Error(`Settlement integrity failure for ${file}: ${error.message}`, { cause: error }), {

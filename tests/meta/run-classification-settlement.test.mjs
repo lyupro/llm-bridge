@@ -1,4 +1,4 @@
-/** Exercises closure evidence precedence for settlement-enabled attempts under OW-098 D19. */
+/** Exercises closure evidence precedence for settlement-enabled attempts under OW-098 D19 and D35. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LEGACY_RUN_ID_PREFIX, RUN_ID_READER_REASON, RUN_ID_SOURCE } from '../../src/home/lib/meta/run-attempt-id.mjs';
@@ -59,6 +59,7 @@ function settled(overrides = {}) {
 }
 
 const settlementFact = settled();
+const otherSettlementFact = settled({ runId: OTHER_RUN_ID });
 const legacyCases = [
   ['finished attempt with a recorded run ID', recordedId, finishedStatus, null],
   ['running attempt with a legacy run ID', legacyId, runningStatus, runningLiveness],
@@ -67,7 +68,9 @@ const legacyCases = [
 for (const [label, runIdFact, statusFact, liveness] of legacyCases) {
   test(`absent marker uses legacy classification for a ${label}`, () => {
     const legacyFacts = { statusFact, metaFact: finishedMeta, liveness };
-    const result = classifyRunAttempt({ ...legacyFacts, markerFact: absent, runIdFact, settlementFact });
+    const result = classifyRunAttempt({
+      ...legacyFacts, markerFact: absent, runIdFact, settlementFact: otherSettlementFact,
+    });
     assert.deepEqual(result, classifyLegacyRun(legacyFacts));
     assert.ok(Object.isFrozen(result));
   });
@@ -88,9 +91,12 @@ test('exports settlement marker generation 1', () => {
 
 const markedCases = [
   // Label, fact overrides, lifecycle, outcome reason, outcome, end cause.
-  ['unreadable marker despite a valid settlement', { markerFact: unreadable }, 'indeterminate', 'unreadable'],
-  ['invalid marker despite a valid settlement', { markerFact: invalid }, 'indeterminate', 'invalid'],
-  ['conflicting marker despite a valid settlement', { markerFact: { kind: 'conflict' } }, 'indeterminate', 'conflict'],
+  ['unreadable marker takes precedence over a settlement for another run ID',
+    { markerFact: unreadable, settlementFact: otherSettlementFact }, 'indeterminate', 'unreadable'],
+  ['invalid marker takes precedence over a settlement for another run ID',
+    { markerFact: invalid, settlementFact: otherSettlementFact }, 'indeterminate', 'invalid'],
+  ['conflicting marker takes precedence over a settlement for another run ID',
+    { markerFact: { kind: 'conflict' }, settlementFact: otherSettlementFact }, 'indeterminate', 'conflict'],
   ['unsupported marker generation takes precedence over a legacy run ID',
     { markerFact: present(2), runIdFact: legacyId }, 'indeterminate', 'unrecognized'],
   ['legacy run ID takes precedence over an invalid settlement',
@@ -102,8 +108,19 @@ const markedCases = [
   ['matching settlement with a null outcome preserves its reason and end cause',
     { settlementFact: settled({ outcome: null, outcomeReason: 'absent', endCause: 'manual_stop' }) },
     'terminal', 'absent', null, 'manual_stop'],
-  ['settlement for another run ID', { settlementFact: settled({ runId: OTHER_RUN_ID }) },
-    'indeterminate', 'conflict'],
+  ['matching settlement takes precedence over an absent marker', { markerFact: absent },
+    'terminal', null, 'FAIL', 'completed'],
+  ['matching settlement takes precedence over an unreadable marker', { markerFact: unreadable },
+    'terminal', null, 'FAIL', 'completed'],
+  ['matching settlement takes precedence over an invalid marker', { markerFact: invalid },
+    'terminal', null, 'FAIL', 'completed'],
+  ['matching settlement takes precedence over a conflicting marker', { markerFact: { kind: 'conflict' } },
+    'terminal', null, 'FAIL', 'completed'],
+  ['matching settlement takes precedence over an unsupported marker generation', { markerFact: present(2) },
+    'terminal', null, 'FAIL', 'completed'],
+  ['settlement for another run ID', { settlementFact: otherSettlementFact }, 'indeterminate', 'conflict'],
+  ['matching settlement with a legacy run ID source',
+    { runIdFact: { ...recordedId, source: RUN_ID_SOURCE.LEGACY } }, 'indeterminate', 'conflict'],
   ['unreadable settlement despite live ownership', { settlementFact: unreadable }, 'indeterminate', 'unreadable'],
   ['invalid settlement despite live ownership', { settlementFact: invalid }, 'indeterminate', 'invalid'],
   ['absent settlement with live ownership', { settlementFact: absent }, 'in_flight', 'not_terminal'],

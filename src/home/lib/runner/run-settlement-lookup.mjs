@@ -2,8 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readRunAttemptId, RUN_ID_SOURCE } from '../meta/run-attempt-id.mjs';
-import { SETTLEMENT_FILE } from '../meta/run-settlement.mjs';
-import { readValidatedSettlement, SETTLEMENT_INTEGRITY } from './run-settlement-seal.mjs';
+import { readPublishedSettlement } from './published-settlement.mjs';
 
 export const RUN_SETTLEMENT_LOOKUP_PROTOCOL = 1;
 
@@ -34,12 +33,10 @@ export function findRunSettlement(projectDir, runId) {
   if (matches.length > 1) return Object.freeze({ outcome: 'ambiguous', dirs: Object.freeze(matches) });
 
   const [dir] = matches;
-  try {
-    const bytes = readValidatedSettlement(dir, path.join(dir, SETTLEMENT_FILE));
-    if (bytes === null) return Object.freeze({ outcome: 'not_sealed', dir });
-    return Object.freeze({ outcome: 'found', dir, bytes });
-  } catch (error) {
-    if (error.code !== SETTLEMENT_INTEGRITY) throw error;
-    return Object.freeze({ outcome: 'invalid', dir, message: error.message });
+  const settlement = readPublishedSettlement(dir);
+  if (settlement.kind === 'absent') return Object.freeze({ outcome: 'not_sealed', dir });
+  if (settlement.kind === 'invalid') {
+    return Object.freeze({ outcome: 'invalid', dir, message: settlement.reason });
   }
+  return Object.freeze({ outcome: 'found', dir, bytes: settlement.bytes });
 }

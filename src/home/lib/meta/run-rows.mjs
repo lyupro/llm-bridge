@@ -2,27 +2,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { liveRuns, liveRunsAmong } from '../../hooks/live-runs.mjs';
-import { readJsonFileSync } from '../json-file.mjs';
+import { readPublishedSettlement } from '../runner/published-settlement.mjs';
+import { readRecordFact } from './record-fact.mjs';
+import { canonicalProjectName } from './run-attempt-id.mjs';
 import { runLiveness, workerMayBeAlive } from './run-liveness.mjs';
+import { readRowAttempt, rowAttemptOrderId } from './run-row-attempt.mjs';
 
 // Published contract for unattended callers: only append keys, never rename or remove them.
 export const RUN_ROW_KEYS = Object.freeze([
   'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
+  'schema', 'runId', 'orderId', 'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'repositoryIdentity',
 ]);
-export const RUN_ROWS_PROTOCOL = 1;
+export const RUN_ROWS_PROTOCOL = 2;
 export const RUN_ROWS_ORDER_FILTER = 1;
 
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const number = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
-
-function readRecord(file) {
-  try {
-    const value = readJsonFileSync(file);
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
 
 function listRunDirectories(dir) {
   return fs.readdirSync(dir, { withFileTypes: true })
@@ -36,6 +31,25 @@ function directoryEntries(dir) {
   } catch {
     return [];
   }
+}
+
+function runNamesFor(projectDir) {
+  let project;
+  return (runName) => ({
+    runName,
+    // D18 lookup stays lazy so D35 can handle an absent publication without reading the ID.
+    get projectName() {
+      if (project === undefined) {
+        try {
+          project = { name: canonicalProjectName(projectDir) };
+        } catch (error) {
+          project = { error };
+        }
+      }
+      if ('error' in project) throw project.error;
+      return project.name;
+    },
+  });
 }
 
 function pathKey(value) {
@@ -61,7 +75,7 @@ function liveRunPaths(scan) {
 }
 
 function judgeRun(runDir, status, meta, live, liveScanFailed, options) {
-  if (live) return { verdict: 'running', keep: true };
+  if (live) return { verdict: 'running', keep: true, liveness: { state: 'running' } };
 
   let verdict = text(meta?.status);
   try {
@@ -69,19 +83,22 @@ function judgeRun(runDir, status, meta, live, liveScanFailed, options) {
     const liveness = runLiveness(evidence);
     if (!meta) verdict = text(liveness.state);
     const keep = liveScanFailed || liveness.processMayBeAlive === true || workerMayBeAlive(evidence);
-    return { verdict, keep };
+    return { verdict, keep, liveness };
   } catch {
     // OW-098 D4 resolves a failed liveness judgment in favor of keeping the run.
-    return { verdict, keep: true };
+    return { verdict, keep: true, liveness: null };
   }
 }
 
-function projectRunRow(run, dir, livePaths, options, status) {
+function projectRunRow(run, dir, livePaths, options, names, statusFact, publication) {
   // Damaged artifacts still get a row so operators can see the affected run.
-  const meta = readRecord(path.join(dir, 'meta.json'));
-  if (status === undefined) status = readRecord(path.join(dir, 'status.json'));
+  const metaFact = readRecordFact(path.join(dir, 'meta.json'));
+  statusFact ??= readRecordFact(path.join(dir, 'status.json'));
+  const meta = metaFact.value ?? null;
+  const status = statusFact.value ?? null;
   const live = livePaths?.has(pathKey(dir)) ?? false;
-  const { verdict, keep } = judgeRun(dir, status, meta, live, livePaths === null, options);
+  const { verdict, keep, liveness } = judgeRun(dir, status, meta, live, livePaths === null, options);
+  const attempt = readRowAttempt({ runDir: dir, names, status, liveness, statusFact, metaFact, publication });
   return {
     run,
     dir,
@@ -90,17 +107,19 @@ function projectRunRow(run, dir, livePaths, options, status) {
     tokens: meta ? number(meta.tokens) : null,
     timestamp: runTimestamp(run, meta, status),
     live,
-    order_id: text(status?.order_id),
+    order_id: attempt.orderId,
     phase: text(meta?.phase) ?? text(status?.phase),
     keep,
+    ...attempt,
   };
 }
 
 export function projectRunRows(projectDir, options = {}) {
   const root = path.resolve(projectDir);
+  const namesFor = runNamesFor(root);
   const entries = directoryEntries(root);
   const livePaths = liveRunPaths(() => liveRuns(root, options));
-  return entries.map(({ name }) => projectRunRow(name, path.join(root, name), livePaths, options));
+  return entries.map(({ name }) => projectRunRow(name, path.join(root, name), livePaths, options, namesFor(name)));
 }
 
 export function projectOrderRunRows(projectDir, orderId, options = {}) {
@@ -108,15 +127,24 @@ export function projectOrderRunRows(projectDir, orderId, options = {}) {
   if (id === null) throw new TypeError('projectOrderRunRows requires a non-blank orderId string');
 
   const root = path.resolve(projectDir);
+  const namesFor = runNamesFor(root);
   const statusByDir = new Map();
+  const selected = [];
   for (const { name } of listRunDirectories(root)) {
     const dir = path.join(root, name);
-    const status = readRecord(path.join(dir, 'status.json'));
-    const recordedId = text(status?.order_id);
+    const names = namesFor(name);
+    const publication = readPublishedSettlement(dir, names);
+    const statusFile = path.join(dir, 'status.json');
+    let statusFact = publication.kind === 'valid' ? null : readRecordFact(statusFile);
+    const recordedId = rowAttemptOrderId(statusFact?.value, publication);
     // OW-098 D13 exposes unknown membership as an ordinary row so stdout readers can stop.
-    if (recordedId === id || recordedId === null) statusByDir.set(dir, status);
+    if (recordedId === id || recordedId === null) {
+      statusFact ??= readRecordFact(statusFile);
+      statusByDir.set(dir, statusFact.value ?? null);
+      selected.push({ name, dir, names, statusFact, publication });
+    }
   }
   const livePaths = liveRunPaths(() => liveRunsAmong(statusByDir.keys(), { ...options, statusByDir }));
-  return Array.from(statusByDir, ([dir, status]) =>
-    projectRunRow(path.basename(dir), dir, livePaths, options, status));
+  return selected.map(({ name, dir, names, statusFact, publication }) =>
+    projectRunRow(name, dir, livePaths, options, names, statusFact, publication));
 }

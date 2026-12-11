@@ -9,11 +9,13 @@ const ATTACH = 'ATTACH=';
 const STARTED = 'STARTED ';
 const ORDER_ID = 'order-id=';
 const STARTED_AT = 'started=';
+const RUN_ID = 'run-id=';
 const CONTINUED = 'CONTINUED=';
 const FROM = 'from=';
 
 const REPLY_RECEIPT = new RegExp(String.raw`(?:${RUN}|${ATTACH})(.+?)(?:\r?\n|$)`, 'g');
 const REPLY_FIELDS = new RegExp(String.raw`\s+(?:${ORDER_ID}|${STARTED_AT}).*$`);
+const TRAILING_RUN_ID = new RegExp(String.raw` ${RUN_ID}(\S+)\r?$`);
 
 export function runLabel() {
   return RUN;
@@ -35,8 +37,12 @@ export function attachReference(path) {
   return `${ATTACH}${path}`;
 }
 
-export function runLine(runDir, orderId) {
-  return `${runReference(runDir)} ${ORDER_ID}${orderId}`;
+function runIdSuffix(runId) {
+  return typeof runId === 'string' && runId !== '' ? ` ${RUN_ID}${runId}` : '';
+}
+
+export function runLine(runDir, orderId, runId) {
+  return `${runReference(runDir)} ${ORDER_ID}${orderId}${runIdSuffix(runId)}`;
 }
 
 export function startedLine({ agent, slug, orderId, workerPid }) {
@@ -47,8 +53,21 @@ export function repeatHintLine(orderLabel) {
   return `To get the verdict, repeat the identical command with the same ${orderLabel}; it will attach to this run and will not start a second run.`;
 }
 
-export function attachLine(runDir, orderId, startedAt) {
-  return `${attachReference(runDir)} ${ORDER_ID}${orderId} ${STARTED_AT}${startedAt}`;
+export function attachLine(runDir, orderId, startedAt, runId) {
+  return `${attachReference(runDir)} ${ORDER_ID}${orderId} ${STARTED_AT}${startedAt}${runIdSuffix(runId)}`;
+}
+
+/** OW-098 D36: recognize the suffix only after the receipt metadata, since paths can contain it. */
+export function receiptRunId(line) {
+  if (typeof line !== 'string' || line.includes('\n')) return null;
+  const isAttach = line.startsWith(ATTACH);
+  if (!isAttach && !line.startsWith(RUN)) return null;
+  const field = TRAILING_RUN_ID.exec(line);
+  if (!field) return null;
+  const orderField = line.lastIndexOf(' ' + ORDER_ID, field.index);
+  if (orderField < (isAttach ? ATTACH.length : RUN.length)) return null;
+  if (isAttach && line.lastIndexOf(' ' + STARTED_AT, field.index) <= orderField) return null;
+  return field[1];
 }
 
 export function savedReplyNotice(startedAt) {

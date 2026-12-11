@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { installFakeCodex } from './fake-codex.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -189,10 +191,14 @@ export async function runRecoveryScenario({ injectEligibility, settlementMarking
   try {
     assert.ifError(launch.error);
     assert.equal(launch.status, 0, launch.stderr || launch.stdout);
-    const receipt = /^RUN=(.+) order-id=recovery-subprocess\r?$/m.exec(launch.stdout);
-    assert.ok(receipt, launch.stdout);
-    assert.equal(path.dirname(path.dirname(receipt[1])), runs, 'Launcher must use the disposable runs root');
-    parentDir = receipt[1];
+    const line = launch.stdout.split(/\r?\n/).find((part) => part.startsWith('RUN='));
+    const dir = firstStdoutReceiptDir(line);
+    assert.ok(dir, launch.stdout);
+    assert.equal(path.dirname(path.dirname(dir)), runs, 'Launcher must use the disposable runs root');
+    parentDir = dir;
+    const { runId } = readJson(parentDir, RUN_ID_FILE);
+    assert.equal(line, `RUN=${parentDir} order-id=${ORDER_ID} run-id=${runId}`, launch.stdout);
+    assert.equal(receiptRunId(line), runId);
     const started = /^STARTED .* worker-pid=(\d+)\r?$/m.exec(launch.stdout);
     assert.ok(started, launch.stdout);
     announcedWorkerPid = Number(started[1]);

@@ -13,6 +13,7 @@ import {
   liveAttachNotice,
   noRunNotice,
   pendingNotice,
+  receiptRunId,
   repeatHintLine,
   replyReceiptDirs,
   runLine,
@@ -77,6 +78,56 @@ test('formatters preserve literal help placeholders', () => {
   assert.equal(pendingNotice('<elapsed>'), 'Run is still in progress; elapsed <elapsed>.');
   assert.equal(noRunNotice('<order-id>'), 'No run exists for order id "<order-id>"; --no-wait never starts a new run.');
   assert.equal(continuedLine('<run-dir>', '<parent-run>'), 'CONTINUED=<run-dir> from=<parent-run>');
+});
+
+test('OW-098 D36 appends a non-empty string ID as the last field', () => {
+  const startedAt = '2026-11-20T13:40:00Z';
+  assert.equal(runLine('/runs/new', 'new', 'attempt'), 'RUN=/runs/new order-id=new run-id=attempt');
+  assert.equal(
+    attachLine('/runs/old', 'old', startedAt, 'attempt'),
+    'ATTACH=/runs/old order-id=old started=2026-11-20T13:40:00Z run-id=attempt',
+  );
+  for (const id of [undefined, null, '', 123]) {
+    assert.equal(runLine('/runs/new', 'new', id), 'RUN=/runs/new order-id=new');
+    assert.equal(
+      attachLine('/runs/old', 'old', startedAt, id),
+      'ATTACH=/runs/old order-id=old started=2026-11-20T13:40:00Z',
+    );
+  }
+});
+
+test('receiptRunId accepts only a trailing ID after the receipt metadata', () => {
+  for (const [line, expected] of [
+    ['RUN=/runs/new order-id=new run-id=attempt', 'attempt'],
+    ['ATTACH=/runs/old order-id=old started=then run-id=attempt\r', 'attempt'],
+    ['RUN=/runs/new order-id=new', null],
+    ['ATTACH=/runs/old order-id=old started=then', null],
+    ['RUN=/runs/path run-id=inside order-id=new', null],
+    ['ATTACH=/runs/path run-id=inside order-id=old started=then', null],
+    ['RUN=/runs/path run-id=inside order-id=new run-id=attempt', 'attempt'],
+    ['ATTACH=/runs/path run-id=inside order-id=old started=then run-id=attempt', 'attempt'],
+    ['RUN=/runs/path run-id=inside', null],
+    ['ATTACH=/runs/path started=inside order-id=old run-id=attempt', null],
+    ['ATTACH=/runs/old order-id=old run-id=attempt started=then', null],
+    ['RUN=/runs/new order-id=new run-id=', null],
+    ['RUN=/runs/new order-id=new run-id=attempt next=extra', null],
+    ['RUN=/runs/new order-id=new\nlog run-id=attempt', null],
+    ['LOG=/runs/new order-id=new run-id=attempt', null],
+    [null, null],
+  ]) assert.equal(receiptRunId(line), expected, JSON.stringify(line));
+});
+
+test('a trailing attempt ID leaves folder extraction unchanged', () => {
+  const dir = '/runs/path run-id=inside';
+  for (const [label, fields] of [['RUN=', 'order-id=new'], ['ATTACH=', 'order-id=old started=then']]) {
+    for (const suffix of ['', ' run-id=attempt']) {
+      const body = `${dir} ${fields}${suffix}`;
+      const receipt = `${label}${body}`;
+      assert.equal(firstStdoutReceiptDir(`log\r\n${receipt}\r\nOK\r\n`), dir);
+      assert.deepEqual(replyReceiptDirs(`Receipt: ${receipt}\nOK`), [dir]);
+      assert.equal(cleanReceiptDir(body), dir);
+    }
+  }
 });
 
 test('no-run notices quote order ids as JSON strings', () => {

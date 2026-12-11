@@ -7,7 +7,9 @@ import { spawnSync } from 'node:child_process';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { validScope } from '../meta/advisor-fixtures.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
+import { receiptRunId } from '../../src/home/lib/run-receipts.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { taskFingerprint } from '../../src/home/lib/write-meta.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -105,7 +107,10 @@ function fixture(t, agent = 'codex-build') {
     assert.deepEqual(after, [...before, run].sort());
     const dir = path.join(project, run);
     const lines = result.stdout.split(/\r?\n/);
-    assert.ok(lines.includes(`RUN=${dir} order-id=${expected.order_id}`), result.stdout);
+    const { runId } = JSON.parse(fs.readFileSync(path.join(dir, RUN_ID_FILE), 'utf8'));
+    const line = lines.find((part) => part.startsWith('RUN='));
+    assert.equal(line, `RUN=${dir} order-id=${expected.order_id} run-id=${runId}`, result.stdout);
+    assert.equal(receiptRunId(line), runId);
     assert.equal(lines.filter((line) => line.startsWith('STARTED ')).length, 1, result.stdout);
     const status = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
     for (const [key, value] of Object.entries(expected)) assert.equal(status[key], value, key);
@@ -117,6 +122,9 @@ function fixture(t, agent = 'codex-build') {
     const result = invoke(argv, true);
     assert.equal(result.status, 0, result.stderr);
     assert.ok(result.stdout.includes(`ATTACH=${dir} order-id=new`), result.stdout);
+    const line = result.stdout.split(/\r?\n/).find((part) => part.startsWith(`ATTACH=${dir} order-id=new `));
+    const { runId } = JSON.parse(fs.readFileSync(path.join(dir, RUN_ID_FILE), 'utf8'));
+    assert.equal(receiptRunId(line), runId);
     assert.doesNotMatch(result.stdout, /^STARTED /m);
     assert.deepEqual(folders(), before);
   }

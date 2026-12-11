@@ -24,14 +24,20 @@ test('loads the judge from the installed home image', async (t) => {
   assert.notEqual(judge.projectRunRows, runRows.projectRunRows);
 });
 
+const judgeWithKeys = (keys) => `export const RUN_ROWS_PROTOCOL = 2, RUN_ROW_KEYS = ${JSON.stringify(keys)};
+    export function projectRunRows() {}`;
+const { RUN_ROW_KEYS: keys } = runRows;
+const invalidPrefix = /^RUN_ROW_KEYS must start with the required keys in order$/;
+
 const brokenJudges = [
   ['is missing', null, /Cannot find module .*run-rows\.mjs/],
-  ['uses protocol 2', 'export const RUN_ROWS_PROTOCOL = 2;', /^RUN_ROWS_PROTOCOL must be 1$/],
-  ['has no projector', 'export const RUN_ROWS_PROTOCOL = 1;', /^projectRunRows is not a function$/],
-  ['has empty keys', `export const RUN_ROWS_PROTOCOL = 1, RUN_ROW_KEYS = [];
-    export function projectRunRows() {}`, /^RUN_ROW_KEYS must be a non-empty array of strings$/],
-  ['has non-string keys', `export const RUN_ROWS_PROTOCOL = 1, RUN_ROW_KEYS = [1];
-    export function projectRunRows() {}`, /^RUN_ROW_KEYS must be a non-empty array of strings$/],
+  ['uses protocol 1', 'export const RUN_ROWS_PROTOCOL = 1;', /^RUN_ROWS_PROTOCOL must be 2$/],
+  ['has no projector', 'export const RUN_ROWS_PROTOCOL = 2;', /^projectRunRows is not a function$/],
+  ['has empty keys', judgeWithKeys([]), /^RUN_ROW_KEYS must be a non-empty array of strings$/],
+  ['has non-string keys', judgeWithKeys([1]), /^RUN_ROW_KEYS must be a non-empty array of strings$/],
+  ['is missing the last required key', judgeWithKeys(keys.slice(0, -1)), invalidPrefix],
+  ['reorders required keys', judgeWithKeys([keys[1], keys[0], ...keys.slice(2)]), invalidPrefix],
+  ['renames a required key', judgeWithKeys([...keys.slice(0, -1), 'repository']), invalidPrefix],
   ['throws on import', "throw new Error('broken\\njudge');", /^broken judge$/],
 ];
 
@@ -51,6 +57,16 @@ for (const [condition, source, expectedReason] of brokenJudges) {
     assert.match(result.error.slice(prefix.length, -suffix.length), expectedReason);
   });
 }
+
+test('passes through an appended key from the installed judge', async (t) => {
+  const home = await makeHomeImage(t);
+  const extendedKeys = [...keys, 'future'];
+  await fs.writeFile(judgePath(home), judgeWithKeys(extendedKeys), 'utf8');
+
+  const { judge } = await loadHomeRunRows('projects', { homeRoot: home });
+
+  assert.deepEqual(judge.RUN_ROW_KEYS, extendedKeys);
+});
 
 test('projects reports invalid arguments before loading the installed judge', async () => {
   const result = await projects(['--bogus'], {

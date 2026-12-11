@@ -5,10 +5,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { ATTEMPT_OWNER_FILE } from '../../src/home/lib/meta/run-attempt-owner.mjs';
 import { RUN_REGISTRATION_FILE } from '../../src/home/lib/meta/run-registration-record.mjs';
+import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
 import { attemptGateAddress } from '../../src/home/lib/runner/attempt-gate.mjs';
 import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
-import { newRunId } from '../../src/home/lib/runner/run-id.mjs';
+import { newRunId, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { settlementCapability } from '../../src/home/lib/runner/settlement-capability.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
@@ -18,6 +19,7 @@ import { mockedLauncher } from './pre-start-fixtures.mjs';
 
 const LAUNCHER = new URL('../../src/home/lib/runner/launcher.mjs', import.meta.url).href;
 const PREFLIGHT = new URL('../../src/home/lib/runner/preflight.mjs', import.meta.url).href;
+const RECEIPTS_MODULE = new URL('../../src/home/lib/run-receipts.mjs', import.meta.url).href;
 const RUN_ENV_URL = new URL('../../src/home/lib/runner/run-env.mjs', import.meta.url).href;
 const ORDER_ID = 'launcher-marking';
 const PINNED = 'fixture-pinned';
@@ -89,11 +91,12 @@ export function preflightRefusal(input) {
 `;
   // The RUN receipt precedes handoff, which advances the generation even with a fake worker.
   const startupOwner = marked ? `
+const { firstStdoutReceiptDir } = await import(${JSON.stringify(RECEIPTS_MODULE)});
 const runEnvironment = await import(${JSON.stringify(RUN_ENV_URL)});
 const log = console.log;
 console.log = (line, ...rest) => {
   if (typeof line === 'string' && line.startsWith('RUN=')) {
-    const dir = line.slice(4).split(' order-id=')[0];
+    const dir = firstStdoutReceiptDir(line);
     const attempt = JSON.parse(fs.readFileSync(path.join(dir, ${JSON.stringify(ATTEMPT_OWNER_FILE)}), 'utf8'));
     assert.equal(attempt.generation, 1);
     assert.deepEqual(attempt.owner, { role: 'launcher', pid: process.pid, processStartedAt: performance.timeOrigin });
@@ -131,9 +134,12 @@ ${linkFailure}
 
 function startedRun(output) {
   assert.equal(output.status, EXIT.OK, output.stderr || output.stdout || output.error?.message);
-  const receipt = /^RUN=(.+) order-id=launcher-marking\r?$/m.exec(output.stdout);
-  assert.ok(receipt, output.stdout);
-  const dir = receipt[1];
+  const line = output.stdout.split(/\r?\n/).find((part) => part.startsWith('RUN='));
+  const dir = firstStdoutReceiptDir(line);
+  assert.ok(dir, output.stdout);
+  const { runId } = read(dir, RUN_ID_FILE);
+  assert.equal(line, `RUN=${dir} order-id=${ORDER_ID} run-id=${runId}`, output.stdout);
+  assert.equal(receiptRunId(line), runId);
   return { dir, status: read(dir, 'status.json'), worker: read(dir, 'worker.json') };
 }
 
