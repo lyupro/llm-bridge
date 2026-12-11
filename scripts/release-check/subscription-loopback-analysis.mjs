@@ -3,7 +3,11 @@ import { createHash } from 'node:crypto';
 import { persistableObservation } from '../../src/home/lib/runner/loopback-observer.mjs';
 import { compareToolOutput } from '../../src/home/lib/runner/responses-request-decoder.mjs';
 
+export const PROBE_COMMAND = 'git show HEAD:fixture.txt';
 const commandStatuses = new Set(['in_progress', 'completed', 'failed', 'declined']);
+const outputMarker = '\nOutput:\n';
+const wrapperHeaders = /^(?:Chunk ID: [^\s\x00-\x1f\x7f]+\n)?Wall time: \d+(?:\.\d+)? seconds\nProcess exited with code 0(?:\nOriginal token count: \d+)?$/;
+const fail = (reason, evidence) => ({ outcome: 'fail', reason, ...evidence });
 
 function witnessSummary({ bytes, exitCode, status }) {
   return {
@@ -14,74 +18,101 @@ function witnessSummary({ bytes, exitCode, status }) {
   };
 }
 
-function uniqueOffset(haystack, needle) {
-  if (!haystack || !needle) return -1;
-  if (needle.length === 0) return haystack.length === 0 ? 0 : -1;
-  const first = haystack.indexOf(needle);
-  // Overlaps also make the occurrence ambiguous, so advance by one byte.
-  return first >= 0 && haystack.indexOf(needle, first + 1) === -1 ? first : -1;
+function matchesProbeCall({ name, args }) {
+  if (name !== 'exec_command') return false;
+  const cmd = Array.isArray(args?.cmd) ? args.cmd.join(' ') : args?.cmd;
+  return typeof cmd === 'string' && cmd.trim() === PROBE_COMMAND;
 }
 
-function compareWitness(item, witness, summary) {
-  const offset = uniqueOffset(item.bytes, witness.bytes);
+function compareWrappedOutput({ shape, bytes }, witness) {
+  const end = shape === 'string' ? bytes.indexOf(outputMarker) : -1;
+  if (end < 0) return { knownWrapper: false, headerLines: 0, payloadMatch: false };
+  const headers = bytes.toString('utf8', 0, end);
+  const knownWrapper = wrapperHeaders.test(headers);
+  let headerLines = 1;
+  for (const byte of bytes.subarray(0, end)) {
+    if (byte === 0x0a) headerLines += 1;
+  }
+  // D47 compares every byte after the host's delimiter, including trailing newlines.
+  const payload = bytes.subarray(end + outputMarker.length);
   return {
-    exactMatch: summary.bytes !== null && compareToolOutput(item, summary).match,
-    containsWitness: offset >= 0,
-    prefixBytes: offset < 0 ? null : offset,
-    suffixBytes: offset < 0 ? null : item.bytes.length - offset - witness.bytes.length,
+    knownWrapper,
+    headerLines,
+    payloadMatch: knownWrapper && compareToolOutput({ shape, bytes: payload }, witness).match,
   };
 }
 
-function summarizeRequest(observation, response, witnesses, summaries, fixtureBytes) {
+function summarizeRequest(observation, response, join) {
   const summary = persistableObservation(observation);
   // D45 keeps arbitrary request targets out of the record, including IDs in path segments.
   if (summary.path !== '/responses') summary.path = null;
+  const isContinuation = observation === join.continuation;
   return {
     ...summary,
     response: response ? persistableObservation(response) : null,
-    items: summary.items.map((item, index) => {
-      const observed = observation.items[index];
-      return {
-        ...item,
-        containsFixture: uniqueOffset(observed.bytes, fixtureBytes) >= 0,
-        witnessMatches: witnesses.map((witness, i) => compareWitness(observed, witness, summaries[i])),
-      };
-    }),
+    isContinuation,
+    carriesJoinedCall: observation.auxiliary !== true && join.callId !== undefined &&
+      (observation.calls ?? []).some(({ callId }) => callId === join.callId),
+    ...(isContinuation ? { headerLines: join.headerLines, payloadMatch: join.payloadMatch } : {}),
   };
 }
 
-function successfulResponse(response) {
-  return response?.reason === null && response.upstreamStatus >= 200 && response.upstreamStatus < 300;
+function joinDirectResult(requests, responses, witnesses) {
+  const callIds = new Set(requests.flatMap(({ calls }) => (calls ?? []).filter(matchesProbeCall).map(({ callId }) => callId)));
+  const hasCustomOutput = requests.some(({ itemTypes }) => itemTypes?.custom_tool_call_output > 0);
+  if (callIds.size === 0) {
+    const hasCustomCall = requests.some(({ itemTypes }) => itemTypes?.custom_tool_call > 0);
+    return fail(hasCustomCall || hasCustomOutput ? 'code-mode-route' : 'direct-call-missing');
+  }
+  if (callIds.size > 1) return { outcome: 'inconclusive', reason: 'ambiguous-calls' };
+
+  const [callId] = callIds;
+  const matchingWitnesses = witnesses.filter(({ status, exitCode, command }) =>
+    status === 'completed' && exitCode === 0 && typeof command === 'string' && command.includes(PROBE_COMMAND));
+  if (matchingWitnesses.length > 1) return { outcome: 'inconclusive', reason: 'ambiguous-witnesses', callId };
+  const witness = matchingWitnesses[0];
+  if (!witness?.bytes) return fail('witness-missing', { callId });
+
+  // D47 attributes the result to the first continuation even if Codex replays it later.
+  const continuation = requests.toSorted((a, b) => a.seq - b.seq)
+    .find(({ items }) => items.some((item) => item.callId === callId));
+  if (!continuation) {
+    const customOutputOnly = hasCustomOutput && requests.every(({ items }) => items.length === 0);
+    return fail(customOutputOnly ? 'code-mode-route' : 'result-missing', { callId });
+  }
+  const item = continuation.items.find((candidate) => candidate.callId === callId);
+  const { knownWrapper, headerLines, payloadMatch } = compareWrappedOutput(item, witnessSummary(witness));
+  const evidence = { callId, continuation, headerLines, payloadMatch };
+  if (!knownWrapper) return fail('wrapper-unknown', evidence);
+  if (!payloadMatch) return fail('payload-mismatch', evidence);
+  const response = responses.get(continuation.seq);
+  if (response?.completed !== true || !(response.upstreamStatus >= 200 && response.upstreamStatus < 300)) {
+    return fail('continuation-incomplete', evidence);
+  }
+  return { outcome: 'pass', reason: 'direct-result-joined', ...evidence };
 }
 
-function decide({ requests, witness, turnCompleted, codexExit, timedOut }) {
-  const fail = (reason) => ({ outcome: 'fail', reason });
+function decide({ requests, responses, witnesses, turnCompleted, codexExit, timedOut }) {
   if (timedOut) return fail('timeout');
   if (requests.some(({ decoded }) => decoded.reason === 'websocket-refused')) return fail('websocket-refused');
   if (requests.some(({ decoded }) => !decoded.ok)) return fail('decode-failed');
   if (requests.some(({ previousResponseId }) => previousResponseId)) return fail('previous-response-id');
-  if (requests.some(({ response }) => response && !successfulResponse(response))) return fail('upstream-status');
   if (codexExit !== 0) return fail('codex-exit');
-  if (requests.length === 0) return fail('no-requests');
   if (!turnCompleted) return fail('turn-incomplete');
-  if (witness.count > 1) return { outcome: 'inconclusive', reason: 'ambiguous-witnesses' };
-  if (witness.commands[0]?.exitCode !== 0 || witness.commands[0].bytes === null) return fail('witness-missing');
-
-  const candidates = requests.flatMap(({ items, response }) => items
-    .filter(({ witnessMatches: [match] }) => match.exactMatch || match.containsWitness)
-    .map(() => response));
-  if (candidates.length > 1) return { outcome: 'inconclusive', reason: 'ambiguous-tool-outputs' };
-  if (candidates.length === 0) return fail('witness-not-in-request');
-  if (!successfulResponse(candidates[0])) return fail('upstream-status');
-  return { outcome: 'pass', reason: 'witness-in-request' };
+  return joinDirectResult(requests, responses, witnesses);
 }
 
-export function judgeProbe({ observations, witnesses, fixtureBytes, turnCompleted, codexExit, timedOut }) {
+export function judgeProbe({ observations, witnesses, turnCompleted, codexExit, timedOut }) {
   const responses = new Map(observations.filter(({ phase }) => phase === 'response')
     .map((response) => [response.seq, response]));
   const commands = witnesses.map(witnessSummary);
-  const witness = { count: commands.length, commands };
-  const requests = observations.filter(({ phase }) => phase !== 'response')
-    .map((request) => summarizeRequest(request, responses.get(request.seq), witnesses, commands, fixtureBytes));
-  return { ...decide({ requests, witness, turnCompleted, codexExit, timedOut }), requests, witness };
+  const requests = observations.filter(({ phase }) => phase !== 'response');
+  const relevant = requests.filter(({ auxiliary }) => auxiliary !== true);
+  const join = decide({ requests: relevant, responses, witnesses, turnCompleted, codexExit, timedOut });
+  return {
+    outcome: join.outcome,
+    reason: join.reason,
+    requests: requests.map((request) => summarizeRequest(request, responses.get(request.seq), join)),
+    witness: { count: commands.length, commands },
+  };
 }

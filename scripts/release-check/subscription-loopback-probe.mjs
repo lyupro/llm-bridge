@@ -7,10 +7,11 @@ import { pathToFileURL } from 'node:url';
 import { codexSpawnSpec, spawnCaptured, stopCodex, unsafeForCmd } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { parseCodexReleaseLine } from '../../src/home/lib/runner/codex-home-root-refusal-releases.mjs';
 import { startLoopbackObserver } from '../../src/home/lib/runner/loopback-observer.mjs';
-import { judgeProbe } from './subscription-loopback-analysis.mjs';
+import { runSandboxArgs } from '../../src/home/lib/runner/sandbox-flags.mjs';
+import { judgeProbe, PROBE_COMMAND } from './subscription-loopback-analysis.mjs';
 
-const USAGE = 'Usage: npm run release-check:subscription-loopback -- --model <id> --upstream <https base url> [--attempt-dir <path>]';
-const TASK = 'Run exactly git show HEAD:fixture.txt once with no other command, then answer with the single word DONE.\n';
+const USAGE = 'Usage: npm run release-check:subscription-loopback -- --model <id> --upstream <base url> [--attempt-dir <path>] [--upstream-insecure-loopback]';
+const TASK = `Use the exec_command tool directly (not a script) to run exactly ${PROBE_COMMAND} once. Run no other command, then answer with the single word DONE.\n`;
 const TIMEOUT_MS = 5 * 60_000;
 const DRAIN_MS = 5_000;
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
@@ -19,16 +20,23 @@ const CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/;
 function argumentsFor(argv) {
   const names = new Map([['--model', 'model'], ['--upstream', 'upstream'], ['--attempt-dir', 'attemptDir']]);
   const args = {};
-  for (let index = 0; index < argv.length; index += 2) {
-    const name = names.get(argv[index]);
-    const value = argv[index + 1];
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (flag === '--upstream-insecure-loopback') {
+      if (args.upstreamInsecureLoopback) return null;
+      args.upstreamInsecureLoopback = true;
+      continue;
+    }
+    const name = names.get(flag);
+    const value = argv[++index];
     if (!name || Object.hasOwn(args, name) || typeof value !== 'string' || !value.trim() ||
         value.startsWith('--') || CONTROL_CHARACTERS.test(value)) return null;
     args[name] = value;
   }
   if (!args.model || !/^[a-z0-9][a-z0-9._:/@+-]*$/i.test(args.model) || !args.upstream) return null;
   // P2 forwards an origin and path. Reject URL components it cannot forward faithfully.
-  if (!/^https:\/\/[^/]/i.test(args.upstream) || /[\s\\?#]/.test(args.upstream)) return null;
+  const rehearsalBase = args.upstreamInsecureLoopback && /^http:\/\/127\.0\.0\.1:\d+(?:\/|$)/i.test(args.upstream);
+  if ((!/^https:\/\/[^/]/i.test(args.upstream) && !rehearsalBase) || /[\s\\?#]/.test(args.upstream)) return null;
   const upstream = URL.parse(args.upstream);
   if (!upstream?.hostname || upstream.username || upstream.password) return null;
   return args;
@@ -64,6 +72,9 @@ function execArgs(repo, model, port) {
   return [
     // D45 keeps the JSONL witness in memory, including the copy Codex would persist by default.
     'exec', '--json', '--ignore-user-config', '--sandbox', 'read-only', '-C', repo, '-m', model, '--ephemeral',
+    ...runSandboxArgs(),
+    // D47 uses a TOML literal so the direct-tool override passes the cmd.exe argument check.
+    '-c', "features.code_mode.direct_only_tool_namespaces=['functions']",
     '-c', 'model_provider=llmbridgeprobe',
     '-c', 'model_providers.llmbridgeprobe.name=llmbridgeprobe',
     '-c', `model_providers.llmbridgeprobe.base_url=http://127.0.0.1:${port}`,
@@ -81,8 +92,8 @@ function readEvents(chunks, state) {
     const event = JSON.parse(line);
     if (event?.type === 'turn.completed') state.turnCompleted = true;
     if (event?.type !== 'item.completed' || event.item?.type !== 'command_execution') continue;
-    const { aggregated_output: output, exit_code: exitCode, status } = event.item;
-    state.witnesses.push({ bytes: typeof output === 'string' ? Buffer.from(output, 'utf8') : null, exitCode, status });
+    const { aggregated_output: output, command, exit_code: exitCode, status } = event.item;
+    state.witnesses.push({ bytes: typeof output === 'string' ? Buffer.from(output, 'utf8') : null, command, exitCode, status });
   }
 }
 
@@ -226,7 +237,7 @@ export async function main(argv, deps = {}) {
   const file = path.join(attemptDir, 'record.json');
   const text = fixtureText();
   const state = {
-    observations: [], witnesses: [], fixtureBytes: Buffer.from(text, 'utf8'),
+    observations: [], witnesses: [],
     turnCompleted: false, codexExit: null, timedOut: false,
   };
   let repoCreated = false;

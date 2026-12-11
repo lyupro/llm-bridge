@@ -6,85 +6,150 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { judgeProbe } from '../../scripts/release-check/subscription-loopback-analysis.mjs';
 import { main } from '../../scripts/release-check/subscription-loopback-probe.mjs';
+import { toolOutputsFromRequest } from '../../src/home/lib/runner/responses-request-decoder.mjs';
+import { runSandboxArgs } from '../../src/home/lib/runner/sandbox-flags.mjs';
 
 const fixture = Buffer.from('Fixture 雪 "quote"\\path\tfirst\nprivate middle line\nlast line\n', 'utf8');
-const witness = { bytes: fixture, exitCode: 0, status: 'completed' };
+const command = 'git show HEAD:fixture.txt';
+const witness = { bytes: fixture, command: `shell -c "${command}"`, exitCode: 0, status: 'completed' };
 const callId = 'private-call-id';
-const item = (bytes = fixture) => ({ shape: 'string', callId, bytes });
-const request = (overrides = {}) => ({
-  seq: 1, method: 'POST', path: '/responses', bodyBytes: 512, contentEncoding: 'identity',
-  decoded: { ok: true, reason: null }, previousResponseId: false, items: [item()], ...overrides,
+const call = { callId, name: 'exec_command', args: { cmd: command } };
+const requiredHeaders = 'Wall time: 0.012 seconds\nProcess exited with code 0';
+const headers = `Chunk ID: private-chunk\n${requiredHeaders}\nOriginal token count: 15`;
+const item = (payload = fixture, wrapper = headers) => ({
+  shape: 'string', callId, bytes: Buffer.concat([Buffer.from(`${wrapper}\nOutput:\n`, 'utf8'), payload]),
 });
-const response = (overrides = {}) => ({ seq: 1, phase: 'response', upstreamStatus: 200, reason: null, ...overrides });
+const request = (overrides = {}) => ({
+  seq: 1, phase: 'request', method: 'POST', path: '/responses', bodyBytes: 512, contentEncoding: 'identity',
+  decoded: { ok: true, reason: null }, previousResponseId: false, items: [], calls: [], itemTypes: {}, ...overrides,
+});
+const callRequest = (overrides = {}) => request({ calls: [call], itemTypes: { function_call: 1 }, ...overrides });
+const continuation = (overrides = {}) => request({
+  seq: 2, items: [item()], itemTypes: { function_call_output: 1 }, ...overrides,
+});
+const response = (overrides = {}) => ({
+  seq: 2, phase: 'response', upstreamStatus: 200, completed: true, reason: 'client-aborted', ...overrides,
+});
 const judge = (overrides = {}) => judgeProbe({
-  observations: [request(), response()], witnesses: [witness], fixtureBytes: fixture,
+  observations: [callRequest(), continuation(), response()], witnesses: [witness],
   turnCompleted: true, codexExit: 0, timedOut: false, ...overrides,
 });
 
-test('passes when the response paired by sequence completed and the witness matches exactly', () => {
-  const result = judge();
-  const [entry] = result.requests;
+test('joins the direct call to its exact wrapped output despite an auxiliary GET and client abort', () => {
+  const auxiliary = request({
+    seq: 0, method: 'GET', path: '/models', bodyBytes: 0, auxiliary: true, decoded: { ok: true, reason: 'no-body' },
+  });
+  const result = judge({ observations: [auxiliary, response({ seq: 0, upstreamStatus: 404, completed: false }),
+    callRequest(), continuation(), response()] });
   assert.equal(result.outcome, 'pass');
+  assert.equal(result.reason, 'direct-result-joined');
   assert.equal(result.witness.count, 1);
-  assert.equal(result.witness.commands[0].sha256, entry.items[0].sha256);
+  assert.equal(result.witness.commands[0].bytes, fixture.length);
+  assert.deepEqual(result.requests.map(({ isContinuation, carriesJoinedCall }) => [isContinuation, carriesJoinedCall]),
+    [[false, false], [false, true], [true, false]]);
+  const [, , entry] = result.requests;
   assert.deepEqual(entry.response, response());
-  assert.deepEqual(entry.items[0].witnessMatches, [{
-    exactMatch: true, containsWitness: true, prefixBytes: 0, suffixBytes: 0,
-  }]);
-  assert.equal(entry.items[0].containsFixture, true);
+  assert.equal(entry.headerLines, 4);
+  assert.equal(entry.payloadMatch, true);
+  assert.deepEqual(result.requests[1].calls, [{ name: 'exec_command', argsKeys: ['cmd'], otherArgsKeys: 0 }]);
 });
 
-test('passes wrapped output and measures the wrapper in UTF-8 bytes', () => {
-  const prefix = Buffer.from('résultat 雪\n', 'utf8');
-  const suffix = Buffer.from('\népilogue', 'utf8');
-  const output = Buffer.concat([prefix, fixture, suffix]);
-  const result = judge({ observations: [request({ items: [item(output)] }), response()] });
+test('joins a command array and accepts replay of the same call ID and the minimal wrapper', () => {
+  const arrayCall = { ...call, args: { cmd: ['  git', 'show', 'HEAD:fixture.txt  '] } };
+  const result = judge({ observations: [callRequest({ calls: [arrayCall] }), continuation({
+    calls: [call], items: [item(fixture, requiredHeaders)],
+  }), response()] });
   assert.equal(result.outcome, 'pass');
-  assert.deepEqual(result.requests[0].items[0].witnessMatches, [{
-    exactMatch: false, containsWitness: true, prefixBytes: prefix.length, suffixBytes: suffix.length,
-  }]);
+  assert.equal(result.requests[1].carriesJoinedCall, true);
+  assert.equal(result.requests[1].headerLines, 2);
 });
 
-test('refuses elision, repeated occurrences, and unsupported output shapes', () => {
-  for (const candidate of [
-    item(Buffer.from('Fixture 雪 "quote"\\path\tfirst\n...\nlast line\n', 'utf8')),
-    item(Buffer.concat([fixture, fixture])),
-    { shape: 'unsupported', callId },
+test('ignores auxiliary requests during validation and candidate selection', () => {
+  const auxiliary = continuation({
+    seq: 0, method: 'GET', auxiliary: true, decoded: { ok: false, reason: 'json-invalid' },
+    previousResponseId: true, calls: [{ ...call, callId: 'auxiliary-private-id' }],
+  });
+  assert.equal(judge({ observations: [auxiliary, callRequest(), continuation(), response()] }).outcome, 'pass');
+});
+
+test('reports Code Mode when only custom tool output carries the fixture', () => {
+  const output = { type: 'custom_tool_call_output', call_id: callId, output: item().bytes.toString('utf8') };
+  const custom = toolOutputsFromRequest({ input: [output] });
+  for (const observations of [
+    [continuation(custom), response()],
+    [callRequest(), continuation(custom), response()],
+    [request({ itemTypes: { custom_tool_call: 1 } })],
   ]) {
-    const result = judge({ observations: [request({ items: [candidate] }), response()] });
-    assert.equal(result.reason, 'witness-not-in-request');
+    const result = judge({ observations });
+    assert.equal(result.reason, 'code-mode-route');
     assert.equal(result.outcome, 'fail');
-    assert.equal(result.requests[0].items[0].containsFixture, false);
   }
 });
 
-test('overlapping occurrences are ambiguous within an item', () => {
-  const result = judge({
-    witnesses: [{ ...witness, bytes: Buffer.from('aba', 'utf8') }],
-    observations: [request({ items: [item(Buffer.from('ababa', 'utf8'))] }), response()],
-  });
-  assert.equal(result.reason, 'witness-not-in-request');
+test('rejects a changed byte, middle elision, repeated payload and trailing byte changes', () => {
+  const changed = Buffer.from(fixture);
+  changed[0] ^= 1;
+  const elided = Buffer.from(fixture.toString('utf8').replace('private middle line', '...'), 'utf8');
+  for (const payload of [changed, elided, Buffer.concat([fixture, fixture]), fixture.subarray(0, -1)]) {
+    const result = judge({ observations: [callRequest(), continuation({ items: [item(payload)] }), response()] });
+    assert.equal(result.outcome, 'fail');
+    assert.equal(result.reason, 'payload-mismatch');
+    assert.equal(result.requests[1].payloadMatch, false);
+  }
+});
+
+test('requires a string with known wrapper headers in the Codex 0.175 order', () => {
+  for (const invalid of [
+    item(fixture, `${headers}\nprivate unknown header`),
+    item(fixture, headers.replace('Wall time: 0.012 seconds\n', '')),
+    item(fixture, headers.replace('Process exited with code 0\n', '')),
+    item(fixture, headers.replace('code 0', 'code 1')),
+    item(fixture, 'Process exited with code 0\nWall time: 0.012 seconds'),
+    { ...item(), shape: 'parts' },
+    { callId, shape: 'unsupported' },
+    { callId, shape: 'string', bytes: fixture },
+  ]) {
+    const result = judge({ observations: [callRequest(), continuation({ items: [invalid] }), response()] });
+    assert.equal(result.outcome, 'fail');
+    assert.equal(result.reason, 'wrapper-unknown');
+    assert.equal(result.requests[1].payloadMatch, false);
+  }
+});
+
+test('uses the lowest sequence carrying the joined result even when a replay completed', () => {
+  const result = judge({ observations: [callRequest(), continuation({ seq: 3 }), response({ seq: 3 }),
+    continuation(), response({ completed: false })] });
+  assert.equal(result.reason, 'continuation-incomplete');
+  assert.equal(result.requests[1].isContinuation, false);
+  assert.equal(result.requests[2].isContinuation, true);
 });
 
 const refusers = [
-  ['previous-response-id', { observations: [request({ previousResponseId: true }), response()] }],
+  ['previous-response-id', { observations: [callRequest(), continuation({ previousResponseId: true }), response()] }],
   ['websocket-refused', {
     observations: [request({ decoded: { ok: false, reason: 'websocket-refused' }, items: [] }),
       response({ reason: 'websocket-refused', upstreamStatus: null })],
     codexExit: 1,
   }],
-  ['upstream-status', { observations: [request(), response({ upstreamStatus: 429 })] }],
-  ['upstream-status', { observations: [request(), response({ reason: 'response-aborted' })] }],
-  ['upstream-status', { observations: [request(), response({ seq: 2 })] }],
-  ['decode-failed', { observations: [request(), response(),
-    request({ seq: 2, decoded: { ok: false, reason: 'json-invalid' }, items: [] })] }],
+  ['continuation-incomplete', { observations: [callRequest(), continuation(), response({ upstreamStatus: 429 })] }],
+  ['continuation-incomplete', { observations: [callRequest(), continuation(), response({ seq: 1 })] }],
+  ['continuation-incomplete', { observations: [callRequest(), continuation(), response({ completed: false })] }],
+  ['decode-failed', { observations: [callRequest(), continuation(), response(),
+    request({ seq: 3, decoded: { ok: false, reason: 'json-invalid' } })] }],
   ['timeout', { timedOut: true, codexExit: null, turnCompleted: false }],
   ['codex-exit', { codexExit: 1 }],
   ['turn-incomplete', { turnCompleted: false }],
-  ['no-requests', { observations: [] }],
+  ['direct-call-missing', { observations: [] }],
+  ['direct-call-missing', { observations: [callRequest({ calls: [{ ...call, name: 'other' }] }), continuation(), response()] }],
+  ['direct-call-missing', { observations: [callRequest({ calls: [{ ...call, args: { cmd: `echo ${command}` } }] }), continuation(), response()] }],
+  ['result-missing', { observations: [callRequest(), continuation({ items: [] }), response()] }],
+  ['result-missing', { observations: [callRequest(), continuation({ items: [{ ...item(), callId: 'wrong-private-id' }] }), response()] }],
   ['witness-missing', { witnesses: [] }],
   ['witness-missing', { witnesses: [{ ...witness, exitCode: 1 }] }],
   ['witness-missing', { witnesses: [{ ...witness, bytes: null }] }],
+  ['witness-missing', { witnesses: [{ ...witness, status: 'failed', exitCode: null }] }],
+  ['witness-missing', { witnesses: [{ ...witness, status: 'failed' }] }],
+  ['witness-missing', { witnesses: [{ ...witness, command: 'git status' }] }],
 ];
 
 test('reports fixed failure reasons for missing or failed proof', () => {
@@ -95,38 +160,39 @@ test('reports fixed failure reasons for missing or failed proof', () => {
   }
 });
 
-test('several witnesses or candidate items make the binding inconclusive', () => {
-  const twoWitnesses = judge({ witnesses: [witness, { ...witness, bytes: Buffer.from('other command', 'utf8') }] });
+test('several matching witnesses or distinct matching call IDs make the binding inconclusive', () => {
+  const twoWitnesses = judge({ witnesses: [witness, { ...witness, bytes: Buffer.from('different output', 'utf8') }] });
   assert.equal(twoWitnesses.outcome, 'inconclusive');
   assert.equal(twoWitnesses.reason, 'ambiguous-witnesses');
-  assert.deepEqual(twoWitnesses.requests[0].items[0].witnessMatches.map(({ exactMatch }) => exactMatch), [true, false]);
+  assert.equal(judge({ witnesses: [witness, { ...witness, command: 'git status' }] }).outcome, 'pass');
 
-  for (const observations of [
-    [request({ items: [item(), { ...item(), callId: 'second-private-id' }] }), response()],
-    [request(), response(), request({ seq: 2 }), response({ seq: 2 })],
-  ]) {
-    const result = judge({ observations });
-    assert.equal(result.outcome, 'inconclusive');
-    assert.equal(result.reason, 'ambiguous-tool-outputs');
-  }
+  const twoCalls = judge({ observations: [callRequest(), callRequest({ seq: 3, calls: [
+    { ...call, callId: 'second-private-id' },
+  ] }), continuation(), response()] });
+  assert.equal(twoCalls.outcome, 'inconclusive');
+  assert.equal(twoCalls.reason, 'ambiguous-calls');
 });
 
-test('keeps fixture, witness, tool output, call IDs and arbitrary request targets out of serialized evidence', () => {
+test('keeps fixture, payload, wrapper, call IDs, commands and arbitrary targets out of serialized evidence', () => {
   const bytes = Buffer.concat([fixture, Buffer.from('private witness trailer', 'utf8')]);
-  const output = Buffer.concat([Buffer.from('private tool wrapper', 'utf8'), bytes]);
+  const output = item(bytes);
   const result = judge({
-    witnesses: [{ ...witness, bytes, status: 'private unrecognized status' }],
-    observations: [request({ path: `/responses/${callId}`, items: [item(output)] }), response()],
+    witnesses: [{ ...witness, bytes }, { ...witness, status: 'private unrecognized status' }],
+    observations: [callRequest({ path: `/responses/${callId}` }), continuation({ items: [output] }), response()],
   });
+  assert.equal(result.outcome, 'pass');
   const serialized = JSON.stringify(result);
-  for (const raw of [fixture, bytes, output]) assert.ok(!serialized.includes(JSON.stringify(raw.toString('utf8')).slice(1, -1)));
-  assert.doesNotMatch(serialized, /private (?:middle line|witness trailer|tool wrapper|unrecognized status)|private-call-id/);
-  assert.equal(result.requests[0].items[0].containsFixture, true);
+  for (const raw of [fixture, bytes, output.bytes]) {
+    assert.ok(!serialized.includes(JSON.stringify(raw.toString('utf8')).slice(1, -1)));
+  }
+  assert.doesNotMatch(serialized, /private (?:middle line|witness trailer|unrecognized status)|private-chunk|private-call-id/);
+  assert.ok(!serialized.includes(command));
   assert.equal(result.requests[0].path, null);
 });
 
 const modelFlags = ['--model', 'test-model'];
 const upstreamFlags = ['--upstream', 'https://example.invalid/backend'];
+const rehearsalFlags = ['--upstream-insecure-loopback', '--upstream', 'http://127.0.0.1:12345'];
 const validFlags = [...modelFlags, ...upstreamFlags, '--attempt-dir', 'mock probe attempt'];
 
 test('malformed arguments refuse with usage before any setup or spawn', async () => {
@@ -137,6 +203,11 @@ test('malformed arguments refuse with usage before any setup or spawn', async ()
     [...modelFlags, '--upstream', 'https://user:private@example.invalid'],
     [...modelFlags, ...upstreamFlags, '--attempt-dir', 'unsafe%path'],
     [...modelFlags, ...upstreamFlags, '--attempt-dir'], [...modelFlags, ...upstreamFlags, ...modelFlags],
+    [...modelFlags, ...rehearsalFlags.slice(1)],
+    [...modelFlags, '--upstream-insecure-loopback', '--upstream', 'http://localhost:12345'],
+    [...modelFlags, '--upstream-insecure-loopback', '--upstream', 'http://127.0.0.1.example.invalid:12345'],
+    [...modelFlags, '--upstream-insecure-loopback', '--upstream', 'http://127.0.0.1'],
+    [...modelFlags, ...rehearsalFlags, '--upstream-insecure-loopback'],
   ]) {
     const errors = [];
     assert.equal(await main(argv, {
@@ -144,12 +215,12 @@ test('malformed arguments refuse with usage before any setup or spawn', async ()
       stderr: (line) => errors.push(line), stdout: unexpected,
     }), 2);
     assert.deepEqual(errors, [
-      'Usage: npm run release-check:subscription-loopback -- --model <id> --upstream <https base url> [--attempt-dir <path>]',
+      'Usage: npm run release-check:subscription-loopback -- --model <id> --upstream <base url> [--attempt-dir <path>] [--upstream-insecure-loopback]',
     ]);
   }
 });
 
-function fakeProbe({ timeOut = false, existingRecord = false } = {}) {
+function fakeProbe({ timeOut = false, existingRecord = false, upstream = upstreamFlags[1] } = {}) {
   const calls = [];
   const stdout = [];
   const stderr = [];
@@ -192,7 +263,7 @@ function fakeProbe({ timeOut = false, existingRecord = false } = {}) {
     },
     async captureVersion() { return { status: 0, stdout: 'private version banner\ncodex-cli 0.175.0\n' }; },
     async startObserver(options) {
-      assert.equal(options.upstreamBase, upstreamFlags[1]);
+      assert.equal(options.upstreamBase, upstream);
       onObservation = options.onObservation;
       return { port: 43210, async close() {
         calls.push(['observer-close']);
@@ -207,7 +278,7 @@ function fakeProbe({ timeOut = false, existingRecord = false } = {}) {
       child.stdin.on('end', () => {
         if (timeOut) return;
         const output = JSON.stringify({ type: 'item.completed', item: {
-          type: 'command_execution', aggregated_output: fixtureText, exit_code: 0, status: 'completed',
+          type: 'command_execution', command: witness.command, aggregated_output: fixtureText, exit_code: 0, status: 'completed',
         } });
         const bytes = Buffer.from(output, 'utf8');
         const multibyte = bytes.indexOf(Buffer.from('雪', 'utf8'));
@@ -215,7 +286,8 @@ function fakeProbe({ timeOut = false, existingRecord = false } = {}) {
         child.emit('exit', 0);
         child.stdout.write(bytes.subarray(multibyte + 1));
         child.stdout.end('\n{"type":"turn.completed"}');
-        onObservation(request({ items: [item(Buffer.from(fixtureText, 'utf8'))] }));
+        onObservation(callRequest());
+        onObservation(continuation({ items: [item(Buffer.from(fixtureText, 'utf8'))] }));
         child.emit('close', 0);
       });
       return child;
@@ -247,19 +319,26 @@ test('mocked driver closes the observer, publishes only redacted evidence, then 
   assert.match(args.join(' '), /exec --json --ignore-user-config --sandbox read-only/);
   assert.match(args.join(' '), /--ephemeral/);
   assert.match(args.join(' '), /model_providers.llmbridgeprobe.base_url=http:\/\/127\.0\.0\.1:43210/);
+  assert.ok(args.join(' ').includes(runSandboxArgs().join(' ')));
+  assert.ok(args.join(' ').includes("-c features.code_mode.direct_only_tool_namespaces=['functions']"));
   assert.deepEqual(options.stdio, ['pipe', 'pipe', 'ignore']);
   assert.equal(options.shell, undefined);
   assert.equal(options.env, undefined);
-  assert.equal(probe.stdin, 'Run exactly git show HEAD:fixture.txt once with no other command, then answer with the single word DONE.\n');
+  assert.equal(probe.stdin, 'Use the exec_command tool directly (not a script) to run exactly git show HEAD:fixture.txt once. Run no other command, then answer with the single word DONE.\n');
   assert.equal(probe.record.codexVersion, 'codex-cli 0.175.0');
   assert.equal(probe.record.startedAt, '1970-01-01T00:00:00.000Z');
   assert.equal(probe.record.finishedAt, '1970-01-01T00:00:00.000Z');
   assert.equal(probe.record.turnCompleted, true);
   assert.equal(probe.record.outcome, 'pass');
   assert.equal(probe.stdout.length, 1);
-  assert.match(probe.stdout[0], /^outcome=pass reason=witness-in-request record=.*record\.json$/);
+  assert.match(probe.stdout[0], /^outcome=pass reason=direct-result-joined record=.*record\.json$/);
   assert.deepEqual(probe.stderr, []);
-  assert.doesNotMatch(JSON.stringify(probe.record), /Fixture 01|private-call-id|private version banner/);
+  assert.doesNotMatch(JSON.stringify(probe.record), /Fixture 01|private-call-id|private version banner|git show HEAD:fixture\.txt/);
+});
+
+test('the rehearsal flag forwards the explicit HTTP loopback base to the observer', async () => {
+  const probe = fakeProbe({ upstream: rehearsalFlags[2] });
+  assert.equal(await main([...modelFlags, ...rehearsalFlags, '--attempt-dir', 'mock probe attempt'], probe.deps), 0);
 });
 
 test('mocked driver stops the Codex tree on timeout and records the timeout', async () => {
