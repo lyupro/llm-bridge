@@ -22,7 +22,7 @@ import path from 'node:path';
 import { readJsonFileSync } from './json-file.mjs';
 
 const ACTIVATION_FILE = '.live-catalog-activation.json';
-const SNAPSHOT_FILE = '.live-catalog.json';
+export const SNAPSHOT_FILE = '.live-catalog.json';
 export const SCHEMA = 1;
 export const MAX_ENTRIES = 1_024;
 
@@ -91,7 +91,7 @@ function readSnapshot(root, generation) {
   return validateLiveCatalogSnapshot(snapshot, generation);
 }
 
-export function readLiveCatalog(root) {
+export function readLiveCatalogActivation(root) {
   const activationFile = path.join(root, ACTIVATION_FILE);
   let activation;
   try {
@@ -104,5 +104,10 @@ export function readLiveCatalog(root) {
   if (activation?.mode !== 'catalog' || !hasGeneration(activation.generation)) {
     return unknown('catalog activation record is malformed');
   }
-  return readSnapshot(root, activation.generation);
+  return { coverage: 'catalog', generation: activation.generation };
+}
+
+export function readLiveCatalog(root) {
+  const activation = readLiveCatalogActivation(root);
+  return activation.coverage === 'catalog' ? readSnapshot(root, activation.generation) : activation;
 }
