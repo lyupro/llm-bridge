@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { readRecordFact } from '../../src/home/lib/meta/record-fact.mjs';
 import {
-  LEGACY_RUN_ID_PREFIX, readRunAttemptId, RUN_ID_READER_REASON, RUN_ID_SOURCE,
+  canonicalProjectName, LEGACY_RUN_ID_PREFIX, readRunAttemptId, RUN_ID_READER_REASON, RUN_ID_SOURCE,
 } from '../../src/home/lib/meta/run-attempt-id.mjs';
 import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
@@ -60,12 +60,18 @@ for (const [label, runName, contents, expected] of [
   ['unmarked with a valid record', legacyName, JSON.stringify(validRecord), failure('inconsistent_registration')],
   ['unmarked with a broken record', legacyName, '{', failure('inconsistent_registration')],
 ]) {
-  test(label, () => {
+  test(label, (t) => {
     const runDir = makeRun(runName);
     if (contents !== null) fs.writeFileSync(path.join(runDir, RUN_ID_FILE), contents, 'utf8');
     const result = readRunAttemptId({ runDir });
     assert.deepEqual(result, expected);
     assert.ok(Object.isFrozen(result));
+
+    const list = t.mock.method(fs, 'readdirSync');
+    const withNames = readRunAttemptId({ runDir, names: { projectName: 'project', runName } });
+    assert.deepEqual(withNames, result);
+    assert.ok(Object.isFrozen(withNames));
+    assert.equal(list.mock.callCount(), 0);
   });
 }
 
@@ -96,9 +102,32 @@ test('a marked record entry with an absent target is unreadable', (t) => {
 
 test('missing and non-directory run paths throw lookup errors', () => {
   const runDir = path.join(makeTempTree('run-attempt-id-'), 'run');
+  const names = { projectName: path.basename(path.dirname(runDir)), runName: 'run' };
   assert.throws(() => readRunAttemptId({ runDir }), { code: 'ENOENT' });
+  assert.throws(() => readRunAttemptId({ runDir, names }), { code: 'ENOENT' });
   fs.writeFileSync(runDir, '', 'utf8');
   assert.throws(() => readRunAttemptId({ runDir }), /not a directory/);
+  assert.throws(() => readRunAttemptId({ runDir, names }), /not a directory/);
+});
+
+test('resolves the canonical project name using D18 matching', (t) => {
+  const storeDir = makeTempTree('run-attempt-id-');
+  const projectDir = path.join(storeDir, 'project');
+  let entries = ['PROJECT', 'project', 'Project'];
+  const readDir = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (dir, ...args) => dir === storeDir ? entries : readDir(dir, ...args));
+
+  assert.equal(canonicalProjectName(projectDir), 'project');
+  entries = ['PROJECT'];
+  assert.equal(canonicalProjectName(projectDir), 'PROJECT');
+  entries = ['PROJECT', 'Project'];
+  assert.throws(() => canonicalProjectName(projectDir), {
+    message: `Expected one directory entry for ${projectDir}, found 2`,
+  });
+  entries = ['other'];
+  assert.throws(() => canonicalProjectName(projectDir), {
+    message: `Expected one directory entry for ${projectDir}, found 0`,
+  });
 });
 
 for (const [label, entries, count] of [

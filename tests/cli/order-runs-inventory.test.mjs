@@ -52,7 +52,10 @@ test('projects and measures matching and unknown rows from the installed judge',
   };
   assert.ok(measuredPaths.includes(path.join(matching, 'artifacts', 'payload.txt')));
   assert.equal(listedPaths.some(isForeignPath), false, 'readdirSync must skip the foreign run');
-  assert.equal(measuredPaths.some(isForeignPath), false, 'lstatSync must skip the foreign run');
+  // OW-098 D35: membership checks the published settlement first, so that one probe is the only foreign lstat.
+  const foreignSettlement = path.join(foreign, 'settlement.json');
+  assert.equal(measuredPaths.some((target) => isForeignPath(target) && target !== foreignSettlement), false,
+    'lstatSync must skip the foreign run beyond its settlement probe');
   assert.equal(listedPaths.filter((target) => target === projectDir).length, 1);
 });
 

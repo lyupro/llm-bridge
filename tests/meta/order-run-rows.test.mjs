@@ -4,9 +4,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { liveRunsAmong } from '../../src/home/hooks/live-runs.mjs';
+import { readRunAttemptId } from '../../src/home/lib/meta/run-attempt-id.mjs';
+import {
+  buildRunRegistrationV1, RUN_REGISTRATION_FILE, runRegistrationBytes,
+} from '../../src/home/lib/meta/run-registration-record.mjs';
 import {
   projectOrderRunRows, projectRunRows, RUN_ROWS_ORDER_FILTER,
 } from '../../src/home/lib/meta/run-rows.mjs';
+import { SETTLEMENT_FILE } from '../../src/home/lib/meta/run-settlement.mjs';
+import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
+import { closeRunSettlement } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 function fixture(t) {
@@ -21,6 +28,26 @@ function makeRun(projectDir, name, files = {}) {
   for (const [file, value] of Object.entries(files)) {
     fs.writeFileSync(path.join(dir, file), typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
   }
+  return dir;
+}
+
+function makeSealedRun(projectDir, orderId) {
+  const dir = makeRun(projectDir, '2026-12-10_214000.rid1_run', {
+    'status.json': { state: 'finished', status: 'OK', settlement_generation: 1, order_id: 'B' },
+    'meta.json': { status: 'OK' },
+  });
+  const runId = '12345678-9abc-4def-8abc-123456789abc';
+  publishRunId(dir, runId);
+  const registration = buildRunRegistrationV1({
+    version: 1, runId, settlementGeneration: 1, orderId, phase: '7.7c1', agent: 'codex',
+    registeredAt: '2026-12-10T21:40:00.000Z', requestedModel: 'test-model', requestedModelSource: 'family',
+    repositoryIdentity: { version: 1, gitCommonDir: '/repo/.git', rootCommits: [], reason: null },
+  });
+  fs.writeFileSync(path.join(dir, RUN_REGISTRATION_FILE), runRegistrationBytes(registration));
+  assert.equal(closeRunSettlement(dir, {
+    finishedAt: '2026-12-10T21:41:00.000Z', endCause: 'completed',
+    recoveryDecision: { disposition: 'not_applicable', childRunId: null, reason: null },
+  }).outcome, 'settled');
   return dir;
 }
 
@@ -47,16 +74,25 @@ test('keeps matches and unknown membership in folder order with one status read 
   const nonStringId = makeRun(projectDir, 'g-non-string-id', { 'status.json': { order_id: 42 } });
   fs.writeFileSync(path.join(projectDir, 'plain.txt'), 'plain file', 'utf8');
 
-  const row = (dir, fields = {}) => ({
+  const row = (dir, fields = {}, classification = {}) => ({
     run: path.basename(dir), dir, agent: null, verdict: null, tokens: null, timestamp: null,
     live: false, order_id: null, phase: null, keep: false, ...fields,
+    schema: 1, runId: readRunAttemptId({ runDir: dir }).runId, orderId: fields.order_id ?? null,
+    lifecycle: 'indeterminate', outcome: null, outcomeReason: 'closure_unproven', endCause: null,
+    repositoryIdentity: {
+      version: null, gitCommonDir: null, rootCommits: null,
+      reason: dir === malformed || dir === missingStatus ? 'undetermined' : 'legacy',
+    },
+    ...classification,
   });
+  const unrecognized = { lifecycle: 'terminal', outcomeReason: 'unrecognized' };
   const expected = [
-    row(foreign, { verdict: 'PASS', order_id: 'foreign' }),
-    row(missingId, { verdict: 'finished' }),
-    row(malformed),
-    row(missingStatus, { verdict: 'FAIL' }),
-    row(matching, { agent: 'codex-build', verdict: 'PASS', tokens: 12, order_id: 'order-1', phase: 'meta-phase' }),
+    row(foreign, { verdict: 'PASS', order_id: 'foreign' }, unrecognized),
+    row(missingId, { verdict: 'finished' }, { lifecycle: 'terminal', outcomeReason: 'absent' }),
+    row(malformed, {}, { outcomeReason: 'invalid' }),
+    row(missingStatus, { verdict: 'FAIL' }, { outcomeReason: 'absent' }),
+    row(matching, { agent: 'codex-build', verdict: 'PASS', tokens: 12, order_id: 'order-1', phase: 'meta-phase' },
+      unrecognized),
     row(blankId),
     row(nonStringId),
   ];
@@ -72,6 +108,28 @@ test('keeps matches and unknown membership in folder order with one status read 
       .filter((file) => typeof file === 'string' && path.basename(file) === 'status.json'),
     expected.map(({ dir }) => path.join(dir, 'status.json')),
   );
+});
+
+test('selects by the published order and reads the settlement once for selection and projection', (t) => {
+  const projectDir = fixture(t);
+  const dir = makeSealedRun(projectDir, 'A');
+  const read = t.mock.method(fs, 'readFileSync');
+
+  const rows = projectOrderRunRows(projectDir, 'A');
+
+  assert.deepEqual(rows.map(({ order_id, orderId }) => [order_id, orderId]), [['A', 'A']]);
+  assert.equal(read.mock.calls.filter(({ arguments: [file] }) => file === path.join(dir, SETTLEMENT_FILE)).length, 1);
+  assert.deepEqual(projectOrderRunRows(projectDir, 'B'), []);
+});
+
+test('includes a published null order for every order even when status has an order', (t) => {
+  const projectDir = fixture(t);
+  makeSealedRun(projectDir, null);
+
+  for (const id of ['A', 'B']) {
+    const rows = projectOrderRunRows(projectDir, id);
+    assert.deepEqual(rows.map(({ order_id, orderId }) => [order_id, orderId]), [[null, null]]);
+  }
 });
 
 test('returns first pass, continuation, retry and both advisor phases for one order', (t) => {

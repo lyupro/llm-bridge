@@ -102,6 +102,11 @@ test('returns absent when only the seal exists', () => withAttempt((dir) => {
   publishRunBytesOnce(path.join(dir, SETTLEMENT_SEAL_FILE), settlementBytes(settlementV1(RUN_ID)));
 
   assert.deepEqual(readWithoutChangingFolder(dir), { kind: 'absent' });
+  const names = {
+    runName: path.basename(dir),
+    get projectName() { assert.fail('An absent settlement must return before looking up the run ID'); },
+  };
+  assert.deepEqual(readPublishedSettlement(dir, names), { kind: 'absent' });
 }));
 
 for (const [version, publish] of [[1, publishV1Settlement], [2, publishV2Settlement]]) {
@@ -123,6 +128,11 @@ for (const [version, publish] of [[1, publishV1Settlement], [2, publishV2Settlem
       version, runId: RUN_ID, orderId: 'OW-098', lifecycle: 'terminal',
     });
     assert.deepEqual(fs.readFileSync(file), storedBytes);
+
+    const list = t.mock.method(fs, 'readdirSync');
+    const names = { projectName: path.basename(path.dirname(dir)), runName: path.basename(dir) };
+    assert.deepEqual(readPublishedSettlement(dir, names), result);
+    assert.equal(list.mock.callCount(), 0);
   }));
 }
 

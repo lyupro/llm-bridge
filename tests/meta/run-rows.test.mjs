@@ -3,7 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { projectRunRows, RUN_ROW_KEYS, RUN_ROWS_PROTOCOL } from '../../src/home/lib/meta/run-rows.mjs';
+import { readRunAttemptId } from '../../src/home/lib/meta/run-attempt-id.mjs';
+import {
+  buildRunRegistrationV1, RUN_REGISTRATION_FILE, runRegistrationBytes,
+} from '../../src/home/lib/meta/run-registration-record.mjs';
+import { projectOrderRunRows, projectRunRows, RUN_ROW_KEYS, RUN_ROWS_PROTOCOL } from '../../src/home/lib/meta/run-rows.mjs';
+import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
+import { closeRunSettlement } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 function fixture(t) {
@@ -21,12 +27,99 @@ function makeRun(projectDir, name, files = {}) {
   return dir;
 }
 
+function makePublishedRun(projectDir) {
+  const dir = makeRun(projectDir, '2026-12-10_214000.rid1_Published', {
+    'status.json': JSON.stringify({ state: 'finished', status: 'OK', settlement_generation: 1, order_id: 'fallback' }),
+    'meta.json': '{"status":"OK"}',
+  });
+  const runId = '12345678-9abc-4def-8abc-123456789abc';
+  publishRunId(dir, runId);
+  const registration = buildRunRegistrationV1({
+    version: 1, runId, settlementGeneration: 1, orderId: 'published', phase: '7.7c1', agent: 'codex',
+    registeredAt: '2026-12-10T21:40:00.000Z', requestedModel: 'test-model', requestedModelSource: 'family',
+    repositoryIdentity: { version: 1, gitCommonDir: '/repo/.git', rootCommits: [], reason: null },
+  });
+  fs.writeFileSync(path.join(dir, RUN_REGISTRATION_FILE), runRegistrationBytes(registration));
+  assert.equal(closeRunSettlement(dir, {
+    finishedAt: '2026-12-10T21:41:00.000Z', endCause: 'completed',
+    recoveryDecision: { disposition: 'not_applicable', childRunId: null, reason: null },
+  }).outcome, 'settled');
+  return dir;
+}
+
 test('publishes a frozen and ordered row contract at protocol version 1', () => {
   assert.deepEqual(RUN_ROW_KEYS, [
     'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
   ]);
   assert.equal(Object.isFrozen(RUN_ROW_KEYS), true);
   assert.equal(RUN_ROWS_PROTOCOL, 1);
+});
+
+test('keeps listing counts constant as the project grows from one to five runs', (t) => {
+  const storeDir = fixture(t);
+  const projectDir = path.join(storeDir, 'Project');
+  fs.mkdirSync(projectDir);
+  const published = makePublishedRun(projectDir);
+  const list = t.mock.method(fs, 'readdirSync');
+
+  function checkProjection(project, runCount, maxProjectListings) {
+    list.mock.resetCalls();
+    const rows = project(projectDir);
+    assert.equal(rows.length, runCount);
+    assert.equal(rows.find(({ dir }) => dir === published)?.orderId, 'published');
+    assert.ok(rows.every(({ runId }) => runId !== null));
+
+    const listed = list.mock.calls.map(({ arguments: [dir] }) => dir);
+    const store = listed.filter((dir) => dir === storeDir).length;
+    const projectCount = listed.filter((dir) => dir === projectDir).length;
+    assert.ok(store <= 1, `Expected at most one store listing, got ${store}`);
+    assert.ok(projectCount >= 1 && projectCount <= maxProjectListings, `Unexpected project listing count ${projectCount}`);
+    return [store, projectCount];
+  }
+
+  const projectOrder = (dir) => projectOrderRunRows(dir, 'published');
+  const fullCounts = checkProjection(projectRunRows, 1, 2);
+  const orderCounts = checkProjection(projectOrder, 1, 1);
+
+  const marked = makeRun(projectDir, '2026-12-10_214100.rid1_Unpublished');
+  publishRunId(marked, '23456789-abcd-4efa-9bcd-23456789abcd');
+  const legacy = makeRun(projectDir, '2026-12-10_214200_Legacy');
+  makeRun(projectDir, '2026-12-10_214300_Legacy');
+  makeRun(projectDir, '2026-12-10_214400_Legacy');
+  const legacyId = readRunAttemptId({ runDir: legacy }).runId;
+
+  assert.deepEqual(checkProjection(projectRunRows, 5, 2), fullCounts);
+  assert.deepEqual(checkProjection(projectOrder, 5, 1), orderCounts);
+  assert.equal(projectRunRows(projectDir).find(({ dir }) => dir === legacy)?.runId, legacyId);
+});
+
+test('caches a project-name lookup error only for the current projection', (t) => {
+  const storeDir = fixture(t);
+  const projectDir = path.join(storeDir, 'Project');
+  fs.mkdirSync(projectDir);
+  const published = makePublishedRun(projectDir);
+  const legacy = makeRun(projectDir, 'legacy', { 'status.json': '{"order_id":"fallback"}' });
+  const readdirSync = fs.readdirSync;
+  let canListStore = false;
+  const list = t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+    if (dir === storeDir && !canListStore) throw new Error('Cannot list the store');
+    return readdirSync(dir, ...args);
+  });
+
+  for (const project of [projectRunRows, (dir) => projectOrderRunRows(dir, 'fallback')]) {
+    list.mock.resetCalls();
+    assert.deepEqual(project(projectDir).map(({ dir, orderId, runId, outcomeReason }) => [dir, orderId, runId, outcomeReason]), [
+      [published, 'fallback', null, 'unreadable'],
+      [legacy, 'fallback', null, 'unreadable'],
+    ]);
+    assert.equal(list.mock.calls.filter(({ arguments: [dir] }) => dir === storeDir).length, 1);
+  }
+
+  canListStore = true;
+  assert.deepEqual(projectOrderRunRows(projectDir, 'fallback').map(({ dir }) => dir), [legacy]);
+  const recovered = projectRunRows(projectDir);
+  assert.equal(recovered.find(({ dir }) => dir === published)?.orderId, 'published');
+  assert.ok(recovered.every(({ runId }) => runId !== null));
 });
 
 test('lists direct directories in name order and keeps damaged records visible', (t) => {
@@ -51,11 +144,17 @@ test('lists direct directories in name order and keeps damaged records visible',
       run: path.basename(legacy), dir: legacy, agent: 'legacy-agent', verdict: 'finished',
       tokens: null, timestamp: '2026-08-05T11:00:00Z', live: false,
       order_id: null, phase: null, keep: false,
+      schema: 1, runId: readRunAttemptId({ runDir: legacy }).runId, orderId: null,
+      lifecycle: 'terminal', outcome: null, outcomeReason: 'absent', endCause: null,
+      repositoryIdentity: { version: null, gitCommonDir: null, rootCommits: null, reason: 'legacy' },
     },
     {
       run: path.basename(damaged), dir: damaged, agent: null, verdict: null,
       tokens: null, timestamp: '2026-08-05_120000', live: false,
       order_id: null, phase: null, keep: false,
+      schema: 1, runId: readRunAttemptId({ runDir: damaged }).runId, orderId: null,
+      lifecycle: 'indeterminate', outcome: null, outcomeReason: 'invalid', endCause: null,
+      repositoryIdentity: { version: null, gitCommonDir: null, rootCommits: null, reason: 'undetermined' },
     },
   ]);
 });

@@ -32,19 +32,24 @@ function directoryEntryName(parentDir, name) {
   return matches[0];
 }
 
+export function canonicalProjectName(projectDir) {
+  const projectPath = path.resolve(projectDir);
+  return directoryEntryName(path.dirname(projectPath), path.basename(projectPath));
+}
+
 function failure(reason) {
   return Object.freeze({ runId: null, source: null, reason });
 }
 
-export function readRunAttemptId({ runDir }) {
+export function readRunAttemptId({ runDir, names }) {
   if (!fs.statSync(runDir).isDirectory()) throw new Error(`Run path is not a directory: ${runDir}`);
 
   const runPath = path.resolve(runDir);
   const projectPath = path.dirname(runPath);
   const storePath = path.dirname(projectPath);
-  const projectName = directoryEntryName(storePath, path.basename(projectPath));
+  const projectName = names === undefined ? canonicalProjectName(projectPath) : names.projectName;
   const projectDir = path.join(storePath, projectName);
-  const runName = directoryEntryName(projectDir, path.basename(runPath));
+  const runName = names === undefined ? directoryEntryName(projectDir, path.basename(runPath)) : names.runName;
   const file = path.join(projectDir, runName, RUN_ID_FILE);
 
   if (!isMarkedRunDirName(runName)) {
