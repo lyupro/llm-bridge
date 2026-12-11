@@ -21,12 +21,13 @@ import { RECORDED_STATUS } from './recorded-statuses.mjs';
 /** Plan_60 D2: only conclusive evidence says UNAVAILABLE; a PATH miss is inconclusive (Plan_78 D5). */
 export async function codexAvailabilityRefusal({ probe = probeCodexAvailability } = {}) {
   const result = await probe();
-  if (result.state === 'available') return null;
+  if (result.state === 'available') return { available: true, codex: result.codex };
   const unavailable = result.state === 'logged-out';
   const rows = unavailable ? unavailableRows(result.detail) : [orderDiagnosticMessage(
     result.pathMiss === true ? 'codex-readiness-unconfirmed' : 'codex-unavailable', { detail: result.detail },
   )];
   return {
+    available: false,
     unavailable,
     action: unavailable ? 'unavailable' : result.pathMiss === true ? 'readiness-unconfirmed' : 'availability-unconfirmed',
     text: [...rows, orderDiagnosticMessage('run-not-created')].join('\n'),

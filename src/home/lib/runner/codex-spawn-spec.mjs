@@ -15,10 +15,11 @@ export function codexSpawnSpec(args, platform = process.platform, executable) {
   const windows = platform === 'win32';
   const pinned = arguments.length >= 3;
   if (pinned) {
-    const hostPath = windows ? path.win32 : path.posix;
+    // The file was resolved on this host, so absoluteness is judged by this host's rules, not by the
+    // platform the command line is spelled for (a test may spell for darwin on Windows).
     // OW-134b3 D3: a root-relative Windows path still depends on the current drive.
-    if (typeof executable !== 'string' || !hostPath.isAbsolute(executable) ||
-        (windows && hostPath.parse(executable).root.length === 1)) {
+    if (typeof executable !== 'string' || !path.isAbsolute(executable) ||
+        (windows && path.win32.parse(executable).root.length === 1)) {
       throw new TypeError('Codex executable must be an absolute path');
     }
     if (windows && unsafeForCmd([], executable)) {

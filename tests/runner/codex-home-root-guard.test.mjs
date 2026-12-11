@@ -27,6 +27,7 @@ function fixture() {
     root, file, repoRoot,
     options: {
       agent: 'codex-build', platform: 'win32', repoRoot, env: { CODEX_HOME: repoRoot },
+      codex: { executable: 'C:\\fake bin\\codex.cmd', versionLine: READINESS_RELEASE.versionLine },
       homedir: () => root, run: async () => completed(workerStdout),
       lookup: (input) => lookupRelease({ ...input, file }),
     },
@@ -40,7 +41,7 @@ test('Plan_86 D3 binds a fresh raw version observation to the worker context', a
   const running = {
     ...options, env,
     run: async (command, args, spawnOptions) => {
-      const expected = codexSpawnSpec(['--version'], 'win32');
+      const expected = codexSpawnSpec(['--version'], 'win32', options.codex.executable);
       captures.push({ command, args, spawnOptions, expected });
       return completed(spawnOptions.cwd === repoRoot && spawnOptions.env.CODEX_HOME === repoRoot &&
         spawnOptions.env.PYTHONUTF8 === '1' ? versionInWorkerContext : readinessStdout);
@@ -81,6 +82,13 @@ for (const [label, env] of [['absent', {}], ['empty', { CODEX_HOME: '' }]]) {
     assert.ok(await codexHomeRootRefusal({ ...options, env }));
   });
 }
+
+test('a missing Codex identity rejects even for a non-build agent', async () => {
+  await assert.rejects(codexHomeRootRefusal({ agent: 'codex-scout', platform: 'win32' }), {
+    name: 'TypeError',
+    message: 'codexHomeRootRefusal requires the Codex identity from the availability check',
+  });
+});
 
 test('Plan_86 D3 skips all ineligible or uncertain identities before capture', async () => {
   const { root, repoRoot, options } = fixture();

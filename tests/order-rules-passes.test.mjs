@@ -90,7 +90,7 @@ for (const [key, values, expected] of hostMessages) {
     assert.equal(ORDER_DIAGNOSTICS[key].message(values), expected);
     assert.deepEqual(await codexAvailabilityRefusal({ probe: async () => ({
       state: 'inconclusive', pathMiss: key === 'codex-readiness-unconfirmed', detail: values.detail,
-    }) }), { unavailable: false, action: key === 'codex-readiness-unconfirmed' ? 'readiness-unconfirmed' : 'availability-unconfirmed', text: expected + '\n' + suffix });
+    }) }), { available: false, unavailable: false, action: key === 'codex-readiness-unconfirmed' ? 'readiness-unconfirmed' : 'availability-unconfirmed', text: expected + '\n' + suffix });
   });
 }
 
@@ -207,10 +207,14 @@ test('pending advisor, signed-out and retired-path producers are forwarded uncha
   assert.deepEqual(taskPreflight({ agent: 'codex-advisor', taskText: '', header: {}, resolution }), {
     refusal: 'Options: add a "## Options" section with at least two options.\n' + suffix,
   });
-  assert.equal(await codexAvailabilityRefusal({ probe: async () => ({ state: 'available' }) }), null);
+  const codex = { executable: '/fake/codex', versionLine: 'codex-cli 1.0.0' };
+  const availability = await codexAvailabilityRefusal({ probe: async () => ({ state: 'available', codex }) });
+  assert.deepEqual(availability, { available: true, codex });
+  assert.equal(availability.codex, codex);
   assert.deepEqual(await codexAvailabilityRefusal({
     probe: async () => ({ state: 'logged-out', pathMiss: true, detail: 'Not logged in' }),
   }), {
+    available: false,
     unavailable: true,
     action: 'unavailable',
     text: 'UNAVAILABLE — Codex is not available (signed out); hand the task to the next executor, do not retry\n' +

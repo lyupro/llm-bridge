@@ -7,8 +7,10 @@ import { codexAvailabilityRefusal } from '../../src/home/lib/runner/preflight.mj
 const quotaRow = 'The run folder was not created; quota was not spent.';
 
 test('available Codex does not refuse', async () => {
-  const refusal = await codexAvailabilityRefusal({ probe: async () => ({ state: 'available' }) });
-  assert.equal(refusal, null);
+  const codex = { executable: '/fake/codex', versionLine: 'codex-cli 1.0.0' };
+  const result = await codexAvailabilityRefusal({ probe: async () => ({ state: 'available', codex }) });
+  assert.deepEqual(result, { available: true, codex });
+  assert.equal(result.codex, codex);
 });
 
 // Plan_78 D5: only completed evidence of sign-out may tell the dispatcher not to retry.
@@ -16,6 +18,7 @@ for (const state of ['logged-out']) {
   test(`${state} Codex returns the shared UNAVAILABLE rows without spending quota`, async () => {
     const detail = 'codex login status: Not logged in';
     const refusal = await codexAvailabilityRefusal({ probe: async () => ({ state, detail }) });
+    assert.equal(refusal.available, false);
     assert.equal(refusal.unavailable, true);
     assert.equal(refusal.action, 'unavailable');
     const rows = refusal.text.split('\n');
@@ -34,6 +37,7 @@ test('a PATH miss keeps the bridge eligible with the exact recovery and quota ro
     probe: async () => ({ state: 'inconclusive', pathMiss: true, detail }),
   });
   assert.deepEqual(refusal, {
+    available: false,
     unavailable: false,
     action: 'readiness-unconfirmed',
     text: [
@@ -49,6 +53,7 @@ test('inconclusive evidence keeps the exact ordinary headline and quota rows', a
     probe: async () => ({ state: 'inconclusive', detail }),
   });
   assert.deepEqual(refusal, {
+    available: false,
     unavailable: false,
     action: 'availability-unconfirmed',
     text: [
@@ -64,6 +69,7 @@ for (const pathMiss of [true, false]) {
     const refusal = await codexAvailabilityRefusal({
       probe: async () => ({ state: 'inconclusive', pathMiss, detail: 'probe evidence' }),
     });
+    assert.equal(refusal.available, false);
     const row = orderDiagnosticMessage('next-action', {
       variant: pathMiss ? 'readiness-unconfirmed' : 'availability-unconfirmed',
     });

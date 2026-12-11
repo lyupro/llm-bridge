@@ -10,9 +10,12 @@ import { codexHomeRootIdentity } from './codex-home-root.mjs';
 import { platformSandboxArgs } from './sandbox-flags.mjs';
 
 export async function codexHomeRootRefusal({
-  agent, repoRoot, platform = process.platform, env = process.env, homedir = os.homedir,
+  agent, repoRoot, codex, platform = process.platform, env = process.env, homedir = os.homedir,
   run = spawnCaptured, lookup = lookupRelease,
 }) {
+  if (typeof codex?.executable !== 'string' || codex.executable.length === 0) {
+    throw new TypeError('codexHomeRootRefusal requires the Codex identity from the availability check');
+  }
   if (agent !== 'codex-build' || platform !== 'win32') return null;
   // Plan_86 D3 uses the worker's policy so a change in its sandbox also changes eligibility.
   if (sandboxModeFor(agent) !== 'workspace-write') return null;
@@ -37,7 +40,7 @@ export async function codexHomeRootRefusal({
     if (identity.outcome !== 'match') return null;
 
     // Plan_86 D3 observes the CLI in the worker context because readiness uses its own cwd and env.
-    const spec = codexSpawnSpec(['--version'], platform);
+    const spec = codexSpawnSpec(['--version'], platform, codex.executable);
     const result = await run(spec.command, spec.args, {
       ...spec.options, cwd: repoRoot, env: childEnv, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8',
     });

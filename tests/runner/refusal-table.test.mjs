@@ -162,7 +162,7 @@ const REFUSALS = [
   {
     name: 'an unclear Codex availability probe',
     side: 'before',
-    marker: "if (availability) die(availability.text, { action: availability.action, exit: EXIT.FAIL })",
+    marker: "if (!availability.available) die(availability.text, { action: availability.action, exit: EXIT.FAIL })",
     why: 'Plan_60 D2: an inconclusive probe is an ordinary refusal and spends no quota',
   },
   {
@@ -215,7 +215,7 @@ test('task gates precede the paid sandbox probe and read the one parsed task', (
 });
 
 test('Codex availability is checked after the repeat refusal and before the paid sandbox probe', () => {
-  const availability = LAUNCHER.indexOf("if (availability) die(availability.text, { action: availability.action, exit: EXIT.FAIL })");
+  const availability = LAUNCHER.indexOf("if (!availability.available) die(availability.text, { action: availability.action, exit: EXIT.FAIL })");
   assert.notEqual(passGateIndex, -1);
   assert.ok(availability > passGateIndex);
   assert.ok(availability < LAUNCHER.indexOf('await probeSandbox('));
