@@ -118,7 +118,7 @@ test('the contract lists JSON run row keys in owner order', () => {
   assert.ok(rows.split('\n').includes('  Keys are only ever added.'));
 });
 
-test('the run rows section gives callers the order lookup rules (OW-098 D13)', () => {
+test('the run rows section gives callers the order lookup rules (OW-098 D13 and D35)', () => {
   const sections = renderRunContract().split('\n\n');
   const rows = sections.find((section) => section.startsWith('Run rows:\n'));
   const orderIdKey = RUN_ROW_KEYS.find((key) => key === 'order_id');
@@ -126,7 +126,9 @@ test('the run rows section gives callers the order lookup rules (OW-098 D13)', (
     `  ${CLI_NAMES[0]} projects <project> --json --order <id> returns rows whose ${orderIdKey}`,
     '  equals <id> exactly (case-sensitive, after trimming whitespace from <id>), plus every row',
     `  whose ${orderIdKey} is null, in folder-name order. It never picks a latest run.`,
-    `  A row with ${orderIdKey} null is a run folder whose order could not be read.`,
+    '  For a sealed attempt, the order comes from the stored record that runs show prints.',
+    `  A row with ${orderIdKey} null is a run folder whose order could not be read or a sealed`,
+    '  attempt recorded without an order.',
     '  Stop and inspect that folder before acting on the order.',
     `  [] means every run folder of the project was listed and each had a readable ${orderIdKey}`,
     '  different from <id>.',

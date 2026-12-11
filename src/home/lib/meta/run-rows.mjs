@@ -11,8 +11,9 @@ import { readRowAttempt, rowAttemptOrderId } from './run-row-attempt.mjs';
 // Published contract for unattended callers: only append keys, never rename or remove them.
 export const RUN_ROW_KEYS = Object.freeze([
   'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
+  'schema', 'runId', 'orderId', 'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'repositoryIdentity',
 ]);
-export const RUN_ROWS_PROTOCOL = 1;
+export const RUN_ROWS_PROTOCOL = 2;
 export const RUN_ROWS_ORDER_FILTER = 1;
 
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;

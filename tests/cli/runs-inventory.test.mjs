@@ -6,6 +6,7 @@ import path from 'node:path';
 import { listProjectRunDetails, listProjectRuns, listProjects, recursiveSize } from '../../cli/runs-inventory.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { allLiveRuns, liveRuns } from '../../src/home/hooks/live-runs.mjs';
+import { readRunAttemptId } from '../../src/home/lib/meta/run-attempt-id.mjs';
 import * as runRows from '../../src/home/lib/meta/run-rows.mjs';
 
 function fixture(t) {
@@ -95,8 +96,10 @@ test('JSON run rows carry an absolute existing path even when the store root is 
   assert.equal(fs.statSync(row.path).isDirectory(), true);
   assert.deepEqual(Object.keys(row), [
     'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
+    'schema', 'runId', 'orderId', 'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'repositoryIdentity',
   ]);
   assert.equal(row.order_id, 'OW-098');
+  assert.equal(row.orderId, 'OW-098');
   assert.equal(row.phase, 'review');
 });
 
@@ -127,6 +130,14 @@ test('uses status facts when meta is missing and keeps unreadable runs as unknow
     live: false,
     order_id: null,
     phase: null,
+    schema: 1,
+    runId: readRunAttemptId({ runDir: fallback }).runId,
+    orderId: null,
+    lifecycle: 'terminal',
+    outcome: null,
+    outcomeReason: 'absent',
+    endCause: null,
+    repositoryIdentity: { version: null, gitCommonDir: null, rootCommits: null, reason: 'legacy' },
   });
   assert.deepEqual(rows[1], {
     run: '2026-08-05_120000_damaged',
@@ -138,6 +149,14 @@ test('uses status facts when meta is missing and keeps unreadable runs as unknow
     live: false,
     order_id: null,
     phase: null,
+    schema: 1,
+    runId: readRunAttemptId({ runDir: damaged }).runId,
+    orderId: null,
+    lifecycle: 'indeterminate',
+    outcome: null,
+    outcomeReason: 'invalid',
+    endCause: null,
+    repositoryIdentity: { version: null, gitCommonDir: null, rootCommits: null, reason: 'undetermined' },
   });
   assert.equal(path.isAbsolute(rows[1].path), true);
   assert.equal(fs.statSync(rows[1].path).isDirectory(), true);

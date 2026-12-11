@@ -46,12 +46,14 @@ LIMIT:
 
 Run rows:
   llm-bridge projects --json uses these keys in each run row, in order:
-  run, path, agent, verdict, tokens, size, live, order_id, phase
+  run, path, agent, verdict, tokens, size, live, order_id, phase, schema, runId, orderId, lifecycle, outcome, outcomeReason, endCause, repositoryIdentity
   Keys are only ever added.
   llm-bridge projects <project> --json --order <id> returns rows whose order_id
   equals <id> exactly (case-sensitive, after trimming whitespace from <id>), plus every row
   whose order_id is null, in folder-name order. It never picks a latest run.
-  A row with order_id null is a run folder whose order could not be read.
+  For a sealed attempt, the order comes from the stored record that runs show prints.
+  A row with order_id null is a run folder whose order could not be read or a sealed
+  attempt recorded without an order.
   Stop and inspect that folder before acting on the order.
   [] means every run folder of the project was listed and each had a readable order_id
   different from <id>.

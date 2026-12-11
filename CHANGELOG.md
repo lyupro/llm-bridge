@@ -41,6 +41,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Run rows from `llm-bridge projects --json` now include `schema`, `runId`, `orderId`,
+  `lifecycle`, `outcome`, `outcomeReason`, `endCause`, and `repositoryIdentity`. Sealed rows
+  take `order_id` and order-filter membership from the stored record that `runs show` prints.
+  The row protocol is now 2, so a mismatched package and home print `Run llm-bridge update`.
+  (run contract 487979815df8; OW-098)
+
 - Fresh task-file runs send the task body to Codex as raw file bytes. The runner's scout
   sub-question instructions and Verify guidance sit outside the verbatim block (OW-098 D30).
 

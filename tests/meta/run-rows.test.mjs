@@ -7,7 +7,9 @@ import { readRunAttemptId } from '../../src/home/lib/meta/run-attempt-id.mjs';
 import {
   buildRunRegistrationV1, RUN_REGISTRATION_FILE, runRegistrationBytes,
 } from '../../src/home/lib/meta/run-registration-record.mjs';
-import { projectOrderRunRows, projectRunRows, RUN_ROW_KEYS, RUN_ROWS_PROTOCOL } from '../../src/home/lib/meta/run-rows.mjs';
+import {
+  projectOrderRunRows, projectRunRows, RUN_ROW_KEYS, RUN_ROWS_ORDER_FILTER, RUN_ROWS_PROTOCOL,
+} from '../../src/home/lib/meta/run-rows.mjs';
 import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { closeRunSettlement } from '../../src/home/lib/runner/run-settlement-seal.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
@@ -47,12 +49,14 @@ function makePublishedRun(projectDir) {
   return dir;
 }
 
-test('publishes a frozen and ordered row contract at protocol version 1', () => {
+test('publishes a frozen and ordered row contract at protocol version 2', () => {
   assert.deepEqual(RUN_ROW_KEYS, [
     'run', 'path', 'agent', 'verdict', 'tokens', 'size', 'live', 'order_id', 'phase',
+    'schema', 'runId', 'orderId', 'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'repositoryIdentity',
   ]);
   assert.equal(Object.isFrozen(RUN_ROW_KEYS), true);
-  assert.equal(RUN_ROWS_PROTOCOL, 1);
+  assert.equal(RUN_ROWS_PROTOCOL, 2);
+  assert.equal(RUN_ROWS_ORDER_FILTER, 1);
 });
 
 test('keeps listing counts constant as the project grows from one to five runs', (t) => {

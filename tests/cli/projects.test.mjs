@@ -305,7 +305,20 @@ test('--order requires an updated home while both unfiltered JSON outputs stay e
     "size": 93,
     "live": false,
     "order_id": null,
-    "phase": null
+    "phase": null,
+    "schema": 1,
+    "runId": "legacy-v1-e6c0265e174181a4c84c1ddd96d91d1f19033da58240a828c154b2a8215a6cbb",
+    "orderId": null,
+    "lifecycle": "indeterminate",
+    "outcome": null,
+    "outcomeReason": "absent",
+    "endCause": null,
+    "repositoryIdentity": {
+      "version": null,
+      "gitCommonDir": null,
+      "rootCommits": null,
+      "reason": "undetermined"
+    }
   }
 ]`,
   });
