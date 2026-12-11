@@ -88,7 +88,8 @@ function filesystemRefusal(filesystem) {
   return 'storage-unsupported';
 }
 
-async function storageRefusal(directory, platform, probes, signal, evidence) {
+async function storageRefusal(directory, platform, probes, signal, inspection) {
+  const { evidence } = inspection;
   if (typeof directory !== 'string' || directory.length === 0) return 'storage-unverified';
   const paths = path.posix;
   evidence.path = paths.resolve(directory);
@@ -111,6 +112,7 @@ async function storageRefusal(directory, platform, probes, signal, evidence) {
     },
   });
   if (!snapshot.ok) return snapshot.reason;
+  inspection.chain = snapshot.chain;
   const [{ path: nearest }] = snapshot.chain;
 
   const currentUid = statEvidence(probes.getuid?.());
@@ -135,7 +137,8 @@ async function storageRefusal(directory, platform, probes, signal, evidence) {
   return filesystemRefusal(mount.filesystem);
 }
 
-async function windowsStorageRefusal(directory, probes, signal, evidence, deadline) {
+async function windowsStorageRefusal(directory, probes, signal, inspection, deadline) {
+  const { evidence } = inspection;
   const { lstat = systemProbes.lstat } = probes;
   const snapshotOptions = { platform: 'win32', lstat, signal };
   const before = await occupancyChainSnapshot(directory, snapshotOptions);
@@ -161,9 +164,12 @@ async function windowsStorageRefusal(directory, probes, signal, evidence, deadli
   const after = await occupancyChainSnapshot(directory, snapshotOptions);
   signal.throwIfAborted();
   const serial = probe.facts.disk.volumeSerial;
+  if (!after.ok || !sameOccupancyChain(before.chain, after.chain, snapshotOptions)) {
+    return 'storage-identity-changed';
+  }
+  inspection.chain = before.chain;
   // D45 binds the probe to the Node chain and the volume serial before reporting qualification.
-  if (!after.ok || !sameOccupancyChain(before.chain, after.chain, snapshotOptions)
-      || typeof serial !== 'string' || !/^[0-9a-f]+$/i.test(serial) || BigInt('0x' + serial) !== BigInt(leaf.dev)) {
+  if (typeof serial !== 'string' || !/^[0-9a-f]+$/i.test(serial) || BigInt('0x' + serial) !== BigInt(leaf.dev)) {
     return 'storage-identity-changed';
   }
   evidence.admission = 'windows-closed';
@@ -171,8 +177,9 @@ async function windowsStorageRefusal(directory, probes, signal, evidence, deadli
 }
 
 /** Test probes replace the OS reads and the Windows probe and judge. */
-export async function inspectOccupancyStorage(directory, { platform = process.platform, probes = systemProbes } = {}) {
+export async function inspectOccupancyStorageWithChain(directory, { platform = process.platform, probes = systemProbes } = {}) {
   const evidence = { path: null, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, mode: null };
+  const inspection = { evidence, chain: null };
   const controller = new AbortController();
   const deadline = performance.now() + PROBE_TIMEOUT_MS;
   let timer;
@@ -186,16 +193,22 @@ export async function inspectOccupancyStorage(directory, { platform = process.pl
   try {
     const reason = await Promise.race([
       platform === 'win32'
-        ? windowsStorageRefusal(directory, probes, controller.signal, evidence, deadline)
-        : storageRefusal(directory, platform, probes, controller.signal, evidence),
+        ? windowsStorageRefusal(directory, probes, controller.signal, inspection, deadline)
+        : storageRefusal(directory, platform, probes, controller.signal, inspection),
       timeout,
     ]);
-    return reason ? { ok: false, reason, evidence } : { ok: true, evidence };
+    const result = reason ? { ok: false, reason, evidence } : { ok: true, evidence };
+    return { result, chain: inspection.chain };
   } catch {
-    return { ok: false, reason: 'storage-unverified', evidence };
+    return { result: { ok: false, reason: 'storage-unverified', evidence }, chain: inspection.chain };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function inspectOccupancyStorage(directory, options = {}) {
+  const { result } = await inspectOccupancyStorageWithChain(directory, options);
+  return result;
 }
 
 export function sameOccupancyStorage(before, after) {

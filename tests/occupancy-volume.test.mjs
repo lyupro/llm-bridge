@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   inspectOccupancyStorage,
+  inspectOccupancyStorageWithChain,
   OCCUPANCY_STORAGE_REASONS,
   sameOccupancyStorage,
 } from '../src/home/lib/occupancy-volume.mjs';
@@ -35,6 +36,32 @@ function fixtures(mountInfo = mountRow('ext4')) {
 function inspect(probes, directory = DIRECTORY) {
   return inspectOccupancyStorage(directory, { platform: 'linux', probes });
 }
+
+test('returns the POSIX chain from the inspection that produced the result', async () => {
+  const paths = [DIRECTORY, ACCOUNT_HOME + '/state', ACCOUNT_HOME, '/home', '/'];
+  const visited = [];
+  const { result, chain } = await inspectOccupancyStorageWithChain(DIRECTORY, {
+    platform: 'linux',
+    probes: {
+      ...fixtures(),
+      lstat: async (entry) => {
+        visited.push(entry);
+        return directoryStats({ ino: 122 + visited.length });
+      },
+    },
+  });
+  assert.deepEqual(result, await inspect(fixtures()));
+  assert.deepEqual(visited, paths);
+  assert.deepEqual(chain, paths.map((path, index) => ({ path, dev: String(DEVICE), ino: String(123 + index) })));
+});
+
+test('returns no chain when a POSIX ancestor refuses the snapshot', async () => {
+  const probes = { ...fixtures(), lstat: async (entry) => directoryStats({ symlink: entry === ACCOUNT_HOME }) };
+  const { result, chain } = await inspectOccupancyStorageWithChain(DIRECTORY, { platform: 'linux', probes });
+  assert.equal(result.reason, 'storage-redirected');
+  assert.deepEqual(result, await inspect(probes));
+  assert.equal(chain, null);
+});
 
 test('exports the frozen storage reason codes', () => {
   assert.equal(Object.isFrozen(OCCUPANCY_STORAGE_REASONS), true);

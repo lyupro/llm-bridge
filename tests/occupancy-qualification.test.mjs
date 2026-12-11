@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  checkOccupancyQualificationAge,
+  claimOccupancyQualification,
+  OCCUPANCY_QUALIFICATION_MAX_AGE_MS,
+  qualifyOccupancyStorage,
+} from '../src/home/lib/occupancy-qualification.mjs';
+import { inspectOccupancyStorageWithChain } from '../src/home/lib/occupancy-volume.mjs';
+
+const DIRECTORY = '/home/account/state/occupancy';
+const DEVICE = 2049; // Linux 8:1.
+const UID = 1000;
+
+function directoryStats({ dev = DEVICE, ino = 123 } = {}) {
+  return { dev, ino, uid: UID, mode: 0o40700, isDirectory: () => true, isSymbolicLink: () => false };
+}
+
+function linuxOptions(filesystem = 'ext4') {
+  return {
+    platform: 'linux',
+    probes: {
+      lstat: async () => directoryStats(),
+      stat: async () => directoryStats(),
+      readFile: async () => '31 20 8:1 / / rw,relatime shared:1 - ' + filesystem + ' disk rw\n',
+      getuid: () => UID,
+    },
+  };
+}
+
+test('qualifies the resolved root with the frozen chain captured by inspection', async () => {
+  const directory = DIRECTORY + '/.';
+  const options = linuxOptions();
+  const { chain } = await inspectOccupancyStorageWithChain(directory, options);
+  const { ok, qualification } = await qualifyOccupancyStorage(directory, { ...options, now: () => 123 });
+  assert.equal(ok, true);
+  assert.deepEqual(qualification, { root: DIRECTORY, platform: 'linux', chain, startedAt: 123 });
+  assert.ok(Object.isFrozen(qualification));
+  assert.ok(Object.isFrozen(qualification.chain));
+  assert.ok(qualification.chain.every(Object.isFrozen));
+  assert.equal(qualification.toJSON, undefined);
+});
+
+test('passes through a storage refusal even if the POSIX chain was captured', async () => {
+  const options = linuxOptions('nfs');
+  const { result, chain } = await inspectOccupancyStorageWithChain(DIRECTORY, options);
+  assert.deepEqual(chain.map(({ path }) => path), [DIRECTORY, '/home/account/state', '/home/account', '/home', '/']);
+  assert.equal(result.reason, 'storage-remote');
+  assert.deepEqual(await qualifyOccupancyStorage(DIRECTORY, { ...options, now: () => 0 }), result);
+});
+
+test('counts time spent inspecting and accepts age checks through exactly 15 seconds after claim', async () => {
+  const options = linuxOptions();
+  let time = 700;
+  const now = () => time;
+  options.probes.lstat = async (entry) => {
+    if (entry === DIRECTORY) time += 1_000;
+    return directoryStats();
+  };
+
+  const { qualification } = await qualifyOccupancyStorage(DIRECTORY, { ...options, now });
+  assert.equal(qualification.startedAt, 700);
+  assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
+  assert.deepEqual(checkOccupancyQualificationAge(qualification, { now }), { ok: true, ageMs: 1_000 });
+  assert.equal(OCCUPANCY_QUALIFICATION_MAX_AGE_MS, 15_000);
+
+  time = 15_700;
+  assert.deepEqual(checkOccupancyQualificationAge(qualification, { now }), { ok: true, ageMs: 15_000 });
+  time = 15_701;
+  assert.deepEqual(checkOccupancyQualificationAge(qualification, { now }), {
+    ok: false, reason: 'storage-unverified', detail: 'qualification-stale', ageMs: 15_001,
+  });
+  assert.deepEqual(checkOccupancyQualificationAge(qualification, { now, maxAgeMs: 15_001 }), { ok: true, ageMs: 15_001 });
+});
+
+test('uses the monotonic clock by default and allows only one claim', async () => {
+  const before = performance.now();
+  const { qualification } = await qualifyOccupancyStorage(DIRECTORY, linuxOptions());
+  assert.ok(qualification.startedAt >= before);
+  assert.ok(checkOccupancyQualificationAge(qualification).ageMs >= 0);
+  assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
+  assert.deepEqual(claimOccupancyQualification(qualification), {
+    ok: false, reason: 'storage-unverified', detail: 'qualification-claimed',
+  });
+});
+
+test('rejects structural copies and JSON round trips for both claim and age checks', async () => {
+  const now = () => 123;
+  const { qualification } = await qualifyOccupancyStorage(DIRECTORY, { ...linuxOptions(), now });
+  const invalid = { ok: false, reason: 'storage-unverified', detail: 'qualification-invalid' };
+  for (const forged of [{ ...qualification }, JSON.parse(JSON.stringify(qualification))]) {
+    assert.deepEqual(forged, qualification);
+    assert.deepEqual(claimOccupancyQualification(forged), invalid);
+    assert.deepEqual(checkOccupancyQualificationAge(forged, { now }), invalid);
+  }
+  assert.deepEqual(checkOccupancyQualificationAge(qualification, { now }), { ok: true, ageMs: 0 });
+  assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
+});
+
+const WINDOWS_DIRECTORY = 'C:\\Users\\account\\occupancy';
+const WINDOWS_DEVICE = 0x415f1e63n;
+const WINDOWS_INODE = 9_007_199_254_740_993n;
+const WINDOWS_DISK = { fileSystem: 'NTFS', driveType: 3, volumeSerial: '415F1E63' };
+
+function windowsOptions() {
+  return {
+    platform: 'win32',
+    probes: {
+      lstat: async () => directoryStats({ dev: WINDOWS_DEVICE, ino: WINDOWS_INODE }),
+      probeWindowsStorage: async () => ({ ok: true, facts: { disk: WINDOWS_DISK } }),
+      judgeWindowsStorage: () => ({ ok: true, evidence: { ...WINDOWS_DISK, componentPath: null, rule: null } }),
+    },
+  };
+}
+
+test('Windows admission stays closed even when the probe and chain checks pass', async () => {
+  const options = windowsOptions();
+  const { result, chain } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, options);
+  assert.deepEqual(chain, [WINDOWS_DIRECTORY, 'C:\\Users\\account', 'C:\\Users', 'C:\\'].map((path) => ({
+    path,
+    dev: String(WINDOWS_DEVICE),
+    ino: String(WINDOWS_INODE),
+  })));
+  assert.equal(result.evidence.admission, 'windows-closed');
+  assert.equal(result.reason, 'storage-unverified');
+  assert.deepEqual(await qualifyOccupancyStorage(WINDOWS_DIRECTORY, { ...options, now: () => 0 }), result);
+});
+
+test('inspection returns no Windows chain when the second snapshot disagrees', async () => {
+  const options = windowsOptions();
+  let probed = false;
+  options.probes.lstat = async (entry) => directoryStats({
+    dev: WINDOWS_DEVICE,
+    ino: probed && entry === 'C:\\Users' ? WINDOWS_INODE - 1n : WINDOWS_INODE,
+  });
+  options.probes.probeWindowsStorage = async () => {
+    probed = true;
+    return { ok: true, facts: { disk: WINDOWS_DISK } };
+  };
+  const { result, chain } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, options);
+  assert.equal(result.reason, 'storage-identity-changed');
+  assert.equal(chain, null);
+});
