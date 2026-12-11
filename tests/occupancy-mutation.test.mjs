@@ -105,6 +105,32 @@ test('rereads under the set lock and publishes and verifies each file in order',
   }
 }));
 
+test('verifies the reread store after publication and before releasing the lock', () => mutationFixture(async ({ apply }) => {
+  const events = [];
+  const result = await apply(publishMarker, {
+    withSetLock: async (run) => {
+      events.push('acquire');
+      const value = await run();
+      events.push('release');
+      return { held: true, value };
+    },
+    verify(store) {
+      events.push('verify');
+      assert.equal(store.status, 'consistent');
+      assert.deepEqual(store.marker, marker);
+      return true;
+    },
+  });
+  assert.deepEqual(result, { ok: true, published: [OCCUPANCY_MARKER_FILE] });
+  assert.deepEqual(events, ['acquire', 'verify', 'release']);
+}));
+
+test('reports set verification failure and names the files already published', () => mutationFixture(async ({ apply }) => {
+  assert.deepEqual(await apply(publishMarker, { verify: () => false }), {
+    ok: false, reason: 'storage-identity-changed', detail: 'set-verification', published: [OCCUPANCY_MARKER_FILE],
+  });
+}));
+
 test('refuses a second use of the same qualification before requesting a lock', () => mutationFixture(async ({ apply }) => {
   assert.equal((await apply()).ok, true);
   assert.deepEqual(await apply(publishMarker, { withSetLock: () => assert.fail('requested another lock') }), {

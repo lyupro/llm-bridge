@@ -76,7 +76,7 @@ async function publishRecord({ file, record }, { root, platform, lstat, chain, w
 
 export async function applyOccupancyMutation(qualification, decide, {
   root = resolveOccupancyRoot(), platform = process.platform, lstat = fs.lstat, now,
-  withSetLock = withOccupancySetLock, writer,
+  withSetLock = withOccupancySetLock, writer, verify,
 } = {}) {
   const claim = claimOccupancyQualification(qualification);
   if (!claim.ok) return claim;
@@ -108,6 +108,12 @@ export async function applyOccupancyMutation(qualification, decide, {
         root: canonicalRoot, platform, lstat, chain: qualification.chain, writer: publicationWriter, published,
       });
       if (detail) return { ok: false, reason: 'storage-identity-changed', detail, published };
+    }
+    if (verify !== undefined && published.length > 0) {
+      const observed = await readOccupancyStore({ root: canonicalRoot });
+      if (!await verify(observed)) {
+        return { ok: false, reason: 'storage-identity-changed', detail: 'set-verification', published };
+      }
     }
     return { ok: true, published };
   }, { root: canonicalRoot, platform });
