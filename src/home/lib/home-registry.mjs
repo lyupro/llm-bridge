@@ -10,6 +10,7 @@
  */
 import path from 'node:path';
 import { LAUNCH_ADMISSION_NAME } from './launch-admission-format.mjs';
+import { isOccupancyTreeKey, OCCUPANCY_MARKER_FILE, occupancyRecordFile } from './occupancy-format.mjs';
 
 // Plan_85 D14: each canonical generation has one managed rules file alongside Codex data.
 export const RECIPIENT_HOMES_DIR = 'recipient';
@@ -18,6 +19,12 @@ const RECIPIENT_RULES_DIRECTORIES = new RegExp(`^${RECIPIENT_GENERATION_PATH}(?:
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const LAUNCH_ADMISSIONS_DIR = 'state/admissions';
+
+function isOccupancyPrimary(name) {
+  const treeKey = path.posix.parse(name).name;
+  return name === OCCUPANCY_MARKER_FILE
+    || (isOccupancyTreeKey(treeKey) && name === occupancyRecordFile(treeKey));
+}
 
 // Plan_62 D22 requires side files to be as explicit as their owning artifacts.
 const SIDE_SPELLINGS = Object.freeze({
@@ -155,15 +162,26 @@ const entries = [
     primary: ['state/diagnostics/order-gate.last.json', 'state/diagnostics/reply-guard.last.json'],
     sides: [],
   },
+  {
+    id: 'occupancy',
+    rootKind: 'occupancy', // OW-098 D39: paths are relative to the OS-profile occupancy root.
+    removal: 'preserved',
+    consequence: 'Losing occupancy while a writer is live requires account repair (OW-098 D43).',
+    primary: { dir: '', matches: isOccupancyPrimary },
+    sides: ['atomic-temporary'],
+  },
 ];
 
 export const HOME_ARTIFACTS = Object.freeze(entries.map((entry) => Object.freeze({
+  rootKind: 'brand',
   ...entry,
   primary: Array.isArray(entry.primary)
     ? Object.freeze([...entry.primary])
     : Object.freeze({
       ...entry.primary,
-      pattern: Object.freeze(new RegExp(entry.primary.pattern.source, entry.primary.pattern.flags)),
+      ...(entry.primary.pattern && {
+        pattern: Object.freeze(new RegExp(entry.primary.pattern.source, entry.primary.pattern.flags)),
+      }),
     }),
   sides: Object.freeze([...entry.sides]),
 })));
@@ -213,7 +231,8 @@ function primaryMatches(entry, relativePath) {
   const slash = relativePath.lastIndexOf('/');
   const dir = slash < 0 ? '' : relativePath.slice(0, slash);
   const name = slash < 0 ? relativePath : relativePath.slice(slash + 1);
-  return dir === entry.primary.dir && entry.primary.pattern.test(name);
+  if (dir !== entry.primary.dir) return false;
+  return entry.primary.matches ? entry.primary.matches(name) : entry.primary.pattern.test(name);
 }
 
 function sideMatches(entry, relativePath) {
@@ -230,20 +249,21 @@ function sideMatches(entry, relativePath) {
   return null;
 }
 
-export function classifyHomePath(relativePath, { imageMembers } = {}) {
+export function classifyHomePath(relativePath, { imageMembers, rootKind = 'brand' } = {}) {
   if (!validRelativePath(relativePath)) return null;
-  const images = imagePathSet(imageMembers);
 
   for (const entry of HOME_ARTIFACTS) {
-    if (entry.id === 'install-image') continue;
+    if (entry.rootKind !== rootKind || entry.id === 'install-image') continue;
     if (primaryMatches(entry, relativePath)) return { id: entry.id, role: 'primary' };
   }
   for (const entry of HOME_ARTIFACTS) {
-    if (entry.id === 'install-image') continue;
+    if (entry.rootKind !== rootKind || entry.id === 'install-image') continue;
     const role = sideMatches(entry, relativePath);
     if (role) return { id: entry.id, role };
   }
 
+  if (rootKind !== 'brand') return null;
+  const images = imagePathSet(imageMembers);
   if (images.has(relativePath)) return { id: 'install-image', role: 'primary' };
   const imageArtifact = artifactsById.get('install-image');
   const role = sideMatches({ ...imageArtifact, primary: [...images] }, relativePath);
@@ -265,6 +285,7 @@ export function directoryArtifact(relativeDirectory, { imageMembers } = {}) {
     return 'install-image';
   }
   for (const entry of HOME_ARTIFACTS) {
+    if (entry.rootKind !== 'brand') continue;
     const containsArtifact = Array.isArray(entry.primary)
       ? entry.primary.some((primary) => primary.startsWith(prefix))
       : entry.primary.dir === relativeDirectory || entry.primary.dir?.startsWith(prefix);

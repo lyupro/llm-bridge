@@ -45,6 +45,7 @@ function metadata(relative, imageMembers) {
 }
 
 function fileDecision(file, command, imageEvidence, imagePolicy) {
+  if (file.removal === 'preserved') return { action: 'keep', reason: 'preserved' };
   if (file.id === 'install-image') {
     if (!imagePolicy.remove) return { action: 'keep', reason: imagePolicy.reason };
     if (file.role !== 'primary') return { action: 'remove', reason: imagePolicy.reason };
@@ -129,6 +130,7 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
 
   const expected = new Set(imageMembers);
   for (const artifact of HOME_ARTIFACTS) {
+    if (artifact.rootKind !== 'brand' || artifact.removal === 'preserved') continue;
     if (artifact.id === 'install-image' || artifact.id === 'install-record') continue;
     if (Array.isArray(artifact.primary)) {
       for (const relative of artifact.primary) expected.add(relative);

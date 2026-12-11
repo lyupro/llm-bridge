@@ -14,6 +14,7 @@ import {
   RECIPIENT_HOMES_DIR,
 } from '../src/home/lib/home-registry.mjs';
 import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
+import { OCCUPANCY_MARKER_FILE, occupancyRecordFile } from '../src/home/lib/occupancy-format.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 
 const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', 'copy-temporary', 'pid-temporary'];
@@ -24,6 +25,7 @@ function samples(entry) {
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
   }
+  if (entry.id === 'occupancy') return [OCCUPANCY_MARKER_FILE, occupancyRecordFile('a'.repeat(64))];
   if (Array.isArray(entry.primary)) return entry.primary;
   return [`${entry.primary.dir}/${'a'.repeat(32)}.json`];
 }
@@ -45,12 +47,13 @@ test('each artifact and declared side spelling classifies to its owner', () => {
   for (const entry of HOME_ARTIFACTS) {
     for (const primary of samples(entry)) {
       const imageMembers = entry.id === 'install-image' ? [primary] : undefined;
-      assert.deepEqual(classifyHomePath(primary, { imageMembers }), { id: entry.id, role: 'primary' });
+      const options = { imageMembers, rootKind: entry.rootKind };
+      assert.deepEqual(classifyHomePath(primary, options), { id: entry.id, role: 'primary' });
 
       for (const side of entry.sides) {
         const spelling = sidePath(primary, side);
         assert.deepEqual(
-          classifyHomePath(spelling, { imageMembers }),
+          classifyHomePath(spelling, options),
           { id: entry.id, role: side },
           `${entry.id} ${side}`,
         );
@@ -60,10 +63,30 @@ test('each artifact and declared side spelling classifies to its owner', () => {
         && !(['dot-temporary', 'copy-temporary'].includes(candidate)
           && entry.sides.some((declared) => ['dot-temporary', 'copy-temporary'].includes(declared)))
       ))) {
-        assert.equal(classifyHomePath(sidePath(primary, side)), null, `${entry.id} must reject ${side}`);
+        assert.equal(classifyHomePath(sidePath(primary, side), options), null, `${entry.id} must reject ${side}`);
       }
     }
   }
+});
+
+test('occupancy names and their atomic temporaries belong only to the preserved occupancy root', () => {
+  const artifact = homeArtifact('occupancy');
+  assert.equal(artifact.rootKind, 'occupancy');
+  assert.equal(artifact.removal, 'preserved');
+  assert.match(artifact.consequence, /writer is live requires account repair.*OW-098 D43/);
+  assert.deepEqual(artifact.sides, ['atomic-temporary']);
+  const options = { rootKind: artifact.rootKind };
+  for (const primary of samples(artifact)) {
+    assert.equal(classifyHomePath(primary), null);
+    assert.equal(classifyHomePath(sidePath(primary, 'atomic-temporary')), null);
+    assert.equal(classifyHomePath(`nested/${primary}`, options), null);
+    assert.equal(classifyHomePath(`${primary}\n`, options), null);
+  }
+  for (const key of ['a'.repeat(63), 'a'.repeat(65), 'A'.repeat(64), 'g'.repeat(64)]) {
+    assert.equal(classifyHomePath(`${key}.json`, options), null);
+  }
+  assert.equal(classifyHomePath('config.json', { ...options, imageMembers: ['config.json'] }), null);
+  assert.equal(directoryArtifact('state/occupancy'), null);
 });
 
 test('install image paths only classify when supplied by the caller', () => {
@@ -202,18 +225,20 @@ test('registry metadata is complete and no declared paths overlap', () => {
   assert.deepEqual(HOME_DIRECTORIES, ['state', 'state/dispatchers', 'state/diagnostics', 'state/admissions']);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
   assert.equal(Object.isFrozen(HOME_DIRECTORIES), true);
-  const removalClasses = new Set(['install-owned', 'purge-only', 'protected']);
+  const removalClasses = new Set(['install-owned', 'purge-only', 'protected', 'preserved']);
   const claims = new Map();
 
   for (const entry of HOME_ARTIFACTS) {
     assert.ok(removalClasses.has(entry.removal), entry.id);
+    assert.ok(['brand', 'occupancy'].includes(entry.rootKind), entry.id);
     assert.match(entry.consequence, /^[^.!?]+[.!?]$/, entry.id);
     assert.equal(Object.isFrozen(entry), true);
     for (const primary of samples(entry)) {
       const paths = [primary, ...entry.sides.map((side) => sidePath(primary, side))];
       for (const relativePath of paths) {
-        assert.equal(claims.has(relativePath), false, `duplicate path claim: ${relativePath}`);
-        claims.set(relativePath, entry.id);
+        const claim = `${entry.rootKind}:${relativePath}`;
+        assert.equal(claims.has(claim), false, `duplicate path claim: ${claim}`);
+        claims.set(claim, entry.id);
       }
     }
     assert.equal(homeArtifact(entry.id), entry);

@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { inspectHome } from '../../cli/home-inspection.mjs';
+import { planHomeFiles } from '../../cli/removal-plan.mjs';
+import { homeArtifact } from '../../src/home/lib/home-registry.mjs';
+import { OCCUPANCY_MARKER_FILE, occupancyRecordFile } from '../../src/home/lib/occupancy-format.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const UUID = '12345678-1234-4123-8123-123456789abc';
@@ -117,6 +120,46 @@ test('unknown files are case-sensitive and unknown folders are not read', (t) =>
   assert.deepEqual(result.files, []);
   assert.equal(io.calls.some((call) => call.operation === 'readdir' && call.relative === 'backups'), false);
   assert.equal(io.calls.some((call) => call.relative.startsWith('backups/')), false);
+});
+
+test('brand inspection leaves occupancy basenames and the occupancy directory unclassified', (t) => {
+  const root = tree(t);
+  const record = occupancyRecordFile('a'.repeat(64));
+  const temporary = `${record}.${UUID}.tmp`;
+  for (const name of [OCCUPANCY_MARKER_FILE, record, temporary]) write(root, name);
+  write(root, `state/occupancy/${OCCUPANCY_MARKER_FILE}`);
+  const io = journal(root);
+  const inspection = inspectHome(root, io);
+  assert.deepEqual(inspection.files, []);
+  assert.deepEqual(inspection.unknown, [
+    { relative: record, kind: 'file' },
+    { relative: temporary, kind: 'file' },
+    { relative: OCCUPANCY_MARKER_FILE, kind: 'file' },
+    { relative: 'state/occupancy', kind: 'directory' },
+  ]);
+  assert.equal(io.calls.some(({ relative }) => relative.startsWith('state/occupancy/')), false);
+
+  for (const command of ['uninstall', 'purge']) {
+    const plan = planHomeFiles({ command, inspection, imageMembers: [] });
+    for (const { relative } of inspection.unknown) {
+      assert.equal(plan.rows.find((row) => row.relative === relative)?.action, 'keep');
+    }
+  }
+});
+
+test('the removal planner keeps preserved primaries and atomic temporaries in both commands', (t) => {
+  const inspection = inspectHome(tree(t));
+  const { id, removal } = homeArtifact('occupancy');
+  const primary = { relative: OCCUPANCY_MARKER_FILE, id, role: 'primary', removal };
+  const side = { relative: `${primary.relative}.${UUID}.tmp`, id, role: 'atomic-temporary', removal };
+  inspection.files.push(primary, side);
+  for (const command of ['uninstall', 'purge']) {
+    const plan = planHomeFiles({ command, inspection, imageMembers: [] });
+    assert.deepEqual(plan.rows.filter((row) => row.id === id), [
+      { ...primary, action: 'keep', reason: 'preserved' },
+      { ...side, action: 'keep', reason: 'preserved' },
+    ]);
+  }
 });
 
 // D4 needs real Windows junctions: a mock link cannot prove the filesystem boundary.

@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { LAUNCH_ADMISSION_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
+import { LAUNCH_ADMISSION_HOME_WRITES, OCCUPANCY_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
+import { writeHomeJsonAtomic } from '../src/home/lib/atomic-json.mjs';
 import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
 import { createHomeWriter } from '../src/home/lib/home-write.mjs';
+import { OCCUPANCY_MARKER_FILE, occupancyRecordFile } from '../src/home/lib/occupancy-format.mjs';
 import { makeTempTree, removeTempTree } from './temp-tree.mjs';
 
 function isRegistryError(error, id, absolutePath) {
@@ -89,6 +91,24 @@ test('declared sync and promise writers preserve node:fs results and contents', 
   assert.equal(typeof asyncMkdirResult, typeof nativeAsyncMkdirResult);
   assert.equal(writer.rmdirSync('diagnostics', diagnosticsDir), undefined);
   assert.equal(fs.existsSync(diagnosticsDir), false);
+});
+
+test('occupancy uses the inventoried atomic operations and requires its own writer', () => {
+  const { module, artifact, sinks } = OCCUPANCY_HOME_WRITES;
+  assert.equal(artifact, 'occupancy');
+  const source = fs.readFileSync(new URL(`../${module}`, import.meta.url), 'utf8');
+  for (const [sink, count] of Object.entries(sinks)) {
+    assert.equal(source.split(`${sink}(`).length - 1, count, sink);
+  }
+
+  const tree = makeTempTree('home-write-occupancy-refused-');
+  const root = path.join(tree, 'brand');
+  const writer = createHomeWriter({ root });
+  for (const name of [OCCUPANCY_MARKER_FILE, occupancyRecordFile('a'.repeat(64))]) {
+    assert.throws(() => writeHomeJsonAtomic(writer, artifact, path.join(root, name), {}), { code: 'EHOMEREGISTRY' });
+  }
+  assert.throws(() => writer.mkdirSync(artifact, root), { code: 'EHOMEREGISTRY' });
+  assert.equal(fs.existsSync(root), false);
 });
 
 test('wrong ids, undeclared names and paths outside the home fail before creating files', () => {

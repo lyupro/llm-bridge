@@ -16,6 +16,18 @@ export const LAUNCH_ADMISSION_HOME_WRITES = Object.freeze({
   }),
 });
 
+// OW-098 D39: marker and record publication share the registered atomic writer operations.
+export const OCCUPANCY_HOME_WRITES = Object.freeze({
+  module: 'src/home/lib/atomic-json.mjs',
+  artifact: 'occupancy',
+  sinks: Object.freeze({
+    'writer.mkdirSync': 1, // Ensures the registered root exists.
+    'writer.openSync': 1, // Exclusively creates a registered temporary.
+    'writer.renameSync': 1, // Publishes the marker or record.
+    'writer.unlinkSync': 1, // Cleans up an owned temporary on failure.
+  }),
+});
+
 export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('cli/copy.mjs', 'mkdir', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
   outside('cli/copy.mjs', 'rename', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),

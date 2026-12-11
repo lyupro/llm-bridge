@@ -51,15 +51,17 @@ function directoryContainsArtifact(entry, relativeDirectory, imageMembers) {
   return false;
 }
 
-function directoryIsAllowed(id, relativeDirectory, imageMembers) {
+function directoryIsAllowed(id, relativeDirectory, imageMembers, rootKind) {
+  const entry = HOME_ARTIFACTS.find((candidate) => candidate.id === id && candidate.rootKind === rootKind);
+  if (!entry) return false;
+  if (rootKind === 'occupancy') return relativeDirectory === '';
+
   // Plan_85 D14 reserves this directory chain for the rules writer even if image members name it.
   const recipientRulesDirectory = isRecipientRulesDirectory(relativeDirectory);
   if (id === 'recipient-rules' || recipientRulesDirectory) {
     return id === 'recipient-rules' && recipientRulesDirectory;
   }
 
-  const entry = HOME_ARTIFACTS.find((candidate) => candidate.id === id);
-  if (!entry) return false;
   if (relativeDirectory === '') return true;
 
   if (
@@ -100,12 +102,20 @@ export function stateDirWriter(stateDir) {
 }
 
 export function createHomeWriter({ root, imageMembers } = {}) {
+  return createRootWriter(root, 'brand', imageMembers);
+}
+
+export function createOccupancyRootWriter(root) {
+  return createRootWriter(root, 'occupancy');
+}
+
+function createRootWriter(root, rootKind, imageMembers) {
   const homeRoot = path.resolve(root);
   const declaredImageMembers = Object.freeze([...(imageMembers ?? [])]);
 
   function assertArtifactPath(id, absolutePath) {
     const relativePath = homeRelativePath(homeRoot, id, absolutePath);
-    const artifact = classifyHomePath(relativePath, { imageMembers: declaredImageMembers });
+    const artifact = classifyHomePath(relativePath, { imageMembers: declaredImageMembers, rootKind });
     if (!artifact || artifact.id !== id) {
       throw registryError(id, absolutePath, 'path is not declared for this artifact id');
     }
@@ -113,7 +123,7 @@ export function createHomeWriter({ root, imageMembers } = {}) {
 
   function assertDirectoryPath(id, absolutePath) {
     const relativeDirectory = homeRelativePath(homeRoot, id, absolutePath);
-    if (!directoryIsAllowed(id, relativeDirectory, declaredImageMembers)) {
+    if (!directoryIsAllowed(id, relativeDirectory, declaredImageMembers, rootKind)) {
       throw registryError(id, absolutePath, 'directory is not an allowed artifact directory');
     }
   }
@@ -127,16 +137,18 @@ export function createHomeWriter({ root, imageMembers } = {}) {
     // Plan_65 B9 (advice A1, order 11): a helper that also writes outside the home — the installer's
     // copier for Claude host files and Codex rules — takes its raw route only past this check, so the
     // raw route can never land in the home and escape the registry.
-    assertOutside(absolutePath) {
-      if (typeof absolutePath !== 'string' || !path.isAbsolute(absolutePath)) {
-        throw registryError('outside', absolutePath, 'an absolute path is required');
-      }
-      const relativeNative = path.relative(homeRoot, absolutePath);
-      const inside = relativeNative === ''
-        || !(path.isAbsolute(relativeNative) || relativeNative === '..'
-          || relativeNative.startsWith(`..${path.sep}`));
-      if (inside) throw registryError('outside', absolutePath, 'path is inside the home root');
-    },
+    ...(rootKind === 'brand' && {
+      assertOutside(absolutePath) {
+        if (typeof absolutePath !== 'string' || !path.isAbsolute(absolutePath)) {
+          throw registryError('outside', absolutePath, 'an absolute path is required');
+        }
+        const relativeNative = path.relative(homeRoot, absolutePath);
+        const inside = relativeNative === ''
+          || !(path.isAbsolute(relativeNative) || relativeNative === '..'
+            || relativeNative.startsWith(`..${path.sep}`));
+        if (inside) throw registryError('outside', absolutePath, 'path is inside the home root');
+      },
+    }),
     writeFileSync(id, absolutePath, ...args) {
       assertArtifactPath(id, absolutePath);
       return fs.writeFileSync(absolutePath, ...args);
