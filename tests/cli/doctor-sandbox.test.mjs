@@ -2,17 +2,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import childProcess from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
 import { test } from 'node:test';
 import { sandboxChecks } from '../../cli/doctor-sandbox.mjs';
 import { check } from '../../cli/doctor-format.mjs';
-import { diagnose, probeCodex } from '../../cli/doctor.mjs';
+import { diagnose } from '../../cli/doctor.mjs';
 import { repositoryRoot } from '../../cli/hosts.mjs';
 import { brandStateDir } from '../../src/home/lib/brand-home.mjs';
 import { formatSandboxDiagnosis } from '../../src/home/lib/runner/sandbox-diagnosis.mjs';
 import { codexProbe, ownPackage, honestInstalledFixture } from './doctor-fixtures.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+
+const codex = { executable: path.resolve('fixture-codex'), versionLine: 'codex-cli 1.2.3' };
 
 const loadRevocableHome = async (_command, { homeRoot }) => ({
   root: homeRoot ?? process.cwd(),
@@ -32,7 +32,7 @@ const diagnosis = {
 test('a full-sentence probe reason joins the folder clause without a stray period', async () => {
   await withTempTree('doctor-sandbox-period-', async (cwd) => {
     const rows = await sandboxChecks({
-      codexAvailable: true, cwd, platform: 'win32',
+      codexAvailable: true, codex, cwd, platform: 'win32',
       loadSandboxObservation: loadRevocableHome,
       probe: async () => ({ outcome: 'alive', reason: 'The Codex sandbox started a process.' }),
     });
@@ -51,7 +51,7 @@ for (const [outcome, status, expected] of [
     await withTempTree('doctor-sandbox-outcome-', async (cwd) => {
       const calls = [];
       const rows = await sandboxChecks({
-        codexAvailable: true, cwd, platform: 'darwin',
+        codexAvailable: true, codex, cwd, platform: 'darwin',
         loadSandboxObservation: () => assert.fail('must not load the cache module on darwin'),
         probe: async ({ agent }) => {
           calls.push(agent);
@@ -73,7 +73,7 @@ for (const [outcome, status, expected] of [
 test('an inconclusive read-only probe warns without starting workspace-write', async () => {
   await withTempTree('doctor-sandbox-inconclusive-', async (cwd) => {
     const calls = [];
-    const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ agent }) => {
+    const rows = await sandboxChecks({ codex, cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ agent }) => {
       calls.push(agent);
       return { outcome: 'inconclusive', reason: 'timed out.' };
     } });
@@ -90,7 +90,7 @@ test('an inconclusive read-only probe warns without starting workspace-write', a
 test('dead prints each shared diagnosis row indented and tells the operator to rerun doctor', async () => {
   await withTempTree('doctor-sandbox-diagnosis-', async (cwd) => {
     const rows = await sandboxChecks({
-      cwd, loadSandboxObservation: loadRevocableHome,
+      codex, cwd, loadSandboxObservation: loadRevocableHome,
       probe: async () => ({ outcome: 'dead', reason: 'cannot start', diagnosis }),
     });
     const expected = [
@@ -109,7 +109,7 @@ for (const result of [
 ]) {
   test(`dead with ${'diagnosis' in result ? 'null' : 'absent'} diagnosis prints the fallback`, async () => {
     await withTempTree('doctor-sandbox-fallback-', async (cwd) => {
-      const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async () => result });
+      const rows = await sandboxChecks({ codex, cwd, loadSandboxObservation: loadRevocableHome, probe: async () => result });
       for (const row of rows.slice(0, 2)) {
         assert.equal(row.status, 'fail');
         assert.ok(row.value.includes('\n    No sandbox log diagnosis is available.\n'));
@@ -126,7 +126,7 @@ test('scout resolves before build starts and both receive the shared mapping and
     const started = Promise.withResolvers();
     const first = Promise.withResolvers();
     const pending = sandboxChecks({
-      codexAvailable: true, cwd, homeRoot, platform: 'win32',
+      codexAvailable: true, codex, cwd, homeRoot, platform: 'win32',
       loadSandboxObservation: async (command, options) => {
         assert.equal(command, 'doctor');
         assert.deepEqual(options, { homeRoot });
@@ -147,7 +147,7 @@ test('scout resolves before build starts and both receive the shared mapping and
         events.push(`start:${options.agent}`);
         assert.deepEqual(options, {
           agent: events.length === 2 ? 'codex-scout' : 'codex-build',
-          repo: cwd, platform: 'win32', timeoutMs: 15000,
+          repo: cwd, platform: 'win32', timeoutMs: 15000, codex,
         });
         if (options.agent === 'codex-scout') {
           started.resolve();
@@ -187,7 +187,7 @@ for (const [failure, expectedWarning, notProbed] of [
     await withTempTree('doctor-sandbox-cache-warning-', async (cwd) => {
       const calls = [];
       const rows = await sandboxChecks({
-        codexAvailable: true, cwd, platform: 'win32',
+        codexAvailable: true, codex, cwd, platform: 'win32',
         loadSandboxObservation: async () => {
           calls.push('load');
           if (failure === 'load failed') {
@@ -234,7 +234,7 @@ test('a live probe failure under the setup lock does not restart the probes', as
   const failure = new Error('probe failed');
   let probes = 0;
   await assert.rejects(sandboxChecks({
-    codexAvailable: true, platform: 'win32', loadSandboxObservation: loadRevocableHome,
+    codexAvailable: true, codex, platform: 'win32', loadSandboxObservation: loadRevocableHome,
     probe: async () => {
       probes++;
       throw failure;
@@ -246,11 +246,22 @@ test('a live probe failure under the setup lock does not restart the probes', as
 test('custom timeout reaches both probes', async () => {
   await withTempTree('doctor-sandbox-timeout-', async (cwd) => {
     const timeouts = [];
-    await sandboxChecks({ cwd, timeoutMs: 1234, loadSandboxObservation: loadRevocableHome, probe: async ({ timeoutMs }) => {
+    await sandboxChecks({ codex, cwd, timeoutMs: 1234, loadSandboxObservation: loadRevocableHome, probe: async ({ timeoutMs }) => {
       timeouts.push(timeoutMs);
       return { outcome: 'alive', reason: 'started' };
     } });
     assert.deepEqual(timeouts, [1234, 1234]);
+  });
+});
+
+test('available Codex without an identity rejects before taking the setup lock', async () => {
+  await assert.rejects(sandboxChecks({
+    codexAvailable: true, platform: 'win32',
+    loadSandboxObservation: () => assert.fail('must not load the setup lock without a Codex identity'),
+    probe: () => assert.fail('must not probe without a Codex identity'),
+  }), {
+    name: 'TypeError',
+    message: 'sandboxChecks requires the Codex identity when Codex is available',
   });
 });
 
@@ -276,7 +287,7 @@ test('a subfolder probes its git repository root and names it as a git repositor
     const cwd = path.join(root, 'sub', 'folder');
     await fs.mkdir(cwd, { recursive: true });
     const repos = [];
-    const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ repo }) => {
+    const rows = await sandboxChecks({ codex, cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ repo }) => {
       repos.push(repo);
       return { outcome: 'alive', reason: 'started' };
     } });
@@ -288,7 +299,7 @@ test('a subfolder probes its git repository root and names it as a git repositor
 test('outside git probes the current folder itself', async () => {
   await withTempTree('doctor-sandbox-folder-', async (cwd) => {
     const repos = [];
-    const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ repo }) => {
+    const rows = await sandboxChecks({ codex, cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ repo }) => {
       repos.push(repo);
       return { outcome: 'alive', reason: 'started' };
     } });
@@ -299,7 +310,7 @@ test('outside git probes the current folder itself', async () => {
 
 test('cwd and platform defaults reach the probe', async () => {
   const calls = [];
-  await sandboxChecks({ loadSandboxObservation: loadRevocableHome, probe: async (options) => {
+  await sandboxChecks({ codex, loadSandboxObservation: loadRevocableHome, probe: async (options) => {
     calls.push(options);
     return { outcome: 'alive', reason: 'started' };
   } });
@@ -327,7 +338,9 @@ test('diagnose injects sandbox rows immediately after Codex; fail exits 1 and wa
       assert.ok(!baseline.checks.some(({ key }) => key.startsWith('sandbox:')));
       for (const status of ['fail', 'warn']) {
         const sandbox = async (input) => {
-          assert.deepEqual(input, { codexAvailable: true, homeRoot: host.brandRoot });
+          assert.deepEqual(input, {
+            codexAvailable: true, codex: { executable: undefined, versionLine: undefined }, homeRoot: host.brandRoot,
+          });
           await Promise.resolve();
           return [check('sandbox:workspace-write', status, 'fixture sandbox')];
         };
@@ -340,7 +353,7 @@ test('diagnose injects sandbox rows immediately after Codex; fail exits 1 and wa
       const unavailable = await diagnose({
         ...options, codexProbe: () => ({ available: false, value: 'not found' }),
         sandbox: async (input) => {
-          assert.deepEqual(input, { codexAvailable: false, homeRoot: host.brandRoot });
+          assert.deepEqual(input, { codexAvailable: false, codex: null, homeRoot: host.brandRoot });
           return [];
         },
       });
@@ -359,23 +372,4 @@ test('doctor command passes sandboxChecks to diagnose', async () => {
   // Plan_80 E11/E12/E19/E32: live log and shared evidence checks are injected beside the sandbox probe.
   // OW-116 D4: only the public doctor command turns live-catalog reconciliation on.
   assert.match(doctor, /diagnose\(\{\s*host,\s*reconcileCatalog:\s*true,\s*sandbox:\s*sandboxChecks,\s*sessionLog:\s*sessionLogCheck,\s*silenceCalibration:\s*silenceCalibrationCheck,\s*silenceWatchdogShadow:\s*silenceWatchdogShadowCheck,\s*recoveryBudgetDrift:\s*recoveryBudgetDriftCheck,\s*recoveryEnablingGates:\s*recoveryEnablingGatesCheck,\s*adviseDeadline:\s*adviseDeadlineCheck\s*\}\)/);
-});
-
-test('Codex version timeout is bounded and reported even if stderr is present', (t) => {
-  const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
-    assert.equal(options.timeout, 15000);
-    assert.equal(options.windowsHide, true);
-    assert.ok(args.includes('--version') || args.includes('codex --version'));
-    return { error: Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' }), stderr: 'partial output' };
-  });
-  syncBuiltinESMExports();
-  try {
-    const result = probeCodex();
-    assert.equal(result.available, false);
-    assert.match(result.value, /timed out.*15000/);
-    assert.equal(spawn.mock.callCount(), 1);
-  } finally {
-    spawn.mock.restore();
-    syncBuiltinESMExports();
-  }
 });

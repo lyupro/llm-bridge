@@ -22,7 +22,7 @@ function sandboxFolder(root) {
   return `${root} (${fs.existsSync(path.join(root, '.git')) ? 'git repository' : 'current folder'})`;
 }
 
-async function liveSandboxChecks({ codexAvailable, cwd, probe, platform, timeoutMs }) {
+async function liveSandboxChecks({ codexAvailable, codex, cwd, probe, platform, timeoutMs }) {
   const root = repositoryRoot(cwd);
   const folder = sandboxFolder(root);
   const rows = [];
@@ -39,7 +39,7 @@ async function liveSandboxChecks({ codexAvailable, cwd, probe, platform, timeout
       rows.push(check(key, 'warn', `not probed: the read-only probe was inconclusive; rerun llm-bridge doctor; probed folder: ${folder}`));
       continue;
     }
-    const result = await probe({ agent, repo: root, platform, timeoutMs });
+    const result = await probe({ agent, repo: root, platform, timeoutMs, codex });
     if (agent === 'codex-scout') readOnlyInconclusive = result.outcome === 'inconclusive';
     switch (result.outcome) {
       case 'alive':
@@ -70,10 +70,14 @@ async function liveSandboxChecks({ codexAvailable, cwd, probe, platform, timeout
 }
 
 export async function sandboxChecks({
-  codexAvailable, homeRoot, cwd = process.cwd(), probe = probeSandbox, platform = process.platform,
+  codexAvailable, codex, homeRoot, cwd = process.cwd(), probe = probeSandbox, platform = process.platform,
   timeoutMs = 15_000, loadSandboxObservation = loadHomeSandboxObservation,
 } = {}) {
-  const runLiveChecks = () => liveSandboxChecks({ codexAvailable, cwd, probe, platform, timeoutMs });
+  // OW-134b3 D3: reject missing identity before entering the sandbox setup lock.
+  if (codexAvailable === true && !codex?.executable) {
+    throw new TypeError('sandboxChecks requires the Codex identity when Codex is available');
+  }
+  const runLiveChecks = () => liveSandboxChecks({ codexAvailable, codex, cwd, probe, platform, timeoutMs });
   const withCacheWarning = async (value) => [...await runLiveChecks(), check('sandboxCache', 'warn', value)];
   if (codexAvailable === false) return withCacheWarning('not touched: Codex CLI is unavailable');
   if (platform !== 'win32') return withCacheWarning(`not touched: sandbox observations are Windows-only (${platform})`);

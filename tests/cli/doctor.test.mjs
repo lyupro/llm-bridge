@@ -3,21 +3,65 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { diagnose, renderDoctor } from '../../cli/doctor.mjs';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { diagnose, probeCodex, renderDoctor } from '../../cli/doctor.mjs';
 import { install } from '../../cli/install.mjs';
 import { HOOK_DEFINITIONS, recordTarget } from '../../cli/manifest.mjs';
 import { addPermissionRules } from '../../cli/permissions.mjs';
 import { PERMISSION_RULES, RETIRED_PERMISSION_RULES } from '../../cli/settings-declarations.mjs';
 import { PROJECT_MARKER } from '../../src/home/lib/runner/project-dir.mjs';
 import { projectFolder } from '../../src/home/lib/write-meta.mjs';
-import { codexProbe, hostFixture, installedFixture, ownPackage, runsRootFixture, honestInstalledFixture } from './doctor-fixtures.mjs';
+import { resolveCommandOnPath } from '../../src/home/lib/command-path.mjs';
+import { codexProbe, hostFixture, installedFixture, ownPackage, runsRootFixture, honestInstalledFixture, recordingCodexFixture } from './doctor-fixtures.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 function currentRepoFolder() {
   const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: process.cwd(), encoding: 'utf8' });
   return projectFolder(top.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd());
 }
+
+test('Codex version check returns the identity of the fake executable on PATH', async (t) => {
+  const fake = await recordingCodexFixture(t);
+  const previousPath = process.env.PATH;
+  process.env.PATH = fake.path;
+  try {
+    assert.deepEqual(probeCodex(), {
+      available: true, value: 'codex-cli 1.2.3',
+      executable: resolveCommandOnPath('codex'), versionLine: 'codex-cli 1.2.3',
+    });
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
+
+test('Codex version timeout is bounded and reported even if stderr is present', (t) => {
+  const executable = resolveCommandOnPath('codex');
+  assert.ok(executable);
+  const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    assert.equal(options.timeout, 15000);
+    assert.equal(options.windowsHide, true);
+    if (process.platform === 'win32') {
+      assert.equal(command, process.env.ComSpec || 'cmd.exe');
+      assert.deepEqual(args, ['/d', '/s', '/c', `""${executable}" --version"`]);
+      assert.equal(options.windowsVerbatimArguments, true);
+    } else {
+      assert.equal(command, executable);
+      assert.deepEqual(args, ['--version']);
+    }
+    return { error: Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' }), stderr: 'partial output' };
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = probeCodex();
+    assert.equal(result.available, false);
+    assert.match(result.value, /timed out.*15000/);
+    assert.equal(spawn.mock.callCount(), 1);
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test('empty host reports not installed and exits nonzero', async (t) => {
   const host = await hostFixture(t);

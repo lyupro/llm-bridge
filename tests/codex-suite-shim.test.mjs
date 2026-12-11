@@ -9,7 +9,7 @@ import { resolveCommandOnPath } from '../src/home/lib/command-path.mjs';
 import { codexSpawnSpec, spawnCaptured } from '../src/home/lib/runner/codex-cmd.mjs';
 import { probeCodexAvailability } from '../src/home/lib/runner/codex-availability.mjs';
 import { assertSuiteCodex, CodexSuiteGuardError } from '../src/home/lib/runner/codex-suite-guard.mjs';
-import { makeTempTree, removeTempTree } from './temp-tree.mjs';
+import { makeTempTree } from './temp-tree.mjs';
 
 const shim = fileURLToPath(new URL('./fixtures/codex-suite-shim', import.meta.url));
 const fakeName = process.platform === 'win32' ? 'codex.cmd' : 'codex';
@@ -34,8 +34,12 @@ test('the suite resolver finds the failing shim first and the shim provides no u
 
 test('the guard accepts a suite fixture and refuses an outside fake before either capture or availability launches it', async (t) => {
   const inside = makeTempTree('suite-shim-inside-');
-  const outside = fs.mkdtempSync(`${process.env.LLM_BRIDGE_TEST_TMP}-outside-`);
-  t.after(() => removeTempTree(outside));
+  const outside = makeTempTree('suite-shim-outside-');
+  // Both trees come from the shared helper; narrowing the guard's fixture root to `inside` for the
+  // duration of this test makes `outside` a sibling it must refuse, without a tree born outside the suite.
+  const suiteTmp = process.env.LLM_BRIDGE_TEST_TMP;
+  process.env.LLM_BRIDGE_TEST_TMP = inside;
+  t.after(() => { process.env.LLM_BRIDGE_TEST_TMP = suiteTmp; });
   for (const root of [inside, outside]) {
     fs.writeFileSync(path.join(root, fakeName), '', { encoding: 'utf8', mode: 0o755 });
   }

@@ -63,7 +63,7 @@ Run records in `~/.lyupro/.llm-bridge/runs/` (or `~/.claude/codex-runs/` before 
 - **Every run leaves an audit folder.** The verbatim task, scope, before/after git state, events, report, verdict, and reason remain together.
 - **Zero runtime dependencies and zero build steps.** The package is plain `.mjs` on the Node.js standard library.
 
-The current suite contains **10595 automated tests: 10586 passing and 9 skipped**.
+The current suite contains **10746 automated tests: 10734 passing and 12 skipped**.
 ## Verify
 
 ```bash
