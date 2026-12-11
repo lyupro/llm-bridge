@@ -5,7 +5,7 @@ import {
   MAX_BODY_BYTES, decodeRequestBody, observationSummary, toolOutputsFromRequest,
 } from './responses-request-decoder.mjs';
 import {
-  createSseCompletionTracker, NO_RESPONSE_INSPECTION, persistableInspection,
+  classifyContentType, createSseCompletionTracker, NO_RESPONSE_INSPECTION, persistableInspection,
 } from './loopback-sse-completion.mjs';
 const ENCODINGS = new Set(['identity', 'gzip', 'deflate', 'br', 'zstd']);
 // Codex 0.175 direct shell tools and their argument keys (Plan_85 "Разведка исходников Codex 0.175.0").
@@ -135,13 +135,15 @@ function forwardRequest(req, res, base, seq, emit, open) {
     }
     upstreamStatus = incoming.statusCode;
     res.writeHead(upstreamStatus, forwardHeaders(incoming.headers));
-    const contentType = incoming.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
-    const media = contentType === 'text/event-stream' ? 'sse' : 'other';
+    const contentTypeClass = classifyContentType(incoming.headers['content-type']);
+    const successful = upstreamStatus >= 200 && upstreamStatus < 300;
+    // D49 matches Codex's successful Responses reader even when upstream omits or mislabels the media type.
+    const inspectAsSse = contentTypeClass === 'text/event-stream' ||
+      (successful && observation.method === 'POST' && observation.path === '/responses');
     tracker = createSseCompletionTracker({
-      contentEncoding: incoming.headers['content-encoding'], media,
-      eligible: upstreamStatus >= 200 && upstreamStatus < 300,
+      contentEncoding: incoming.headers['content-encoding'], contentTypeClass, inspectAsSse, successful,
     });
-    if (media === 'other') {
+    if (!inspectAsSse) {
       incoming.once('end', () => finish(null));
       incoming.pipe(res);
       return;

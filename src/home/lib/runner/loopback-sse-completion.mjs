@@ -10,6 +10,8 @@ const SETTLEMENT_MS = 500;
 const ENUMS = {
   coding: ['identity', ...DECODERS.keys(), 'unsupported'],
   media: ['sse', 'other'],
+  contentTypeClass: ['text/event-stream', 'application/json', 'application/octet-stream',
+    'text/plain', 'text/html', 'missing', 'other'],
   writeStateAtClose: ['none', 'pending', 'flushed', 'failed'],
   inspection: ['ok', 'unsupported', 'decode-error', 'bound-exceeded', 'not-sse', 'incomplete'],
 };
@@ -18,6 +20,13 @@ export const NO_RESPONSE_INSPECTION = Object.freeze({
   coding: 'identity', media: 'other', wireBytes: 0, ackedBytes: 0, frames: 0,
   oversizedFrames: 0, rejectedFrames: 0, recognized: false, writeStateAtClose: 'none', inspection: 'not-sse',
 });
+
+export function classifyContentType(value) {
+  if (value === undefined) return 'missing';
+  const base = typeof value === 'string' ? value.split(';', 1)[0].trim().toLowerCase() : '';
+  // D49 reserves "missing" for absent headers; persist only the allowlisted base types.
+  return base !== 'missing' && ENUMS.contentTypeClass.includes(base) ? base : 'other';
+}
 
 export function persistableInspection(value) {
   const summary = {};
@@ -99,16 +108,19 @@ function completionFrameReader(stats) {
   };
 }
 
-export function createSseCompletionTracker({ contentEncoding, media, eligible, zlib = nodeZlib }) {
-  if ((media !== 'sse' && media !== 'other') || typeof eligible !== 'boolean') {
+export function createSseCompletionTracker({ contentEncoding, contentTypeClass, inspectAsSse, successful, zlib = nodeZlib }) {
+  if (!ENUMS.contentTypeClass.includes(contentTypeClass) || typeof inspectAsSse !== 'boolean' || typeof successful !== 'boolean') {
     throw new TypeError('invalid-sse-inspection-class');
   }
   const coding = contentEncoding === undefined ? 'identity' :
     typeof contentEncoding === 'string' ? contentEncoding.trim().toLowerCase() : 'unsupported';
   const factory = DECODERS.has(coding) ? zlib[DECODERS.get(coding)] : undefined;
   const supported = coding === 'identity' || typeof factory === 'function';
-  const stats = { ...NO_RESPONSE_INSPECTION, coding: supported ? coding : 'unsupported', media };
-  let outcome = media === 'other' ? 'not-sse' : !supported ? 'unsupported' : !eligible ? 'incomplete' : null;
+  const stats = {
+    ...NO_RESPONSE_INSPECTION, coding: supported ? coding : 'unsupported',
+    media: inspectAsSse ? 'sse' : 'other', contentTypeClass,
+  };
+  let outcome = !inspectAsSse ? 'not-sse' : !supported ? 'unsupported' : !successful ? 'incomplete' : null;
   let read = outcome === null ? completionFrameReader(stats) : null;
   const boundaryStats = { frames: 0, oversizedFrames: 0, rejectedFrames: 0 };
   let boundaryReader = read && coding === 'identity' ? completionFrameReader(boundaryStats) : null;

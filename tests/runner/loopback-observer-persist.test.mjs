@@ -1,4 +1,4 @@
-/** Guards the observer's persistence boundary for call text and response diagnostics (Plan_85 D45 and D48). */
+/** Guards the observer's persistence boundary for call text and response diagnostics (Plan_85 D45, D48, and D49). */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { persistableObservation } from '../../src/home/lib/runner/loopback-observer.mjs';
@@ -21,7 +21,7 @@ test('counts model-authored tool names and argument keys outside the allowlist w
 
 test('persists only allowlisted D48 diagnostic keys and values', () => {
   const inspection = {
-    coding: 'gzip', media: 'sse', wireBytes: 150, ackedBytes: 100, frames: 2,
+    coding: 'gzip', media: 'sse', contentTypeClass: 'application/json', wireBytes: 150, ackedBytes: 100, frames: 2,
     oversizedFrames: 0, rejectedFrames: 1, recognized: true, writeStateAtClose: 'pending', inspection: 'ok',
   };
   assert.deepEqual(persistableObservation({
@@ -35,6 +35,7 @@ test('persists only allowlisted D48 diagnostic keys and values', () => {
       coding: 'SYNTHETIC-CODING', media: 'SYNTHETIC-MEDIA', wireBytes: 'SYNTHETIC-SIZE',
       ackedBytes: Infinity, frames: -1, oversizedFrames: 0.5, rejectedFrames: {},
       recognized: 1, writeStateAtClose: 'SYNTHETIC-STATE', inspection: 'SYNTHETIC-REASON',
+      contentTypeClass: 'application/json; private=SYNTHETIC-CONTENT-TYPE',
     },
   }), { inspection: {} });
 });

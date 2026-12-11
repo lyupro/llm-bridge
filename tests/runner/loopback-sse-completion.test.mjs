@@ -15,7 +15,9 @@ const CODINGS = [
 ];
 
 function tracker(contentEncoding, surface = zlib) {
-  return createSseCompletionTracker({ contentEncoding, media: 'sse', eligible: true, zlib: surface });
+  return createSseCompletionTracker({
+    contentEncoding, contentTypeClass: 'text/event-stream', inspectAsSse: true, successful: true, zlib: surface,
+  });
 }
 
 function writes(value, chunk) {
@@ -33,7 +35,8 @@ for (const [coding, compress] of CODINGS) {
       for (const ack of writes(value, body.subarray(offset, offset + 1))) ack();
     }
     assert.deepEqual(await value.close({ ended: true }), {
-      coding, media: 'sse', wireBytes: body.length, ackedBytes: body.length, frames: 1,
+      coding, media: 'sse', contentTypeClass: 'text/event-stream',
+      wireBytes: body.length, ackedBytes: body.length, frames: 1,
       oversizedFrames: 0, rejectedFrames: 0, recognized: true, writeStateAtClose: 'flushed', inspection: 'ok',
     });
   });
@@ -51,7 +54,8 @@ test('D48 splits identity exactly at the terminal delimiter even when the tail r
   tail();
   assert.equal(value.close({ ended: false }), settled);
   assert.deepEqual(await settled, {
-    coding: 'identity', media: 'sse', wireBytes: body.length, ackedBytes: end, frames: 1,
+    coding: 'identity', media: 'sse', contentTypeClass: 'text/event-stream',
+    wireBytes: body.length, ackedBytes: end, frames: 1,
     oversizedFrames: 0, rejectedFrames: 0, recognized: true, writeStateAtClose: 'pending', inspection: 'ok',
   });
 });

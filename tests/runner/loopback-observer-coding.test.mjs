@@ -76,7 +76,8 @@ for (const [coding, compress, encoder, decoder] of CODINGS) {
     assert.deepEqual(observations, [{
       seq: 1, phase: 'response', upstreamStatus: 201, reason: null, completed: true,
       inspection: {
-        coding, media: 'sse', wireBytes: body.length, ackedBytes: body.length, frames: 1, oversizedFrames: 0,
+        coding, media: 'sse', contentTypeClass: 'text/event-stream',
+        wireBytes: body.length, ackedBytes: body.length, frames: 1, oversizedFrames: 0,
         rejectedFrames: 0, recognized: true, writeStateAtClose: 'flushed', inspection: 'ok',
       },
     }]);

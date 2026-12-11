@@ -217,7 +217,7 @@ test('decodes gzip and zstd in memory while forwarding the compressed bytes', as
       calls: [{ name: 'exec_command', argsKeys: ['cmd', 'workdir'], otherArgsKeys: 0 }],
       itemTypes: { function_call_output: 1, function_call: 1 },
     });
-    assert.deepEqual(responseShape(response), { seq, phase: 'response', upstreamStatus: 204, reason: null, completed: false, inspection: 'not-sse' });
+    assert.deepEqual(responseShape(response), { seq, phase: 'response', upstreamStatus: 204, reason: null, completed: false, inspection: 'incomplete' });
   }
 });
 
@@ -386,7 +386,7 @@ test('tolerates a client abort and closes open sockets and the attempt listener'
   const res = await receive(send(port), BODY);
   res.destroy();
   await upstreamClosed.promise;
-  assert.deepEqual(observations.slice(1).map(responseShape), [{ seq: 1, phase: 'response', upstreamStatus: 200, reason: 'client-aborted', completed: false, inspection: 'not-sse' }]);
+  assert.deepEqual(observations.slice(1).map(responseShape), [{ seq: 1, phase: 'response', upstreamStatus: 200, reason: 'client-aborted', completed: false, inspection: 'incomplete' }]);
 
   const idle = connect(port, '127.0.0.1');
   await once(idle, 'connect');
