@@ -42,6 +42,7 @@
     "dev:install": "node bin/llm-bridge.mjs update --force",
     "test": "node scripts/run-tests.mjs",
     "release-check:rules-load-claude": "node scripts/release-check/rules-load-claude.mjs",
+    "release-check:subscription-loopback": "node scripts/release-check/subscription-loopback-probe.mjs",
     "release-check:host-tool-versions": "node scripts/release-check/host-tool-versions.mjs",
     "release-check:codex-home-root-refusal": "node scripts/release-check/codex-home-root-refusal-check.mjs",
     "release-check:codex-home-root-refusal-releases": "node scripts/release-check/codex-home-root-refusal-releases.mjs",
