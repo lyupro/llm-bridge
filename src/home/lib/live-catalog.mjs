@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readJsonFileSync } from './json-file.mjs';
 
-const ACTIVATION_FILE = '.live-catalog-activation.json';
+export const ACTIVATION_FILE = '.live-catalog-activation.json';
 export const SNAPSHOT_FILE = '.live-catalog.json';
 export const SCHEMA = 1;
 export const MAX_ENTRIES = 1_024;

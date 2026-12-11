@@ -113,6 +113,8 @@ export async function diagnose({
   activeHosts: injectedActiveHosts,
   now,
   observations,
+  reconcileCatalog = false,
+  catalogReconcileOptions,
 } = {}) {
   const checks = [sourceCheck()];
   const hostExists = await exists(host.root);
@@ -234,7 +236,11 @@ export async function diagnose({
   checks.push(runsRoot);
   const unavailable = 'unavailable: LLM_BRIDGE_RUNS_ROOT points under a retired runs root';
   checks.push(resolution?.staleOverride ? check('liveCatalog', 'warn', `unknown: ${unavailable}`)
-    : resolution ? liveCatalogCheck(resolution.root)
+    : resolution ? await liveCatalogCheck(resolution.root, {
+      homeRoot: host.brandRoot,
+      reconcile: reconcileCatalog,
+      reconcileOptions: catalogReconcileOptions,
+    })
       : check('liveCatalog', 'warn', `unknown: runs root unavailable: ${runsRoot.value}`));
   const projectRuns = resolution?.staleOverride ? check('projectRuns', 'fail', unavailable)
     : resolution ? projectRunsCheck(resolution) : check('projectRuns', 'fail', runsRoot.value);
