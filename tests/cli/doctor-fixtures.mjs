@@ -20,9 +20,56 @@ import {
   writeInstallRecord,
 } from '../../cli/manifest.mjs';
 import { copyPlannedFile, planHomeWriter } from '../../cli/copy.mjs';
+import { SANDBOX_PROBE_MARKER } from '../../src/home/lib/runner/sandbox-probe.mjs';
 
 export const ownPackage = { name: '@lyupro/llm-bridge', version: '0.1.0' };
 export const codexProbe = () => ({ available: true, value: 'codex-cli 1.2.3' });
+
+export async function recordingCodexFixture(t) {
+  const root = makeTempTree('doctor-codex-');
+  t.after(() => removeTempTree(root));
+  const script = path.join(root, 'codex');
+  const log = path.join(root, 'calls.jsonl');
+  await fs.writeFile(script, `#!/usr/bin/env node
+/** Records doctor probes and responds without starting a sandbox. */
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const marker = ${JSON.stringify(SANDBOX_PROBE_MARKER)};
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n', 'utf8');
+if (args.length === 1 && args[0] === '--version') {
+  console.log('codex-cli 1.2.3');
+} else if (args[0] === 'sandbox' && args.includes('-c') && args.at(-1) === marker) {
+  console.log(marker);
+} else if (args[0] === 'sandbox' && args.includes('powershell.exe')) {
+  console.log('llm-bridge-sandbox-pythonutf8=1\\nllm-bridge-sandbox-no-python');
+} else {
+  console.error('Unexpected doctor Codex probe: ' + JSON.stringify(args));
+  process.exitCode = 2;
+}
+`, { encoding: 'utf8', mode: 0o755 });
+  if (process.platform === 'win32') {
+    await fs.writeFile(path.join(root, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`, 'utf8');
+  }
+  return {
+    path: [root, process.env.PATH].join(path.delimiter),
+    async assertSandboxChecks(output) {
+      const calls = (await fs.readFile(log, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
+      assert.deepEqual(calls[0], ['--version']);
+      const modes = ['read-only', 'workspace-write'];
+      if (process.platform === 'win32' || process.platform === 'linux') {
+        const probes = calls.filter((args) => args.at(-1) === SANDBOX_PROBE_MARKER);
+        assert.deepEqual(probes.map((args) => args.find((arg) => arg.startsWith('sandbox_mode='))),
+          modes.map((mode) => `sandbox_mode=${mode}`));
+        for (const mode of modes) assert.ok(output.includes(`[ok] sandbox:${mode}:`), output);
+      } else {
+        assert.deepEqual(calls, [['--version']]);
+        for (const mode of modes) {
+          assert.ok(output.includes(`[warn] sandbox:${mode}: not probed on ${process.platform}:`), output);
+        }
+      }
+    },
+  };
+}
 
 export async function hostFixture(t) {
   const root = makeTempTree('bridge-doctor-');

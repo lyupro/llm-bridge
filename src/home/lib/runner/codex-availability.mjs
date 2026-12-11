@@ -4,6 +4,7 @@
  */
 import { resolveCommandOnPath } from '../command-path.mjs';
 import { codexSpawnSpec, spawnCaptured } from './codex-cmd.mjs';
+import { CodexSuiteGuardError } from './codex-suite-guard.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 
 // A signed-in answer takes ~200 ms; ten seconds bounds a hung CLI without delaying a healthy start.
@@ -56,6 +57,7 @@ export async function probeCodexAvailability({
     }
     return { state: 'inconclusive', detail: failureDetail(login, 'codex login status') };
   } catch (error) {
+    if (error instanceof CodexSuiteGuardError) throw error;
     const message = lines(error?.message).at(-1);
     return { state: 'inconclusive', detail: orderDiagnosticMessage('codex-availability-detail', message
       ? { variant: 'message', message } : { variant: 'failed' }) };

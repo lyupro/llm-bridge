@@ -185,6 +185,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The test runner shadows installed Codex with a failing shim and guards bridge launches to prevent accidental Windows sandbox setup prompts (OW-134a D1).
+
 - A web-research answer that cites a searched page as one inline Markdown link (`[label](https://…)`) is no longer
   failed with "no valid HTTP(S) reference": an evidence item counts when it is wholly a bare absolute HTTP(S) URL or
   exactly one complete Markdown link, and only its target is judged against the searched hosts. Prose around a URL

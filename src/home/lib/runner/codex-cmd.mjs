@@ -16,6 +16,7 @@ import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { createStopRequestPoller } from './stop-request-poll.mjs';
 import { codexEnv } from './codex-env.mjs';
+import { assertSuiteCodex, assertSuiteCodexSpawn } from './codex-suite-guard.mjs';
 import { sendStdin } from './stdin-send.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
@@ -86,6 +87,8 @@ export function spawnCaptured(command, args, options) {
   if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
     throw new TypeError('spawnCaptured requires a finite timeout greater than zero');
   }
+  // Covers the availability, sandbox, UTF-8 witness and home-root release probes.
+  assertSuiteCodexSpawn(command, args, rest);
   return new Promise((resolve) => {
     const child = spawn(command, args, { ...rest, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = Buffer.alloc(0);
@@ -249,7 +252,7 @@ export function runCodex(args, task, eventsPath, budgetMinutes, { graceMs = STDI
   let child;
   try {
     child = spawn(spec.command, spec.args, {
-      ...spec.options, cwd, env: codexEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+      ...spec.options, cwd, env: assertSuiteCodex(codexEnv(process.env)), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
   } catch (error) {
     for (const log of [eventsLog, stderrLog]) log.on('error', () => {}).destroy();

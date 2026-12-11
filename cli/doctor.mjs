@@ -6,6 +6,7 @@ import { packageSource } from './package-source.mjs';
 import { readInstallRecord, packageInfo } from './manifest.mjs';
 import { readInstallRecordFile, recordTarget } from './install-record.mjs';
 import { runsRootResolution } from '../src/home/lib/runner/runs-root.mjs';
+import { assertSuiteCodex } from '../src/home/lib/runner/codex-suite-guard.mjs';
 import { check, renderDoctor } from './doctor-format.mjs';
 import { homeImageCheck } from './doctor-home-image.mjs';
 import { pendingInstallChecks } from './doctor-pending.mjs';
@@ -54,6 +55,7 @@ function sourceCheck() {
 }
 
 export function probeCodex() {
+  assertSuiteCodex();
   const command = process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : 'codex';
   const args = process.platform === 'win32' ? ['/d', '/s', '/c', 'codex --version'] : ['--version'];
   const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
