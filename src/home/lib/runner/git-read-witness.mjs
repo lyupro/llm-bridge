@@ -55,6 +55,13 @@ function inspectCommand(command, cliName, token, obligations) {
   return { operation, refused: null };
 }
 
+// Plan_85 D44/D47 require the observed direct call and the witness to use the same command rules.
+export function gitReadCallOperation(command, { cliName, token, grant }) {
+  if (typeof command !== 'string') return null;
+  const { operation, refused } = inspectCommand(command, cliName, token, requiredGitReadOperations(grant));
+  return refused === null ? operation : null;
+}
+
 function inspectOutput(output, operation, launchId, digest, protocolVersion) {
   if (typeof output !== 'string') return 'not-success';
   const text = output.replace(/\r?\n$/, '');
