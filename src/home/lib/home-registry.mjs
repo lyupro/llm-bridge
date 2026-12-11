@@ -18,6 +18,8 @@ const RECIPIENT_RULES_DIRECTORIES = new RegExp(`^${RECIPIENT_GENERATION_PATH}(?:
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const LAUNCH_ADMISSIONS_DIR = 'state/admissions';
+export const SANDBOX_OBSERVATIONS_DIRNAME = 'sandbox-observations';
+const SANDBOX_OBSERVATIONS_DIR = `state/${SANDBOX_OBSERVATIONS_DIRNAME}`;
 
 // Plan_62 D22 requires side files to be as explicit as their owning artifacts.
 const SIDE_SPELLINGS = Object.freeze({
@@ -119,6 +121,13 @@ const entries = [
     sides: [], // D18 uses only a kernel lock and an in-place receipt write.
   },
   {
+    id: 'sandbox-observation',
+    removal: 'purge-only',
+    consequence: 'A forgotten positive requires a live sandbox probe and may show a UAC prompt.',
+    primary: { dir: SANDBOX_OBSERVATIONS_DIR, pattern: /^[0-9a-f]{64}\.json$/ },
+    sides: ['atomic-temporary'], // OW-134 D2 uses a kernel lock with no side file.
+  },
+  {
     id: 'recipient-rules',
     removal: 'purge-only',
     consequence: 'Carded Codex-window launches stay refused until the recipient home is prepared again.',
@@ -184,6 +193,7 @@ export const HOME_DIRECTORIES = Object.freeze([
   'state/dispatchers',
   'state/diagnostics',
   LAUNCH_ADMISSIONS_DIR,
+  SANDBOX_OBSERVATIONS_DIR,
 ]);
 
 const artifactsById = new Map(HOME_ARTIFACTS.map((entry) => [entry.id, entry]));

@@ -16,6 +16,15 @@ export const LAUNCH_ADMISSION_HOME_WRITES = Object.freeze({
   }),
 });
 
+export const SANDBOX_OBSERVATION_HOME_WRITES = Object.freeze({
+  module: 'src/home/lib/runner/sandbox-observation.mjs',
+  artifact: 'sandbox-observation',
+  sinks: Object.freeze({
+    writeHomeJsonAtomic: 1, // Publishes only through the registered atomic temporary.
+    'writer.unlinkSync': 1, // Revokes the setup's registered record.
+  }),
+});
+
 export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('cli/copy.mjs', 'mkdir', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
   outside('cli/copy.mjs', 'rename', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
