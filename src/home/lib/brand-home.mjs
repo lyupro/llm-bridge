@@ -11,6 +11,8 @@
  * The environment and the home directory are injectable so no test needs the operator's real home;
  * `source` is reported because a path chosen by an override and one chosen by default must be
  * distinguishable wherever the setting is shown.
+ * The occupancy root is the one path that deliberately ignores the brand-home override because
+ * one physical working tree must map to one occupancy record regardless of package configuration (OW-098 D39).
  */
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +34,10 @@ export function resolveBrandHome({ homedir = os.homedir(), env = process.env } =
     configPath: path.join(root, 'config.json'),
     conventionsPath: path.join(root, 'conventions.md'),
   };
+}
+
+export function resolveOccupancyRoot({ userHomedir = os.userInfo().homedir } = {}) {
+  return path.resolve(userHomedir, '.lyupro', HOME_DIR_NAME, 'state', 'occupancy');
 }
 
 /**

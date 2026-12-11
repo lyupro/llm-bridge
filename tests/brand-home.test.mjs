@@ -12,8 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brandStateDir, resolveBrandHome } from '../src/home/lib/brand-home.mjs';
-import { ENV_KEYS } from '../src/home/lib/package-identity.mjs';
+import { brandStateDir, resolveBrandHome, resolveOccupancyRoot } from '../src/home/lib/brand-home.mjs';
+import { ENV_KEYS, HOME_DIR_NAME } from '../src/home/lib/package-identity.mjs';
 
 test('brandStateDir is the shared state path resolver', () => {
   const root = path.join(os.tmpdir(), 'brand-state-dir');
@@ -53,6 +53,42 @@ test('brand home accepts only the exact environment key named by package identit
     assert.equal(configured.root, override);
     assert.equal(configured.source, ENV_KEYS.home);
   }
+});
+
+test('occupancy root resolves under an injected user home', () => {
+  const userHomedir = path.join(os.tmpdir(), 'bridge-occupancy-home');
+  assert.equal(
+    resolveOccupancyRoot({ userHomedir }),
+    path.resolve(userHomedir, '.lyupro', HOME_DIR_NAME, 'state', 'occupancy'),
+  );
+});
+
+test('occupancy root ignores the brand home override, HOME and USERPROFILE', () => {
+  const override = path.join(os.tmpdir(), 'bridge-occupancy-override');
+  const temporaryHome = path.join(os.tmpdir(), 'bridge-occupancy-env-home');
+  const keys = [ENV_KEYS.home, 'HOME', 'USERPROFILE'];
+  const previous = keys.map((key) => process.env[key]);
+
+  try {
+    process.env[ENV_KEYS.home] = override;
+    process.env.HOME = temporaryHome;
+    process.env.USERPROFILE = temporaryHome;
+
+    const root = resolveOccupancyRoot();
+    const { stateDir } = resolveBrandHome();
+    assert.equal(root, path.resolve(os.userInfo().homedir, '.lyupro', HOME_DIR_NAME, 'state', 'occupancy'));
+    assert.equal(stateDir, path.join(override, 'state'));
+    assert.notEqual(root, stateDir);
+  } finally {
+    for (const [index, key] of keys.entries()) {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    }
+  }
+});
+
+test('occupancy root defaults to the account home', () => {
+  assert.equal(resolveOccupancyRoot(), resolveOccupancyRoot({ userHomedir: os.userInfo().homedir }));
 });
 
 function filesUnder(directory) {
