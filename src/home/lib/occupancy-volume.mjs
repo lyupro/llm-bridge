@@ -1,6 +1,8 @@
 /** Verifies whether a directory may hold the occupancy store under OW-098 D44. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { judgeWindowsStorage } from './occupancy-windows-judge.mjs';
+import { probeWindowsStorage, sameWindowsChain, windowsChainSnapshot } from './occupancy-windows-probe.mjs';
 
 export const OCCUPANCY_STORAGE_REASONS = Object.freeze([
   'storage-unverified',
@@ -27,6 +29,8 @@ const systemProbes = {
   stat: (entry) => fs.stat(entry, { bigint: true }),
   readFile: fs.readFile,
   getuid: process.getuid,
+  probeWindowsStorage,
+  judgeWindowsStorage,
 };
 
 function statEvidence(value) {
@@ -118,20 +122,18 @@ function filesystemRefusal(filesystem) {
 
 async function storageRefusal(directory, platform, probes, signal, evidence) {
   if (typeof directory !== 'string' || directory.length === 0) return 'storage-unverified';
-  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const paths = path.posix;
   evidence.path = paths.resolve(directory);
   // Resolving a parent component could hide a symlink that the original path would traverse.
-  const components = directory.split(platform === 'win32' ? /[/\\]/ : '/');
+  const components = directory.split('/');
   if (components.includes('..')) return 'storage-unverified';
 
   const { nearest, reason } = await inspectPath(evidence.path, paths, probes, signal, evidence);
   if (reason) return reason;
 
-  if (platform !== 'win32') {
-    const currentUid = statEvidence(probes.getuid?.());
-    if (currentUid === null || evidence.uid === null || evidence.mode === null) return 'storage-unverified';
-    if (evidence.uid !== currentUid || (BigInt(evidence.mode) & 0o022n) !== 0n) return 'storage-not-private';
-  }
+  const currentUid = statEvidence(probes.getuid?.());
+  if (currentUid === null || evidence.uid === null || evidence.mode === null) return 'storage-unverified';
+  if (evidence.uid !== currentUid || (BigInt(evidence.mode) & 0o022n) !== 0n) return 'storage-not-private';
   if (platform !== 'linux') return 'storage-unverified';
 
   const mountInfo = await probes.readFile('/proc/self/mountinfo', { encoding: 'utf8', signal });
@@ -151,10 +153,45 @@ async function storageRefusal(directory, platform, probes, signal, evidence) {
   return filesystemRefusal(mount.filesystem);
 }
 
-/** Test probes replace lstat, stat, readFile and getuid with the corresponding OS-read signatures. */
+async function windowsStorageRefusal(directory, probes, signal, evidence, deadline) {
+  const snapshotOptions = { lstat: probes.lstat, signal };
+  const before = await windowsChainSnapshot(directory, snapshotOptions);
+  signal.throwIfAborted();
+  if (!before.ok) return before.reason;
+
+  const requestedPath = path.win32.resolve(directory);
+  const [leaf] = before.chain;
+  Object.assign(evidence, { path: requestedPath, dev: leaf.dev, ino: leaf.ino });
+  const timeoutMs = Math.floor(deadline - performance.now());
+  if (timeoutMs <= 0) return 'storage-unverified';
+  const probe = await probes.probeWindowsStorage(requestedPath, { timeoutMs });
+  signal.throwIfAborted();
+  if (!probe.ok) {
+    evidence.detail = probe.detail;
+    return probe.reason;
+  }
+
+  const verdict = probes.judgeWindowsStorage(probe.facts, { requestedPath });
+  Object.assign(evidence, { filesystem: verdict.evidence?.fileSystem ?? null }, verdict.evidence);
+  if (!verdict.ok) return verdict.reason;
+
+  const after = await windowsChainSnapshot(directory, snapshotOptions);
+  signal.throwIfAborted();
+  const serial = probe.facts.disk.volumeSerial;
+  // D45 binds the probe to the Node chain and the volume serial before reporting qualification.
+  if (!after.ok || !sameWindowsChain(before.chain, after.chain)
+      || typeof serial !== 'string' || !/^[0-9a-f]+$/i.test(serial) || BigInt('0x' + serial) !== BigInt(leaf.dev)) {
+    return 'storage-identity-changed';
+  }
+  evidence.admission = 'windows-closed';
+  return 'storage-unverified';
+}
+
+/** Test probes replace the OS reads and the Windows probe and judge. */
 export async function inspectOccupancyStorage(directory, { platform = process.platform, probes = systemProbes } = {}) {
   const evidence = { path: null, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, mode: null };
   const controller = new AbortController();
+  const deadline = performance.now() + PROBE_TIMEOUT_MS;
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => {
@@ -165,7 +202,9 @@ export async function inspectOccupancyStorage(directory, { platform = process.pl
 
   try {
     const reason = await Promise.race([
-      storageRefusal(directory, platform, probes, controller.signal, evidence),
+      platform === 'win32'
+        ? windowsStorageRefusal(directory, probes, controller.signal, evidence, deadline)
+        : storageRefusal(directory, platform, probes, controller.signal, evidence),
       timeout,
     ]);
     return reason ? { ok: false, reason, evidence } : { ok: true, evidence };

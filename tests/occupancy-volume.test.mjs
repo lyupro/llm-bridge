@@ -215,21 +215,133 @@ test('refuses if stat sees a different inode than lstat', async () => {
   assert.equal(result.reason, 'storage-unverified');
 });
 
-test('collects path evidence before refusing the unimplemented Windows volume check', async () => {
-  const directory = 'C:\\Users\\account\\occupancy';
-  const visited = [];
-  const probes = {
-    lstat: async (entry) => {
-      visited.push(entry);
-      return directoryStats();
-    },
+const WINDOWS_DIRECTORY = 'C:\\Users\\account\\occupancy';
+const WINDOWS_CHAIN = [WINDOWS_DIRECTORY, 'C:\\Users\\account', 'C:\\Users', 'C:\\'];
+const WINDOWS_DEVICE = 0x415f1e63n;
+const WINDOWS_INODE = 9_007_199_254_740_993n;
+const WINDOWS_DISK = { fileSystem: 'NTFS', driveType: 3, volumeSerial: '415F1E63' };
+const WINDOWS_JUDGE_EVIDENCE = { ...WINDOWS_DISK, componentPath: null, rule: null };
+
+function windowsFixtures(overrides = {}) {
+  return {
+    lstat: async () => directoryStats({ dev: WINDOWS_DEVICE, ino: WINDOWS_INODE }),
+    probeWindowsStorage: async () => ({ ok: true, facts: { disk: WINDOWS_DISK } }),
+    judgeWindowsStorage: () => ({ ok: true, evidence: WINDOWS_JUDGE_EVIDENCE }),
+    ...overrides,
   };
-  assert.deepEqual(await inspectOccupancyStorage(directory, { platform: 'win32', probes }), {
+}
+
+function inspectWindows(probes) {
+  return inspectOccupancyStorage(WINDOWS_DIRECTORY, { platform: 'win32', probes });
+}
+
+test('Windows snapshots, probes, judges and binds in order while admission stays closed', async () => {
+  const calls = [];
+  const facts = { disk: WINDOWS_DISK };
+  const result = await inspectWindows(windowsFixtures({
+    lstat: async (entry, options) => {
+      assert.deepEqual(options, { bigint: true });
+      calls.push(entry);
+      return directoryStats({ dev: WINDOWS_DEVICE, ino: WINDOWS_INODE });
+    },
+    probeWindowsStorage: async (requested, { timeoutMs }) => {
+      calls.push('probe');
+      assert.equal(requested, WINDOWS_DIRECTORY);
+      assert.ok(timeoutMs > 0 && timeoutMs <= 5_000);
+      return { ok: true, facts };
+    },
+    judgeWindowsStorage: (received, options) => {
+      calls.push('judge');
+      assert.equal(received, facts);
+      assert.deepEqual(options, { requestedPath: WINDOWS_DIRECTORY });
+      return { ok: true, evidence: WINDOWS_JUDGE_EVIDENCE };
+    },
+  }));
+  assert.deepEqual(calls, [...WINDOWS_CHAIN, 'probe', 'judge', ...WINDOWS_CHAIN]);
+  assert.deepEqual(result, {
     ok: false,
     reason: 'storage-unverified',
-    evidence: { path: directory, filesystem: null, mountPoint: null, dev: DEVICE, ino: 123, uid: UID, mode: 0o40700 },
+    evidence: {
+      path: WINDOWS_DIRECTORY, filesystem: 'NTFS', mountPoint: null,
+      dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE), uid: null, mode: null,
+      ...WINDOWS_JUDGE_EVIDENCE, admission: 'windows-closed',
+    },
   });
-  assert.deepEqual(visited, [directory, 'C:\\Users\\account', 'C:\\Users', 'C:\\']);
+});
+
+test('returns the Windows judge refusal and its evidence without a second snapshot', async (t) => {
+  const lstat = t.mock.fn(async () => directoryStats({ dev: WINDOWS_DEVICE, ino: WINDOWS_INODE }));
+  const evidence = { ...WINDOWS_JUDGE_EVIDENCE, rule: 'forbidden-grant', componentPath: WINDOWS_DIRECTORY };
+  const result = await inspectWindows(windowsFixtures({
+    lstat,
+    judgeWindowsStorage: () => ({ ok: false, reason: 'storage-not-private', evidence }),
+  }));
+  assert.equal(result.reason, 'storage-not-private');
+  assert.equal(result.evidence.rule, evidence.rule);
+  assert.equal(result.evidence.componentPath, evidence.componentPath);
+  assert.equal(result.evidence.admission, undefined);
+  assert.equal(lstat.mock.callCount(), WINDOWS_CHAIN.length);
+});
+
+test('refuses a change to an ancestor between the two Windows snapshots', async () => {
+  let probed = false;
+  const result = await inspectWindows(windowsFixtures({
+    lstat: async (entry) => directoryStats({
+      dev: WINDOWS_DEVICE,
+      ino: probed && entry === 'C:\\Users' ? WINDOWS_INODE - 1n : WINDOWS_INODE,
+    }),
+    probeWindowsStorage: async () => {
+      probed = true;
+      return { ok: true, facts: { disk: WINDOWS_DISK } };
+    },
+  }));
+  assert.equal(result.reason, 'storage-identity-changed');
+  assert.equal(result.evidence.admission, undefined);
+});
+
+for (const volumeSerial of ['415F1E62', '415F1E63-invalid']) {
+  test('refuses an unbound Windows volume serial ' + volumeSerial, async () => {
+    const result = await inspectWindows(windowsFixtures({
+      probeWindowsStorage: async () => ({ ok: true, facts: { disk: { ...WINDOWS_DISK, volumeSerial } } }),
+    }));
+    assert.equal(result.reason, 'storage-identity-changed');
+    assert.equal(result.evidence.admission, undefined);
+  });
+}
+
+test('returns Windows probe failure without invoking the judge', async (t) => {
+  const judgeWindowsStorage = t.mock.fn();
+  const result = await inspectWindows(windowsFixtures({
+    probeWindowsStorage: async () => ({ ok: false, reason: 'storage-unverified', detail: 'timeout' }),
+    judgeWindowsStorage,
+  }));
+  assert.equal(result.reason, 'storage-unverified');
+  assert.equal(result.evidence.detail, 'timeout');
+  assert.equal(result.evidence.admission, undefined);
+  assert.equal(judgeWindowsStorage.mock.callCount(), 0);
+});
+
+test('bounds a pending Windows probe by the five-second inspection deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const started = Promise.withResolvers();
+  const blocked = Promise.withResolvers();
+  const judgeWindowsStorage = t.mock.fn();
+  const inspection = inspectWindows(windowsFixtures({
+    probeWindowsStorage: () => {
+      started.resolve();
+      return blocked.promise;
+    },
+    judgeWindowsStorage,
+  }));
+  await started.promise;
+  t.mock.timers.tick(5_000);
+  const result = await inspection;
+  assert.equal(result.reason, 'storage-unverified');
+  assert.equal(result.evidence.admission, undefined);
+  blocked.resolve({ ok: true, facts: { disk: WINDOWS_DISK } });
+  await blocked.promise;
+  assert.equal(judgeWindowsStorage.mock.callCount(), 0);
+  assert.equal(result.evidence.admission, undefined);
 });
 
 test('does not apply the macOS exception in the storage inspector', async () => {
