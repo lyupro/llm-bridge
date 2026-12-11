@@ -271,9 +271,13 @@ of those exact bytes). Text parts are joined without separators. An unsupported 
 has no comparable output bytes. Its summary carries `bytes: null` and `sha256: null`, so it
 can never equal the summary of a genuine empty output.
 
-Only the shape, byte length, digest, and fixed reason codes may be persisted. Request
-bodies, tool output text, and call IDs stay in memory. Plan_85 D45 leaves this decoder
-dormant. No run uses it yet.
+Only the shape, byte length, digest, and fixed reason codes may be persisted for tool
+outputs. Request bodies, tool output text, and call IDs stay in memory. Plan_85 D45
+leaves this decoder dormant. No run uses it yet.
+
+The dormant loopback observer opens one listener per attempt on `127.0.0.1` and
+forwards HTTP requests only, refusing WebSocket upgrades. `persistableObservation`
+is the only form callers may persist from the loopback observer.
 
 ### Per-pass model output
 

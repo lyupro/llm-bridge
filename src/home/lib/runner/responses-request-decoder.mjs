@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib';
 
-const MAX_BODY_BYTES = 64 * 1024 * 1024;
+// One cap for the wire body and its decompressed form; the loopback observer imports it.
+export const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const DECOMPRESSORS = new Map([
   ['gzip', gunzipSync],
   ['deflate', inflateSync],
