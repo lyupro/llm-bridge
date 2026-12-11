@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { BRAND_HOME } from '../../src/home/lib/brand-home.mjs';
 import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
+import { agentRole } from '../../src/home/lib/agents.mjs';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { directoryDigest } from '../../src/home/lib/kernel-lock.mjs';
 import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
@@ -95,7 +96,7 @@ async function runPass(t, f, { deliver = false, drained = true } = {}) {
     runCodex(args, prompt, eventsPath, budget, options) {
       [token] = options.secrets;
       assert.ok(token);
-      assert.equal(prompt, task + gitReadAttemptNotice(deliver ? token : null));
+      assert.equal(prompt, task + gitReadAttemptNotice(agentRole(agent), deliver ? token : null));
       assert.equal(Object.hasOwn(options, 'lineObserver'), hasWitness);
       const run = runCodex(args, prompt, eventsPath, budget, { ...options, graceMs: 5 });
       if (hasWitness) {

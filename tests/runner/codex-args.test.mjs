@@ -111,6 +111,7 @@ const argvShapes = {
   scout: (options) => codexArgs({ ...freshOptions, agent: 'codex-scout', ...options }, '/run', true),
   build: (options) => codexArgs({ ...freshOptions, agent: 'codex-build', ...options }, '/run', false),
   review: (options) => codexArgs({ ...freshOptions, agent: 'codex-review', ...options }, '/run', true),
+  advisor: (options) => codexArgs({ ...freshOptions, agent: 'codex-advisor', ...options }, '/run', true),
   resume: (options) => resumeArgs({ ...frozenOptions, ...options }),
 };
 
@@ -128,8 +129,14 @@ const expectedArgv = {
   ],
   review: [
     'exec', '--json', ...CLEAN_ENV, '--ignore-user-config', '-c', 'model_reasoning_effort=high',
+    '-c', 'agents.enabled=false', ...runSandboxArgs(), '-c', "features.code_mode.direct_only_tool_namespaces=['functions']",
+    '--sandbox', 'read-only', '-C', '/repo', '--output-schema', path.join('/run', 'schema.json'),
+    '-o', path.join('/run', 'review.json'), '-',
+  ],
+  advisor: [
+    'exec', '--json', ...CLEAN_ENV, '--ignore-user-config', '-c', 'model_reasoning_effort=high',
     '-c', 'agents.enabled=false', ...runSandboxArgs(), '--sandbox', 'read-only', '-C', '/repo',
-    '--output-schema', path.join('/run', 'schema.json'), '-o', path.join('/run', 'review.json'), '-',
+    '--output-schema', path.join('/run', 'schema.json'), '-o', path.join('/run', 'result.json'), '-',
   ],
   resume: [
     'exec', 'resume', frozenOptions.threadId, '--json', '--ignore-rules', '--ignore-user-config',
@@ -151,7 +158,7 @@ test('fresh argv uses explicit isolation flags in place of CLEAN_ENV', () => {
 });
 
 for (const [shape, argv] of Object.entries(argvShapes)) {
-  test(`${shape} keeps its legacy argv and inserts only one pin block after the no-subagents flags`, () => {
+  test(`${shape} matches its exact argv and inserts only one pin block after the no-subagents flags`, () => {
     const expected = expectedArgv[shape];
     assert.deepEqual(argv(), expected);
     const pinIndex = expected.indexOf('agents.enabled=false') + 1;

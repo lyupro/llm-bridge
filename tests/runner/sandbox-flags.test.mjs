@@ -113,3 +113,11 @@ test('the sandbox key survives the cmd.exe argument check', () => {
   loadRunEnv();
   for (const agent of AGENTS) assert.equal(unsafeForCmd(argsFor(agent)), undefined, agent);
 });
+
+test('D47 keeps literal single quotes in the Windows review spawn command', () => {
+  loadRunEnv();
+  const args = argsFor('codex-review');
+  assert.equal(unsafeForCmd(args), undefined);
+  const spec = codexSpawnSpec(args, 'win32');
+  assert.ok(spec.args[3].includes(" -c features.code_mode.direct_only_tool_namespaces=['functions'] --sandbox "));
+});

@@ -220,7 +220,7 @@ test('a pass with failed activation records a pre-start failure without calling 
 });
 
 test('every read-only role gets the no-key notice on resume, and build gets no notice', async () => {
-  for (const [agentName, { writes }] of Object.entries(AGENTS)) {
+  for (const [agentName, { role, writes }] of Object.entries(AGENTS)) {
     const runDir = makeTempTree('worker-git-read-resume-');
     const task = 'Resume the frozen task\n';
     const args = ['exec', 'resume', 'fixture-thread'];
@@ -233,7 +233,7 @@ test('every read-only role gets the no-key notice on resume, and build gets no n
       async runCodex(passedArgs, prompt, _eventsPath, _budget, { secrets }) {
         assert.deepEqual(passedArgs, args);
         assert.deepEqual(secrets, []);
-        assert.equal(prompt, task + (writes ? '' : gitReadAttemptNotice(null)), agentName);
+        assert.equal(prompt, task + (writes ? '' : gitReadAttemptNotice(role, null)), agentName);
         throw stop;
       },
     }), (error) => error === stop);
@@ -262,7 +262,7 @@ test('a pass logs malformed delivery before Codex, scrubs the withheld key and r
     admitWorker: async () => ({ admitted: true }),
     async runCodex(passedArgs, passedTask, eventsPath, budget, options) {
       assert.deepEqual(passedArgs, args);
-      assert.equal(passedTask, task + gitReadAttemptNotice(null));
+      assert.equal(passedTask, task + gitReadAttemptNotice(AGENTS[agent].role, null));
       assert.match(fs.readFileSync(stderrLog, 'utf8'), /^Existing runner line\n[^\r\n]*git_read\.delivery\.enabled[^\r\n]*\n$/);
       assert.equal(eventsPath, path.join(f.runDir, 'events.jsonl'));
       assert.equal(budget, order.budget_minutes);
@@ -302,7 +302,7 @@ test('a pass uses enabled order permission to deliver the same key it supplies f
     admitWorker: async () => ({ admitted: true }),
     async runCodex(_args, prompt, _eventsPath, _budget, { secrets }) {
       assert.equal(secrets.length, 1);
-      assert.equal(prompt, task + gitReadAttemptNotice(secrets[0]));
+      assert.equal(prompt, task + gitReadAttemptNotice(AGENTS[agent].role, secrets[0]));
       assert.equal(fs.existsSync(path.join(f.runDir, 'stderr.log')), false);
       throw failure;
     },

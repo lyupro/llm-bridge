@@ -17,7 +17,8 @@ loadRunEnv();
 
 const threadId = '01234567-89AB-CDEF-0123-456789ABCDEF';
 const runDir = path.join(os.tmpdir(), 'resume run');
-const agents = ['codex-advisor', 'codex-scout', 'codex-review'];
+const agents = ['codex-advisor', 'codex-scout', 'codex-review', 'codex-arbiter'];
+const recipientPins = ['-c', 'model_provider=openai', '-c', 'forced_login_method=chatgpt'];
 
 for (const agent of agents) {
   for (const hasModel of [false, true]) {
@@ -34,11 +35,16 @@ for (const agent of agents) {
           '--ignore-user-config', '-c', 'model_reasoning_effort=high',
           ...(hasSpeed ? ['-c', `service_tier=${profile.speed}`] : []),
           '-c', 'agents.enabled=false', ...platformSandboxArgs(), ...UTF8_SHELL_POLICY,
+          ...(agent === 'codex-review' ? ['-c', "features.code_mode.direct_only_tool_namespaces=['functions']"] : []),
           ...(hasModel ? ['-m', profile.model] : []),
           '-c', 'sandbox_mode=read-only', '--skip-git-repo-check',
           '--output-schema', path.join(runDir, 'schema.json'),
           '-o', path.join(runDir, agent === 'codex-review' ? 'review.json' : 'result.json'),
           '-',
+        ]);
+        const pinIndex = args.indexOf('agents.enabled=false') + 1;
+        assert.deepEqual(resumeArgs({ agent, profile, threadId, runDir, isolationFlags: CLEAN_ENV, recipientPins }), [
+          ...args.slice(0, pinIndex), ...recipientPins, ...args.slice(pinIndex),
         ]);
         assert.equal(Boolean(unsafeForCmd(args)), false);
         assert.equal(args.includes('-C'), false);

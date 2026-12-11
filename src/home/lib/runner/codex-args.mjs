@@ -36,6 +36,12 @@ const FALLBACK_EFFORT = 'medium';
  */
 const NO_SUBAGENTS = ['-c', 'agents.enabled=false'];
 
+// Plan_85 D47 keeps review evidence on the direct tool route. The TOML literal
+// preserves the single quotes through cmd.exe and avoids its double-quote guard.
+export function directToolArgs(agent) {
+  return agent === 'codex-review' ? ['-c', "features.code_mode.direct_only_tool_namespaces=['functions']"] : [];
+}
+
 function recipientArgs(pins = []) {
   if (!Array.isArray(pins) || ![...pins].every((pin) => typeof pin === 'string' && pin.length > 0)) {
     throw new TypeError('Recipient pins must be an array of non-empty strings.');
@@ -130,6 +136,7 @@ export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags, r
     ...NO_SUBAGENTS,
     ...recipientArgs(recipientPins),
     ...runSandboxArgs(),
+    ...directToolArgs(agent),
     ...modelArgsFor(agent, profile),
     '-c',
     'sandbox_mode=read-only',
@@ -225,6 +232,7 @@ export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts), i
     ...NO_SUBAGENTS,
     ...pins,
     ...runSandboxArgs(),
+    ...directToolArgs(opts.agent),
     ...modelArgs,
     '--sandbox',
     sandboxMode,

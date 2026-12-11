@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { directToolArgs } from '../../src/home/lib/runner/codex-args.mjs';
 import { codexSpawnSpec, spawnCaptured, stopCodex, unsafeForCmd } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { parseCodexReleaseLine } from '../../src/home/lib/runner/codex-home-root-refusal-releases.mjs';
 import { startLoopbackObserver } from '../../src/home/lib/runner/loopback-observer.mjs';
@@ -73,8 +74,7 @@ function execArgs(repo, model, port) {
     // D45 keeps the JSONL witness in memory, including the copy Codex would persist by default.
     'exec', '--json', '--ignore-user-config', '--sandbox', 'read-only', '-C', repo, '-m', model, '--ephemeral',
     ...runSandboxArgs(),
-    // D47 uses a TOML literal so the direct-tool override passes the cmd.exe argument check.
-    '-c', "features.code_mode.direct_only_tool_namespaces=['functions']",
+    ...directToolArgs('codex-review'),
     '-c', 'model_provider=llmbridgeprobe',
     '-c', 'model_providers.llmbridgeprobe.name=llmbridgeprobe',
     '-c', `model_providers.llmbridgeprobe.base_url=http://127.0.0.1:${port}`,

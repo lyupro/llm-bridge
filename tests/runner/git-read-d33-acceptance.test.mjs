@@ -65,7 +65,7 @@ function rolloutKeys(token) {
   const codexHome = makeTempTree('d33-codex-home-');
   const file = path.join(codexHome, 'rollout-d33.jsonl');
   const entries = [
-    { type: 'user_message', text: `Review the change.${gitReadAttemptNotice(token)}` },
+    { type: 'user_message', text: `Review the change.${gitReadAttemptNotice('review', token)}` },
     { type: 'shell_command', command: `llm-bridge git-read status --binding ${token}` },
   ];
   fs.writeFileSync(file, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`, 'utf8');

@@ -128,7 +128,8 @@ async function runPass(runDir, cfg, deps) {
   try {
     if (gitRead.note) fs.appendFileSync(path.join(runDir, 'stderr.log'), `${gitRead.note}\n`, 'utf8');
     const task = fs.readFileSync(path.join(runDir, 'task.md'), 'utf8');
-    const notice = AGENTS[cfg.agent].writes ? '' : gitReadAttemptNotice(gitRead.deliver ? gitRead.token : null);
+    const notice = AGENTS[cfg.agent].writes ? ''
+      : gitReadAttemptNotice(AGENTS[cfg.agent].role, gitRead.deliver ? gitRead.token : null);
     const { witness } = gitRead;
     const run = await deps.runCodex(
       cfg.args,

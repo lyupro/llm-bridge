@@ -11,6 +11,7 @@ import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
 
 const command = `${CLI_NAMES[0]} git-read`;
 const bareGit = /\bgit\s+(?:log|show|diff|status)\b/;
+const directToolRule = 'Run each mandatory git-read call through the direct `exec_command` tool, one call per invocation, never inside a script, a nested `exec`, or code mode.';
 const reviewScope = {
   label: 'uncommitted changes', files: [],
   diffCommand: `${command} status --binding <key>\n${command} diff-head --binding <key>`,
@@ -27,6 +28,8 @@ test('every read-only role has the protected evidence rules and its reporting fi
     assert.ok(prompt.includes(rules), agent);
     assert.doesNotMatch(prompt, bareGit, agent);
     assert.ok(rules.startsWith('- '));
+    assert.deepEqual(rules.split('\n').filter((rule) => rule.includes('`exec_command`')),
+      role === 'review' ? [`- If this attempt supplies a key: ${directToolRule}`] : [], agent);
     for (const phrase of [
       `${command} <operation> --binding <key> [operands]`, 'only if this attempt supplies a key',
       'Never use bare `git`, another shell form, a pipe, or a copy of the package',
@@ -51,8 +54,8 @@ test('each frozen review target yields its exact mandatory calls', () => {
 
 test('the attempt notice delivers only the current key or explicitly forbids all git calls', () => {
   const token = 'fixture-git-read-key';
-  const delivered = gitReadAttemptNotice(token);
-  const withheld = gitReadAttemptNotice(null);
+  const delivered = gitReadAttemptNotice('scout', token);
+  const withheld = gitReadAttemptNotice('scout', null);
   assert.ok(delivered.includes(`for this attempt is ${token}`));
   assert.match(delivered, /Use it only as `--binding <key>`/);
   assert.match(delivered, /valid only for this attempt/);
@@ -61,6 +64,13 @@ test('the attempt notice delivers only the current key or explicitly forbids all
   assert.match(withheld, /Report git-evidence-unavailable where git evidence was needed/);
   for (const notice of [delivered, withheld]) {
     assert.match(notice, /A key remembered from an earlier attempt is invalid/);
+  }
+  assert.equal(delivered, `\n\nThe git-read key for this attempt is ${token}. Use it only as \`--binding <key>\`. It is valid only for this attempt. Do not write it into files or reports. A key remembered from an earlier attempt is invalid.\n`);
+  assert.equal(withheld, '\n\nNo git-read key was supplied for this attempt. Make no git calls, including bare git. Report git-evidence-unavailable where git evidence was needed. A key remembered from an earlier attempt is invalid.\n');
+  for (const { role } of Object.values(AGENTS)) {
+    assert.equal(gitReadAttemptNotice(role, null), withheld, role);
+    assert.equal(gitReadAttemptNotice(role, token),
+      role === 'review' ? `${delivered.trimEnd()} ${directToolRule}\n` : delivered, role);
   }
 });
 
