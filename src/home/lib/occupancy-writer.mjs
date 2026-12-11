@@ -1,4 +1,4 @@
-/** Creates the registered writer for the working-tree occupancy store, bound to its OS-profile root (OW-098 D39). */
+/** Creates the OS-profile occupancy writer (OW-098 D39) for its only production importer, occupancy-mutation.mjs. */
 import { resolveOccupancyRoot } from './brand-home.mjs';
 import { createOccupancyRootWriter } from './home-write.mjs';
 

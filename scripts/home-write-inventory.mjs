@@ -80,6 +80,7 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('src/home/lib/heartbeat.mjs', 'writeFileSync', 1, 'Heartbeat stamp inside a run folder under the runs root.'),
   outside('src/home/lib/host-version.mjs', 'open', 1, 'Read-only open of a run transcript tail with the r flag.'),
   outside('src/home/lib/load-witness.mjs', 'openSync', 1, 'Read-only open with the r flag, reading at most the shared core byte ceiling plus one sentinel byte (Plan_64 D15 / review B8); all witness state writes use the registered load-witness artifact.'),
+  outside('src/home/lib/occupancy-mutation.mjs', 'open', 1, 'Read-only open of the occupancy store directory with the r flag; D45 R7 compares its fstat with lstat around each publication (OW-098 D46).'),
   outside('src/home/lib/order-text-record.mjs', 'mkdirSync', 2, 'Plan_79 D5/D6/D9 creates the outgoing/parameter journal under LLM_BRIDGE_TEST_TMP and, only on journal failure, its sibling fault directory outside the throwaway root.'),
   outside('src/home/lib/order-text-record.mjs', 'appendFileSync', 2, 'Plan_79 D5/D6/D9 appends outgoing/parameter violations under LLM_BRIDGE_TEST_TMP and, only on journal failure, the same entries plus the error to a sibling fault marker.'),
   outside('src/home/lib/publish-once.mjs', 'openSync', 1, 'OW-098 D19 exclusively creates a staging file in the registered run attempt directory.'),
