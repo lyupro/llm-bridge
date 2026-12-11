@@ -7,6 +7,7 @@ import { arbiterReportMismatch } from '../meta/arbiter-report-hash.mjs';
 import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { automaticChildMarker, startedRuns } from '../meta/pre-start.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
+import { readRunAttemptId, RUN_ID_SOURCE } from '../meta/run-attempt-id.mjs';
 import { runnerCrashNoteLines } from '../meta/runner-crash-note.mjs';
 import { processAlive } from '../process-identity.mjs';
 import { exitCodeFor, writeFailure, noRecountLine, chainRuns } from '../write-meta.mjs';
@@ -38,19 +39,6 @@ function workerDeathExtraLines(runDir) {
   ];
 }
 
-// The 2026-08-10_220535_plan25-2-install-table-two-roots incident showed that ATTACH alone
-// can be mistaken for this pass. Distinguish a saved answer from a live run whose verdict is
-// still pending so provenance is truthful while preserving the guarantee that no work restarted.
-function announceSavedReply(runDir, orderId, startedAt) {
-  console.log(attachLine(runDir, orderId, startedAt));
-  console.log(savedReplyNotice(startedAt));
-}
-
-function announceLiveAttach(runDir, orderId, startedAt) {
-  console.log(attachLine(runDir, orderId, startedAt));
-  console.log(liveAttachNotice(startedAt));
-}
-
 function elapsedSince(startedAt) {
   const elapsedSeconds = Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / 1000));
   if (!Number.isFinite(elapsedSeconds)) return 'unknown';
@@ -62,9 +50,14 @@ function elapsedSince(startedAt) {
   return `${seconds}s`;
 }
 
-function announcePending(runDir, orderId, startedAt) {
-  console.log(attachLine(runDir, orderId, startedAt));
-  console.log(withActionRow(pendingNotice(elapsedSince(startedAt)), 'pending'));
+function recordedRunId(runDir) {
+  try {
+    const attempt = readRunAttemptId({ runDir });
+    return attempt.source === RUN_ID_SOURCE.RECORDED ? attempt.runId : null;
+  } catch {
+    // OW-098 D36 keeps the folder receipt available even when the ID cannot be read.
+    return null;
+  }
 }
 
 export const readJsonFile = (file) => {
@@ -185,14 +178,39 @@ export async function attach({
   }
 
   let releasedBeforeWait = false;
+  const announcedRunIds = new Map();
   return answerRun(candidate, true);
+
+  function announceReceipt(runDir, startedAt) {
+    // OW-098 D36 binds the ID to the announced folder, including an automatic continuation.
+    if (!announcedRunIds.has(runDir)) announcedRunIds.set(runDir, recordedRunId(runDir));
+    console.log(attachLine(runDir, orderId, startedAt, announcedRunIds.get(runDir)));
+  }
+
+  // The 2026-08-10_220535_plan25-2-install-table-two-roots incident showed that ATTACH alone
+  // can be mistaken for this pass. Distinguish a saved answer from a live run whose verdict is
+  // still pending so provenance is truthful while preserving the guarantee that no work restarted.
+  function announceSavedReply(runDir, startedAt) {
+    announceReceipt(runDir, startedAt);
+    console.log(savedReplyNotice(startedAt));
+  }
+
+  function announceLiveAttach(runDir, startedAt) {
+    announceReceipt(runDir, startedAt);
+    console.log(liveAttachNotice(startedAt));
+  }
+
+  function announcePending(runDir, startedAt) {
+    announceReceipt(runDir, startedAt);
+    console.log(withActionRow(pendingNotice(elapsedSince(startedAt)), 'pending'));
+  }
 
   async function startWaiting(entry, runDir) {
     if (!releasedBeforeWait) {
       releasedBeforeWait = true;
       await beforeWait?.();
     }
-    announceLiveAttach(runDir, orderId, entry.status.started_at);
+    announceLiveAttach(runDir, entry.status.started_at);
   }
 
   async function answerRun(entry, followSuccessor) {
@@ -201,7 +219,7 @@ export async function attach({
     const hasReply = fs.existsSync(replyPath);
     if (hasPendingSettlementRepair(runDir)) return answerExternalClose(entry, runDir, followSuccessor);
     if (hasReply) {
-      announceSavedReply(runDir, orderId, entry.status.started_at);
+      announceSavedReply(runDir, entry.status.started_at);
       const reply = fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
       return afterReply(entry, followSuccessor, true, reply);
     }
@@ -212,7 +230,7 @@ export async function attach({
     // On 2026-08-13 a killed waiting call became an invented FAIL over a run already finished OK.
     // A distinct call outcome lets the dispatcher inspect disk without mistaking pending for failure.
     if (noWait) {
-      announcePending(runDir, orderId, entry.status.started_at);
+      announcePending(runDir, entry.status.started_at);
       return EXIT.PENDING;
     }
     await startWaiting(entry, runDir);
@@ -231,7 +249,7 @@ export async function attach({
       agent: entry.status.agent, reason: WORKER_DEATH_REASON,
       action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir), noWait,
       closer,
-      announcePending: () => announcePending(runDir, orderId, entry.status.started_at),
+      announcePending: () => announcePending(runDir, entry.status.started_at),
       startWaiting: () => startWaiting(entry, runDir),
       waitForPoll: () => sleep(POLL_MS),
       answerReply: (reply) => afterReply(entry, followSuccessor, false, reply),

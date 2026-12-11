@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runnerReceipt } from '../../src/home/lib/dispatcher-order.mjs';
+import { receiptRunId } from '../../src/home/lib/run-receipts.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { exitCodeFor } from '../../src/home/lib/write-meta.mjs';
 import { runContractFixture } from './run-contract-fixtures.mjs';
 
@@ -32,14 +34,17 @@ test('the first call exits zero while its worker is held and an identical repeat
   assert.deepEqual(fixture.workerStarts(), [runDir]);
 
   const { orderId, started, workerPid, agent, slug } = values;
+  const { runId } = JSON.parse(fs.readFileSync(path.join(runDir, RUN_ID_FILE), 'utf8'));
   const runName = path.basename(runDir);
-  assert.equal(first.stdout, `RUN=${runDir} order-id=${orderId}
+  assert.equal(first.stdout, `RUN=${runDir} order-id=${orderId} run-id=${runId}
 STARTED agent=${agent} slug=${slug} order-id=${orderId} worker-pid=${workerPid}
 To get the verdict, repeat the identical command with the same \`order id:\`; it will attach to this run and will not start a second run.
 `);
-  assert.equal(repeat.stdout, `ATTACH=${runDir} order-id=${orderId} started=${started}
+  assert.equal(repeat.stdout, `ATTACH=${runDir} order-id=${orderId} started=${started} run-id=${runId}
 This is the answer of the previous run started at ${started}; no new work was started.
 FAIL — fixture worker completed
 Ready grant line: continue: ${runName} — reason not recorded. Ready retry line: retry: ${runName} — reason not recorded (repeats that pass under order ${orderId}).
 `);
+  assert.equal(receiptRunId(first.stdout.split(/\r?\n/, 1)[0]), runId);
+  assert.equal(receiptRunId(repeat.stdout.split(/\r?\n/, 1)[0]), runId);
 });

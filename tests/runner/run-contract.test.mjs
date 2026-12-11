@@ -70,11 +70,12 @@ test('the contract renders its receipt examples from the run receipts owner (OW-
   assert.equal(receipts, [
     'Receipts:',
     '  Read these receipt and notice lines from stdout:',
-    `  ${runLine('<run-dir>', '<order-id>')}`,
+    `  ${runLine('<run-dir>', '<order-id>', '<run-id>')}`,
     `  ${startedLine({ agent: '<agent>', slug: '<slug>', orderId: '<order-id>', workerPid: '<worker-pid>' })}`,
     `  ${repeatHintLine(orderInputName('order id'))}`,
-    `  ${attachLine('<run-dir>', '<order-id>', '<started>')}`,
+    `  ${attachLine('<run-dir>', '<order-id>', '<started>', '<run-id>')}`,
     `  ${savedReplyNotice('<started>')}`,
+    '  The run-id field is printed only for an attempt with a recorded ID, always appears last, and supplies the <runId> accepted by llm-bridge runs show <project> <runId> --json.',
   ].join('\n'));
 });
 

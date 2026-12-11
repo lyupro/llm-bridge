@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { validateNewScope } from '../../src/home/lib/runner/scope-check.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
@@ -139,15 +141,23 @@ test('literals do not list directories and globs only descend through reachable 
   assert.deepEqual(visits, ['', 'src', path.join('src', 'deep')]);
 });
 
+function buildRunDir(stdout) {
+  const line = stdout.split(/\r?\n/).find((part) => part.startsWith('RUN='));
+  const runDir = firstStdoutReceiptDir(line);
+  assert.ok(runDir, stdout);
+  const { runId } = JSON.parse(fs.readFileSync(path.join(runDir, RUN_ID_FILE), 'utf8'));
+  assert.equal(line, `RUN=${runDir} order-id=ow102-build run-id=${runId}`, stdout);
+  assert.equal(receiptRunId(line), runId);
+  return runDir;
+}
+
 test('a fresh order admits its absent file, and an identical replay returns the original verdict after creation', () => {
   const tree = fixture();
   const pattern = 'src/new-file.mjs';
   const argv = buildOrder(tree.repo, pattern);
   const started = launch(tree, argv, { worker: 'spawn', probe: 'marker' });
   assert.equal(started.status, 0, started.stdout + started.stderr);
-  const runLine = started.stdout.match(/^RUN=(.+) order-id=ow102-build$/m);
-  assert.ok(runLine, started.stdout);
-  const runDir = runLine[1];
+  const runDir = buildRunDir(started.stdout);
 
   fs.writeFileSync(path.join(tree.repo, pattern), 'export default 2;\n', 'utf8');
   const reply = 'OK — the first build created src/new-file.mjs';
@@ -158,6 +168,9 @@ test('a fresh order admits its absent file, and an identical replay returns the 
   assert.equal(replay.status, 0, replay.stdout + replay.stderr);
   assert.equal(replay.stderr, '');
   assert.ok(replay.stdout.includes(`ATTACH=${runDir} order-id=ow102-build`), replay.stdout);
+  const line = replay.stdout.split(/\r?\n/).find((part) => part.startsWith(`ATTACH=${runDir} order-id=ow102-build `));
+  const { runId } = JSON.parse(fs.readFileSync(path.join(runDir, RUN_ID_FILE), 'utf8'));
+  assert.equal(receiptRunId(line), runId);
   assert.ok(replay.stdout.includes(reply), replay.stdout);
   assert.doesNotMatch(replay.stdout, /^(?:RUN=|STARTED )/m);
   assert.deepEqual(fs.readdirSync(path.dirname(runDir), { withFileTypes: true })
@@ -167,9 +180,7 @@ test('a fresh order admits its absent file, and an identical replay returns the 
 function failedFirstPass(tree, pattern) {
   const started = launch(tree, buildOrder(tree.repo, pattern), { worker: 'spawn', probe: 'marker' });
   assert.equal(started.status, 0, started.stdout + started.stderr);
-  const runLine = started.stdout.match(/^RUN=(.+) order-id=ow102-build$/m);
-  assert.ok(runLine, started.stdout);
-  const runDir = runLine[1];
+  const runDir = buildRunDir(started.stdout);
 
   fs.writeFileSync(path.join(tree.repo, pattern), 'export default 2;\n', 'utf8');
   const statusFile = path.join(runDir, 'status.json');
@@ -190,10 +201,9 @@ for (const [kind, link] of [['continue', 'continued_from'], ['retry', 'retry_of'
 
     const result = launch(tree, buildOrder(tree.repo, pattern, { grant }), { worker: 'spawn', probe: 'marker' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    const runLine = result.stdout.match(/^RUN=(.+) order-id=ow102-build$/m);
-    assert.ok(runLine, result.stdout);
-    assert.notEqual(runLine[1], firstRun);
-    const status = JSON.parse(fs.readFileSync(path.join(runLine[1], 'status.json'), 'utf8'));
+    const runDir = buildRunDir(result.stdout);
+    assert.notEqual(runDir, firstRun);
+    const status = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
     assert.equal(status[link], grant.run);
   });
 }

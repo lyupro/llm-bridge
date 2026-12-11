@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
 import { git } from '../../src/home/lib/runner/git-state.mjs';
 import { isMarkedRunDirName, RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
@@ -11,6 +12,7 @@ import { orderInvocation } from './order-invocation.mjs';
 import { mockedLauncher } from './pre-start-fixtures.mjs';
 
 const IDENTITY = 'repository-identity.json';
+const RECEIPTS_MODULE = new URL('../../src/home/lib/run-receipts.mjs', import.meta.url).href;
 const RUN_ID_MODULE = new URL('../../src/home/lib/runner/run-id.mjs', import.meta.url).href;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const readIdentity = (dir) => fs.readFileSync(path.join(dir, IDENTITY));
@@ -69,6 +71,7 @@ function launch(tree, args, { worker = 'spawn', failPublication = null, forbidGi
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { firstStdoutReceiptDir } from ${JSON.stringify(RECEIPTS_MODULE)};
 import { isRunId, RUN_ID_FILE } from ${JSON.stringify(RUN_ID_MODULE)};
 ${launcherProcessMocks({ worker, probe: 'marker', workerPid: 'parent' })}
 const identity = ${JSON.stringify(IDENTITY)};
@@ -99,7 +102,7 @@ fs.renameSync = (from, to) => {
 const log = console.log;
 console.log = (line, ...rest) => {
   if (typeof line === 'string' && line.startsWith('RUN=')) {
-    const dir = line.slice(4).split(' order-id=')[0];
+    const dir = firstStdoutReceiptDir(line);
     assertRunId(dir);
     assert.ok(fs.existsSync(path.join(dir, identity)), 'identity must exist at RUN announcement');
   }
@@ -129,9 +132,12 @@ if (${forbidGit}) {
 
 function registeredRun(output) {
   assert.equal(output.status, 0, output.stderr || output.stdout || output.error?.message);
-  const match = /^RUN=(.+) order-id=repository-identity\r?$/m.exec(output.stdout);
-  assert.ok(match, output.stdout);
-  const dir = match[1];
+  const line = output.stdout.split(/\r?\n/).find((part) => part.startsWith('RUN='));
+  const dir = firstStdoutReceiptDir(line);
+  assert.ok(dir, output.stdout);
+  const { runId } = readJson(path.join(dir, RUN_ID_FILE));
+  assert.equal(line, `RUN=${dir} order-id=repository-identity run-id=${runId}`, output.stdout);
+  assert.equal(receiptRunId(line), runId);
   assert.ok(isMarkedRunDirName(path.basename(dir)), dir);
   assert.equal(readJson(path.join(dir, 'status.json')).repository_identity_expected, true);
   assert.ok(fs.existsSync(path.join(dir, 'worker.json')));
@@ -222,6 +228,7 @@ test('attaching to a live order preserves the original run ID and identity after
   const output = launch(tree, [...args, '--no-wait'], { worker: 'forbidden' });
   assert.equal(output.status, 4, output.stderr || output.stdout);
   assert.ok(output.stdout.startsWith(`ATTACH=${dir} order-id=repository-identity started=`), output.stdout);
+  assert.equal(receiptRunId(output.stdout.split(/\r?\n/, 1)[0]), JSON.parse(originalRunId.toString('utf8')).runId);
   assert.doesNotMatch(output.stdout, /^RUN=/m);
   assert.deepEqual(readIdentity(dir), original);
   assert.deepEqual(fs.readFileSync(path.join(dir, RUN_ID_FILE)), originalRunId);

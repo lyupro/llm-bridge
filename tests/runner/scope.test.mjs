@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
+import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { validateScope } from '../../src/home/lib/runner/scope-check.mjs';
 import { renderRequiredInputSummary } from '../../src/home/lib/dispatcher-call.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
@@ -63,10 +65,14 @@ function buildArgs(repo, orderId, task, scope = 'src/existing.mjs', { order = {}
   }).argv, ...extra];
 }
 
-function runPath(output) {
+function runPath(output, orderId) {
   const line = output.stdout.split(/\r?\n/).find((part) => part.startsWith('RUN='));
-  assert.ok(line, `launcher did not print a run path:\n${output.stdout}\n${output.stderr}`);
-  return line.slice(4).split(' order-id=', 1)[0].trim();
+  const dir = firstStdoutReceiptDir(line);
+  assert.ok(dir, `launcher did not print a run path:\n${output.stdout}\n${output.stderr}`);
+  const { runId } = JSON.parse(fs.readFileSync(path.join(dir, RUN_ID_FILE), 'utf8'));
+  assert.equal(line, `RUN=${dir} order-id=${orderId} run-id=${runId}`, output.stdout);
+  assert.equal(receiptRunId(line), runId);
+  return dir;
 }
 
 test('scope preflight checks file and directory intent in both scope lists', (t) => {
@@ -279,8 +285,7 @@ test('an honest scope starts and scope-new is persisted in worker.json', (t) => 
   );
 
   assert.equal(output.status, 0, `${output.stdout}\n${output.stderr}`);
-  assert.match(output.stdout, /^RUN=.* order-id=new-order$/m);
-  const runDir = runPath(output);
+  const runDir = runPath(output, 'new-order');
   const probe = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8')).sandbox_probe;
   assert.equal(probe.outcome, 'alive');
   assert.equal(probe.attempts.length, 1);

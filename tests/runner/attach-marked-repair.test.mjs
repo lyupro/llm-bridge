@@ -26,7 +26,8 @@ const candidates = [
 
 const write = (dir, file, body) => fs.writeFileSync(path.join(dir, file), body, 'utf8');
 const verdict = (status) => JSON.stringify({ status, reason });
-const attachLine = ({ runDir, status }) => `ATTACH=${runDir} order-id=order-1 started=${status.started_at}`;
+const attachLine = ({ runDir, status, recordedId }) =>
+  `ATTACH=${runDir} order-id=order-1 started=${status.started_at}${recordedId ? ` run-id=${recordedId}` : ''}`;
 const waitingLines = (attempt) => [
   attachLine(attempt),
   `Attached to the run already in progress since ${attempt.status.started_at}; no new work was started, and this invocation is waiting for its verdict.`,
@@ -65,7 +66,7 @@ function attempt(t, { files = {}, live = false, marked = true } = {}) {
       repositoryIdentity: { version: 1, gitCommonDir: '/registered/.git', rootCommits: [], reason: null },
     }));
   }
-  return { runDir, status, args: order(runsRoot, repo) };
+  return { runDir, status, recordedId: marked ? runId : null, args: order(runsRoot, repo) };
 }
 
 for (const [kind, file] of candidates) {
@@ -173,7 +174,7 @@ test('settled follows the newly recorded successor and prints each reply once', 
     lines: [
       reply, `CONTINUED=${childDir} from=${name}`,
       "The run above stopped and was continued automatically in the same Codex thread; the verdict below is the continuation's.",
-      ...savedLines({ runDir: childDir, status: childStatus }, childReply),
+      ...savedLines({ runDir: childDir, status: childStatus, recordedId: null }, childReply),
     ],
   });
   assert.equal(closer.mock.callCount(), 1);

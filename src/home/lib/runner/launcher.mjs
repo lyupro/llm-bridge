@@ -212,7 +212,7 @@ export async function launcher(argv = process.argv.slice(2)) {
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
-    console.log(runLine(runDir, opts.orderId));
+    console.log(runLine(runDir, opts.orderId, runId));
 
     // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
     let scope = null;

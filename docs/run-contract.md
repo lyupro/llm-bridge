@@ -27,11 +27,12 @@ First call and repeat:
 
 Receipts:
   Read these receipt and notice lines from stdout:
-  RUN=<run-dir> order-id=<order-id>
+  RUN=<run-dir> order-id=<order-id> run-id=<run-id>
   STARTED agent=<agent> slug=<slug> order-id=<order-id> worker-pid=<worker-pid>
   To get the verdict, repeat the identical command with the same `order id:`; it will attach to this run and will not start a second run.
-  ATTACH=<run-dir> order-id=<order-id> started=<started>
+  ATTACH=<run-dir> order-id=<order-id> started=<started> run-id=<run-id>
   This is the answer of the previous run started at <started>; no new work was started.
+  The run-id field is printed only for an attempt with a recorded ID, always appears last, and supplies the <runId> accepted by llm-bridge runs show <project> <runId> --json.
 
 Recorded statuses:
   OK, FAIL, LIMIT, UNAVAILABLE, CAPACITY
