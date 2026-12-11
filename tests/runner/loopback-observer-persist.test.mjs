@@ -1,4 +1,4 @@
-/** Guards the allowlist of the loopback observer's persistable form against model-authored call text (Plan_85 D45). */
+/** Guards the observer's persistence boundary for call text and response diagnostics (Plan_85 D45 and D48). */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { persistableObservation } from '../../src/home/lib/runner/loopback-observer.mjs';
@@ -17,4 +17,24 @@ test('counts model-authored tool names and argument keys outside the allowlist w
     { name: 'exec_command', argsKeys: [], otherArgsKeys: 0 },
   ]);
   assert.equal(JSON.stringify(persisted).includes('SYNTHETIC-'), false);
+});
+
+test('persists only allowlisted D48 diagnostic keys and values', () => {
+  const inspection = {
+    coding: 'gzip', media: 'sse', wireBytes: 150, ackedBytes: 100, frames: 2,
+    oversizedFrames: 0, rejectedFrames: 1, recognized: true, writeStateAtClose: 'pending', inspection: 'ok',
+  };
+  assert.deepEqual(persistableObservation({
+    seq: 2, phase: 'response', inspection: {
+      ...inspection, headers: { authorization: 'SYNTHETIC-HEADER' }, body: 'SYNTHETIC-BODY',
+      id: 'SYNTHETIC-ID', error: new Error('SYNTHETIC-ERROR'),
+    },
+  }), { seq: 2, phase: 'response', inspection });
+  assert.deepEqual(persistableObservation({
+    inspection: {
+      coding: 'SYNTHETIC-CODING', media: 'SYNTHETIC-MEDIA', wireBytes: 'SYNTHETIC-SIZE',
+      ackedBytes: Infinity, frames: -1, oversizedFrames: 0.5, rejectedFrames: {},
+      recognized: 1, writeStateAtClose: 'SYNTHETIC-STATE', inspection: 'SYNTHETIC-REASON',
+    },
+  }), { inspection: {} });
 });

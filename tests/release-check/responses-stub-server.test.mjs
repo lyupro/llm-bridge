@@ -136,15 +136,20 @@ test('the probe observer decodes the requests and marks both forwarded SSE respo
   assert.equal(observations.length, 4);
   assert.deepEqual(initial.decoded, { ok: true, reason: null });
   assert.deepEqual(initial.items, []);
-  assert.deepEqual(initialResponse, {
+  const { inspection: initialInspection, ...initialRest } = initialResponse;
+  assert.deepEqual(initialRest, {
     seq: initial.seq, phase: 'response', upstreamStatus: 200, reason: null, completed: true,
   });
+  assert.equal(initialInspection.inspection, 'ok');
+  assert.equal(initialInspection.coding, 'identity');
   assert.deepEqual(continuation.decoded, { ok: true, reason: null });
   assert.deepEqual(continuation.calls, [{ callId: call.call_id, name: 'exec_command', args: { cmd: COMMAND } }]);
   assert.deepEqual(continuation.items, [{ callId: call.call_id, shape: 'string', bytes: Buffer.from(output, 'utf8') }]);
-  assert.deepEqual(continuationResponse, {
+  const { inspection: continuationInspection, ...continuationRest } = continuationResponse;
+  assert.deepEqual(continuationRest, {
     seq: continuation.seq, phase: 'response', upstreamStatus: 200, reason: null, completed: true,
   });
+  assert.equal(continuationInspection.inspection, 'ok');
 });
 
 test('the CLI prints one base URL and serves until stopped', { timeout: 10_000 }, async (t) => {

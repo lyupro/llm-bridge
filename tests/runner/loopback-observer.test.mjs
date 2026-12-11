@@ -15,6 +15,7 @@ const CALL_ID = 'call-SYNTHETIC-789';
 const ARG_VALUE = 'SYNTHETIC-ARGUMENT-321';
 const COMPLETED = 'data: {"type":"response.completed"}\n\n';
 const AUTHORIZATION = `Bearer ${TOKEN}`;
+const responseShape = ({ inspection, ...fields }) => ({ ...fields, inspection: inspection?.inspection });
 const BODY = Buffer.from(JSON.stringify({
   previous_response_id: OUTPUT,
   input: [
@@ -141,7 +142,7 @@ test('joins the upstream path, filters hop headers, and streams byte-identical S
     assert.equal(received.headers[name], undefined, name);
   }
   assert.equal(observedBeforeUpstream, true);
-  assert.deepEqual(observations[1], { seq: 1, phase: 'response', upstreamStatus: 202, reason: null, completed: false });
+  assert.deepEqual(responseShape(observations[1]), { seq: 1, phase: 'response', upstreamStatus: 202, reason: null, completed: false, inspection: 'incomplete' });
 });
 
 test('records a complete three-chunk SSE frame whether the upstream ends or the client closes first', async (t) => {
@@ -171,8 +172,8 @@ test('records a complete three-chunk SSE frame whether the upstream ends or the 
       if (abort && index === parts.length) break;
     }
     assert.deepEqual(received, Buffer.from(parts.join(''), 'utf8'));
-    assert.deepEqual(await observed.promise, {
-      seq: 1, phase: 'response', upstreamStatus: 200, reason: abort ? 'client-aborted' : null, completed: true,
+    assert.deepEqual(responseShape(await observed.promise), {
+      seq: 1, phase: 'response', upstreamStatus: 200, reason: abort ? 'client-aborted' : null, completed: true, inspection: 'ok',
     });
   }
 });
@@ -216,7 +217,7 @@ test('decodes gzip and zstd in memory while forwarding the compressed bytes', as
       calls: [{ name: 'exec_command', argsKeys: ['cmd', 'workdir'], otherArgsKeys: 0 }],
       itemTypes: { function_call_output: 1, function_call: 1 },
     });
-    assert.deepEqual(response, { seq, phase: 'response', upstreamStatus: 204, reason: null, completed: false });
+    assert.deepEqual(responseShape(response), { seq, phase: 'response', upstreamStatus: 204, reason: null, completed: false, inspection: 'not-sse' });
   }
 });
 
@@ -314,7 +315,7 @@ test('returns a fixed 502 for an unreachable upstream', async (t) => {
   const result = await exchange(port, BODY, { authorization: AUTHORIZATION });
   assert.equal(result.status, 502);
   assert.equal(result.body.toString('utf8'), 'Bad Gateway');
-  assert.deepEqual(observations[1], { seq: 1, phase: 'response', upstreamStatus: null, reason: 'upstream-error', completed: false });
+  assert.deepEqual(responseShape(observations[1]), { seq: 1, phase: 'response', upstreamStatus: null, reason: 'upstream-error', completed: false, inspection: 'not-sse' });
   assertPrivate(JSON.stringify({ observations, result: result.body.toString('utf8') }));
 });
 
@@ -331,7 +332,7 @@ test('refuses a WebSocket upgrade with 501 before contacting the upstream', asyn
   assert.equal(result.status, 501);
   assert.equal(forwarded, 0);
   assert.equal(observations[0].decoded.reason, 'websocket-refused');
-  assert.deepEqual(observations[1], { seq: 1, phase: 'response', upstreamStatus: null, reason: 'websocket-refused', completed: false });
+  assert.deepEqual(responseShape(observations[1]), { seq: 1, phase: 'response', upstreamStatus: null, reason: 'websocket-refused', completed: false, inspection: 'not-sse' });
 });
 
 test('fails an upstream protocol switch without opening a tunnel', async (t) => {
@@ -342,7 +343,7 @@ test('fails an upstream protocol switch without opening a tunnel', async (t) => 
   });
   const { port } = await observer(t, upstreamBase, (value) => observations.push(value));
   assert.equal((await exchange(port, BODY, {})).status, 502);
-  assert.deepEqual(observations[1], { seq: 1, phase: 'response', upstreamStatus: null, reason: 'upstream-error', completed: false });
+  assert.deepEqual(responseShape(observations[1]), { seq: 1, phase: 'response', upstreamStatus: null, reason: 'upstream-error', completed: false, inspection: 'not-sse' });
 });
 
 test('validates the upstream scheme and loopback HTTP host before listening', async (t) => {
@@ -351,8 +352,7 @@ test('validates the upstream scheme and loopback HTTP host before listening', as
       name: 'TypeError', message: 'invalid-upstream-base',
     });
   }
-  const { port } = await observer(t, new URL('https://example.test/backend-api/codex'), () => {});
-  assert.ok(port > 0);
+  assert.ok((await observer(t, new URL('https://example.test/backend-api/codex'), () => {})).port > 0);
 });
 
 test('reports an interrupted upstream response once after streaming its first bytes', async (t) => {
@@ -371,7 +371,7 @@ test('reports an interrupted upstream response once after streaming its first by
   const aborted = once(res, 'aborted');
   received.resolve();
   await aborted;
-  assert.deepEqual(observations.slice(1), [{ seq: 1, phase: 'response', upstreamStatus: 200, reason: 'response-aborted', completed: false }]);
+  assert.deepEqual(observations.slice(1).map(responseShape), [{ seq: 1, phase: 'response', upstreamStatus: 200, reason: 'response-aborted', completed: false, inspection: 'incomplete' }]);
 });
 
 test('tolerates a client abort and closes open sockets and the attempt listener', { timeout: 5000 }, async (t) => {
@@ -386,7 +386,7 @@ test('tolerates a client abort and closes open sockets and the attempt listener'
   const res = await receive(send(port), BODY);
   res.destroy();
   await upstreamClosed.promise;
-  assert.deepEqual(observations.slice(1), [{ seq: 1, phase: 'response', upstreamStatus: 200, reason: 'client-aborted', completed: false }]);
+  assert.deepEqual(observations.slice(1).map(responseShape), [{ seq: 1, phase: 'response', upstreamStatus: 200, reason: 'client-aborted', completed: false, inspection: 'not-sse' }]);
 
   const idle = connect(port, '127.0.0.1');
   await once(idle, 'connect');
