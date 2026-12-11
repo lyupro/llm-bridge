@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { exitCodeFor } from '../../src/home/lib/write-meta.mjs';
 import { attaching, fixture, order, run, running } from './attach-fixtures.mjs';
@@ -40,6 +41,7 @@ ${launcherProcessMocks({ worker: 'error', probe: 'marker' })}
 process.exit = (code = 0) => { process.exitCode = code; };
 `;
   const output = mockedLauncher(source, baseArgs('codex-review', repo, orderId, 'worker refusal'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
     LLM_BRIDGE_RUNS_ROOT: runsRoot,
   }, repo);
 

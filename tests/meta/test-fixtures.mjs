@@ -10,6 +10,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempTree } from '../temp-tree.mjs';
 
+/** D50 requires a host upstream before a review launch reaches its probes. */
+export function writeReviewHome(home, config) {
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
+    ...config,
+    reviewUpstream: 'https://chatgpt.com/backend-api/codex',
+  }), 'utf8');
+  return home;
+}
+
 /** Diagnostic text retained as an input for archived-run compatibility cases. */
 export const OK_LOG = 'model: gpt-5.6-sol\nsandbox: workspace-write\ntokens used\n104 098\n';
 

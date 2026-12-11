@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BRAND_HOME } from '../brand-home.mjs';
+import { validateRunConfig } from '../config-validate.mjs';
 import { parseJsonText, readJsonFileSync } from '../json-file.mjs';
 import { writeStatus } from '../meta/run-state.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
@@ -55,6 +56,14 @@ export function reserveRecoveryChild({
   const resumed = readResumeInputs(parentDir);
   if (!resumed.ok) return refuse('inputs-unusable', { reasons: resumed.reasons });
   const { inputs } = resumed;
+  // D50 keeps recovery on the parent's approved destination even if the installed config changed.
+  if (parentOrder.agent === 'codex-review') {
+    try {
+      validateRunConfig(path.join(parentDir, 'worker.json'), { reviewUpstream: parentOrder.review_upstream });
+    } catch {
+      return refuse('inputs-unusable', { reasons: ['review-upstream-missing-or-invalid'] });
+    }
+  }
   const gap = threadFreshnessGap({ meta, status, ...(readSession === undefined ? {} : { readSession }) });
   if (gap !== null) return refuse('thread-not-fresh', gap);
 
@@ -164,6 +173,7 @@ export function reserveRecoveryChild({
     phase: parentOrder.phase, budgetMinutes: budgetMs / 60000,
     silencePolicy: parentOrder.silence_policy, recoveryPolicy: parentOrder.recovery_policy,
     readPromptProtocol: parentOrder.read_prompt_protocol,
+    reviewUpstream: parentOrder.review_upstream,
     scopeNew: parentOrder.scope_new, ...fields, gitRead,
   };
   writeWorkerOrder(childDir, orderFields);

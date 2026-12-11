@@ -120,6 +120,7 @@ test('writes child status first, frozen artifacts and order next, parent link la
     assert.equal(fs.readFileSync(path.join(childDir, 'resume-note.md'), 'utf8'),
       'Automatic continuation of parent after 123456 ms of session silence (Plan_80 B3).');
     assert.deepEqual(order, json(childDir, 'worker.json'));
+    assert.equal(order.review_upstream, null);
     assert.equal(order.budget_minutes * 60000, 1102000);
     for (const key of ['agent', 'slug', 'order_id', 'repo', 'is_git_repo', 'phase',
       'silence_policy', 'recovery_policy', 'scope_new', 'profile', 'read_prompt_protocol']) {

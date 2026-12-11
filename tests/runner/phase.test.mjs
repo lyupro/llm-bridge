@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeTempTree } from '../temp-tree.mjs';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 import { resolveRunPhase } from '../../src/home/lib/runner/preflight.mjs';
@@ -25,8 +26,10 @@ function launch({ budget = 15, phase, overrides, extraConfig, refuse = false, ag
     fs.mkdirSync(home);
     fs.writeFileSync(path.join(repo, 'source.mjs'), 'export default 1;\n');
   }
-  if (overrides || extraConfig) {
-    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...extraConfig, ...(overrides ? { budgets: overrides } : {}) }));
+  if (agent === 'codex-review' || overrides || extraConfig) {
+    const config = { ...extraConfig, ...(overrides ? { budgets: overrides } : {}) };
+    if (agent === 'codex-review') writeReviewHome(home, config);
+    else fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config), 'utf8');
   }
   const { argv: args } = orderInvocation({
       agent, order: { repository: repo, 'order id': 'phase-fixture',

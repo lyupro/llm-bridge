@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
@@ -28,10 +29,11 @@ function fixture(t) {
     await removeTempTree(root);
   });
   const repo = path.join(root, 'repo');
+  const home = writeReviewHome(path.join(root, 'home'));
   const runsRoot = path.join(root, 'runs');
   fs.mkdirSync(repo);
   const project = resolveProjectRunsDir(runsRoot, repo).dir;
-  return { repo, runsRoot, project, children };
+  return { repo, home, runsRoot, project, children };
 }
 
 function runFolders(project) {
@@ -73,7 +75,7 @@ try {
 `;
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
     cwd: tree.repo,
-    env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: tree.runsRoot },
+    env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runsRoot },
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });

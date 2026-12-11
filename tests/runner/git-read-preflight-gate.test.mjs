@@ -10,6 +10,7 @@ import { gitReadPreflightDecision } from '../../src/home/lib/runner/launcher.mjs
 import { GIT_READ_PREFLIGHT_EVIDENCE_FILE } from '../../src/home/lib/runner/git-read-preflight-evidence.mjs';
 import { SANDBOX_PROBE_MARKER } from '../../src/home/lib/runner/sandbox-probe.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 
@@ -83,6 +84,7 @@ test('the preflight refusal uses the registered action with the operator recover
 
 function launch({ root, agent, handshake }) {
   const repo = path.join(root, 'repo');
+  const home = writeReviewHome(path.join(root, 'home'));
   const traceFile = path.join(root, 'calls.txt');
   const build = agent === 'codex-build';
   fs.mkdirSync(repo);
@@ -114,7 +116,7 @@ const { launcher } = await import(${JSON.stringify(launcherUrl)});
 process.exitCode = await launcher(${JSON.stringify(argv)});
 `;
   const output = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: repo, env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs') },
+    cwd: repo, env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs') },
     encoding: 'utf8', timeout: 20_000, windowsHide: true,
   });
   assert.equal(output.status, 0, output.error?.message ?? `${output.stdout}\n${output.stderr}`);

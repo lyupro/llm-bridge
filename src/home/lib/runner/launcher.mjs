@@ -42,6 +42,7 @@ import { publishGitReadBinding } from './git-read-publish.mjs';
 import { GIT_READ_KEY_DELIVERY } from './worker-git-read.mjs';
 import { renderConventions } from './conventions.mjs';
 import { buildLaunchSnapshot } from './launch-snapshot.mjs';
+import { missingReviewUpstreamRefusal } from './launch-payload.mjs';
 import { writeBuildBefore } from './build-evidence.mjs';
 import { writeWorkerOrder } from './worker-order.mjs';
 import { resumeSituationKind } from './resume-launch.mjs';
@@ -188,6 +189,13 @@ export async function launcher(argv = process.argv.slice(2)) {
     // The pass gate lives in pass-gate.mjs, Plan_75 P0.
     const gate = await passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait: claim.release });
     if ('exitCode' in gate) return gate.exitCode;
+    // D50 requires a launch destination before either preflight can spend quota.
+    const { reviewUpstream, ...runEnv } = RUN_ENV;
+    const reviewRefusal = missingReviewUpstreamRefusal(opts.agent, reviewUpstream);
+    if (reviewRefusal) {
+      console.log(withActionRow(reviewRefusal, 'runner-fault'));
+      return EXIT.FAIL;
+    }
     const { taskHash, chain, startedChain, continuationGrant, advisorTask, arbiterInput, retryOf, resumedFrom, resumeInputs } = gate;
     // OW-102 D1: later passes carry the same `scope new:` list, already checked against disk
     // before the first pass could create any of the chain's own files.
@@ -302,7 +310,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     const conventions = resumedFrom ? '' : renderConventions(repoRoot);
     const snapshot = buildLaunchSnapshot({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-      isolationFlags: CLEAN_ENV, runEnv: RUN_ENV, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
+      isolationFlags: CLEAN_ENV, runEnv, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
       reviewScope, conventions,
     });
     for (const { name, bytes, atomicBytes } of snapshot.files) {
@@ -346,7 +354,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       console.log(reply);
       return EXIT.FAIL;
     }
-    writeWorkerOrder(runDir, { ...snapshot.workerOrder, launcherPid: process.pid, gitRead });
+    writeWorkerOrder(runDir, { ...snapshot.workerOrder, launcherPid: process.pid, gitRead, reviewUpstream });
 
     // detached + unref + no stdio: the worker leaves the caller's process group, so a Ctrl+C
     // or a timeout kill aimed at the dispatcher's shell does not reach it, and it holds no

@@ -1,5 +1,6 @@
 /** Computes what one launch hands Codex without writing run artifacts or creating a run folder. */
 import { AGENTS } from '../agents.mjs';
+import { CONFIG_PATH } from '../run-config.mjs';
 import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
 import { arbiterInputSection } from './arbiter-launch.mjs';
 import { codexArgs, runProfile } from './codex-args.mjs';
@@ -8,6 +9,13 @@ import { INSTRUCTIONS } from './prompts.mjs';
 import { questionsFromTexts, questionListLines } from './question-kind.mjs';
 import { resumeLaunchBytes, resumeWorkerFields } from './resume-launch.mjs';
 import { schemaFor } from './schemas.mjs';
+
+export function missingReviewUpstreamRefusal(agent, reviewUpstream) {
+  if (agent !== 'codex-review' || reviewUpstream !== undefined) return null;
+  return `FAIL — ${CONFIG_PATH}: key “reviewUpstream” is required for codex-review. ` +
+    'The seed only reaches new installations. Set it to an https URL, for example https://chatgpt.com/backend-api/codex.\n' +
+    'Run was not started; quota was not spent';
+}
 
 export function buildLaunchPayload({
   opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,

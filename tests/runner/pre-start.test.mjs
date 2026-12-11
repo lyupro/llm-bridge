@@ -15,6 +15,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { baseArgs, mockedLauncher } from './pre-start-fixtures.mjs';
@@ -132,6 +133,7 @@ test('the unsafe-for-cmd refusal records aborted_pre_start', (t) => {
   const source = launcherProcessMocks({ worker: 'forbidden', probe: 'marker' });
 
   const output = mockedLauncher(source, baseArgs('codex-review', repo, 'unsafe-order', 'unsafe refusal'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
     LLM_BRIDGE_RUNS_ROOT: runsRoot,
   }, repo);
 
@@ -150,6 +152,7 @@ const realExit = process.exit;
 process.exit = (code = 0) => { process.exitCode = code; };
 `;
   const output = mockedLauncher(source, baseArgs('codex-review', repo, 'spawn-order', 'worker refusal'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
     LLM_BRIDGE_RUNS_ROOT: runsRoot,
   }, repo);
 
@@ -198,6 +201,7 @@ process.exit = (code = 0) => { process.exitCode = code; };
 `;
 
   const output = mockedLauncher(source, baseArgs('codex-review', repo, 'gate-order', 'gate task'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
     LLM_BRIDGE_RUNS_ROOT: runsRoot,
   }, repo);
 
@@ -227,7 +231,10 @@ test('a folder with a Codex session still sends the same order to the continuati
     tokens_reported: true,
   });
 
-  const output = runner(baseArgs('codex-review', repo, 'gate-order', 'gate task'), { LLM_BRIDGE_RUNS_ROOT: runsRoot }, repo);
+  const output = runner(baseArgs('codex-review', repo, 'gate-order', 'gate task'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
+    LLM_BRIDGE_RUNS_ROOT: runsRoot,
+  }, repo);
 
   assert.equal(output.status, 2, output.stderr);
   assert.match(output.stderr, /`continue:` is required/);
@@ -259,6 +266,7 @@ childProcess.spawn = (command, args = [], options) => {
 };
 `;
   const output = mockedLauncher(source, baseArgs('codex-review', repo, 'signed-out-order', 'codex refusal'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
     LLM_BRIDGE_RUNS_ROOT: runsRoot,
   }, repo);
 
@@ -300,6 +308,7 @@ childProcess.spawn = (command, args = [], options) => {
 };
 `;
   const output = mockedLauncher(source, baseArgs('codex-review', repo, 'codex-order', 'codex refusal'), {
+    LLM_BRIDGE_HOME: writeReviewHome(path.join(root, 'home')),
     LLM_BRIDGE_RUNS_ROOT: runsRoot,
   }, repo);
 

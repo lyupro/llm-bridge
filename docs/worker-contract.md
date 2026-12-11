@@ -20,6 +20,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
   "budget_minutes": 25,
   "git_read": null,
   "read_prompt_protocol": null,
+  "review_upstream": null,
   "silence_policy": {
     "version": 1,
     "role": "build",
@@ -70,18 +71,23 @@ The file is created after all task/schema/snapshot artifacts and before the work
 | `budget_minutes` | always | Run time limit in minutes, resolved once from the configured budget map by `(role, phase)` and frozen into this order. `budgets.mjs` normalizes the role's phase map; the worker uses this value and never rereads the config. When it expires, the worker kills Codex and writes the verdict itself. |
 | `git_read` | binding reference or `null` | Key-free reference to the launch's verified binding record (Plan_85 D32). A missing or `null` value skips activation. |
 | `read_prompt_protocol` | always on fresh launches | The launcher records `READ_PROMPT_PROTOCOL` when it renders a fresh read-only task and `null` for `codex-build` (Plan_85 D29). Manual resumes and automatic recovery children carry the parent's field unchanged. A read-only parent with a missing, invalid, or non-current value is refused before a child folder is created. Start a protected run with a new order id or a `retry:` grant. |
+| `review_upstream` | always | Plan_85 D50 freezes the validated installed `config.json#reviewUpstream` for fresh reviews and manual review resumes. Automatic review recovery copies the parent's frozen value and refuses a missing or invalid value before reserving a child. Other agents record `null`. The upstream is stored only in this order field. |
 | `silence_policy` | always | Versioned policy and calibration evidence resolved from the package-owned agent registry before spawn (Plan_80 S2/E12). Copied verbatim into `meta.json`; the worker reads `threshold_ms` for the silence watchdog, without changing verdict or reply logic. A `null` threshold means not calibrated. See [artifact formats](artifact-formats.md#silence-policy). |
 | `recovery_policy` | always | Recovery policy resolved by the launcher before worker spawn (Plan_80 E15/O2a): `version`, `role`, `phase`, `budget_ms` (positive milliseconds or `null` when uncalibrated), `enabled` (the package switch), `calibration` (evidence record or `null`), `brake` (`key`, `value`, `source`), and `watchdog` (below). Since Plan_80 E25, watchdog `arming` is only `off` or `shadow`, the shadow reason is `stopping-retired`, and `armed_switch` is always `false`, retained only for record compatibility. Copied verbatim into `meta.json`; the worker reads `watchdog.arming` for the silence watchdog, without changing verdict or reply logic. |
 | `scope_new` | always (an empty list if the flag was absent) | Paths from `--scope-new`: files that do not exist at startup and that the run creates. Only for `codex-build`. They are recorded so that months later it remains clear which missing paths were declared intentionally rather than accepted by mistake. |
 | `profile` | always | The worker that was ordered: `model` (empty when nothing is pinned and Codex chooses), `model_source` (`config` or `codex default`), `effort`, and `effort_source` (`request`, `config`, or `fallback`). Recorded apart from `args` because an absent `-m` says nothing on its own — a run that was never given the operator's configured model looked exactly like a run for which none was configured, which is how a pinned profile went unnoticed for three releases (2026-08-26). `meta.json` and the dispatcher reply both read it from here. |
-| `args` | always | Full argv for the Codex command, including the sandbox, output schema, and result path. |
+| `args` | always | Frozen base argv for the Codex command, including the sandbox, output schema, and result path. |
 | `resume` | always | `null` for a fresh run. For a resume run, `{ "thread_id": "<UUID>", "resumed_from": "<failed run folder>", "sandbox_mode": "read-only" }` freezes the thread id, the run folder it continues, and the literal sandbox mode carried by `args`. Only `codex-scout`, `codex-review`, and `codex-advisor` can resume. The worker does not read it; `meta.json` will. |
 
 `args` already contains the decisions about `hooks` and `plugins`, `effort`, directory, schema, and
 result file. The worker never rebuilds `args` from configuration. For an automatic continuation,
 the worker writes the child's order through `reserveRecoveryChild` only from the parent's frozen
-`worker.json`, `env.json` and frozen inputs, never from `config.json`. Both attempts execute the
-arguments in their own saved order.
+`worker.json`, `env.json` and frozen inputs, never from `config.json`. Each attempt starts with
+the base argv in its own saved order.
+
+Under Plan_85 D50, the review worker adds one runner-owned observer provider block at spawn time
+only, using that attempt's own listener port. The block and port are never written to disk.
+W3d1b records the upstream. W3d3/W3e wire the spawn-time behavior.
 
 The launcher resolves `recovery_policy.brake` once per run, before any paid work. Its key is
 `LLM_BRIDGE_AUTO_RECOVERY`: an unset or trimmed-empty value records `value: "on"` and

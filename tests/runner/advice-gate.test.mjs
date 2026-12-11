@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeTempTree } from '../temp-tree.mjs';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation, orderTaskText } from './order-invocation.mjs';
 import { taskPreflight } from '../../src/home/lib/runner/preflight.mjs';
@@ -28,7 +29,7 @@ function fixture() {
   const home = path.join(root, 'home');
   const runs = path.join(repo, 'runs');
   fs.mkdirSync(repo);
-  fs.mkdirSync(home);
+  writeReviewHome(home);
   fs.writeFileSync(path.join(repo, 'source.mjs'), 'export default 1;\n');
   return { root, repo, home, runs };
 }

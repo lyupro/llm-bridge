@@ -13,13 +13,17 @@ import { orderInvocation } from './order-invocation.mjs';
 
 const LAUNCHER = new URL('../../src/home/lib/runner/launcher.mjs', import.meta.url).href;
 const RECORD = 'git-evidence-binding.json';
+const REVIEW_UPSTREAM = 'https://review.example.test/backend';
 
 function launch(agent, { missingHome = false } = {}) {
   const root = makeTempTree('launcher-git-read-');
   const repo = path.join(root, 'repo');
   const home = path.join(root, 'home');
   fs.mkdirSync(repo);
-  if (!missingHome) fs.mkdirSync(home);
+  fs.mkdirSync(home);
+  if (agent === 'codex-review') {
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ reviewUpstream: REVIEW_UPSTREAM }), 'utf8');
+  }
   const init = spawnSync('git', ['init', '--quiet'], { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(init.status, 0, init.stderr || init.error?.message);
   fs.writeFileSync(path.join(repo, 'source.mjs'), 'export default 1;\n', 'utf8');
@@ -29,8 +33,19 @@ function launch(agent, { missingHome = false } = {}) {
   });
   const source = `
 import childProcess from 'node:child_process';
+import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 ${launcherProcessMocks({ worker: missingHome ? 'forbidden' : 'spawn', probe: 'marker' })}
+// Let the launcher load the installed D50 setting before simulating a lost binding home.
+if (${missingHome}) {
+  const log = console.log;
+  console.log = (line) => {
+    if (line.startsWith('RUN=')) {
+      fs.renameSync(${JSON.stringify(home)}, ${JSON.stringify(path.join(root, 'lost-home'))});
+    }
+    log(line);
+  };
+}
 syncBuiltinESMExports();
 const { launcher } = await import(${JSON.stringify(LAUNCHER)});
 try { process.exitCode = await launcher(${JSON.stringify(argv)}); }
@@ -58,6 +73,7 @@ test('review orders the worker with the digest of the published Git-read binding
   const recordFile = path.join(dir, RECORD);
   const bytes = fs.readFileSync(recordFile);
   const worker = readJsonFileSync(path.join(dir, 'worker.json'));
+  assert.equal(worker.review_upstream, REVIEW_UPSTREAM);
   assert.equal(worker.git_read.record_file, recordFile);
   assert.equal(worker.git_read.digest, createHash('sha256').update(bytes).digest('hex'));
   assert.equal(worker.git_read.delivery.enabled, false);

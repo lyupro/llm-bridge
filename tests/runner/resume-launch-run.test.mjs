@@ -165,6 +165,7 @@ test('advise resume launches frozen bytes, profile, repository cwd and the full 
     thread_id: thread, resumed_from: path.basename(advise.dir), sandbox_mode: 'read-only',
   });
   assert.deepEqual(resumed.worker.profile, advise.worker.profile);
+  assert.equal(resumed.worker.review_upstream, null);
   assert.equal(resumed.worker.args[resumed.worker.args.indexOf('-m') + 1], advise.worker.profile.model);
   assert.ok(resumed.worker.args.includes(`model_reasoning_effort=${advise.worker.profile.effort}`));
   assert.equal(resumed.worker.budget_minutes, 35);

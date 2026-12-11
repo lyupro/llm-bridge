@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeTempTree } from '../temp-tree.mjs';
+import { writeReviewHome } from '../meta/test-fixtures.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
@@ -138,7 +139,8 @@ for (const [cause, variant, exit] of [
     const runs = path.join(root, 'runs');
     const home = path.join(root, 'home');
     fs.mkdirSync(repo);
-    fs.mkdirSync(home);
+    if (cause === 'scope') fs.mkdirSync(home);
+    else writeReviewHome(home);
     const project = resolveProjectRunsDir(runs, repo).dir;
     const orderId = 'action-fixture';
     if (cause === 'detached') {
@@ -245,7 +247,7 @@ for (const cause of ['command transport', 'worker spawn']) {
     const runs = path.join(root, 'runs');
     const home = path.join(root, 'home');
     fs.mkdirSync(repo);
-    fs.mkdirSync(home);
+    writeReviewHome(home);
     const { argv } = orderInvocation({
       agent: 'codex-review', order: { repository: repo, 'order id': 'failure-action' },
       task: 'Inspect the pre-start failure fixture.', dir: root,
