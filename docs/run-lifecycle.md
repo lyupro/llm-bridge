@@ -210,7 +210,8 @@ complete job before detaching from the launcher.
     `repository-identity.json`.
     Refusals before the folder exists do no Git work for this capture. A failure to publish a
     registration record stops the launch before the `RUN=` line or worker order. After registration,
-    stdout receives the line `RUN=<directory> order-id=<id>`. The order id travels with the folder
+    stdout receives `RUN=<directory> order-id=<id>[ run-id=<id>]`, with the trailing `run-id` only
+    when the attempt has a recorded ID. The order id travels with the folder
     so a reply naming a run can be checked against the order that was placed.
 12. On an unmarked attempt, the launcher records an unsafe `cmd.exe` argument, a handoff refusal,
     or a worker spawn failure through `meta.json` and `status.json` with status `FAIL` and state
@@ -306,15 +307,17 @@ directory creation, immediately after finding the chain and before the missing-g
   with a `continue:` or `retry:` header grant and whenever
   either task hash is unknown, so runs older than the `task_hash` field keep attaching as they did.
 - **There is no `reply.txt`, and the pid is alive** — the invocation prints
-  `ATTACH=<directory> order-id=<id> started=<time>`, waits for `reply.txt`, and prints it. The next line states
+  `ATTACH=<directory> order-id=<id> started=<time>[ run-id=<id>]` and then waits for `reply.txt` and
+  prints it. The trailing `run-id` appears only when the attempt has a recorded ID. The next line states
   that the run is already in progress, no new work was started, and this invocation is waiting for its
   verdict. When `reply.txt` already exists, the next line instead says this is the answer from the
   previous run and no new work was started. Codex is not invoked and quota is not spent. An interrupted
   repeat damages nothing: the next invocation attaches to the same run. Before waiting, the attaching
   invocation gives up the claim through `beforeWait`, because the worker needs it to admit itself.
 - **There is no `reply.txt`, the pid is alive, and `--no-wait` was passed** — the invocation prints
-  `ATTACH=<directory> order-id=<id> started=<time>`, reports how long the run has been in progress, and returns exit
-  code `4` immediately. This is a call outcome, not a run status; a later ordinary repeat still waits
+  `ATTACH=<directory> order-id=<id> started=<time>[ run-id=<id>]` and reports how long the run has been
+  in progress before returning exit code `4` immediately. The trailing `run-id` appears only when the
+  attempt has a recorded ID. This is a call outcome, not a run status; a later ordinary repeat still waits
   for and returns the saved verdict.
 - **No run exists for this order label and `--no-wait` was passed** — the invocation reports that no
   run exists and returns exit code `4`. It never creates a run directory or invokes Codex.

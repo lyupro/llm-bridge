@@ -308,10 +308,11 @@ reword it inside a sentence. Code fences do not exempt such lines. Other prose t
 with a label remains task text. These rules apply to `--task-file`; the producer's
 `order-gate.mjs` hook applies the same refusal.
 
-On a safe `attach`, the first line is `ATTACH=<directory> order-id=<id> started=<time>`. For a saved
-reply, the next line says that it printed the answer from the previous run and no new work was started. For a
-live run, it says the run is already in progress, no new work was started, and this invocation is
-waiting for its verdict.
+On a safe `attach`, the first line is `ATTACH=<directory> order-id=<id> started=<time>[ run-id=<id>]`.
+The optional `run-id` appears only when the attempt has a recorded ID and supplies the `<runId>` for
+`llm-bridge runs show`. For a saved reply, the next line says that it printed the answer from the
+previous run and no new work was started. For a live run, it says the run is already in progress,
+no new work was started, and this invocation is waiting for its verdict.
 
 An order id names one task. When the id already belongs to a run whose task-body hash differs, the runner
 refuses with exit code `2` before printing anything from that run: it names the folder that owns the
@@ -377,9 +378,11 @@ The runner consists of two processes:
 - launcher checks arguments and the environment, creates the directory, and starts worker;
 - detached worker invokes Codex, writes post-run snapshots, computes the verdict, and creates the response.
 
-Launcher prints `RUN=<path> order-id=<id>` and waits for `reply.txt`, but interrupting it does not interrupt
-worker during normal process termination or a timeout in the calling shell. Worker does not depend
-on the dispatcher's stdout and closes the run with artifacts itself. Killing the entire process
+Launcher prints `RUN=<path> order-id=<id>[ run-id=<id>]` and waits for `reply.txt`.
+The optional `run-id` appears only when the attempt has a recorded ID and supplies the `<runId>` for
+`llm-bridge runs show`. Interrupting the launcher does not interrupt the worker during normal process
+termination or a timeout in the calling shell. Worker does not depend on the dispatcher's stdout and
+closes the run with artifacts itself. Killing the entire process
 tree can terminate both halves; the next run will mark the remaining unclosed run as `abandoned`.
 
 ## Artifacts
@@ -455,6 +458,13 @@ project total—known values are counted.
 Each run row in `llm-bridge projects <project> --json` includes `path`, the absolute run folder,
 alongside its `run` name. Use that address to read artifacts rather than deriving the run root
 from the package's installation directory; the store may be elsewhere.
+
+Under row protocol `2`, each run row also carries `schema` (always `1`), `runId`, `orderId`,
+`lifecycle`, `outcome`, `outcomeReason`, `endCause`, and `repositoryIdentity`. With a valid stored
+settlement, the seven attempt fields come from the same record that `llm-bridge runs show` prints.
+Otherwise, they are derived from the available evidence in the run folder. A sealed row's `order_id` is the order
+from that record, and `--order` uses it to select sealed rows. If the package and installed home
+use different row protocols, the command prints `Run llm-bridge update`.
 
 `llm-bridge runs show` prints the stored `settlement.json` (version 1 or 2) byte for byte.
 It exits 1 if the project is unknown, no folder has that `runId`, two or more folders share
