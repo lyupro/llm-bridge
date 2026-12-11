@@ -23,8 +23,8 @@ import { readJsonFileSync } from './json-file.mjs';
 
 const ACTIVATION_FILE = '.live-catalog-activation.json';
 const SNAPSHOT_FILE = '.live-catalog.json';
-const SCHEMA = 1;
-const MAX_ENTRIES = 1_024;
+export const SCHEMA = 1;
+export const MAX_ENTRIES = 1_024;
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasGeneration = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -36,20 +36,19 @@ function readFailure(record, error) {
   return `${record} is unreadable (${error.code ?? 'read failed'})`;
 }
 
-function validLocator(locator) {
+export function validLocator(locator) {
   if (typeof locator !== 'string' || /[\\:<>"|?*\u0000-\u001f]/.test(locator)) return false;
   const segments = locator.split('/');
   // Windows can normalize trailing dots and spaces, including variants of dot segments.
   return segments.length === 2 && segments.every((segment) => segment && !/[. ]$/.test(segment));
 }
 
-function readSnapshot(root, generation) {
-  let snapshot;
-  try {
-    snapshot = readJsonFileSync(path.join(root, SNAPSHOT_FILE));
-  } catch (error) {
-    return unknown(readFailure('catalog snapshot', error));
-  }
+export function catalogChecksum(entries) {
+  const canonical = JSON.stringify(entries.map(({ locator, registrationIdentity }) => [locator, registrationIdentity ?? null]));
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+export function validateLiveCatalogSnapshot(snapshot, generation) {
   if (!isRecord(snapshot) || !Number.isSafeInteger(snapshot.schema)) {
     return unknown('catalog snapshot is malformed');
   }
@@ -64,6 +63,7 @@ function readSnapshot(root, generation) {
   }
 
   const entries = [];
+  const locators = new Set();
   for (const [index, entry] of snapshot.entries.entries()) {
     if (!isRecord(entry)) return unknown(`catalog entry ${index + 1} is malformed`);
     const { locator, registrationIdentity } = entry;
@@ -71,14 +71,24 @@ function readSnapshot(root, generation) {
     if (registrationIdentity !== undefined && registrationIdentity !== null && typeof registrationIdentity !== 'string') {
       return unknown(`catalog entry ${index + 1} has an invalid registration identity`);
     }
+    if (locators.has(locator)) return unknown(`catalog entry ${index + 1} has a duplicate locator: ${locator}`);
+    locators.add(locator);
     entries.push(Object.freeze(registrationIdentity === undefined ? { locator } : { locator, registrationIdentity }));
   }
-  const canonical = JSON.stringify(entries.map(({ locator, registrationIdentity }) => [locator, registrationIdentity ?? null]));
-  const checksum = createHash('sha256').update(canonical, 'utf8').digest('hex');
-  if (snapshot.checksum !== checksum) return unknown('catalog checksum mismatch');
+  if (snapshot.checksum !== catalogChecksum(entries)) return unknown('catalog checksum mismatch');
 
   if (entries.length === 0) return Object.freeze({ coverage: 'idle', generation });
   return Object.freeze({ coverage: 'candidates', generation, entries: Object.freeze(entries) });
+}
+
+function readSnapshot(root, generation) {
+  let snapshot;
+  try {
+    snapshot = readJsonFileSync(path.join(root, SNAPSHOT_FILE));
+  } catch (error) {
+    return unknown(readFailure('catalog snapshot', error));
+  }
+  return validateLiveCatalogSnapshot(snapshot, generation);
 }
 
 export function readLiveCatalog(root) {

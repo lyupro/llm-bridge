@@ -142,6 +142,17 @@ test('a valid checksum cannot authorize invalid or escaping project/run locators
   }
 });
 
+test('a valid checksum cannot authorize duplicate locators', () => {
+  const root = managedRoot();
+  writeJson(root, SNAPSHOT, withChecksum([
+    { locator: 'demo/run' },
+    { locator: 'demo/run', registrationIdentity: null },
+  ]));
+  assert.deepEqual(readLiveCatalog(root), {
+    coverage: 'unknown', reason: 'catalog entry 2 has a duplicate locator: demo/run',
+  });
+});
+
 test('the v1 ceiling admits 1,024 entries and refuses overflow without truncation', () => {
   const root = managedRoot();
   const entries = Array.from({ length: 1_024 }, (_, index) => ({ locator: `project/run-${index}` }));
