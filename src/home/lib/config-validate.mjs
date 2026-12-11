@@ -6,6 +6,7 @@ import { isCodexFamilyWord } from './codex-model-family.mjs';
 const BUDGET_KEY = 'budgets';
 export const ROLES = Object.values(AGENTS).map(({ role }) => role);
 const RETENTION_KEY = 'retention';
+const REVIEW_UPSTREAM_KEY = 'reviewUpstream';
 const RETENTION_FIELDS = ['enabled', 'days'];
 const DEFAULT_RETENTION = { enabled: true, days: 30 };
 
@@ -74,7 +75,7 @@ const PROFILE_KEYS = ['model', 'effort', 'speed', 'family'];
  * two languages. English is the default because the package is read by strangers.
  */
 const STRING_KEYS = ['answerLanguage'];
-const KEYS = [...SWITCH_KEYS, ...LIST_KEYS, ...OBJECT_KEYS, ...STRING_KEYS, BUDGET_KEY, RETENTION_KEY];
+const KEYS = [...SWITCH_KEYS, ...LIST_KEYS, ...OBJECT_KEYS, ...STRING_KEYS, BUDGET_KEY, RETENTION_KEY, REVIEW_UPSTREAM_KEY];
 
 function readRetention(file, value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -106,6 +107,26 @@ function readRetention(file, value) {
   return { enabled: true, days: value.days };
 }
 
+function readReviewUpstream(file, value) {
+  let url;
+  if (typeof value === 'string') {
+    try {
+      url = new URL(value);
+    } catch {
+      // Report malformed URLs with the same file and key context as other config errors.
+    }
+  }
+  // Plan_85 D50: validate the observer's destination before launch can spend review quota.
+  // Check delimiters in the serialized URL because search and hash hide empty suffixes.
+  if (!url || url.protocol !== 'https:' || !url.hostname || url.username || url.password || /[?#]/.test(url.href)) {
+    throw new Error(
+      `${file}: key “${REVIEW_UPSTREAM_KEY}” must be an https URL without credentials, query or fragment, ` +
+        `not ${JSON.stringify(value)}`,
+    );
+  }
+  return url.href.replace(/\/$/, '');
+}
+
 export function validateRunConfig(file, parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${file} must contain an object like {"hooks": false, "plugins": false}`);
@@ -131,6 +152,11 @@ export function validateRunConfig(file, parsed) {
     }
     if (key === RETENTION_KEY) {
       config[key] = readRetention(file, value);
+      continue;
+    }
+    // Plan_85 D50: old installations keep their file, so leave a missing upstream for launch to refuse.
+    if (key === REVIEW_UPSTREAM_KEY) {
+      config[key] = readReviewUpstream(file, value);
       continue;
     }
     if (LIST_KEYS.includes(key)) {

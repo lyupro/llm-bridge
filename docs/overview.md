@@ -627,6 +627,13 @@ The `config.json` file belongs to the host, not the package: the installer creat
 with default values and never touches it again—not during `install --force`, `update`, or
 `uninstall`. Configured profiles survive package updates.
 
+`reviewUpstream` sets the approved HTTPS upstream for the review loopback observer
+([Plan_85 D50](plans/Plan_85-codex-host.md)). New installations seed
+`https://chatgpt.com/backend-api/codex`. Existing installations must add the key to their host
+`config.json`. Once W3d launch wiring lands, a missing or invalid value will refuse a review
+launch before it spends quota. The URL must have a hostname and contain no credentials, query
+or fragment.
+
 The file a run reads is always the host one. `src/home/lib/brand-home.mjs` is the single resolver of
 that path—`LLM_BRIDGE_HOME` when set, otherwise `~/.lyupro/.llm-bridge/`—and both the CLI and the
 runner ask it rather than deriving a path of their own. Until 2026-08-26 the runner built the path

@@ -1,6 +1,7 @@
 {
   "hooks": false,
   "plugins": false,
+  "reviewUpstream": "https://chatgpt.com/backend-api/codex",
   "retention": {
     "enabled": true,
     "days": 30
