@@ -16,6 +16,7 @@ import { makeTempTree } from './temp-tree.mjs';
 
 test('publishes the marker and a record through the registered atomic writer', () => {
   const root = path.join(makeTempTree('occupancy-writer-'), 'occupancy');
+  fs.mkdirSync(root);
   const writer = createOccupancyWriter({ root });
   const treeKey = '1234567890abcdef'.repeat(4);
   const marker = buildOccupancyMarker({ treeKeys: [treeKey] });
@@ -29,7 +30,7 @@ test('publishes the marker and a record through the registered atomic writer', (
   const recordName = occupancyRecordFile(treeKey);
   for (const [name, value] of [[OCCUPANCY_MARKER_FILE, marker], [recordName, record]]) {
     const file = path.join(root, name);
-    writeHomeJsonAtomic(writer, 'occupancy', file, value);
+    writeHomeJsonAtomic(writer, 'occupancy', file, value, { parent: 'existing' });
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), value);
   }
   assert.deepEqual(fs.readdirSync(root).sort(), [OCCUPANCY_MARKER_FILE, recordName].sort());
@@ -47,7 +48,8 @@ test('refuses other ids, undeclared names and paths outside the root before writ
     ['occupancy', path.join(tree, OCCUPANCY_MARKER_FILE)],
   ];
   for (const [id, file] of attempts) {
-    assert.throws(() => writeHomeJsonAtomic(writer, id, file, {}), { code: 'EHOMEREGISTRY' });
+    const options = id === 'occupancy' ? { parent: 'existing' } : undefined;
+    assert.throws(() => writeHomeJsonAtomic(writer, id, file, {}, options), { code: 'EHOMEREGISTRY' });
   }
   assert.throws(() => writer.mkdirSync('config', root), { code: 'EHOMEREGISTRY' });
   assert.throws(() => writer.mkdirSync('occupancy', path.join(root, 'nested')), { code: 'EHOMEREGISTRY' });

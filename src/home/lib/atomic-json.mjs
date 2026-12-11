@@ -32,13 +32,13 @@ export function flushDirectory(directory, operations) {
   }
 }
 
-export function publishJsonAtomic(file, record, operations) {
-  return publishAtomic(file, `${JSON.stringify(record, null, 2)}\n`, operations);
+export function publishJsonAtomic(file, record, operations, parent) {
+  return publishAtomic(file, `${JSON.stringify(record, null, 2)}\n`, operations, parent);
 }
 
-function publishAtomic(file, contents, operations) {
+function publishAtomic(file, contents, operations, parent = 'create') {
   const directory = path.dirname(file);
-  operations.mkdir(directory, { recursive: true });
+  if (parent === 'create') operations.mkdir(directory, { recursive: true });
 
   let temporary;
   let descriptor;
@@ -100,13 +100,21 @@ export const descriptorOperations = {
   platform: process.platform,
 };
 
-export function writeHomeJsonAtomic(writer, id, file, record) {
+export function writeHomeJsonAtomic(writer, id, file, record, { parent = 'create' } = {}) {
+  if (parent !== 'create' && parent !== 'existing') {
+    throw new TypeError("Atomic JSON parent mode must be 'create' or 'existing'");
+  }
+  // OW-098 D46: occupancy publication must never create the store directory.
+  if (id === 'occupancy' && parent !== 'existing') {
+    throw new TypeError("Occupancy JSON publication requires parent: 'existing'");
+  }
   // Plan_65 B2: `state/` is shared by artifacts, so validate the file before mkdir can create it.
   writer.assertArtifact(id, file);
-  return publishJsonAtomic(file, record, homeOperations(writer, id));
+  return publishJsonAtomic(file, record, homeOperations(writer, id), parent);
 }
 
 export function writeHomeBytesAtomic(writer, id, file, bytes, operations) {
+  if (id === 'occupancy') throw new TypeError('Occupancy publication requires JSON');
   writer.assertArtifact(id, file);
   return publishAtomic(file, bytes, homeOperations(writer, id, operations));
 }

@@ -105,7 +105,9 @@ test('occupancy uses the inventoried atomic operations and requires its own writ
   const root = path.join(tree, 'brand');
   const writer = createHomeWriter({ root });
   for (const name of [OCCUPANCY_MARKER_FILE, occupancyRecordFile('a'.repeat(64))]) {
-    assert.throws(() => writeHomeJsonAtomic(writer, artifact, path.join(root, name), {}), { code: 'EHOMEREGISTRY' });
+    assert.throws(() => writeHomeJsonAtomic(writer, artifact, path.join(root, name), {}, { parent: 'existing' }), {
+      code: 'EHOMEREGISTRY',
+    });
   }
   assert.throws(() => writer.mkdirSync(artifact, root), { code: 'EHOMEREGISTRY' });
   assert.equal(fs.existsSync(root), false);

@@ -3,23 +3,62 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHomeWriter } from '../src/home/lib/home-write.mjs';
-import { publishJsonAtomic, writeHomeJsonAtomic, writeRunBytesAtomic, writeRunJsonAtomic } from '../src/home/lib/atomic-json.mjs';
+import {
+  publishJsonAtomic,
+  writeHomeBytesAtomic,
+  writeHomeJsonAtomic,
+  writeRunBytesAtomic,
+  writeRunJsonAtomic,
+} from '../src/home/lib/atomic-json.mjs';
 import { withTempTree } from './temp-tree.mjs';
 
 function assertNoTemporary(directory) {
   assert.equal(fs.readdirSync(directory).some((name) => name.endsWith('.tmp')), false);
 }
 
-test('the home atomic writer publishes through its artifact id and removes its temporary', async () => {
-  await withTempTree('atomic-json-home-', async (tree) => {
+for (const options of [undefined, { parent: 'create' }]) {
+  test(`home JSON publication creates the parent in ${options ? 'explicit create' : 'default'} mode`, async () => {
+    await withTempTree('atomic-json-home-', async (tree) => {
+      const root = path.join(tree, 'home');
+      const writer = createHomeWriter({ root });
+      const file = path.join(root, 'state', 'handback-witness.json');
+      const record = { host: 'codex', seen: true };
+      writeHomeJsonAtomic(writer, 'handback-witness', file, record, options);
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), record);
+      assertNoTemporary(path.dirname(file));
+    });
+  });
+}
+
+test('existing mode propagates the exclusive open error and leaves a missing parent absent', async () => {
+  await withTempTree('atomic-json-existing-', async (tree) => {
     const root = path.join(tree, 'home');
     const writer = createHomeWriter({ root });
     const file = path.join(root, 'state', 'handback-witness.json');
-    const record = { host: 'codex', seen: true };
-    writeHomeJsonAtomic(writer, 'handback-witness', file, record);
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), record);
-    assertNoTemporary(path.dirname(file));
+    assert.throws(
+      () => writeHomeJsonAtomic(writer, 'handback-witness', file, {}, { parent: 'existing' }),
+      { code: 'ENOENT', syscall: 'open' },
+    );
+    assert.deepEqual(fs.readdirSync(tree), []);
   });
+});
+
+test('home JSON publication rejects unknown parent modes before calling the writer', (t) => {
+  const called = t.mock.fn();
+  const writer = { assertArtifact: called, mkdirSync: called, openSync: called };
+  for (const id of ['handback-witness', 'occupancy']) {
+    assert.throws(() => writeHomeJsonAtomic(writer, id, 'artifact.json', {}, { parent: 'unknown' }), TypeError);
+  }
+  assert.equal(called.mock.callCount(), 0);
+});
+
+test('occupancy requires existing mode and JSON before calling the writer', (t) => {
+  const called = t.mock.fn();
+  const writer = { assertArtifact: called, mkdirSync: called, openSync: called };
+  assert.throws(() => writeHomeJsonAtomic(writer, 'occupancy', 'artifact.json', {}), TypeError);
+  assert.throws(() => writeHomeJsonAtomic(writer, 'occupancy', 'artifact.json', {}, { parent: 'create' }), TypeError);
+  assert.throws(() => writeHomeBytesAtomic(writer, 'occupancy', 'artifact.json', Buffer.from('{}')), TypeError);
+  assert.equal(called.mock.callCount(), 0);
 });
 
 test('a failed home rename rethrows and removes its temporary', async () => {
@@ -139,6 +178,13 @@ test('publication writes, flushes and closes the whole UTF-8 record before repla
   ]);
   assert.ok(temporary.startsWith(`${rig.file}.`));
   assert.ok(temporary.endsWith('.tmp'));
+});
+
+test('publication in existing mode never calls mkdir', () => {
+  const rig = publicationRig();
+  publishJsonAtomic(rig.file, nextRecord, rig.operations, 'existing');
+  assertPublished(rig, nextBytes);
+  assert.deepEqual(rig.trace.map(([name]) => name), ['open', 'write', 'fsync', 'close', 'rename']);
 });
 
 for (const collisions of [1, 3]) {
