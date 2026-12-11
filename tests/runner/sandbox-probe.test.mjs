@@ -12,6 +12,7 @@ import {
 } from '../../src/home/lib/runner/sandbox-probe.mjs';
 
 const repo = 'C:\\repository with spaces & punctuation';
+const codex = { executable: '//fixture/share/fake bin/codex.cmd', versionLine: 'codex-cli fixture' };
 const success = { status: 0, stdout: `${MARKER}\r\n` };
 const failure = { status: 1 };
 const version = { status: 0, stdout: 'codex-cli fixture' };
@@ -43,7 +44,7 @@ function fixture(replies) {
 async function probe(replies, options = {}) {
   return withTempTree('sandbox-probe-', async (codexHome) => {
     const { run, calls } = fixture(replies);
-    const result = await probeSandbox({ agent: 'codex-scout', repo, platform: 'win32', codexHome,
+    const result = await probeSandbox({ agent: 'codex-scout', repo, codex, platform: 'win32', codexHome,
       witness: async () => ({ status: 'observed' }), ...options, run });
     if (result.outcome !== 'dead') assert.equal(Object.hasOwn(result, 'diagnosis'), false);
     return { result, calls };
@@ -80,7 +81,7 @@ for (const [agent, mode] of [
     assert.equal(result.attempts[0].marker, true);
     assert.equal(calls[0].command, process.env.ComSpec || 'cmd.exe');
     assert.deepEqual(calls[0].args, ['/d', '/s', '/c',
-      `"codex sandbox -c windows.sandbox=elevated ${UTF8_SHELL_POLICY.join(' ')} -c sandbox_mode=${mode} -- cmd /d /c echo ${MARKER}"`]);
+      `""${codex.executable}" sandbox -c windows.sandbox=elevated ${UTF8_SHELL_POLICY.join(' ')} -c sandbox_mode=${mode} -- cmd /d /c echo ${MARKER}"`]);
     assert.deepEqual(calls[0].options, {
       windowsVerbatimArguments: true, windowsHide: true,
       cwd: repo, encoding: 'utf8', timeout: 30_000,
@@ -94,7 +95,7 @@ test('unknown and missing roles fail before any process is started', async () =>
   for (const agent of ['codex-unknown', undefined]) {
     assert.throws(() => sandboxModeFor(agent), /unknown agent/);
     const { run, calls } = fixture({});
-    await assert.rejects(() => probeSandbox({ agent, repo, platform: 'win32', run }), /unknown agent/);
+    await assert.rejects(() => probeSandbox({ agent, repo, codex, platform: 'win32', run }), /unknown agent/);
     assert.equal(calls.length, 0);
   }
 });
@@ -112,10 +113,11 @@ test('two failed sandbox forms and a live CLI prove dead, with the supplied time
   assertAttempts(result, calls, ['flagged', 'control', 'version']);
   assert.deepEqual(result.attempts.map(({ status, marker }) => [status, marker]),
     [[1, false], [1, false], [0, false]]);
-  assert.deepEqual(calls[1].args, ['/d', '/s', '/c', `"codex sandbox -- cmd /d /c echo ${MARKER}"`]);
-  assert.deepEqual(calls[2].args, ['/d', '/s', '/c', '"codex --version"']);
+  assert.deepEqual(calls[1].args, ['/d', '/s', '/c', `""${codex.executable}" sandbox -- cmd /d /c echo ${MARKER}"`]);
+  assert.deepEqual(calls[2].args, ['/d', '/s', '/c', `""${codex.executable}" --version"`]);
   for (const call of calls) {
     assert.equal(call.command, process.env.ComSpec || 'cmd.exe');
+    assert.ok(call.args[3].startsWith(`""${codex.executable}"`));
     assert.equal(call.options.cwd, repo);
     assert.equal(call.options.encoding, 'utf8');
     assert.equal(call.options.timeout, 1234);
@@ -191,7 +193,10 @@ test('a flagged marker needs exit zero and cannot override an interrupted attemp
   }
 });
 
-test('darwin is skipped immediately without running or validating an unused role', async () => {
+test('darwin requires the Codex identity but skips without running or validating an unused role', async () => {
+  await assert.rejects(probe({}, { platform: 'darwin', codex: undefined }), {
+    name: 'TypeError', message: 'probeSandbox requires the Codex identity from the availability check',
+  });
   const { result, calls } = await probe({}, { platform: 'darwin', agent: 'codex-unknown', repo: undefined,
     codexHome: path.join(repo, 'nonexistent-codex-home'),
     clock: () => { throw new Error('skipped platforms must not snapshot logs'); } });
@@ -210,7 +215,7 @@ test('Linux is judged with direct POSIX commands for every form', async () => {
     ['sandbox', '--', 'echo', MARKER], ['--version'],
   ]);
   for (const call of calls) {
-    assert.equal(call.command, 'codex');
+    assert.equal(call.command, codex.executable);
     assert.deepEqual(call.options, { cwd: '/repository with spaces', encoding: 'utf8', timeout: 30_000 });
   }
   const alive = await probe({ flagged: success }, { platform: 'linux', agent: 'codex-build', repo: '/repo' });
@@ -302,15 +307,16 @@ test('codexSpawnSpec passes a pinned POSIX path and the original arguments direc
   assert.equal(spec.args, args);
 });
 
-test('a promise-returning injected run still proves the sandbox alive', async () => {
+test('a promise-returning run proves the sandbox alive and the witness receives the same Codex identity', async () => {
   await withTempTree('sandbox-probe-async-', async (codexHome) => {
     const { run, calls } = fixture({ flagged: success });
     const result = await probeSandbox({
-      agent: 'codex-scout', repo, platform: 'win32', codexHome,
-      witness: async () => ({ status: 'observed' }),
+      agent: 'codex-scout', repo, codex, platform: 'win32', codexHome,
+      witness: async (options) => ({ status: options.codex === codex ? 'observed' : 'mismatch' }),
       run: (...args) => Promise.resolve(run(...args)),
     });
     assert.equal(result.outcome, 'alive');
+    assert.equal(result.witness.status, 'observed');
     assert.equal(Object.hasOwn(result, 'diagnosis'), false);
     assertAttempts(result, calls, ['flagged']);
   });
@@ -322,7 +328,7 @@ test('a log error appended during the flagged attempt supplies the shared diagno
   await withTempTree('sandbox-probe-fresh-', async (codexHome) => {
     const log = logFixture(codexHome);
     const { run, calls } = fixture({ flagged: failure, control: failure, version });
-    const result = await probeSandbox({ agent: 'codex-scout', repo, platform: 'win32', codexHome,
+    const result = await probeSandbox({ agent: 'codex-scout', repo, codex, platform: 'win32', codexHome,
       clock: () => now, run: (...args) => {
         const response = run(...args);
         if (calls.at(-1).form === 'flagged') fs.appendFileSync(log, `${locked}\n`);

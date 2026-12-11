@@ -18,8 +18,11 @@ const SCRIPT = `Write-Output ('${MARKER}' + $env:PYTHONUTF8); `
   + `} else { Write-Output '${NO_PYTHON}' }`;
 
 export async function witnessSandboxUtf8({
-  agent, repo, platform = process.platform, run = spawnCaptured, timeoutMs = 15_000,
+  agent, repo, codex, platform = process.platform, run = spawnCaptured, timeoutMs = 15_000,
 }) {
+  if (typeof codex?.executable !== 'string' || !codex.executable) {
+    throw new TypeError('witnessSandboxUtf8 requires the Codex identity from the availability check');
+  }
   // Only Windows has live evidence for this defect; other platforms are not judged.
   if (platform !== 'win32') return { status: 'skipped' };
   const started = performance.now();
@@ -28,8 +31,8 @@ export async function witnessSandboxUtf8({
   try {
     const args = ['sandbox', ...runSandboxArgs(platform), '-c', `sandbox_mode=${sandboxModeFor(agent)}`,
       '--', 'powershell.exe', '-NoProfile', '-Command', SCRIPT];
-    if (unsafeForCmd(args)) return observation;
-    const spec = codexSpawnSpec(args, platform);
+    if (unsafeForCmd(args, codex.executable)) return observation;
+    const spec = codexSpawnSpec(args, platform, codex.executable);
     const result = await run(spec.command, spec.args, {
       ...spec.options, cwd: repo, encoding: 'utf8', timeout: timeoutMs,
     });

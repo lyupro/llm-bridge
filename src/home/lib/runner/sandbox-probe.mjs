@@ -31,10 +31,13 @@ function inconclusiveReason(result, form) {
 }
 
 export async function probeSandbox({
-  agent, repo, platform = process.platform, run = spawnCaptured, timeoutMs = 30_000,
+  agent, repo, codex, platform = process.platform, run = spawnCaptured, timeoutMs = 30_000,
   codexHome = resolveCodexHome(), clock = () => new Date(),
   witness = witnessSandboxUtf8,
 }) {
+  if (typeof codex?.executable !== 'string' || !codex.executable) {
+    throw new TypeError('probeSandbox requires the Codex identity from the availability check');
+  }
   if (!PROBED_PLATFORMS.has(platform)) return { outcome: 'skipped' };
   const sandbox = sandboxModeFor(agent);
   if (typeof repo !== 'string' || !repo) throw new Error(orderDiagnosticMessage('sandbox-probe-repository-required'));
@@ -65,7 +68,7 @@ export async function probeSandbox({
     return result;
   };
   const attempt = async (form, args) => {
-    const spec = codexSpawnSpec(args, platform);
+    const spec = codexSpawnSpec(args, platform, codex.executable);
     const started = performance.now();
     const result = await run(spec.command, spec.args, {
       ...spec.options, cwd: repo, encoding: 'utf8', timeout: timeoutMs,
@@ -92,7 +95,7 @@ export async function probeSandbox({
     const result = finish('alive', orderDiagnosticMessage('sandbox-probe-reason', { variant: 'alive' }));
     // OW-089 D3: evidence of the paid-run policy, never a second liveness verdict.
     try {
-      result.witness = await witness({ agent, repo, platform, run });
+      result.witness = await witness({ agent, repo, platform, run, codex });
     } catch {
       result.witness = { status: 'malformed' };
     }

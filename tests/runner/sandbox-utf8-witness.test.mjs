@@ -8,6 +8,7 @@ import { witnessSandboxUtf8 } from '../../src/home/lib/runner/sandbox-utf8-witne
 import { probeSandbox, SANDBOX_PROBE_MARKER } from '../../src/home/lib/runner/sandbox-probe.mjs';
 
 const repo = 'C:\\repository with spaces & punctuation';
+const codex = { executable: '//fixture/share/fake bin/codex.cmd', versionLine: 'codex-cli fixture' };
 const marker = 'llm-bridge-sandbox-pythonutf8=';
 const interpreter = 'C:\\Python\\python.exe';
 const output = (pythonutf8 = '1', mode = '1') => `${marker}${pythonutf8}\r\n${mode}\r\n${interpreter}\r\n`;
@@ -20,7 +21,7 @@ function observe(response, options = {}) {
     if (response instanceof Error) throw response;
     return Promise.resolve(response);
   };
-  return witnessSandboxUtf8({ agent: 'codex-scout', repo, platform: 'win32', ...options, run })
+  return witnessSandboxUtf8({ agent: 'codex-scout', repo, codex, platform: 'win32', ...options, run })
     .then((result) => ({ result, calls }));
 }
 
@@ -46,15 +47,16 @@ for (const [agent, mode] of [
     // Inspect arguments before cmd.exe quoting: transport quotes themselves are not shell inputs.
     const raw = [...args[3].slice(1, -1).matchAll(/"([^"]*)"|(\S+)/g)]
       .map((match) => match[1] ?? match[2]);
-    assert.equal(raw.shift(), 'codex');
+    assert.equal(raw.shift(), codex.executable);
     const script = raw.at(-1);
     assert.deepEqual(raw, ['sandbox', '-c', 'windows.sandbox=elevated', ...UTF8_SHELL_POLICY,
       '-c', `sandbox_mode=${mode}`, '--', 'powershell.exe', '-NoProfile', '-Command', script]);
     assert.equal(raw.filter((arg, index) => arg === UTF8_SHELL_POLICY[0]
       && raw[index + 1] === UTF8_SHELL_POLICY[1]).length, 1);
-    assert.equal(unsafeForCmd(raw), undefined);
+    assert.equal(unsafeForCmd(raw, codex.executable), undefined);
     assert.deepEqual({ command, args }, {
-      command: codexSpawnSpec(raw, 'win32').command, args: codexSpawnSpec(raw, 'win32').args,
+      command: codexSpawnSpec(raw, 'win32', codex.executable).command,
+      args: codexSpawnSpec(raw, 'win32', codex.executable).args,
     });
     assert.match(script, /\$env:PYTHONUTF8/);
     assert.doesNotMatch(script, /\$env:PYTHONUTF8\s*=/i);
@@ -127,6 +129,19 @@ test('Linux skips without invoking run or validating an unused agent', async () 
   assert.equal(calls.length, 0);
 });
 
+test('the witness requires the Codex identity even when Linux would skip', async () => {
+  await assert.rejects(observe(success, { platform: 'linux', codex: undefined }), TypeError);
+});
+
+test('a Codex executable unsafe for cmd.exe is malformed without spawning', async () => {
+  const { result, calls } = await observe(success, {
+    codex: { ...codex, executable: '//fixture/share/%PATH%/codex.cmd' },
+  });
+  assertObservation(result);
+  assert.equal(result.status, 'malformed');
+  assert.equal(calls.length, 0);
+});
+
 const alive = { status: 0, stdout: `${SANDBOX_PROBE_MARKER}\n` };
 
 test('an alive probe awaits liveness before calling the witness with the same run', async () => {
@@ -139,10 +154,10 @@ test('an alive probe awaits liveness before calling the witness with the same ru
       events.push('liveness finished');
       return alive;
     };
-    const result = await probeSandbox({ agent: 'codex-scout', repo, platform: 'win32', codexHome, run,
+    const result = await probeSandbox({ agent: 'codex-scout', repo, codex, platform: 'win32', codexHome, run,
       witness: async (options) => {
         assert.deepEqual(events, ['liveness started', 'liveness finished']);
-        assert.deepEqual(options, { agent: 'codex-scout', repo, platform: 'win32', run });
+        assert.deepEqual(options, { agent: 'codex-scout', repo, platform: 'win32', run, codex });
         events.push('witness');
         await Promise.resolve();
         return answer;
@@ -165,7 +180,7 @@ for (const status of ['observed', 'mismatch', 'no-python', 'timeout', 'malformed
       let witnessCalls = 0;
       let runCalls = 0;
       const run = async () => { runCalls += 1; return alive; };
-      const base = { agent: 'codex-build', repo, platform: 'win32', codexHome, run };
+      const base = { agent: 'codex-build', repo, codex, platform: 'win32', codexHome, run };
       const baseline = await probeSandbox({ ...base, witness: async () => ({ status: 'skipped' }) });
       const answer = { status, reason: 'evidence only', attempts: [], outcome: 'dead' };
       const result = await probeSandbox({ ...base, witness: async () => {
@@ -204,7 +219,7 @@ for (const [name, platform, responses, outcome, forms] of [
     await withTempTree('sandbox-witness-gate-', async (codexHome) => {
       let runCalls = 0;
       let witnessCalls = 0;
-      const result = await probeSandbox({ agent: 'codex-scout', repo, platform, codexHome,
+      const result = await probeSandbox({ agent: 'codex-scout', repo, codex, platform, codexHome,
         run: async () => {
           assert.ok(runCalls < responses.length, 'unexpected sandbox invocation');
           return responses[runCalls++];

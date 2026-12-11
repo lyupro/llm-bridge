@@ -18,7 +18,6 @@ const ORDER = 'home-root-guard-order';
 const PARENT = '2026-02-01_120000_home-root-guard';
 const CONTINUED = '2026-02-01_130000_home-root-guard';
 const READINESS = ['readiness version', 'readiness login'];
-const executable = 'C:\\fixture bin\\codex.cmd';
 const action = (variant) => orderDiagnosticMessage('next-action', { variant });
 const workerStdout = WORKER_RELEASE.versionLine + '\n';
 const captures = {
@@ -38,8 +37,13 @@ function fixture() {
   fs.mkdirSync(repo);
   fs.writeFileSync(path.join(repo, 'existing.mjs'), 'export default 1;\n', 'utf8');
   writeReleases(list, WORKER_RELEASE);
+  // A real file inside the suite's temp root: the probes now spawn this pinned path, and the suite
+  // guard refuses a pinned Codex that does not exist under LLM_BRIDGE_TEST_TMP.
+  const executable = path.join(root, 'fixture bin', 'codex.cmd');
+  fs.mkdirSync(path.dirname(executable));
+  fs.writeFileSync(executable, '@echo off\r\n', 'utf8');
   return {
-    root, repo, list, runsRoot, project: resolveProjectRunsDir(runsRoot, repo).dir,
+    root, repo, list, runsRoot, executable, project: resolveProjectRunsDir(runsRoot, repo).dir,
     trace: path.join(root, 'trace'),
   };
 }
@@ -81,7 +85,7 @@ const trace = ${JSON.stringify(tree.trace)};
 const mode = ${JSON.stringify(capture)};
 export async function codexHomeRootRefusal(input) {
   assert.deepEqual(input.codex, {
-    executable: ${JSON.stringify(executable)},
+    executable: ${JSON.stringify(tree.executable)},
     versionLine: ${JSON.stringify(READINESS_RELEASE.versionLine)},
   });
   fs.appendFileSync(trace, 'guard\\n', 'utf8');
@@ -110,7 +114,7 @@ import { probeCodexAvailability as probe } from ORIGINAL_URL;
 export function probeCodexAvailability() {
   return probe({
     platform: 'win32',
-    resolve: () => ${JSON.stringify(executable)},
+    resolve: () => ${JSON.stringify(tree.executable)},
     run: (_command, args) => {
       const version = args.at(-1).endsWith('--version"');
       fs.appendFileSync(${JSON.stringify(tree.trace)}, (version ? 'readiness version' : 'readiness login') + '\\n', 'utf8');

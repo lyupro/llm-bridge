@@ -367,7 +367,8 @@ setInterval(() => {}, 1000);
   const started = performance.now();
   try {
     process.env.PATH = [bin, originalPath].filter(Boolean).join(path.delimiter);
-    result = await probeSandbox({ agent: 'codex-scout', repo: root, platform: 'win32', timeoutMs: 2_000 });
+    result = await probeSandbox({ agent: 'codex-scout', repo: root, platform: 'win32', timeoutMs: 2_000,
+      codex: { executable: path.join(bin, 'codex.cmd'), versionLine: 'codex-cli fixture' } });
   } finally {
     if (originalPath === undefined) delete process.env.PATH;
     else process.env.PATH = originalPath;
