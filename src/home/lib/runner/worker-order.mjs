@@ -5,8 +5,9 @@
  * worker never re-reads the CLI or the configuration — a run that consulted config.json twice could
  * end up honouring two different limits. It carries `agent`, `slug`, `order_id`, `repo`,
  * `is_git_repo`, `launcher_pid`, `phase`, `budget_minutes`, `silence_policy`, `recovery_policy`,
- * `scope_new`, `profile`, `task_body`, `resume`, optional `handoff_token` (marked attempts only), and `args`; worker.mjs
- * reads `repo`, `agent`, `args`, `is_git_repo` and `budget_minutes`. The rest is deliberate: those
+ * `scope_new`, `profile`, `task_body`, `resume`, optional `handoff_token` (marked attempts only),
+ * `codex` and `args`. worker.mjs reads `repo`, `agent`, `codex`, `args`, `is_git_repo` and
+ * `budget_minutes`. The rest is deliberate: those
  * fields are what a run folder read back months later needs in order to explain itself — which
  * order it belonged to, which new paths it declared included, and which worker was actually
  * ordered. Nothing may be dropped from this shape without changing worker.mjs and saying so out
@@ -34,6 +35,7 @@ export function workerOrder({
   taskBody = null,
   resume,
   handoffToken,
+  codex,
   args,
 }) {
   return {
@@ -57,6 +59,7 @@ export function workerOrder({
     task_body: taskBody,
     resume: resume ?? null,
     ...(handoffToken === undefined ? {} : { handoff_token: handoffToken }),
+    ...(codex === undefined ? {} : { codex: { executable: codex.executable, version_line: codex.versionLine } }),
     args,
   };
 }

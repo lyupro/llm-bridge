@@ -145,7 +145,8 @@ export function spawnCaptured(command, args, options) {
  * Stdout streams to disk so a killed worker leaves the evidence spawnSync lost (2026-07-31, run 114736).
  * MAX_LOG caps the stream without killing the run. A separate bounded file keeps stderr out of JSONL.
  */
-export function runCodex(args, task, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, stopRequest, onSendOutcome } = {}) {
+export function runCodex(args, task, eventsPath, budgetMinutes,
+  { graceMs = STDIO_DRAIN_GRACE_MS, cwd, codex, watchdog, stopRequest, onSendOutcome } = {}) {
   const onWindows = process.platform === 'win32';
   const deadlineMs =
     Number.isFinite(budgetMinutes) && budgetMinutes > 0
@@ -228,14 +229,17 @@ export function runCodex(args, task, eventsPath, budgetMinutes, { graceMs = STDI
   if (onWindows) {
     // Thrown rather than died: in the worker a bare exit would leave the run open, while a
     // throw goes through the crash handler and closes it with meta.json like any failure.
-    const bad = unsafeForCmd(args);
+    const bad = unsafeForCmd(args, codex?.executable);
     if (bad) throw new Error(`argument unsafe for cmd.exe (contains % or "): ${bad}`);
   }
-  const spec = codexSpawnSpec(args);
+  const spec = codex?.executable === undefined
+    ? codexSpawnSpec(args)
+    : codexSpawnSpec(args, process.platform, codex.executable);
   let child;
   try {
     child = spawn(spec.command, spec.args, {
-      ...spec.options, cwd, env: assertSuiteCodex(codexEnv(process.env)), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+      ...spec.options, cwd, env: assertSuiteCodex(codexEnv(process.env), codex?.executable),
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
   } catch (error) {
     for (const log of [eventsLog, stderrLog]) log.on('error', () => {}).destroy();

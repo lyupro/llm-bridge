@@ -130,12 +130,14 @@ export async function reserveRecoveryChild({
   const after = Number.isFinite(silence) ? ` after ${silence} ms of session silence` : '';
   writeResumeArtifacts({ runDir: childDir, inputs, situationKind,
     note: `Automatic continuation of ${parent}${after} (Plan_80 B3).` });
+  const codex = parentOrder.codex;
   const orderFields = {
     agent: parentOrder.agent, slug: parentOrder.slug, orderId: parentOrder.order_id,
     repo: parentOrder.repo, isGitRepo: parentOrder.is_git_repo, launcherPid: process.pid,
     phase: parentOrder.phase, budgetMinutes: budgetMs / 60000,
     silencePolicy: parentOrder.silence_policy, recoveryPolicy: parentOrder.recovery_policy,
     scopeNew: parentOrder.scope_new, ...fields,
+    codex: codex == null ? undefined : { executable: codex.executable, versionLine: codex.version_line },
   };
   writeWorkerOrder(childDir, orderFields);
   // Last on purpose: the pointer always names a child whose status, inputs and order are on disk.

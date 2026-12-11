@@ -284,6 +284,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       launcherPid: process.pid,
       taskBody: taskBodyLocation,
       ...(handoff.marked ? { handoffToken: handoff.token } : {}),
+      codex,
     });
 
     // detached + unref + no stdio: the worker leaves the caller's process group, so a Ctrl+C

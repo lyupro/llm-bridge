@@ -147,6 +147,7 @@ async function runPass(runDir, cfg, credential, allowRecovery, deps) {
       cwd: cfg.repo, watchdog,
       ...(credential === undefined ? {} : { stopRequest: { runDir, credential } }),
       onSendOutcome: (send) => publishSendEvidence({ runDir, send, taskBodySha256 }),
+      ...(cfg.codex === undefined ? {} : { codex: cfg.codex }),
     },
   );
   return finishWorkerPass({ runDir, cfg, run, credential, allowRecovery, writeReport }, deps);

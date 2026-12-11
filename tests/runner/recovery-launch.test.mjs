@@ -30,6 +30,9 @@ test('writes child status, run ID and fresh repository identity before inputs an
     const orphan = runGit(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'unrelated root');
     runGit(repo, 'update-ref', 'refs/heads/unrelated', orphan);
     const parentStatus = json(options.parentDir, 'status.json');
+    patch(options.parentDir, 'worker.json', {
+      codex: { executable: path.join(tree, 'checked codex.cmd'), version_line: 'codex-cli 0.100.0' },
+    });
     const parentOrder = json(options.parentDir, 'worker.json');
     const write = fs.writeFileSync;
     const rename = fs.renameSync;
@@ -104,7 +107,7 @@ test('writes child status, run ID and fresh repository identity before inputs an
     assert.deepEqual(order, json(childDir, 'worker.json'));
     assert.equal(order.budget_minutes * 60000, 1102000);
     for (const key of ['agent', 'slug', 'order_id', 'repo', 'is_git_repo', 'phase',
-      'silence_policy', 'recovery_policy', 'scope_new', 'profile']) {
+      'silence_policy', 'recovery_policy', 'scope_new', 'profile', 'codex']) {
       assert.deepEqual(order[key], parentOrder[key], key);
     }
     assert.equal(order.launcher_pid, process.pid);
