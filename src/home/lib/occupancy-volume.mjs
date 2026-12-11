@@ -1,8 +1,9 @@
 /** Verifies whether a directory may hold the occupancy store under OW-098 D44. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { occupancyChainSnapshot, sameOccupancyChain } from './occupancy-chain.mjs';
 import { judgeWindowsStorage } from './occupancy-windows-judge.mjs';
-import { probeWindowsStorage, sameWindowsChain, windowsChainSnapshot } from './occupancy-windows-probe.mjs';
+import { probeWindowsStorage } from './occupancy-windows-probe.mjs';
 
 export const OCCUPANCY_STORAGE_REASONS = Object.freeze([
   'storage-unverified',
@@ -39,39 +40,6 @@ function statEvidence(value) {
     return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : String(value);
   }
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-async function inspectPath(directory, paths, probes, signal, evidence) {
-  let nearest = null;
-  let incomplete = false;
-  let entry = directory;
-
-  for (;;) {
-    let stats;
-    try {
-      stats = await probes.lstat(entry);
-      if (!stats) incomplete = true;
-    } catch (error) {
-      if (error?.code !== 'ENOENT' || nearest !== null) incomplete = true;
-    }
-    signal.throwIfAborted();
-
-    if (stats) {
-      if (nearest === null) {
-        nearest = entry;
-        for (const field of STAT_FIELDS) evidence[field] = statEvidence(stats[field]);
-      }
-      if (stats.isSymbolicLink()) return { reason: 'storage-redirected' };
-      if (!stats.isDirectory()) incomplete = true;
-    }
-
-    const parent = paths.dirname(entry);
-    if (parent === entry) break;
-    entry = parent;
-  }
-
-  if (incomplete || nearest === null) return { reason: 'storage-unverified' };
-  return { nearest };
 }
 
 const MOUNT_ESCAPES = { '040': ' ', '011': '\t', '012': '\n', '134': '\\' };
@@ -128,8 +96,22 @@ async function storageRefusal(directory, platform, probes, signal, evidence) {
   const components = directory.split('/');
   if (components.includes('..')) return 'storage-unverified';
 
-  const { nearest, reason } = await inspectPath(evidence.path, paths, probes, signal, evidence);
-  if (reason) return reason;
+  let recordedLeaf = false;
+  const snapshot = await occupancyChainSnapshot(evidence.path, {
+    platform,
+    signal,
+    lstat: async (entry) => {
+      const leafStats = await probes.lstat(entry);
+      // D46 preserves the leaf evidence even if an ancestor later fails or times out.
+      if (leafStats && !recordedLeaf && !signal.aborted) {
+        recordedLeaf = true;
+        for (const field of STAT_FIELDS) evidence[field] = statEvidence(leafStats[field]);
+      }
+      return leafStats;
+    },
+  });
+  if (!snapshot.ok) return snapshot.reason;
+  const [{ path: nearest }] = snapshot.chain;
 
   const currentUid = statEvidence(probes.getuid?.());
   if (currentUid === null || evidence.uid === null || evidence.mode === null) return 'storage-unverified';
@@ -154,8 +136,9 @@ async function storageRefusal(directory, platform, probes, signal, evidence) {
 }
 
 async function windowsStorageRefusal(directory, probes, signal, evidence, deadline) {
-  const snapshotOptions = { lstat: probes.lstat, signal };
-  const before = await windowsChainSnapshot(directory, snapshotOptions);
+  const { lstat = systemProbes.lstat } = probes;
+  const snapshotOptions = { platform: 'win32', lstat, signal };
+  const before = await occupancyChainSnapshot(directory, snapshotOptions);
   signal.throwIfAborted();
   if (!before.ok) return before.reason;
 
@@ -175,11 +158,11 @@ async function windowsStorageRefusal(directory, probes, signal, evidence, deadli
   Object.assign(evidence, { filesystem: verdict.evidence?.fileSystem ?? null }, verdict.evidence);
   if (!verdict.ok) return verdict.reason;
 
-  const after = await windowsChainSnapshot(directory, snapshotOptions);
+  const after = await occupancyChainSnapshot(directory, snapshotOptions);
   signal.throwIfAborted();
   const serial = probe.facts.disk.volumeSerial;
   // D45 binds the probe to the Node chain and the volume serial before reporting qualification.
-  if (!after.ok || !sameWindowsChain(before.chain, after.chain)
+  if (!after.ok || !sameOccupancyChain(before.chain, after.chain, snapshotOptions)
       || typeof serial !== 'string' || !/^[0-9a-f]+$/i.test(serial) || BigInt('0x' + serial) !== BigInt(leaf.dev)) {
     return 'storage-identity-changed';
   }

@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  probeWindowsStorage,
-  sameWindowsChain,
-  windowsChainSnapshot,
-} from '../src/home/lib/occupancy-windows-probe.mjs';
+import { probeWindowsStorage } from '../src/home/lib/occupancy-windows-probe.mjs';
 
 const ENV = { SystemRoot: 'D:\\Windows' };
 const DIRECTORY = "C:\\Users\\O'Neil [é]\\occupancy";
@@ -79,57 +75,4 @@ test('passes the requested path only through the child environment and uses a CL
     },
   });
   assert.deepEqual(result, { ok: true, facts: FACTS });
-});
-
-function stats(ino = 9_007_199_254_740_993n, symlink = false) {
-  return { dev: 1_096_752_739n, ino, isDirectory: () => !symlink, isSymbolicLink: () => symlink };
-}
-
-test('snapshots bigint identities through the drive root and skips only missing leading components', async () => {
-  const seen = [];
-  const result = await windowsChainSnapshot(DIRECTORY, {
-    lstat: async (entry, options) => {
-      assert.deepEqual(options, { bigint: true });
-      seen.push(entry);
-      if (entry === DIRECTORY) throw Object.assign(new Error('missing store'), { code: 'ENOENT' });
-      return stats();
-    },
-  });
-  assert.deepEqual(seen, [DIRECTORY, "C:\\Users\\O'Neil [é]", 'C:\\Users', 'C:\\']);
-  assert.deepEqual(result, {
-    ok: true,
-    chain: seen.slice(1).map((path) => ({ path, dev: '1096752739', ino: '9007199254740993' })),
-  });
-});
-
-test('refuses an ancestor link or junction reported by lstat', async () => {
-  const lstat = async (entry) => stats(1n, entry === 'C:\\Users');
-  assert.deepEqual(await windowsChainSnapshot(DIRECTORY, { lstat }), { ok: false, reason: 'storage-redirected' });
-});
-
-test('refuses a missing component above an existing leaf', async () => {
-  const lstat = async (entry) => {
-    if (entry === 'C:\\Users') throw Object.assign(new Error('missing ancestor'), { code: 'ENOENT' });
-    return stats();
-  };
-  assert.deepEqual(await windowsChainSnapshot(DIRECTORY, { lstat }), unverified('lstat'));
-});
-
-test('refuses parent traversal, UNC and drive-relative paths before lstat', async (t) => {
-  const lstat = t.mock.fn();
-  for (const directory of ['C:\\users\\..\\occupancy', '\\\\server\\share\\occupancy', 'C:occupancy']) {
-    assert.deepEqual(await windowsChainSnapshot(directory, { lstat }), unverified('requested-path'));
-  }
-  assert.equal(lstat.mock.callCount(), 0);
-});
-
-test('compares paths case-insensitively and identities exactly at every depth', async () => {
-  const before = (await windowsChainSnapshot(DIRECTORY, { lstat: async () => stats() })).chain;
-  const equal = before.map((entry) => ({ ...entry, path: entry.path.toUpperCase() }));
-  assert.equal(sameWindowsChain(before, equal), true);
-  assert.equal(sameWindowsChain(before, equal.slice(1)), false);
-  for (const update of [{ path: 'C:\\different' }, { dev: '0' }, { ino: '9007199254740992' }]) {
-    const changed = [equal[0], { ...equal[1], ...update }, ...equal.slice(2)];
-    assert.equal(sameWindowsChain(before, changed), false);
-  }
 });

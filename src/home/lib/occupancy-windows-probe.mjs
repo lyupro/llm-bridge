@@ -1,11 +1,10 @@
 /** Collects the raw Windows facts that OW-098 D45 judges the occupancy store by. */
-import { lstat as systemLstat } from 'node:fs/promises';
 import { win32 } from 'node:path';
+import { isWindowsDrivePath } from './occupancy-chain.mjs';
 import { spawnCaptured } from './runner/codex-cmd.mjs';
 
 const PATH_ENV = 'LLM_BRIDGE_OCCUPANCY_PATH';
 const MAX_STDOUT_BYTES = 256 * 1024;
-const DRIVE_PATH = /^[a-z]:\\/i;
 
 // D45 R3/R4: gather facts in CLM and use the fully qualified Windows identity tool.
 const SCRIPT = String.raw`
@@ -91,16 +90,12 @@ function captureFailure(error) {
   return unverified('spawn-error');
 }
 
-function isDrivePath(entry) {
-  return typeof entry === 'string' && DRIVE_PATH.test(entry) && !entry.split(/[/\\]/).includes('..');
-}
-
 export async function probeWindowsStorage(requestedPath, {
   capture = spawnCaptured, env = process.env, timeoutMs = 5_000,
 } = {}) {
   if (!env.SystemRoot) return unverified('missing-system-root');
-  if (!isDrivePath(env.SystemRoot)) return unverified('invalid-system-root');
-  if (!isDrivePath(requestedPath)) return unverified('requested-path');
+  if (!isWindowsDrivePath(env.SystemRoot)) return unverified('invalid-system-root');
+  if (!isWindowsDrivePath(requestedPath)) return unverified('requested-path');
   const executable = win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   let result;
   try {
@@ -125,38 +120,4 @@ export async function probeWindowsStorage(requestedPath, {
   if (!facts || typeof facts !== 'object' || Array.isArray(facts)) return unverified('malformed-output');
   if (facts.requested !== requestedPath) return unverified('requested-path');
   return { ok: true, facts };
-}
-
-export async function windowsChainSnapshot(directory, { lstat = systemLstat, signal } = {}) {
-  if (!isDrivePath(directory)) return unverified('requested-path');
-  const chain = [];
-  let incomplete = false;
-  let entry = win32.resolve(directory);
-  for (;;) {
-    signal?.throwIfAborted();
-    const parent = win32.dirname(entry);
-    let stats;
-    try {
-      stats = await lstat(entry, { bigint: true });
-      if (!stats) incomplete = true;
-    } catch (error) {
-      if (error?.code !== 'ENOENT' || chain.length !== 0 || entry === parent) incomplete = true;
-    }
-    signal?.throwIfAborted();
-    if (stats) {
-      if (stats.isSymbolicLink()) return { ok: false, reason: 'storage-redirected' };
-      if (!stats.isDirectory() || typeof stats.dev !== 'bigint' || typeof stats.ino !== 'bigint') {
-        incomplete = true;
-      } else {
-        chain.push({ path: entry, dev: String(stats.dev), ino: String(stats.ino) });
-      }
-    }
-    if (entry === parent) return incomplete ? unverified('lstat') : { ok: true, chain };
-    entry = parent;
-  }
-}
-
-export function sameWindowsChain(a, b) {
-  return a.length === b.length && a.every(({ path, dev, ino }, index) =>
-    path.toLowerCase() === b[index].path.toLowerCase() && dev === b[index].dev && ino === b[index].ino);
 }
