@@ -30,6 +30,7 @@ import { ISOLATED_ROOTS } from './isolated-roots.mjs';
 import { auditWrites } from './home-write-audit.mjs';
 import { HOME_WRITE_INVENTORY } from './home-write-inventory.mjs';
 import { readmeText, suiteCountMismatch } from './suite-count.mjs';
+import { testRunnerArguments } from './test-concurrency.mjs';
 import { snapshotRoot, addedEntries } from './root-guard/root-entries.mjs';
 import { orderTextFaultDirectory } from '../src/home/lib/order-text-record.mjs';
 
@@ -105,7 +106,9 @@ const reporters = tapFile
 
 try {
   const before = snapshotRoot(repositoryRoot);
-  const result = spawnSync(process.execPath, ['--test', ...reporters, pattern], {
+  const result = spawnSync(process.execPath, testRunnerArguments({
+    reporters, pattern, parallelism: os.availableParallelism(),
+  }), {
     stdio: 'inherit',
     env: { ...process.env, ...Object.fromEntries(created), LLM_BRIDGE_TEST_TMP: testTmpRoot },
   });
