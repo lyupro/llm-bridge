@@ -1,11 +1,15 @@
 /** Stores successful sandbox probe observations under a kernel lock per effective Codex setup. */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { writeHomeJsonAtomic } from '../atomic-json.mjs';
+import { resolveCodexHome } from '../codex-home.mjs';
 import { SANDBOX_OBSERVATIONS_DIRNAME } from '../home-registry.mjs';
 import { stateDirWriter } from '../home-write.mjs';
 import { acquireKernelLock, kernelLockAddress } from '../kernel-lock.mjs';
+
+export const SANDBOX_OBSERVATION_PROTOCOL = 1;
 
 // OW-134 D2: changing the probe arguments or UTF-8 flags invalidates previously observed modes.
 export const SANDBOX_PROBE_POLICY_REVISION = 1;
@@ -29,9 +33,19 @@ function absoluteHome(codexHome) {
   return path.resolve(codexHome);
 }
 
+export function sandboxSetupIdentity({ env = process.env, homedir } = {}) {
+  let codexHome = path.resolve(resolveCodexHome({ env, homedir }));
+  try {
+    codexHome = fs.realpathSync.native(codexHome);
+  } catch (error) {
+    if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+  }
+  return { codexHome, host: os.hostname(), user: os.userInfo().username };
+}
+
 export function sandboxSetupKey({ codexHome, host, user }) {
   if (!nonempty(host) || !nonempty(user)) throw new TypeError('host and user are required');
-  // Callers resolve the effective home, including filesystem aliases, before keying a setup.
+  // Use sandboxSetupIdentity to resolve the effective home, including aliases, before keying it.
   return digest([absoluteHome(codexHome), host.toLowerCase(), user.toLowerCase()]);
 }
 
@@ -153,4 +167,20 @@ export function revokeSandboxObservations({ stateDir, setupKey }) {
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
   }
+}
+
+export async function refreshSandboxSetup({ stateDir, env, waitMs }, fn) {
+  if (os.platform() !== 'win32') return { state: 'unsupported' };
+  if (typeof fn !== 'function') throw new TypeError('fn must be a function');
+  const setupKey = sandboxSetupKey(sandboxSetupIdentity({ env }));
+  return withSandboxSetupLock(setupKey, async () => {
+    // OW-134b2: interruption during a live probe must leave the previous positive revoked.
+    try {
+      revokeSandboxObservations({ stateDir, setupKey });
+    } catch (error) {
+      // OW-134b2: A launcher must still wait for the live checks when revocation fails.
+      return { state: 'revoke-failed', error, value: await fn() };
+    }
+    return { state: 'revoked', value: await fn() };
+  }, { waitMs });
 }

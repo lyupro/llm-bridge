@@ -1,6 +1,7 @@
 /** Verifies sandbox observation eligibility, atomic storage, revocation and setup lock isolation. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { SANDBOX_OBSERVATION_HOME_WRITES } from '../../scripts/home-write-inventory.mjs';
@@ -9,9 +10,11 @@ import {
   SANDBOX_PROBE_POLICY_REVISION,
   publishSandboxObservation,
   readSandboxObservation,
+  refreshSandboxSetup,
   revokeSandboxObservations,
   sandboxModeKey,
   sandboxSetupFingerprint,
+  sandboxSetupIdentity,
   sandboxSetupKey,
   withSandboxSetupLock,
 } from '../../src/home/lib/runner/sandbox-observation.mjs';
@@ -32,7 +35,7 @@ const observation = {
   witness: { status: 'mismatch', detail: 'test witness π', samples: ['日本語'] },
 };
 
-function fixture(t) {
+function fixture(t, identify = setup) {
   const tree = makeTempTree('sandbox-observation-');
   t.after(() => removeTempTree(tree));
   const codexHome = path.join(tree, 'codex');
@@ -43,13 +46,41 @@ function fixture(t) {
     fs.writeFileSync(file, 'fixture sentinel, deliberately not JSON', 'utf8');
   }
   const stateDir = brandStateDir(path.join(tree, 'bridge'));
-  const setupKey = sandboxSetupKey(setup(codexHome));
+  const setupKey = sandboxSetupKey(identify(codexHome));
   return {
     codexHome, marker, accounts,
     file: path.join(stateDir, 'sandbox-observations', `${setupKey}.json`),
     request: { stateDir, setupKey, modeKey: sandboxModeKey(mode), fingerprint: sandboxSetupFingerprint(codexHome) },
   };
 }
+
+function refreshFixture(t) {
+  t.mock.method(os, 'platform', () => 'win32');
+  const data = fixture(t, (codexHome) => sandboxSetupIdentity({ env: { CODEX_HOME: codexHome } }));
+  return {
+    ...data,
+    options: { stateDir: data.request.stateDir, env: { CODEX_HOME: data.codexHome }, waitMs: 40 },
+  };
+}
+
+test('setup identity canonicalizes aliases and resolves a missing default home', (t) => {
+  const { codexHome } = fixture(t);
+  const alias = path.join(path.dirname(codexHome), 'codex-alias');
+  fs.symlinkSync(codexHome, alias, 'junction');
+  const expected = {
+    codexHome: fs.realpathSync.native(codexHome), host: os.hostname(), user: os.userInfo().username,
+  };
+  const direct = sandboxSetupIdentity({ env: { CODEX_HOME: codexHome } });
+  const aliased = sandboxSetupIdentity({ env: { CODEX_HOME: alias } });
+  assert.deepEqual(direct, expected);
+  assert.deepEqual(aliased, expected);
+  assert.equal(sandboxSetupKey(aliased), sandboxSetupKey(direct));
+
+  const homedir = path.relative(process.cwd(), codexHome);
+  assert.deepEqual(sandboxSetupIdentity({ env: {}, homedir }), {
+    ...expected, codexHome: path.resolve(homedir, '.codex'),
+  });
+});
 
 test('setup and mode digests use all identity fields in a fixed order', (t) => {
   const { codexHome, request } = fixture(t);
@@ -200,6 +231,78 @@ test('a waiter times out and a failing holder releases the setup lock', async (t
     throw failure;
   }, { waitMs: 0 }), failure);
   assert.equal(await withSandboxSetupLock(setupKey, () => 'released', { waitMs: 0 }), 'released');
+});
+
+test('refresh revokes the positive before its callback and holds the setup lock until it completes', async (t) => {
+  const { options, request } = refreshFixture(t);
+  assert.deepEqual(publishSandboxObservation({ ...request, observation }), { state: 'published' });
+  assert.deepEqual(readSandboxObservation(request), observation);
+  const refreshed = await refreshSandboxSetup(options, async () => {
+    assert.equal(readSandboxObservation(request), null);
+    assert.deepEqual(await withSandboxSetupLock(request.setupKey, () => assert.fail('second holder entered early'), {
+      waitMs: 40,
+    }), { state: 'contended' });
+    return 'probe result';
+  });
+  assert.deepEqual(refreshed, { state: 'revoked', value: 'probe result' });
+  assert.equal(await withSandboxSetupLock(request.setupKey, () => 'second holder entered', { waitMs: 0 }), 'second holder entered');
+  assert.equal(readSandboxObservation(request), null);
+});
+
+test('a contended refresh leaves the positive byte-identical and does not run its callback', async (t) => {
+  const { file, options, request } = refreshFixture(t);
+  publishSandboxObservation({ ...request, observation });
+  const original = fs.readFileSync(file);
+  await withSandboxSetupLock(request.setupKey, async () => {
+    assert.deepEqual(await refreshSandboxSetup(options, () => assert.fail('contended refresh called back')), {
+      state: 'contended',
+    });
+    assert.deepEqual(fs.readFileSync(file), original);
+  }, { waitMs: 0 });
+});
+
+test('a revocation error keeps the setup lock until the refresh callback returns', async (t) => {
+  const { file, options, request } = refreshFixture(t);
+  fs.mkdirSync(file, { recursive: true });
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const calls = [];
+  const refresh = refreshSandboxSetup(options, async () => {
+    calls.push('refresh entered');
+    entered.resolve();
+    await release.promise;
+    calls.push('refresh returning');
+    return 'probe result';
+  });
+  await Promise.race([entered.promise, refresh]);
+  const second = withSandboxSetupLock(request.setupKey, () => {
+    calls.push('second entered');
+    return 'second result';
+  }, { waitMs: 3000 });
+  try {
+    assert.deepEqual(await withSandboxSetupLock(request.setupKey, () => assert.fail('second holder entered early'), {
+      waitMs: 40,
+    }), { state: 'contended' });
+    assert.deepEqual(calls, ['refresh entered']);
+  } finally {
+    release.resolve();
+    await Promise.all([refresh, second]);
+  }
+  const result = await refresh;
+  assert.equal(result.state, 'revoke-failed');
+  assert.ok(result.error instanceof Error);
+  assert.equal(result.value, 'probe result');
+  assert.ok(fs.statSync(file).isDirectory());
+  assert.equal(await second, 'second result');
+  assert.deepEqual(calls, ['refresh entered', 'refresh returning', 'second entered']);
+});
+
+test('refresh on an unsupported platform never resolves identity or invokes the callback', async (t) => {
+  t.mock.method(os, 'platform', () => 'linux');
+  const env = { get CODEX_HOME() { assert.fail('unsupported refresh resolved identity'); } };
+  assert.deepEqual(await refreshSandboxSetup({ env, waitMs: 0 }, () => assert.fail('unsupported refresh called back')), {
+    state: 'unsupported',
+  });
 });
 
 test('sandbox observation writes are inventoried through registered home sinks', () => {

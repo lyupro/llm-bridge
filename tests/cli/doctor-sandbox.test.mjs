@@ -9,10 +9,17 @@ import { sandboxChecks } from '../../cli/doctor-sandbox.mjs';
 import { check } from '../../cli/doctor-format.mjs';
 import { diagnose, probeCodex } from '../../cli/doctor.mjs';
 import { repositoryRoot } from '../../cli/hosts.mjs';
-import { sandboxModeFor } from '../../src/home/lib/runner/codex-args.mjs';
+import { brandStateDir } from '../../src/home/lib/brand-home.mjs';
 import { formatSandboxDiagnosis } from '../../src/home/lib/runner/sandbox-diagnosis.mjs';
 import { codexProbe, ownPackage, honestInstalledFixture } from './doctor-fixtures.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+
+const loadRevocableHome = async (_command, { homeRoot }) => ({
+  root: homeRoot ?? process.cwd(),
+  sandboxObservation: {
+    refreshSandboxSetup: async (_options, run) => ({ state: 'revoked', value: await run() }),
+  },
+});
 
 const diagnosis = {
   sources: ['sandbox.log', 'setup_error.json'],
@@ -26,9 +33,12 @@ test('a full-sentence probe reason joins the folder clause without a stray perio
   await withTempTree('doctor-sandbox-period-', async (cwd) => {
     const rows = await sandboxChecks({
       codexAvailable: true, cwd, platform: 'win32',
+      loadSandboxObservation: loadRevocableHome,
       probe: async () => ({ outcome: 'alive', reason: 'The Codex sandbox started a process.' }),
     });
-    for (const row of rows) assert.ok(row.value.startsWith('The Codex sandbox started a process; probed folder:'), row.value);
+    for (const row of rows.slice(0, 2)) {
+      assert.ok(row.value.startsWith('The Codex sandbox started a process; probed folder:'), row.value);
+    }
   });
 });
 
@@ -42,18 +52,20 @@ for (const [outcome, status, expected] of [
       const calls = [];
       const rows = await sandboxChecks({
         codexAvailable: true, cwd, platform: 'darwin',
+        loadSandboxObservation: () => assert.fail('must not load the cache module on darwin'),
         probe: async ({ agent }) => {
           calls.push(agent);
           return { outcome, reason: 'probe reason', diagnosis };
         },
       });
       assert.deepEqual(calls, ['codex-scout', 'codex-build']);
-      assert.deepEqual(rows.map(({ key }) => key), ['sandbox:read-only', 'sandbox:workspace-write']);
-      for (const row of rows) {
+      assert.deepEqual(rows.map(({ key }) => key), ['sandbox:read-only', 'sandbox:workspace-write', 'sandboxCache']);
+      for (const row of rows.slice(0, 2)) {
         assert.equal(row.status, status);
         assert.ok(row.value.startsWith(expected), row.value);
         assert.ok(row.value.includes(`${cwd} (current folder)`));
       }
+      assert.deepEqual(rows[2], check('sandboxCache', 'warn', 'not touched: sandbox observations are Windows-only (darwin)'));
     });
   });
 }
@@ -61,12 +73,12 @@ for (const [outcome, status, expected] of [
 test('an inconclusive read-only probe warns without starting workspace-write', async () => {
   await withTempTree('doctor-sandbox-inconclusive-', async (cwd) => {
     const calls = [];
-    const rows = await sandboxChecks({ cwd, probe: async ({ agent }) => {
+    const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ agent }) => {
       calls.push(agent);
       return { outcome: 'inconclusive', reason: 'timed out.' };
     } });
     assert.deepEqual(calls, ['codex-scout']);
-    assert.deepEqual(rows.map(({ key, status }) => ({ key, status })), [
+    assert.deepEqual(rows.slice(0, 2).map(({ key, status }) => ({ key, status })), [
       { key: 'sandbox:read-only', status: 'warn' },
       { key: 'sandbox:workspace-write', status: 'warn' },
     ]);
@@ -78,7 +90,8 @@ test('an inconclusive read-only probe warns without starting workspace-write', a
 test('dead prints each shared diagnosis row indented and tells the operator to rerun doctor', async () => {
   await withTempTree('doctor-sandbox-diagnosis-', async (cwd) => {
     const rows = await sandboxChecks({
-      cwd, probe: async () => ({ outcome: 'dead', reason: 'cannot start', diagnosis }),
+      cwd, loadSandboxObservation: loadRevocableHome,
+      probe: async () => ({ outcome: 'dead', reason: 'cannot start', diagnosis }),
     });
     const expected = [
       'cannot start',
@@ -86,7 +99,7 @@ test('dead prints each shared diagnosis row indented and tells the operator to r
       '    Repair the host sandbox and rerun llm-bridge doctor.',
       `    Probed folder: ${cwd} (current folder)`,
     ].join('\n');
-    assert.deepEqual(rows.map(({ value }) => value), [expected, expected]);
+    assert.deepEqual(rows.slice(0, 2).map(({ value }) => value), [expected, expected]);
   });
 });
 
@@ -96,8 +109,8 @@ for (const result of [
 ]) {
   test(`dead with ${'diagnosis' in result ? 'null' : 'absent'} diagnosis prints the fallback`, async () => {
     await withTempTree('doctor-sandbox-fallback-', async (cwd) => {
-      const rows = await sandboxChecks({ cwd, probe: async () => result });
-      for (const row of rows) {
+      const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async () => result });
+      for (const row of rows.slice(0, 2)) {
         assert.equal(row.status, 'fail');
         assert.ok(row.value.includes('\n    No sandbox log diagnosis is available.\n'));
         assert.ok(row.value.includes('\n    Repair the host sandbox and rerun llm-bridge doctor.'));
@@ -108,41 +121,132 @@ for (const result of [
 
 test('scout resolves before build starts and both receive the shared mapping and 15000 ms budget', async () => {
   await withTempTree('doctor-sandbox-sequential-', async (cwd) => {
+    const homeRoot = path.join(cwd, 'installed-home');
     const events = [];
-    let releaseFirst;
-    const first = new Promise((resolve) => { releaseFirst = resolve; });
+    const started = Promise.withResolvers();
+    const first = Promise.withResolvers();
     const pending = sandboxChecks({
-      cwd, platform: 'win32',
+      codexAvailable: true, cwd, homeRoot, platform: 'win32',
+      loadSandboxObservation: async (command, options) => {
+        assert.equal(command, 'doctor');
+        assert.deepEqual(options, { homeRoot });
+        return {
+          root: homeRoot,
+          sandboxObservation: {
+            refreshSandboxSetup: async (refreshOptions, run) => {
+              assert.deepEqual(refreshOptions, { stateDir: brandStateDir(homeRoot), env: process.env, waitMs: 5000 });
+              events.push('revoked');
+              const value = await run();
+              events.push('released');
+              return { state: 'revoked', value };
+            },
+          },
+        };
+      },
       probe: async (options) => {
         events.push(`start:${options.agent}`);
         assert.deepEqual(options, {
-          agent: events.length === 1 ? 'codex-scout' : 'codex-build',
+          agent: events.length === 2 ? 'codex-scout' : 'codex-build',
           repo: cwd, platform: 'win32', timeoutMs: 15000,
         });
-        if (options.agent === 'codex-scout') await first;
+        if (options.agent === 'codex-scout') {
+          started.resolve();
+          await first.promise;
+        }
         events.push(`resolved:${options.agent}`);
         return { outcome: 'alive', reason: 'started' };
       },
     });
     try {
-      await Promise.resolve();
-      assert.deepEqual(events, ['start:codex-scout']);
+      await Promise.race([started.promise, pending]);
+      assert.deepEqual(events, ['revoked', 'start:codex-scout']);
     } finally {
-      releaseFirst();
+      first.resolve();
     }
     const rows = await pending;
     assert.deepEqual(events, [
-      'start:codex-scout', 'resolved:codex-scout', 'start:codex-build', 'resolved:codex-build',
+      'revoked', 'start:codex-scout', 'resolved:codex-scout', 'start:codex-build', 'resolved:codex-build', 'released',
     ]);
-    assert.deepEqual(rows.map(({ key }) => key),
-      ['codex-scout', 'codex-build'].map((agent) => `sandbox:${sandboxModeFor(agent)}`));
+    assert.deepEqual(rows, [
+      check('sandbox:read-only', 'ok', `started; probed folder: ${cwd} (current folder)`),
+      check('sandbox:workspace-write', 'ok', `started; probed folder: ${cwd} (current folder)`),
+      check('sandboxCache', 'ok', 'cleared; the next run probes the sandbox once'),
+    ]);
   });
+});
+
+for (const [failure, expectedWarning, notProbed] of [
+  ['contended', 'another sandbox check holds the setup lock; cached observations were not cleared; rerun llm-bridge doctor',
+    'another sandbox check holds the setup lock; rerun llm-bridge doctor'],
+  ['revoke-failed', 'cached observations were not cleared: access denied; rerun llm-bridge doctor'],
+  ['load failed', 'cached observations were not cleared; cannot load sandbox observation API in fixture-home. Run llm-bridge update.'],
+  ['lock failed', 'sandbox setup lock could not be acquired; cached observations were not cleared: access denied',
+    'sandbox setup lock could not be acquired: access denied; rerun llm-bridge doctor'],
+]) {
+  test(`a ${failure} cache refresh ${notProbed ? 'skips both probes' : 'returns both probe rows'} and warns`, async () => {
+    await withTempTree('doctor-sandbox-cache-warning-', async (cwd) => {
+      const calls = [];
+      const rows = await sandboxChecks({
+        codexAvailable: true, cwd, platform: 'win32',
+        loadSandboxObservation: async () => {
+          calls.push('load');
+          if (failure === 'load failed') {
+            return { error: 'cannot load sandbox observation API in fixture-home. Run llm-bridge update.' };
+          }
+          return {
+            root: path.join(cwd, 'fixture-home'),
+            sandboxObservation: {
+              refreshSandboxSetup: async (_options, run) => {
+                calls.push('refresh');
+                if (failure === 'lock failed') throw new Error('access denied');
+                if (failure === 'revoke-failed') {
+                  const value = await run();
+                  calls.push('released');
+                  return { state: failure, error: new Error('access denied'), value };
+                }
+                return { state: failure };
+              },
+            },
+          };
+        },
+        probe: async ({ agent }) => {
+          calls.push(agent);
+          return { outcome: 'alive', reason: 'started' };
+        },
+      });
+      const beforeProbes = failure === 'load failed' ? ['load'] : ['load', 'refresh'];
+      const expectedCalls = notProbed ? beforeProbes : [...beforeProbes, 'codex-scout', 'codex-build'];
+      if (failure === 'revoke-failed') expectedCalls.push('released');
+      assert.deepEqual(calls, expectedCalls);
+      const folder = `${cwd} (current folder)`;
+      const value = notProbed ? `not probed: ${notProbed}; folder: ${folder}` : `started; probed folder: ${folder}`;
+      const status = notProbed ? 'warn' : 'ok';
+      assert.deepEqual(rows, [
+        check('sandbox:read-only', status, value),
+        check('sandbox:workspace-write', status, value),
+        check('sandboxCache', 'warn', expectedWarning),
+      ]);
+    });
+  });
+}
+
+test('a live probe failure under the setup lock does not restart the probes', async () => {
+  const failure = new Error('probe failed');
+  let probes = 0;
+  await assert.rejects(sandboxChecks({
+    codexAvailable: true, platform: 'win32', loadSandboxObservation: loadRevocableHome,
+    probe: async () => {
+      probes++;
+      throw failure;
+    },
+  }), failure);
+  assert.equal(probes, 1);
 });
 
 test('custom timeout reaches both probes', async () => {
   await withTempTree('doctor-sandbox-timeout-', async (cwd) => {
     const timeouts = [];
-    await sandboxChecks({ cwd, timeoutMs: 1234, probe: async ({ timeoutMs }) => {
+    await sandboxChecks({ cwd, timeoutMs: 1234, loadSandboxObservation: loadRevocableHome, probe: async ({ timeoutMs }) => {
       timeouts.push(timeoutMs);
       return { outcome: 'alive', reason: 'started' };
     } });
@@ -153,14 +257,16 @@ test('custom timeout reaches both probes', async () => {
 test('unavailable Codex never invokes the probe and warns for both forms', async () => {
   await withTempTree('doctor-sandbox-unavailable-', async (cwd) => {
     const rows = await sandboxChecks({
-      cwd, codexAvailable: false, probe: () => assert.fail('must not probe unavailable CLI'),
+      cwd, codexAvailable: false, platform: 'win32', probe: () => assert.fail('must not probe unavailable CLI'),
+      loadSandboxObservation: () => assert.fail('must not load the cache module without Codex'),
     });
-    assert.equal(rows.length, 2);
-    for (const row of rows) {
+    assert.equal(rows.length, 3);
+    for (const row of rows.slice(0, 2)) {
       assert.equal(row.status, 'warn');
       assert.ok(row.value.startsWith('not probed: Codex CLI is unavailable'));
       assert.ok(row.value.includes(`${cwd} (current folder)`));
     }
+    assert.deepEqual(rows[2], check('sandboxCache', 'warn', 'not touched: Codex CLI is unavailable'));
   });
 });
 
@@ -170,30 +276,30 @@ test('a subfolder probes its git repository root and names it as a git repositor
     const cwd = path.join(root, 'sub', 'folder');
     await fs.mkdir(cwd, { recursive: true });
     const repos = [];
-    const rows = await sandboxChecks({ cwd, probe: async ({ repo }) => {
+    const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ repo }) => {
       repos.push(repo);
       return { outcome: 'alive', reason: 'started' };
     } });
     assert.deepEqual(repos, [root, root]);
-    for (const row of rows) assert.ok(row.value.includes(`${root} (git repository)`));
+    for (const row of rows.slice(0, 2)) assert.ok(row.value.includes(`${root} (git repository)`));
   });
 });
 
 test('outside git probes the current folder itself', async () => {
   await withTempTree('doctor-sandbox-folder-', async (cwd) => {
     const repos = [];
-    const rows = await sandboxChecks({ cwd, probe: async ({ repo }) => {
+    const rows = await sandboxChecks({ cwd, loadSandboxObservation: loadRevocableHome, probe: async ({ repo }) => {
       repos.push(repo);
       return { outcome: 'alive', reason: 'started' };
     } });
     assert.deepEqual(repos, [cwd, cwd]);
-    for (const row of rows) assert.ok(row.value.includes(`${cwd} (current folder)`));
+    for (const row of rows.slice(0, 2)) assert.ok(row.value.includes(`${cwd} (current folder)`));
   });
 });
 
 test('cwd and platform defaults reach the probe', async () => {
   const calls = [];
-  await sandboxChecks({ probe: async (options) => {
+  await sandboxChecks({ loadSandboxObservation: loadRevocableHome, probe: async (options) => {
     calls.push(options);
     return { outcome: 'alive', reason: 'started' };
   } });
@@ -221,7 +327,7 @@ test('diagnose injects sandbox rows immediately after Codex; fail exits 1 and wa
       assert.ok(!baseline.checks.some(({ key }) => key.startsWith('sandbox:')));
       for (const status of ['fail', 'warn']) {
         const sandbox = async (input) => {
-          assert.deepEqual(input, { codexAvailable: true });
+          assert.deepEqual(input, { codexAvailable: true, homeRoot: host.brandRoot });
           await Promise.resolve();
           return [check('sandbox:workspace-write', status, 'fixture sandbox')];
         };
@@ -234,7 +340,7 @@ test('diagnose injects sandbox rows immediately after Codex; fail exits 1 and wa
       const unavailable = await diagnose({
         ...options, codexProbe: () => ({ available: false, value: 'not found' }),
         sandbox: async (input) => {
-          assert.deepEqual(input, { codexAvailable: false });
+          assert.deepEqual(input, { codexAvailable: false, homeRoot: host.brandRoot });
           return [];
         },
       });
