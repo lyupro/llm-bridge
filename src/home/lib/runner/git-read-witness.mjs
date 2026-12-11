@@ -6,6 +6,7 @@ import { parseJsonText } from '../json-file.mjs';
 export const GIT_READ_WITNESS_VERSION = 1;
 
 const MAX_ENTRIES = 32;
+const MAX_CANDIDATES_PER_OPERATION = 8;
 const SHELL_WORD = /^[A-Za-z0-9._-]+$/;
 const OPERATIONS = new Set(['status', 'diff-head', 'diff-base', 'show', 'log']);
 const POWERSHELL_COMMAND = /^(?:"(?:[^"\r\n]*[\\/])?(?:powershell|pwsh)\.exe"|(?:powershell|pwsh)\.exe) -Command "([^"\r\n]*)"$/i;
@@ -80,6 +81,9 @@ export function createGitReadWitness({ token, launchId, digest, protocolVersion,
   const required = obligations?.map(({ operation }) => operation) ?? [];
   const credited = [];
   const uncredited = [];
+  const candidates = [];
+  let turnCompleted = false;
+  let overflow = false;
   let captureLost = null;
 
   // The cap bounds refused calls only: a run of failed attempts must not hide a later proven call,
@@ -88,6 +92,7 @@ export function createGitReadWitness({ token, launchId, digest, protocolVersion,
     const raw = Buffer.isBuffer(line) ? line.toString('utf8') : line;
     if (typeof raw !== 'string') return;
     const event = parseOrNull('Codex event', raw);
+    if (event?.type === 'turn.completed') turnCompleted = true;
     const item = event?.item;
     if (event?.type !== 'item.completed' || item?.type !== 'command_execution' ||
         typeof item.command !== 'string' || !/\bgit-read\b/.test(item.command)) return;
@@ -104,6 +109,21 @@ export function createGitReadWitness({ token, launchId, digest, protocolVersion,
       if (uncredited.length < MAX_ENTRIES) uncredited.push({ ...entry, refused: reason });
       return;
     }
+
+    // Plan_85 D44/D47 need exact evidence for the delivery join. Retain repeat successes
+    // before public deduplication and signal overflow so ambiguity remains visible.
+    if (candidates.filter((candidate) => candidate.operation === operation).length < MAX_CANDIDATES_PER_OPERATION) {
+      candidates.push({
+        operation,
+        command: item.command,
+        bytes: Buffer.from(output, 'utf8'),
+        exitCode: item.exit_code,
+        status: item.status,
+      });
+    } else {
+      overflow = true;
+    }
+
     if (credited.some((recorded) => recorded.operation === operation)) return;
     credited.push({
       ...entry,
@@ -131,5 +151,15 @@ export function createGitReadWitness({ token, launchId, digest, protocolVersion,
     };
   }
 
-  return { observeLine, noteCaptureLoss, summary };
+  // Plan_85 D44/D47 keep raw output and binding-bearing commands in memory for the judge.
+  function deliveryEvidence() {
+    return {
+      turnCompleted,
+      captureLost,
+      overflow,
+      candidates: candidates.map((candidate) => ({ ...candidate, bytes: Buffer.from(candidate.bytes) })),
+    };
+  }
+
+  return { observeLine, noteCaptureLoss, summary, deliveryEvidence };
 }
