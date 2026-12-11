@@ -21,6 +21,7 @@ import { createStopObservation } from '../../src/home/lib/runner/stop-record.mjs
 import { publishStopRequest } from '../../src/home/lib/runner/stop-request.mjs';
 import { validateOperatorStop } from '../../src/home/lib/runner/worker-accepted-stop.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 
 const runId = 'c0e8ab00-09df-4d97-a9fe-65d9782f9036';
 const requestId = 'da23cedd-6587-4a43-9957-a7fe233ddb09';
@@ -84,7 +85,8 @@ function start(t, runDir, { deadlineMs, ...options } = {}) {
   const fake = fakeCodex(t);
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.parse(requestedAt) });
   const pending = runCodex([], 'fixture task', path.join(runDir, 'events.jsonl'),
-    deadlineMs === undefined ? null : deadlineMs / 60_000, { graceMs: 100, ...options });
+    deadlineMs === undefined ? null : deadlineMs / 60_000,
+    { graceMs: 100, ...options, codex: fakeCodexIdentity() });
   const advance = async (ms = HEARTBEAT_INTERVAL_MS) => {
     t.mock.timers.tick(ms);
     await setImmediate();

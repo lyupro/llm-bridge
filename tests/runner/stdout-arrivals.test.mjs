@@ -11,6 +11,7 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { MAX_LOG } from '../../src/home/lib/runner/git-state.mjs';
 import { createStdoutArrivals } from '../../src/home/lib/runner/stdout-arrivals.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 
 const FIRST = '2026-10-15T10:00:00.000Z';
 const SECOND = '2026-10-15T10:00:01.000Z';
@@ -69,7 +70,7 @@ test('a split line receives the completing chunk time, not its first byte time',
   const setTime = clock(t);
   const { child } = fakeCodex(t);
   const events = path.join(root, 'events.jsonl');
-  const result = runCodex([], 'fixture', events, 1);
+  const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
   child.stdout.write(Buffer.from('split '));
   setTime(SECOND);
   child.stdout.write(Buffer.from('line\n'));
@@ -89,7 +90,7 @@ test('two lines in one chunk share a time and use consecutive byte positions', a
   clock(t);
   const { child } = fakeCodex(t);
   const events = path.join(root, 'events.jsonl');
-  const result = runCodex([], 'fixture', events, 1);
+  const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
   const first = Buffer.from('é\r\n');
   const second = Buffer.from('😀\n');
   child.stdout.write(Buffer.concat([first, second]));
@@ -107,7 +108,7 @@ test('a trailing fragment keeps its last nonempty chunk time through finish', as
   const setTime = clock(t);
   const { child } = fakeCodex(t);
   const events = path.join(root, 'events.jsonl');
-  const result = runCodex([], 'fixture', events, 1);
+  const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
   child.stdout.write('ok\npar');
   setTime(SECOND);
   child.stdout.write('tial');
@@ -130,7 +131,7 @@ for (const newline of [true, false]) {
     const setTime = clock(t);
     const { child } = fakeCodex(t);
     const events = path.join(root, 'events.jsonl');
-    const result = runCodex([], 'fixture', events, 1);
+    const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
     child.stdout.write('ok\n');
     setTime(SECOND);
     child.stdout.write(Buffer.concat([Buffer.alloc(MAX_LOG, 0x78), Buffer.from(newline ? '\n' : '')]));
@@ -153,7 +154,7 @@ test('a line exactly at MAX_LOG is retained before the next byte triggers trunca
   const setTime = clock(t);
   const { child } = fakeCodex(t);
   const events = path.join(root, 'events.jsonl');
-  const result = runCodex([], 'fixture', events, 1);
+  const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
   const line = Buffer.alloc(MAX_LOG, 0x78);
   line[MAX_LOG - 1] = 0x0a;
   child.stdout.write(line);
@@ -173,7 +174,7 @@ test('an unopenable arrivals file leaves events and the run result intact', asyn
   const { child, kills } = fakeCodex(t);
   fs.mkdirSync(path.join(root, 'stdout-arrivals.jsonl'));
   const events = path.join(root, 'events.jsonl');
-  const result = runCodex([], 'fixture', events, 1);
+  const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
   // Wait for the actual failed open before testing output that follows the failure.
   await new Promise((resolve) => setTimeout(resolve, 25));
   child.stdout.write('still running\n');
@@ -207,7 +208,7 @@ for (const stage of ['write', 'final']) {
       });
     });
     const events = path.join(root, 'events.jsonl');
-    const result = runCodex([], 'fixture', events, 1);
+    const result = runCodex([], 'fixture', events, 1, { codex: fakeCodexIdentity() });
     child.stdout.write('first\n');
     await new Promise((resolve) => setImmediate(resolve));
     child.stdout.write('second\n');
@@ -234,7 +235,7 @@ test('events bytes are identical with and without writable arrivals, including s
     const dir = path.join(root, String(enabled));
     fs.mkdirSync(dir);
     if (!enabled) fs.mkdirSync(path.join(dir, 'stdout-arrivals.jsonl'));
-    const result = runCodex([], 'fixture', path.join(dir, 'events.jsonl'), 1);
+    const result = runCodex([], 'fixture', path.join(dir, 'events.jsonl'), 1, { codex: fakeCodexIdentity() });
     for (const chunk of chunks) child.stdout.emit('data', chunk);
     child.emit('exit', 23);
     child.emit('close', 23);

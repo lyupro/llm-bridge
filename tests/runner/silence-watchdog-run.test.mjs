@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 
 const realSpawnSync = childProcess.spawnSync;
 const taskkillCalls = [];
@@ -135,7 +136,7 @@ for (const deadline of [false, true]) {
       return 'stop';
     });
     const pending = runCodex([], 'injected stop', path.join(root, 'events.jsonl'),
-      deadline ? 400 / 60000 : null, { watchdog });
+      deadline ? 400 / 60000 : null, { watchdog, codex: fakeCodexIdentity() });
     if (!deadline) {
       await waitFor(() => watchdog.record().checks >= 4);
       assert.equal(kills.length, 0);
@@ -164,7 +165,8 @@ for (const deadline of [false, true]) {
 test('shadow polling never stops a Codex that exits on its own', async () => {
   await withFakeCodex("setTimeout(() => process.exit(7), 120);\n", async (root) => {
     const watchdog = injectedWatchdog('shadow', () => 'none');
-    const run = await runCodex([], 'shadow', path.join(root, 'events.jsonl'), 0.1, { watchdog });
+    const run = await runCodex([], 'shadow', path.join(root, 'events.jsonl'), 0.1,
+      { watchdog, codex: fakeCodexIdentity() });
     assert.equal(run.exit, 7);
     assert.equal(run.stop.trigger, 'exit');
     assert.equal(run.stop.tree_stop.requested, false);
@@ -178,7 +180,8 @@ test('shadow polling never stops a Codex that exits on its own', async () => {
 test('a shadow run can still be stopped by its deadline', async () => {
   await withFakeCodex(longRunning, async (root) => {
     const watchdog = injectedWatchdog('shadow', () => 'none');
-    const run = await runCodex([], 'shadow deadline', path.join(root, 'events.jsonl'), 400 / 60000, { watchdog });
+    const run = await runCodex([], 'shadow deadline', path.join(root, 'events.jsonl'), 400 / 60000,
+      { watchdog, codex: fakeCodexIdentity() });
     assert.equal(run.stop.trigger, 'deadline');
     assert.equal(Object.hasOwn(run, 'stoppedBySilence'), false);
     assert.equal(run.stoppedOnDeadline, true);
@@ -192,7 +195,8 @@ test('a shadow run can still be stopped by its deadline', async () => {
 test('a deadline before the first poll wins even when the watchdog would stop', async () => {
   await withFakeCodex(longRunning, async (root) => {
     const watchdog = injectedWatchdog('armed', () => 'stop');
-    const run = await runCodex([], 'deadline first', path.join(root, 'events.jsonl'), 1 / 60000, { watchdog });
+    const run = await runCodex([], 'deadline first', path.join(root, 'events.jsonl'), 1 / 60000,
+      { watchdog, codex: fakeCodexIdentity() });
     assert.equal(run.stop.trigger, 'deadline');
     assert.equal(Object.hasOwn(run, 'stoppedBySilence'), false);
     assert.equal(run.stoppedOnDeadline, true);
@@ -216,7 +220,7 @@ test('a Codex exit clears polling while its pipes are still draining', async (t)
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const watchdog = injectedWatchdog('armed', () => 'stop');
   const pending = runCodex([], 'exit first', path.join(root, 'events.jsonl'), null,
-    { watchdog, graceMs: 1000 });
+    { watchdog, graceMs: 1000, codex: fakeCodexIdentity() });
   child.emit('exit', 0, null);
   await wait(60);
   assert.equal(watchdog.record().checks, 0);
@@ -232,7 +236,7 @@ test('a Codex exit clears polling while its pipes are still draining', async (t)
 
 test('no watchdog preserves normal exit and returns a null watchdog record', async () => {
   await withFakeCodex('process.exit(3);\n', async (root) => {
-    const run = await runCodex([], 'no watchdog', path.join(root, 'events.jsonl'), 0.1);
+    const run = await runCodex([], 'no watchdog', path.join(root, 'events.jsonl'), 0.1, { codex: fakeCodexIdentity() });
     assert.equal(run.exit, 3);
     assert.equal(run.watchdog, null);
     assert.equal(Object.hasOwn(run, 'stoppedBySilence'), false);
@@ -246,7 +250,8 @@ for (const intervalMs of [null, 0, -20, '20']) {
   test(`an inactive watchdog interval ${JSON.stringify(intervalMs)} does not poll`, async () => {
     await withFakeCodex('process.exit(0);\n', async (root) => {
       const watchdog = { ...injectedWatchdog('off', () => assert.fail('inactive polling')), intervalMs };
-      const run = await runCodex([], 'off', path.join(root, 'events.jsonl'), 0.1, { watchdog });
+      const run = await runCodex([], 'off', path.join(root, 'events.jsonl'), 0.1,
+        { watchdog, codex: fakeCodexIdentity() });
       assert.equal(Object.hasOwn(run, 'stoppedBySilence'), false);
       assert.equal(run.watchdog.checks, 0);
       assert.deepEqual(run.watchdog, watchdog.record());

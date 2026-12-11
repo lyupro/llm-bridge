@@ -147,6 +147,10 @@ export function spawnCaptured(command, args, options) {
  */
 export function runCodex(args, task, eventsPath, budgetMinutes,
   { graceMs = STDIO_DRAIN_GRACE_MS, cwd, codex, watchdog, stopRequest, onSendOutcome } = {}) {
+  // OW-134b3 D3 ties a paid launch to the executable checked before the worker started.
+  if (typeof codex?.executable !== 'string' || codex.executable.length === 0) {
+    throw new TypeError('runCodex requires the Codex identity from worker.json');
+  }
   const onWindows = process.platform === 'win32';
   const deadlineMs =
     Number.isFinite(budgetMinutes) && budgetMinutes > 0
@@ -229,16 +233,14 @@ export function runCodex(args, task, eventsPath, budgetMinutes,
   if (onWindows) {
     // Thrown rather than died: in the worker a bare exit would leave the run open, while a
     // throw goes through the crash handler and closes it with meta.json like any failure.
-    const bad = unsafeForCmd(args, codex?.executable);
+    const bad = unsafeForCmd(args, codex.executable);
     if (bad) throw new Error(`argument unsafe for cmd.exe (contains % or "): ${bad}`);
   }
-  const spec = codex?.executable === undefined
-    ? codexSpawnSpec(args)
-    : codexSpawnSpec(args, process.platform, codex.executable);
+  const spec = codexSpawnSpec(args, process.platform, codex.executable);
   let child;
   try {
     child = spawn(spec.command, spec.args, {
-      ...spec.options, cwd, env: assertSuiteCodex(codexEnv(process.env), codex?.executable),
+      ...spec.options, cwd, env: assertSuiteCodex(codexEnv(process.env), codex.executable),
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
   } catch (error) {

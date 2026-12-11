@@ -11,6 +11,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { resolveBudgets } from '../../src/home/lib/budgets.mjs';
 import { workerOrder } from '../../src/home/lib/runner/worker-order.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 import { withFakeCodex } from './fake-codex.mjs';
 
 const realSpawnSync = childProcess.spawnSync;
@@ -91,7 +92,8 @@ setInterval(() => {}, 1000);
       process.env.CODEX_DEADLINE_CODEX_PID = path.join(root, 'codex.pid');
       try {
         const order = workerOrder({ phase, budgetMinutes: budgets.fixture[phase] });
-        const run = await runCodex([], 'phase deadline', path.join(root, 'events.jsonl'), order.budget_minutes);
+        const run = await runCodex([], 'phase deadline', path.join(root, 'events.jsonl'), order.budget_minutes,
+          { codex: fakeCodexIdentity() });
         assert.equal(run.stoppedOnDeadline, true);
         assert.equal(run.stop.tree_stop.requested, true);
         assert.equal(run.stop.tree_stop.state, 'stopped');
@@ -138,7 +140,7 @@ setInterval(() => {}, 1000);
       process.env.CODEX_DEADLINE_PID = pidPath;
       process.env.CODEX_DEADLINE_CODEX_PID = codexPidPath;
       try {
-        const result = runCodex([], 'deadline test', eventsPath, 0.01);
+        const result = runCodex([], 'deadline test', eventsPath, 0.01, { codex: fakeCodexIdentity() });
         assert.equal(await waitFor(() => fs.existsSync(pidPath)), true);
         const run = await result;
         assert.equal(run.exit, 1);
@@ -181,7 +183,7 @@ test('an early exit is not replaced by a deadline kill', async () => {
     "process.stdout.write('finished early\\n'); process.exit(23);\n",
     async (root) => {
       const eventsPath = path.join(root, 'events.jsonl');
-      const run = await runCodex([], 'early exit test', eventsPath, 0.05);
+      const run = await runCodex([], 'early exit test', eventsPath, 0.05, { codex: fakeCodexIdentity() });
       assert.equal(run.exit, 23);
       assert.equal(run.stoppedOnDeadline, false);
       assert.equal(run.stop.tree_stop.requested, false);
@@ -200,7 +202,7 @@ test('an explicit cwd is the directory used by the spawned Codex process', async
       const cwd = path.join(root, 'repo with spaces');
       fs.mkdirSync(cwd);
       const eventsPath = path.join(root, 'events.jsonl');
-      const run = await runCodex([], 'cwd test', eventsPath, 0.05, { cwd });
+      const run = await runCodex([], 'cwd test', eventsPath, 0.05, { cwd, codex: fakeCodexIdentity() });
       assert.equal(run.exit, 0);
       assert.equal(JSON.parse(fs.readFileSync(eventsPath, 'utf8')).cwd, cwd);
     });
@@ -247,7 +249,8 @@ process.exit(7);
         // asserted is that an honest early exit is not branded a kill. At 1.2 seconds it was
         // reachable, and full-suite load turned the race into `1 !== 7` on 2026-08-24. The
         // two-second assertion below is what still holds the fallback to account.
-        const run = await runCodex([], 'late close test', eventsPath, 0.5, { graceMs: 250 });
+        const run = await runCodex([], 'late close test', eventsPath, 0.5,
+          { graceMs: 250, codex: fakeCodexIdentity() });
         assert.ok(Date.now() - started < 2_000);
         assert.equal(run.exit, 7);
         assert.equal(run.stoppedOnDeadline, false);
@@ -296,7 +299,7 @@ setInterval(() => {}, 1000);
       try {
         // A short budget on purpose: if the stream failure stops stopping Codex, this test must
         // fail in seconds rather than hang the suite until a realistic deadline expires.
-        const run = await runCodex([], 'stderr failure test', eventsPath, 0.25);
+        const run = await runCodex([], 'stderr failure test', eventsPath, 0.25, { codex: fakeCodexIdentity() });
         assert.equal(run.exit, 1);
         assert.equal(run.stoppedOnDeadline, false);
         assert.equal(run.stop.tree_stop.requested, true);

@@ -201,6 +201,19 @@ here. Nothing was reworded on the way out.
   timeout killed only the `cmd.exe` shim and left Codex as its orphan, the 2026-07-31 class. Its
   limit is `spawnSync`'s 1 MiB and an overflow settles with `ENOBUFS`, which the probe reads as
   inconclusive: a marker lost to a small buffer once refused a live sandbox.
+- **Every Codex process of one launch runs the one file the availability check found** (OW-134b3
+  D3). `probeCodexAvailability()` resolves `codex` on PATH once and returns `codex: { executable,
+  versionLine }`; the launcher hands it to the home-root guard, the sandbox probe and the UTF-8
+  witness, writes it into `worker.json` as `codex: { executable, version_line }`, automatic
+  continuation copies it to the child, and `runCodex()` spawns it. `codexSpawnSpec(args, platform,
+  executable)` in `codex-spawn-spec.mjs` spells it — on Windows `cmd.exe /d /s /c ""<path>" …"`,
+  the spelling already proven for `reachableCommandVersion` above and proven again over five
+  directory names by `tests/runner/codex-pinned-spelling.test.mjs`. Each consumer throws `TypeError`
+  for a missing identity, outside any catch-all, and the builder refuses a relative or cmd-unsafe
+  path: there is no fallback to a lookup. `llm-bridge doctor` resolves and pins its own copy the same
+  way. Why: a bare `codex` inside `cmd.exe` is looked up in the current directory first, so a shadow
+  `codex.cmd` in the repository, or a shim retargeted between the probe and the run, would bill a
+  Codex nobody checked — and a cached sandbox observation would describe the wrong file.
 - **One instrument answers "what changed in this worktree", and hooks never ask git directly.**
   `worktreeSnapshot()` in `src/home/lib/runner/git-state.mjs` is it: the run-folder prefix removed,
   gitignored paths absent by construction, `--no-renames` so every row is a real path rather than the
