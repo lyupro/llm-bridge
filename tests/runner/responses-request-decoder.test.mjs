@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
+import { persistableObservation } from '../../src/home/lib/runner/loopback-observer.mjs';
 import {
   compareToolOutput,
   decodeRequestBody,
@@ -16,6 +17,10 @@ const REQUEST_BYTES = Buffer.from(JSON.stringify(REQUEST), 'utf8');
 
 function toolOutput(callId, output) {
   return { type: 'function_call_output', call_id: callId, output };
+}
+
+function toolCall(callId, args) {
+  return { type: 'function_call', call_id: callId, name: 'exec_command', arguments: args };
 }
 
 function assertFailure(result, reason) {
@@ -105,6 +110,8 @@ test('extracts tool outputs in order and leaves unsupported items without bytes'
   assert.deepEqual(result, {
     ok: true,
     previousResponseId: false,
+    calls: [],
+    itemTypes: { unknown: 1, message: 1, function_call_output: 8 },
     items: [
       { callId: 'string', shape: 'string', bytes: Buffer.from('résumé', 'utf8') },
       { callId: 'parts', shape: 'parts', bytes: Buffer.from('first\r\nsecond 🌲 ', 'utf8') },
@@ -130,6 +137,59 @@ test('requires a top-level input array and unique non-empty string call IDs', ()
     'call-id-duplicate');
 });
 
+test('extracts direct function calls in order and lets a call share its ID with its output', () => {
+  const args = { workdir: 'C:\\work', cmd: SECRET, options: { enabled: true } };
+  const result = toolOutputsFromRequest({
+    input: [toolCall('first', JSON.stringify(args)), toolOutput('first', SECRET), toolCall('second', '{}')],
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.calls, [
+    { callId: 'first', name: 'exec_command', args },
+    { callId: 'second', name: 'exec_command', args: {} },
+  ]);
+  assert.deepEqual(result.items.map(({ callId }) => callId), ['first']);
+});
+
+test('flags absent or invalid function arguments without leaking the original value', () => {
+  for (const value of [undefined, {}, [SECRET], '', `{${SECRET}`, 'null', '[]', '1', 'true', JSON.stringify(SECRET)]) {
+    const result = toolOutputsFromRequest({ input: [toolCall('call-1', value)] });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.calls, [{ callId: 'call-1', name: 'exec_command', args: null, argsReason: 'arguments-invalid' }]);
+    assert.equal(JSON.stringify(result).includes(SECRET), false);
+  }
+});
+
+test('rejects invalid and duplicate direct function call IDs', () => {
+  for (const callId of [undefined, '', 4]) {
+    assertFailure(toolOutputsFromRequest({ input: [toolCall('valid', '{}'), toolCall(callId, '{}')] }),
+      'call-id-invalid');
+  }
+  assertFailure(toolOutputsFromRequest({ input: [toolCall(SECRET, '{}'), toolCall(SECRET, '{}')] }), 'call-id-duplicate');
+});
+
+test('counts allowlisted input types and keeps custom tool output and unknown types out of persisted evidence', () => {
+  const types = [
+    'message', 'agent_message', 'reasoning', 'custom_tool_call', 'local_shell_call', 'local_shell_call_output',
+    'tool_search_call', 'tool_search_output', 'web_search_call', 'image_generation_call', 'additional_tools',
+    'compaction', 'context_compaction', 'configuration_update',
+  ];
+  const result = toolOutputsFromRequest({ input: [
+    ...types.map((type) => ({ type })), { type: 'message' }, toolCall('direct', '{}'), toolOutput('direct', ''),
+    { type: 'custom_tool_call_output', output: SECRET }, { type: SECRET }, { type: '__proto__' }, {}, null,
+  ] });
+  assert.equal(result.ok, true);
+  const expected = {
+    ...Object.fromEntries(types.map((type) => [type, 1])), message: 2,
+    function_call: 1, function_call_output: 1, custom_tool_call_output: 1, unknown: 4,
+  };
+  assert.deepEqual(result.itemTypes, expected);
+  assert.deepEqual(result.items, [{ callId: 'direct', shape: 'string', bytes: Buffer.alloc(0) }]);
+  const summary = persistableObservation(result);
+  assert.deepEqual(summary.itemTypes, expected);
+  const serialized = JSON.stringify(summary);
+  for (const privateType of [SECRET, '__proto__']) assert.equal(serialized.includes(privateType), false);
+});
+
 test('reports whether previous_response_id is present and non-null', () => {
   for (const [json, previousResponseId] of [
     [{ input: [], previous_response_id: SECRET }, true],
@@ -138,7 +198,7 @@ test('reports whether previous_response_id is present and non-null', () => {
     [{ input: [] }, false],
   ]) {
     const result = toolOutputsFromRequest(json);
-    assert.deepEqual(result, { ok: true, previousResponseId, items: [] });
+    assert.deepEqual(result, { ok: true, previousResponseId, items: [], calls: [], itemTypes: {} });
     assert.equal(JSON.stringify(result).includes(SECRET), false);
   }
 });

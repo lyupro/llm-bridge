@@ -5,7 +5,13 @@ import {
   MAX_BODY_BYTES, decodeRequestBody, observationSummary, toolOutputsFromRequest,
 } from './responses-request-decoder.mjs';
 const ENCODINGS = new Set(['identity', 'gzip', 'deflate', 'br', 'zstd']);
-const HOP_HEADERS = new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+// Codex 0.175 direct shell tools and their argument keys (Plan_85 "Разведка исходников Codex 0.175.0").
+const KNOWN_TOOL_NAMES = new Set(['exec_command', 'write_stdin', 'shell', 'exec']);
+const KNOWN_ARG_KEYS = new Set([
+  'cmd', 'command', 'workdir', 'yield_time_ms', 'max_output_tokens', 'shell', 'login', 'tty',
+  'sandbox_permissions', 'justification', 'session_id', 'chars', 'timeout_ms',
+]);
+const HOP_HEADERS =new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
 function upstreamUrl(value) {
   let url;
@@ -45,13 +51,75 @@ function requestObservation(req, seq) {
 }
 
 function decodeObservation(observation, body, encoding) {
+  if (observation.method === 'GET' && body.length === 0 && observation.path !== '/responses') {
+    observation.auxiliary = true;
+    observation.decoded = { ok: true, reason: 'no-body' };
+    return;
+  }
   const bodyResult = decodeRequestBody(body, encoding);
   const result = bodyResult.ok ? toolOutputsFromRequest(bodyResult.json) : bodyResult;
   observation.decoded = { ok: result.ok, reason: result.reason ?? null };
   if (result.ok) {
     observation.previousResponseId = result.previousResponseId;
     observation.items = result.items;
+    observation.calls = result.calls;
+    observation.itemTypes = result.itemTypes;
   }
+}
+
+function isCompletionFrame(frame) {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(frame);
+    let data = '';
+    let separator = '';
+    for (let start = 0, end; (end = text.indexOf('\n', start)) !== -1; start = end + 1) {
+      const line = text.slice(start, text[end - 1] === '\r' ? end - 1 : end);
+      if (line !== 'data' && !line.startsWith('data:')) continue;
+      data += separator + line.slice(line[5] === ' ' ? 6 : 5);
+      separator = '\n';
+    }
+    return JSON.parse(data)?.type === 'response.completed';
+  } catch {
+    return false;
+  }
+}
+
+function completionFrameReader() {
+  const parts = [];
+  let retainedBytes = 0;
+  let lineBytes = 0;
+  let endsWithCR = false;
+  return (chunk) => {
+    let frameStart = 0;
+    for (let offset = 0; offset < chunk.length;) {
+      const newline = chunk.indexOf(0x0a, offset);
+      const end = newline === -1 ? chunk.length : newline;
+      if (end > offset) endsWithCR = chunk[end - 1] === 0x0d;
+      lineBytes = Math.min(lineBytes + end - offset, 2);
+      if (newline === -1) break;
+      offset = newline + 1;
+      const blank = lineBytes === 0 || (lineBytes === 1 && endsWithCR);
+      lineBytes = 0;
+      endsWithCR = false;
+      if (!blank) continue;
+
+      const frameBytes = retainedBytes + offset - frameStart;
+      if (frameBytes <= MAX_BODY_BYTES) {
+        const tail = chunk.subarray(frameStart, offset);
+        const frame = parts.length ? Buffer.concat([...parts, tail], frameBytes) : tail;
+        if (isCompletionFrame(frame)) return offset;
+      }
+      parts.length = 0;
+      retainedBytes = 0;
+      frameStart = offset;
+    }
+
+    // Drop oversized frames until their delimiter. Keep forwarding the original bytes.
+    retainedBytes = Math.min(retainedBytes + chunk.length - frameStart, MAX_BODY_BYTES + 1);
+    if (retainedBytes > MAX_BODY_BYTES) parts.length = 0;
+    else if (frameStart < chunk.length) parts.push(Buffer.from(chunk.subarray(frameStart)));
+    return 0;
+  };
 }
 
 function forwardRequest(req, res, base, seq, emit) {
@@ -61,6 +129,8 @@ function forwardRequest(req, res, base, seq, emit) {
   let upstreamStatus = null;
   let requestObserved = false;
   let responseObserved = false;
+  let completed = false;
+  let readCompletionFrame;
 
   function observeRequest() {
     requestObserved = true;
@@ -70,11 +140,12 @@ function forwardRequest(req, res, base, seq, emit) {
   function finish(reason) {
     if (responseObserved) return;
     responseObserved = true;
+    readCompletionFrame = undefined;
     if (!requestObserved) {
       observation.decoded.reason = reason;
       observeRequest();
     }
-    emit({ seq, phase: 'response', upstreamStatus, reason });
+    emit({ seq, phase: 'response', upstreamStatus, reason, completed });
   }
 
   function rejectBody(status, reason, message) {
@@ -107,9 +178,32 @@ function forwardRequest(req, res, base, seq, emit) {
     }
     upstreamStatus = incoming.statusCode;
     res.writeHead(upstreamStatus, forwardHeaders(incoming.headers));
-    incoming.once('end', () => finish(null));
-    // Pipe preserves backpressure and sends SSE bytes before the response ends.
-    incoming.pipe(res);
+    const contentType = incoming.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+    if (contentType !== 'text/event-stream') {
+      incoming.once('end', () => finish(null));
+      incoming.pipe(res);
+      return;
+    }
+
+    readCompletionFrame = completionFrameReader();
+    res.once('finish', () => finish(null));
+    res.on('drain', () => incoming.resume());
+    incoming.once('end', () => res.end());
+    incoming.on('data', (chunk) => {
+      if (responseObserved) return;
+      const frameEnd = readCompletionFrame?.(chunk);
+      if (!frameEnd) {
+        if (!res.write(chunk)) incoming.pause();
+        return;
+      }
+      readCompletionFrame = undefined;
+      // D46 ties the flush to the frame boundary because the client can close before reading any trailing bytes.
+      const frameAccepted = res.write(chunk.subarray(0, frameEnd), (error) => {
+        if (!error) completed = true;
+      });
+      const tailAccepted = frameEnd === chunk.length || res.write(chunk.subarray(frameEnd));
+      if (!frameAccepted || !tailAccepted) incoming.pause();
+    });
   }
 
   req.on('error', clientAborted);
@@ -198,7 +292,7 @@ export async function startLoopbackObserver({ upstreamBase, onObservation } = {}
     const observation = requestObservation(req, ++seq);
     observation.decoded.reason = 'websocket-refused';
     emit(observation);
-    emit({ seq: observation.seq, phase: 'response', upstreamStatus: null, reason: 'websocket-refused' });
+    emit({ seq: observation.seq, phase: 'response', upstreamStatus: null, reason: 'websocket-refused', completed: false });
     socket.on('error', () => {});
     socket.end('HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   });
@@ -226,7 +320,7 @@ export function persistableObservation(observation) {
   const summary = {};
   for (const key of [
     'seq', 'phase', 'method', 'path', 'bodyBytes', 'contentEncoding',
-    'previousResponseId', 'upstreamStatus', 'reason',
+    'previousResponseId', 'upstreamStatus', 'reason', 'auxiliary', 'completed', 'itemTypes',
   ]) {
     if (Object.hasOwn(observation, key)) summary[key] = observation[key];
   }
@@ -235,5 +329,16 @@ export function persistableObservation(observation) {
     summary.decoded = { ok, reason };
   }
   if (observation.items) summary.items = observation.items.map(observationSummary);
+  if (observation.calls) {
+    // Names and argument keys are model-authored text; D45 persists only allowlisted values.
+    summary.calls = observation.calls.map(({ name, args }) => {
+      const keys = Object.keys(args ?? {});
+      return {
+        name: KNOWN_TOOL_NAMES.has(name) ? name : 'other',
+        argsKeys: keys.filter((key) => KNOWN_ARG_KEYS.has(key)).sort(),
+        otherArgsKeys: keys.filter((key) => !KNOWN_ARG_KEYS.has(key)).length,
+      };
+    });
+  }
   return summary;
 }

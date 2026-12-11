@@ -11,6 +11,12 @@ const DECOMPRESSORS = new Map([
   ['br', brotliDecompressSync],
   ['zstd', zstdDecompressSync],
 ]);
+const INPUT_TYPES = new Set([
+  'message', 'agent_message', 'reasoning', 'function_call', 'function_call_output',
+  'custom_tool_call', 'custom_tool_call_output', 'local_shell_call', 'local_shell_call_output',
+  'tool_search_call', 'tool_search_output', 'web_search_call', 'image_generation_call',
+  'additional_tools', 'compaction', 'context_compaction', 'configuration_update',
+]);
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -49,17 +55,44 @@ export function decodeRequestBody(bytes, contentEncoding) {
   }
 }
 
+function parseArguments(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const args = JSON.parse(value);
+    return args && typeof args === 'object' && !Array.isArray(args) ? args : null;
+  } catch {
+    return null;
+  }
+}
+
 export function toolOutputsFromRequest(json) {
   if (!Array.isArray(json?.input)) return { ok: false, reason: 'input-missing' };
   const items = [];
+  const calls = [];
+  const itemTypes = {};
   const callIds = new Set();
+  const outputIds = new Set();
   for (const entry of json.input) {
-    if (entry?.type !== 'function_call_output') continue;
-    const { call_id: callId, output } = entry;
+    const type = INPUT_TYPES.has(entry?.type) ? entry.type : 'unknown';
+    itemTypes[type] = (itemTypes[type] ?? 0) + 1;
+    if (type !== 'function_call' && type !== 'function_call_output') continue;
+    // D47 joins a direct call and its output by ID, so uniqueness is checked per type.
+    const ids = type === 'function_call' ? callIds : outputIds;
+    const { call_id: callId } = entry;
     if (typeof callId !== 'string' || callId.length === 0) return { ok: false, reason: 'call-id-invalid' };
-    if (callIds.has(callId)) return { ok: false, reason: 'call-id-duplicate' };
-    callIds.add(callId);
+    if (ids.has(callId)) return { ok: false, reason: 'call-id-duplicate' };
+    ids.add(callId);
 
+    if (type === 'function_call') {
+      const { name, arguments: value } = entry;
+      const args = parseArguments(value);
+      const call = { callId, name: typeof name === 'string' ? name : null, args };
+      if (args === null) call.argsReason = 'arguments-invalid';
+      calls.push(call);
+      continue;
+    }
+
+    const { output } = entry;
     if (typeof output === 'string') {
       items.push({ callId, shape: 'string', bytes: Buffer.from(output, 'utf8') });
     } else if (Array.isArray(output) && output.every((part) =>
@@ -72,7 +105,7 @@ export function toolOutputsFromRequest(json) {
     }
   }
   const previousResponseId = Object.hasOwn(json, 'previous_response_id') && json.previous_response_id != null;
-  return { ok: true, previousResponseId, items };
+  return { ok: true, previousResponseId, items, calls, itemTypes };
 }
 
 export function compareToolOutput(item, expected) {

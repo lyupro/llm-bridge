@@ -278,6 +278,10 @@ leaves this decoder dormant. No run uses it yet.
 The dormant loopback observer opens one listener per attempt on `127.0.0.1` and
 forwards HTTP requests only, refusing WebSocket upgrades. `persistableObservation`
 is the only form callers may persist from the loopback observer.
+It includes allowlisted `itemTypes` counts with a single `unknown` bucket and summarizes
+function calls by `name` and sorted top-level `argsKeys`. A bodyless `GET` outside `/responses`
+carries `auxiliary: true`. Response observations carry `completed`, which is true only after
+the observer writes a complete `response.completed` SSE frame to the client.
 
 ### Per-pass model output
 
