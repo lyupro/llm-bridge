@@ -1,9 +1,10 @@
 /** Verifies the Plan_85 rehearsal stub and its wire contract with the probe observer. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
 import { pipeline } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createGunzip, createZstdDecompress } from 'node:zlib';
@@ -53,7 +54,7 @@ function assertTurn(events) {
   return events[1].item;
 }
 
-async function openWireTurn(baseUrl, input, acceptEncoding, coding) {
+async function openWireTurn(baseUrl, input, acceptEncoding, coding, mediaType = 'text/event-stream') {
   const headers = { 'content-type': 'application/json' };
   if (acceptEncoding !== undefined) headers['accept-encoding'] = acceptEncoding;
   const request = http.request(`${baseUrl}/responses`, { method: 'POST', headers, agent: false });
@@ -61,7 +62,7 @@ async function openWireTurn(baseUrl, input, acceptEncoding, coding) {
   request.end(JSON.stringify({ input }));
   const [incoming] = await responded;
   assert.equal(incoming.statusCode, 200);
-  assert.equal(incoming.headers['content-type'], 'text/event-stream');
+  assert.equal(incoming.headers['content-type'], mediaType ?? undefined);
   assert.equal(incoming.headers['content-encoding'], coding === 'identity' ? undefined : coding);
   return incoming;
 }
@@ -223,6 +224,54 @@ test('rejects an unsupported response coding', async () => {
   await assert.rejects(startResponsesStub({ coding: 'br' }), /invalid coding/);
 });
 
+test('rejects an unsupported response content type', async () => {
+  await assert.rejects(startResponsesStub({ contentType: 'xml' }), /invalid contentType/);
+});
+
+for (const coding of ['identity', ...DECODERS.keys()]) {
+  const mediaTypes = [['missing', null], ['json', 'application/json']];
+
+  test(`only the declared content type changes on the ${coding} wire stream`, { timeout: 5000 }, async (t) => {
+    let sseBody;
+    for (const [contentType, mediaType] of [['sse', 'text/event-stream'], ...mediaTypes]) {
+      const stub = await startStub(t, { coding, contentType });
+      const incoming = await openWireTurn(stub.baseUrl, FIRST_INPUT, coding, coding, mediaType);
+      const decode = DECODERS.get(coding);
+      const body = await text(decode ? pipeline(incoming, decode(), () => {}) : incoming);
+      // D49 varies the header only. Fresh IDs are the sole expected differences between turns.
+      const normalized = body.replace(/(?<="(?:resp|fc|call)_)[\da-f-]{36}(?=")/g, 'UUID');
+      if (contentType === 'sse') sseBody = normalized;
+      else assert.equal(normalized, sseBody, contentType);
+    }
+  });
+
+  for (const [contentType, mediaType] of mediaTypes) {
+    test(`the real observer credits ${coding} with content type ${contentType} on client close`, { timeout: 5000 }, async (t) => {
+      const stub = await startStub(t, { coding, contentType, holdOpen: true });
+      const responses = new EventEmitter();
+      const observer = await startLoopbackObserver({
+        upstreamBase: stub.baseUrl,
+        onObservation(observation) {
+          if (observation.phase === 'response') responses.emit('response', observation);
+        },
+      });
+      t.after(observer.close);
+
+      const observed = once(responses, 'response');
+      const incoming = await openWireTurn(`http://127.0.0.1:${observer.port}`, FIRST_INPUT, coding, coding, mediaType);
+      await readWireTurn(incoming, true);
+      incoming.destroy();
+      // D49 gives completion credit despite the missing or foreign declaration.
+      const [verdict] = await observed;
+      assert.partialDeepStrictEqual(verdict, {
+        reason: 'client-aborted',
+        completed: true,
+        inspection: { inspection: 'ok', coding, contentTypeClass: mediaType ?? 'missing' },
+      });
+    });
+  }
+}
+
 for (const coding of ['identity', ...DECODERS.keys()]) {
   test(`flushes both ${coding} turns before EOF and closes only on client abort or stub shutdown`, { timeout: 5000 }, async (t) => {
     const upstream = [];
@@ -283,9 +332,10 @@ for (const coding of ['identity', ...DECODERS.keys()]) {
   });
 }
 
-test('the CLI prints one base URL and serves the requested coding with hold-open until stopped', { timeout: 10_000 }, async (t) => {
+test('the CLI prints one base URL and serves the requested coding and content type with hold-open', { timeout: 10_000 }, async (t) => {
   const script = fileURLToPath(new URL('../../scripts/release-check/responses-stub-server.mjs', import.meta.url));
-  const child = spawn(process.execPath, [script, '--hold-open', '--port', '0', '--coding', 'gzip'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const args = [script, '--hold-open', '--port', '0', '--coding', 'gzip', '--content-type', 'missing'];
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = once(child, 'close');
   t.after(async () => {
     child.kill();
@@ -304,8 +354,9 @@ test('the CLI prints one base URL and serves the requested coding with hold-open
   assert.match(stdout, /^http:\/\/127\.0\.0\.1:[1-9]\d*\r?\n$/);
   const response = await fetch(`${stdout.trim()}/models`);
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/json');
   await response.json();
-  const incoming = await openWireTurn(stdout.trim(), FIRST_INPUT, 'gzip', 'gzip');
+  const incoming = await openWireTurn(stdout.trim(), FIRST_INPUT, 'gzip', 'gzip', null);
   assertDirectCall(await readWireTurn(incoming, true));
   assert.equal(incoming.complete, false);
   incoming.destroy();
@@ -315,4 +366,12 @@ test('the CLI prints one base URL and serves the requested coding with hold-open
   if (process.platform !== 'win32') assert.deepEqual([code, signal], [0, null]);
   assert.match(stdout, /^http:\/\/127\.0\.0\.1:[1-9]\d*\r?\n$/);
   assert.equal(stderr, '');
+});
+
+test('the CLI rejects an unknown --content-type value', () => {
+  const script = fileURLToPath(new URL('../../scripts/release-check/responses-stub-server.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, '--content-type', 'xml'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /--content-type sse\|missing\|json/);
 });

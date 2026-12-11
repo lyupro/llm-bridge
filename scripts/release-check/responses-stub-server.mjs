@@ -12,6 +12,11 @@ const COMPRESSORS = new Map([
   ['gzip', { create: createGzip, flush: constants.Z_SYNC_FLUSH }],
   ['zstd', { create: createZstdCompress, flush: constants.ZSTD_e_flush }],
 ]);
+const CONTENT_TYPES = new Map([
+  ['sse', 'text/event-stream'],
+  ['missing', null],
+  ['json', 'application/json'],
+]);
 
 function acceptsCoding(header, coding) {
   return header?.split(',').some((entry) => {
@@ -25,7 +30,7 @@ function frame(type, payload) {
   return `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
 }
 
-function streamTurn(res, { hasFunctionCallOutput, coding }, holdOpen) {
+function streamTurn(res, { hasFunctionCallOutput, coding }, { holdOpen, contentType }) {
   const id = `resp_${randomUUID()}`;
   const item = hasFunctionCallOutput
     ? {
@@ -42,7 +47,10 @@ function streamTurn(res, { hasFunctionCallOutput, coding }, holdOpen) {
         arguments: JSON.stringify({ cmd: 'git show HEAD:fixture.txt' }),
       };
 
-  const headers = { 'content-type': 'text/event-stream' };
+  // D49 rehearses Codex backend parity by varying the header while keeping the SSE body.
+  const headers = {};
+  const mediaType = CONTENT_TYPES.get(contentType);
+  if (mediaType !== null) headers['content-type'] = mediaType;
   const compression = COMPRESSORS.get(coding);
   if (compression) headers['content-encoding'] = coding;
   res.writeHead(200, headers);
@@ -66,9 +74,10 @@ function streamTurn(res, { hasFunctionCallOutput, coding }, holdOpen) {
   if (!holdOpen) output.end();
 }
 
-export async function startResponsesStub({ port = 0, coding = 'identity', holdOpen = false } = {}) {
+export async function startResponsesStub({ port = 0, coding = 'identity', holdOpen = false, contentType = 'sse' } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('invalid port');
   if (coding !== 'identity' && !COMPRESSORS.has(coding)) throw new RangeError('invalid coding');
+  if (!CONTENT_TYPES.has(contentType)) throw new RangeError('invalid contentType');
   const requests = [];
   const server = http.createServer(async (req, res) => {
     const request = { method: req.method, path: req.url.split('?', 1)[0], hasFunctionCallOutput: false };
@@ -84,7 +93,7 @@ export async function startResponsesStub({ port = 0, coding = 'identity', holdOp
       }
       if (res.destroyed) return;
       request.coding = acceptsCoding(req.headers['accept-encoding'], coding) ? coding : 'identity';
-      streamTurn(res, request, holdOpen);
+      streamTurn(res, request, { holdOpen, contentType });
       return;
     }
 
@@ -126,6 +135,9 @@ function parseArgs(args) {
     } else if (flag === '--coding' && options.coding === undefined && (value === 'identity' || COMPRESSORS.has(value))) {
       options.coding = value;
       i++;
+    } else if (flag === '--content-type' && options.contentType === undefined && CONTENT_TYPES.has(value)) {
+      options.contentType = value;
+      i++;
     } else {
       return null;
     }
@@ -136,7 +148,7 @@ function parseArgs(args) {
 async function main(args) {
   const options = parseArgs(args);
   if (!options) {
-    process.stderr.write('Usage: node scripts/release-check/responses-stub-server.mjs [--port N] [--coding identity|gzip|zstd] [--hold-open]\n');
+    process.stderr.write('Usage: node scripts/release-check/responses-stub-server.mjs [--port N] [--coding identity|gzip|zstd] [--hold-open] [--content-type sse|missing|json]\n');
     process.exitCode = 2;
     return;
   }
