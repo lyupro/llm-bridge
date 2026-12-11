@@ -124,11 +124,40 @@ test('uses the lowest sequence carrying the joined result even when a replay com
   assert.equal(result.requests[2].isContinuation, true);
 });
 
+test('rejects duplicate response sequences before joining, regardless of observation order', () => {
+  const completed = response();
+  const incomplete = response({ completed: false });
+  for (const responses of [[incomplete, completed], [completed, incomplete]]) {
+    const result = judge({ observations: [callRequest(), continuation(), ...responses] });
+    assert.equal(result.outcome, 'inconclusive');
+    assert.equal(result.reason, 'ambiguous-responses');
+    assert.ok(result.requests.every(({ response, isContinuation }) => response === null && !isContinuation));
+  }
+});
+
+test('rejects an orphan response sequence even when a complete continuation could otherwise join', () => {
+  const result = judge({ observations: [callRequest(), continuation(), response(), response({ seq: 3 })] });
+  assert.equal(result.outcome, 'inconclusive');
+  assert.equal(result.reason, 'ambiguous-responses');
+});
+
+test('keeps D48 inspection diagnostics on a matched response without persisting wire data', () => {
+  const inspection = { coding: 'zstd', frames: 3, inspection: 'ok' };
+  const observed = response({
+    inspection: { ...inspection, headers: 'private inspection headers' },
+    id: 'private response id', body: 'private response body', headers: 'private response headers',
+  });
+  const result = judge({ observations: [callRequest(), continuation(), observed] });
+  assert.equal(result.outcome, 'pass');
+  assert.deepEqual(result.requests[1].response, response({ inspection }));
+});
+
 const refusers = [
   ['previous-response-id', { observations: [callRequest(), continuation({ previousResponseId: true }), response()] }],
   ['websocket-refused', {
+    // The observer assigns the upgrade request's sequence to its refusal response (D48).
     observations: [request({ decoded: { ok: false, reason: 'websocket-refused' }, items: [] }),
-      response({ reason: 'websocket-refused', upstreamStatus: null })],
+      response({ seq: 1, reason: 'websocket-refused', upstreamStatus: null })],
     codexExit: 1,
   }],
   ['continuation-incomplete', { observations: [callRequest(), continuation(), response({ upstreamStatus: 429 })] }],

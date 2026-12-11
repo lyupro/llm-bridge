@@ -102,17 +102,29 @@ function decide({ requests, responses, witnesses, turnCompleted, codexExit, time
   return joinDirectResult(requests, responses, witnesses);
 }
 
+function indexResponses(observations, requests) {
+  const requestSeqs = new Set(requests.map(({ seq }) => seq));
+  const responses = new Map();
+  for (const observation of observations) {
+    if (observation.phase !== 'response') continue;
+    // D48 requires an unambiguous response before its completion can support a join.
+    if (!requestSeqs.has(observation.seq) || responses.has(observation.seq)) return null;
+    responses.set(observation.seq, observation);
+  }
+  return responses;
+}
+
 export function judgeProbe({ observations, witnesses, turnCompleted, codexExit, timedOut }) {
-  const responses = new Map(observations.filter(({ phase }) => phase === 'response')
-    .map((response) => [response.seq, response]));
   const commands = witnesses.map(witnessSummary);
   const requests = observations.filter(({ phase }) => phase !== 'response');
-  const relevant = requests.filter(({ auxiliary }) => auxiliary !== true);
-  const join = decide({ requests: relevant, responses, witnesses, turnCompleted, codexExit, timedOut });
+  const responses = indexResponses(observations, requests);
+  const join = responses
+    ? decide({ requests: requests.filter(({ auxiliary }) => auxiliary !== true), responses, witnesses, turnCompleted, codexExit, timedOut })
+    : { outcome: 'inconclusive', reason: 'ambiguous-responses' };
   return {
     outcome: join.outcome,
     reason: join.reason,
-    requests: requests.map((request) => summarizeRequest(request, responses.get(request.seq), join)),
+    requests: requests.map((request) => summarizeRequest(request, responses?.get(request.seq), join)),
     witness: { count: commands.length, commands },
   };
 }

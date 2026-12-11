@@ -5,14 +5,27 @@ import http from 'node:http';
 import path from 'node:path';
 import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
+import { constants, createGzip, createZstdCompress } from 'node:zlib';
 
 const HOST = '127.0.0.1';
+const COMPRESSORS = new Map([
+  ['gzip', { create: createGzip, flush: constants.Z_SYNC_FLUSH }],
+  ['zstd', { create: createZstdCompress, flush: constants.ZSTD_e_flush }],
+]);
+
+function acceptsCoding(header, coding) {
+  return header?.split(',').some((entry) => {
+    const [name, ...parameters] = entry.split(';');
+    return name.trim().toLowerCase() === coding &&
+      !parameters.some((parameter) => /^q\s*=\s*0(?:\.0*)?$/i.test(parameter.trim()));
+  });
+}
 
 function frame(type, payload) {
   return `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
 }
 
-function streamTurn(res, hasFunctionCallOutput) {
+function streamTurn(res, { hasFunctionCallOutput, coding }, holdOpen) {
   const id = `resp_${randomUUID()}`;
   const item = hasFunctionCallOutput
     ? {
@@ -29,16 +42,33 @@ function streamTurn(res, hasFunctionCallOutput) {
         arguments: JSON.stringify({ cmd: 'git show HEAD:fixture.txt' }),
       };
 
-  res.writeHead(200, { 'content-type': 'text/event-stream' });
-  res.write(frame('response.created', { response: { id } }));
-  res.write(frame('response.output_item.done', { item }));
-  res.end(frame('response.completed', {
-    response: { id, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } },
-  }));
+  const headers = { 'content-type': 'text/event-stream' };
+  const compression = COMPRESSORS.get(coding);
+  if (compression) headers['content-encoding'] = coding;
+  res.writeHead(200, headers);
+  const output = compression ? compression.create() : res;
+  if (compression) {
+    output.once('error', () => res.destroy());
+    res.once('close', () => output.destroy());
+    output.pipe(res);
+  }
+
+  const events = [
+    frame('response.created', { response: { id } }),
+    frame('response.output_item.done', { item }),
+    frame('response.completed', { response: { id, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } }),
+  ];
+  // D48 needs decodable SSE without compressor EOF so the client can close after the terminal event.
+  for (const event of events) {
+    output.write(event);
+    if (compression) output.flush(compression.flush);
+  }
+  if (!holdOpen) output.end();
 }
 
-export async function startResponsesStub({ port = 0 } = {}) {
+export async function startResponsesStub({ port = 0, coding = 'identity', holdOpen = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('invalid port');
+  if (coding !== 'identity' && !COMPRESSORS.has(coding)) throw new RangeError('invalid coding');
   const requests = [];
   const server = http.createServer(async (req, res) => {
     const request = { method: req.method, path: req.url.split('?', 1)[0], hasFunctionCallOutput: false };
@@ -52,7 +82,9 @@ export async function startResponsesStub({ port = 0 } = {}) {
         if (!res.destroyed) res.writeHead(400).end();
         return;
       }
-      streamTurn(res, request.hasFunctionCallOutput);
+      if (res.destroyed) return;
+      request.coding = acceptsCoding(req.headers['accept-encoding'], coding) ? coding : 'identity';
+      streamTurn(res, request, holdOpen);
       return;
     }
 
@@ -81,13 +113,34 @@ export async function startResponsesStub({ port = 0 } = {}) {
   };
 }
 
+function parseArgs(args) {
+  const options = {};
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (flag === '--hold-open' && options.holdOpen === undefined) {
+      options.holdOpen = true;
+    } else if (flag === '--port' && options.port === undefined && value !== undefined && /^\d+$/.test(value)) {
+      options.port = Number(value);
+      i++;
+    } else if (flag === '--coding' && options.coding === undefined && (value === 'identity' || COMPRESSORS.has(value))) {
+      options.coding = value;
+      i++;
+    } else {
+      return null;
+    }
+  }
+  return options;
+}
+
 async function main(args) {
-  if (args.length && (args.length !== 2 || args[0] !== '--port' || !/^\d+$/.test(args[1]))) {
-    process.stderr.write('Usage: node scripts/release-check/responses-stub-server.mjs [--port N]\n');
+  const options = parseArgs(args);
+  if (!options) {
+    process.stderr.write('Usage: node scripts/release-check/responses-stub-server.mjs [--port N] [--coding identity|gzip|zstd] [--hold-open]\n');
     process.exitCode = 2;
     return;
   }
-  const { baseUrl, close } = await startResponsesStub({ port: args.length ? Number(args[1]) : 0 });
+  const { baseUrl, close } = await startResponsesStub(options);
   const stop = () => close().catch(() => { process.exitCode = 1; });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);

@@ -1,18 +1,21 @@
 /** Verifies the Plan_85 rehearsal stub and its wire contract with the probe observer. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
+import { pipeline } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createGunzip, createZstdDecompress } from 'node:zlib';
 import { startResponsesStub } from '../../scripts/release-check/responses-stub-server.mjs';
 import { startLoopbackObserver } from '../../src/home/lib/runner/loopback-observer.mjs';
 
 const COMMAND = 'git show HEAD:fixture.txt';
 const FIRST_INPUT = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Read the fixture' }] }];
+const DECODERS = new Map([['gzip', createGunzip], ['zstd', createZstdDecompress]]);
 
-async function startStub(t) {
-  const stub = await startResponsesStub();
+async function startStub(t, options) {
+  const stub = await startResponsesStub(options);
   t.after(stub.close);
   return stub;
 }
@@ -27,12 +30,17 @@ async function streamTurn(baseUrl, input) {
   assert.equal(response.headers.get('content-type'), 'text/event-stream');
   const frames = (await response.text()).split('\n\n');
   assert.equal(frames.pop(), '');
-  const events = frames.map((frame) => {
-    const [event, data] = frame.split('\n');
-    const payload = JSON.parse(data.slice('data: '.length));
-    assert.equal(event, `event: ${payload.type}`);
-    return payload;
-  });
+  return assertTurn(frames.map(parseFrame));
+}
+
+function parseFrame(frame) {
+  const [event, data] = frame.split('\n');
+  const payload = JSON.parse(data.slice('data: '.length));
+  assert.equal(event, `event: ${payload.type}`);
+  return payload;
+}
+
+function assertTurn(events) {
   assert.deepEqual(events.map(({ type }) => type), [
     'response.created', 'response.output_item.done', 'response.completed',
   ]);
@@ -45,12 +53,54 @@ async function streamTurn(baseUrl, input) {
   return events[1].item;
 }
 
+async function openWireTurn(baseUrl, input, acceptEncoding, coding) {
+  const headers = { 'content-type': 'application/json' };
+  if (acceptEncoding !== undefined) headers['accept-encoding'] = acceptEncoding;
+  const request = http.request(`${baseUrl}/responses`, { method: 'POST', headers, agent: false });
+  const responded = once(request, 'response');
+  request.end(JSON.stringify({ input }));
+  const [incoming] = await responded;
+  assert.equal(incoming.statusCode, 200);
+  assert.equal(incoming.headers['content-type'], 'text/event-stream');
+  assert.equal(incoming.headers['content-encoding'], coding === 'identity' ? undefined : coding);
+  return incoming;
+}
+
+async function readWireTurn(incoming, holdOpen = false) {
+  const decode = DECODERS.get(incoming.headers['content-encoding']);
+  const stream = decode ? pipeline(incoming, decode(), () => {}) : incoming;
+  stream.setEncoding('utf8');
+  const events = [];
+  let pending = '';
+  for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
+    pending += chunk;
+    let boundary;
+    while ((boundary = pending.indexOf('\n\n')) !== -1) {
+      events.push(parseFrame(pending.slice(0, boundary)));
+      pending = pending.slice(boundary + 2);
+    }
+    if (holdOpen && events.at(-1)?.type === 'response.completed') break;
+  }
+  assert.equal(pending, '');
+  return assertTurn(events);
+}
+
+function continuationInput(call) {
+  return [...FIRST_INPUT, call, { type: 'function_call_output', call_id: call.call_id, output: 'fixture contents' }];
+}
+
 function assertDirectCall(item) {
   assert.equal(item.type, 'function_call');
   assert.equal(item.name, 'exec_command');
   assert.deepEqual(JSON.parse(item.arguments), { cmd: COMMAND });
   assert.equal(typeof item.call_id, 'string');
   assert.ok(item.call_id);
+}
+
+function assertDone(item) {
+  assert.equal(item.type, 'message');
+  assert.equal(item.role, 'assistant');
+  assert.deepEqual(item.content, [{ type: 'output_text', text: 'DONE' }]);
 }
 
 test('binds only to the IPv4 loopback address', async (t) => {
@@ -85,23 +135,19 @@ test('emits the direct exec_command with a fresh call ID for each initial turn',
   assertDirectCall(second);
   assert.notEqual(first.call_id, second.call_id);
   assert.deepEqual(stub.requests, [
-    { method: 'POST', path: '/responses', hasFunctionCallOutput: false },
-    { method: 'POST', path: '/responses', hasFunctionCallOutput: false },
+    { method: 'POST', path: '/responses', hasFunctionCallOutput: false, coding: 'identity' },
+    { method: 'POST', path: '/responses', hasFunctionCallOutput: false, coding: 'identity' },
   ]);
 });
 
 test('emits DONE after receiving a function_call_output', async (t) => {
   const stub = await startStub(t);
   const call = await streamTurn(stub.baseUrl, FIRST_INPUT);
-  const item = await streamTurn(stub.baseUrl, [
-    ...FIRST_INPUT, call, { type: 'function_call_output', call_id: call.call_id, output: 'fixture contents' },
-  ]);
-  assert.equal(item.type, 'message');
-  assert.equal(item.role, 'assistant');
-  assert.deepEqual(item.content, [{ type: 'output_text', text: 'DONE' }]);
+  const item = await streamTurn(stub.baseUrl, continuationInput(call));
+  assertDone(item);
   assert.deepEqual(stub.requests, [
-    { method: 'POST', path: '/responses', hasFunctionCallOutput: false },
-    { method: 'POST', path: '/responses', hasFunctionCallOutput: true },
+    { method: 'POST', path: '/responses', hasFunctionCallOutput: false, coding: 'identity' },
+    { method: 'POST', path: '/responses', hasFunctionCallOutput: true, coding: 'identity' },
   ]);
 });
 
@@ -152,9 +198,94 @@ test('the probe observer decodes the requests and marks both forwarded SSE respo
   assert.equal(continuationInspection.inspection, 'ok');
 });
 
-test('the CLI prints one base URL and serves until stopped', { timeout: 10_000 }, async (t) => {
+for (const coding of DECODERS.keys()) {
+  test(`decodes both ${coding} turns through EOF when holdOpen is off`, { timeout: 5000 }, async (t) => {
+    const stub = await startStub(t, { coding });
+    const accepted = `br, ${coding.toUpperCase()};q=0.5`;
+    const initial = await openWireTurn(stub.baseUrl, FIRST_INPUT, accepted, coding);
+    const call = await readWireTurn(initial);
+    assertDirectCall(call);
+    const continuation = await openWireTurn(stub.baseUrl, continuationInput(call), accepted, coding);
+    assertDone(await readWireTurn(continuation));
+    assert.deepEqual(stub.requests.map(({ coding }) => coding), [coding, coding]);
+  });
+
+  test(`falls back to identity when ${coding} is absent or unacceptable`, { timeout: 5000 }, async (t) => {
+    const stub = await startStub(t, { coding });
+    for (const accept of [undefined, 'br, deflate', `${coding};q=0`]) {
+      assertDirectCall(await readWireTurn(await openWireTurn(stub.baseUrl, FIRST_INPUT, accept, 'identity')));
+    }
+    assert.deepEqual(stub.requests.map(({ coding }) => coding), ['identity', 'identity', 'identity']);
+  });
+}
+
+test('rejects an unsupported response coding', async () => {
+  await assert.rejects(startResponsesStub({ coding: 'br' }), /invalid coding/);
+});
+
+for (const coding of ['identity', ...DECODERS.keys()]) {
+  test(`flushes both ${coding} turns before EOF and closes only on client abort or stub shutdown`, { timeout: 5000 }, async (t) => {
+    const upstream = [];
+    const writeHead = http.ServerResponse.prototype.writeHead;
+    t.mock.method(http.ServerResponse.prototype, 'writeHead', function (...args) {
+      upstream.push(this);
+      return writeHead.apply(this, args);
+    });
+    const stub = await startStub(t, { coding, holdOpen: true });
+    const initial = await openWireTurn(stub.baseUrl, FIRST_INPUT, coding, coding);
+    const closedByClient = once(upstream[0], 'close');
+    // D48 requires every frame to decode while the upstream still has the stream open.
+    const call = await readWireTurn(initial, true);
+    assertDirectCall(call);
+    assert.equal(upstream[0].writableEnded, false);
+    assert.equal(upstream[0].destroyed, false);
+    initial.destroy();
+    await closedByClient;
+    assert.equal(upstream[0].writableEnded, false);
+
+    const continuation = await openWireTurn(stub.baseUrl, continuationInput(call), coding, coding);
+    const closedByStub = once(upstream[1], 'close');
+    assertDone(await readWireTurn(continuation, true));
+    assert.equal(upstream[1].writableEnded, false);
+    assert.equal(upstream[1].destroyed, false);
+    await stub.close();
+    await closedByStub;
+  });
+
+  test(`the real observer credits both ${coding} responses when the client closes after completion`, { timeout: 5000 }, async (t) => {
+    const stub = await startStub(t, { coding, holdOpen: true });
+    const responses = new EventEmitter();
+    const observer = await startLoopbackObserver({
+      upstreamBase: stub.baseUrl,
+      onObservation(observation) {
+        if (observation.phase === 'response') responses.emit('response', observation);
+      },
+    });
+    t.after(observer.close);
+
+    let input = FIRST_INPUT;
+    for (const seq of [1, 2]) {
+      const observed = once(responses, 'response');
+      const incoming = await openWireTurn(`http://127.0.0.1:${observer.port}`, input, coding, coding);
+      const item = await readWireTurn(incoming, true);
+      incoming.destroy();
+      const [verdict] = await observed;
+      assert.partialDeepStrictEqual(verdict, {
+        seq, reason: 'client-aborted', completed: true, inspection: { coding, inspection: 'ok' },
+      });
+      if (seq === 1) {
+        assertDirectCall(item);
+        input = continuationInput(item);
+      } else {
+        assertDone(item);
+      }
+    }
+  });
+}
+
+test('the CLI prints one base URL and serves the requested coding with hold-open until stopped', { timeout: 10_000 }, async (t) => {
   const script = fileURLToPath(new URL('../../scripts/release-check/responses-stub-server.mjs', import.meta.url));
-  const child = spawn(process.execPath, [script, '--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [script, '--hold-open', '--port', '0', '--coding', 'gzip'], { stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = once(child, 'close');
   t.after(async () => {
     child.kill();
@@ -174,6 +305,10 @@ test('the CLI prints one base URL and serves until stopped', { timeout: 10_000 }
   const response = await fetch(`${stdout.trim()}/models`);
   assert.equal(response.status, 200);
   await response.json();
+  const incoming = await openWireTurn(stdout.trim(), FIRST_INPUT, 'gzip', 'gzip');
+  assertDirectCall(await readWireTurn(incoming, true));
+  assert.equal(incoming.complete, false);
+  incoming.destroy();
 
   child.kill('SIGTERM');
   const [code, signal] = await closed;
