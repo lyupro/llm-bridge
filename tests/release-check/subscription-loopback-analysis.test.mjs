@@ -347,7 +347,7 @@ test('mocked driver closes the observer, publishes only redacted evidence, then 
   const { args, options } = probe.spawnCall;
   assert.match(args.join(' '), /exec --json --ignore-user-config --sandbox read-only/);
   assert.match(args.join(' '), /--ephemeral/);
-  assert.match(args.join(' '), /model_providers.llmbridgeprobe.base_url=http:\/\/127\.0\.0\.1:43210/);
+  assert.match(args.join(' '), /model_providers\.llmbridge\.base_url=http:\/\/127\.0\.0\.1:43210\b/);
   assert.ok(args.join(' ').includes(runSandboxArgs().join(' ')));
   assert.ok(args.join(' ').includes("-c features.code_mode.direct_only_tool_namespaces=['functions']"));
   assert.deepEqual(options.stdio, ['pipe', 'pipe', 'ignore']);

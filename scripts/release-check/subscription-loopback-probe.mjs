@@ -8,6 +8,7 @@ import { directToolArgs } from '../../src/home/lib/runner/codex-args.mjs';
 import { codexSpawnSpec, spawnCaptured, stopCodex, unsafeForCmd } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { parseCodexReleaseLine } from '../../src/home/lib/runner/codex-home-root-refusal-releases.mjs';
 import { startLoopbackObserver } from '../../src/home/lib/runner/loopback-observer.mjs';
+import { observerProviderArgs } from '../../src/home/lib/runner/review-loopback-route.mjs';
 import { runSandboxArgs } from '../../src/home/lib/runner/sandbox-flags.mjs';
 import { judgeProbe, PROBE_COMMAND } from './subscription-loopback-analysis.mjs';
 
@@ -75,13 +76,7 @@ function execArgs(repo, model, port) {
     'exec', '--json', '--ignore-user-config', '--sandbox', 'read-only', '-C', repo, '-m', model, '--ephemeral',
     ...runSandboxArgs(),
     ...directToolArgs('codex-review'),
-    '-c', 'model_provider=llmbridgeprobe',
-    '-c', 'model_providers.llmbridgeprobe.name=llmbridgeprobe',
-    '-c', `model_providers.llmbridgeprobe.base_url=http://127.0.0.1:${port}`,
-    '-c', 'model_providers.llmbridgeprobe.wire_api=responses',
-    '-c', 'model_providers.llmbridgeprobe.requires_openai_auth=true',
-    '-c', 'model_providers.llmbridgeprobe.supports_websockets=false',
-    '-c', 'features.enable_request_compression=false',
+    ...observerProviderArgs({ port }),
   ];
 }
 
