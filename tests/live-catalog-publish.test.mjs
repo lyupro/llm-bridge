@@ -51,8 +51,10 @@ for (const mode of ['missing activation', 'legacy activation']) {
     writeJson(root, SNAPSHOT_FILE, { invalid: true });
     const before = rememberFiles(root);
 
-    for (const change of [ENROLL, WITHDRAW]) {
-      assert.deepEqual(await applyLiveCatalogChange(root, change), { applied: false, coverage: 'legacy' });
+    for (const change of [ENROLL, WITHDRAW, { kind: 'reconcile' }]) {
+      assert.deepEqual(await applyLiveCatalogChange(root, change, {
+        acquireLock: () => assert.fail('legacy root requested the catalog lock'),
+      }), { applied: false, coverage: 'legacy' });
     }
     assert.deepEqual(fileState(root), before);
   });
@@ -62,7 +64,7 @@ test('enrollment and withdrawal round-trip through the catalog reader', async ()
   const root = managedRoot();
   const activation = fs.readFileSync(path.join(root, ACTIVATION_FILE));
 
-  assert.deepEqual(await applyLiveCatalogChange(root, ENROLL), { applied: true, changed: true });
+  assert.deepEqual(await applyLiveCatalogChange(root, ENROLL), { applied: true, changed: true, withdrawn: [] });
   assert.deepEqual(readLiveCatalog(root), { coverage: 'candidates', generation: GENERATION, entries: [ENTRY] });
   assert.deepEqual(await applyLiveCatalogChange(root, WITHDRAW), { applied: true, changed: true });
   assert.deepEqual(readLiveCatalog(root), { coverage: 'idle', generation: GENERATION });
@@ -74,7 +76,7 @@ test('repeat enrollment and stale withdrawal preserve snapshot bytes and mtime',
   const root = managedRoot(snapshot([ENTRY]));
   const before = rememberFiles(root);
 
-  assert.deepEqual(await applyLiveCatalogChange(root, ENROLL), { applied: true, changed: false });
+  assert.deepEqual(await applyLiveCatalogChange(root, ENROLL), { applied: true, changed: false, withdrawn: [] });
   assert.deepEqual(await applyLiveCatalogChange(root, { ...WITHDRAW, registrationIdentity: OTHER_IDENTITY }),
     { applied: true, changed: false });
   assert.deepEqual(fileState(root), before);
@@ -128,7 +130,6 @@ test('a bounded root-lock timeout leaves catalog files untouched', async () => {
 
 test('activation and snapshot published by the preceding lock holder are used', async () => {
   const root = managedRoot();
-  writeJson(root, ACTIVATION_FILE, { mode: 'legacy' });
   const latest = { locator: 'demo/preceding', registrationIdentity: null };
   const generation = 'preceding-cutover';
   let releases = 0;
@@ -139,7 +140,7 @@ test('activation and snapshot published by the preceding lock holder are used', 
       writeJson(root, ACTIVATION_FILE, { mode: 'catalog', generation });
       return { held: true, release: async () => { releases += 1; } };
     },
-  }), { applied: true, changed: true });
+  }), { applied: true, changed: true, withdrawn: [] });
   assert.equal(releases, 1);
   assert.deepEqual(readLiveCatalog(root), { coverage: 'candidates', generation, entries: [latest, ENTRY] });
 });
@@ -174,7 +175,7 @@ test('concurrent enrollments under the same kernel lock preserve both locators',
     applyLiveCatalogChange(root + path.sep + '.', { kind: 'enroll', ...other }),
   ]);
 
-  assert.deepEqual(results, Array(2).fill({ applied: true, changed: true }));
+  assert.deepEqual(results, Array(2).fill({ applied: true, changed: true, withdrawn: [] }));
   const { coverage, generation, entries } = readLiveCatalog(root);
   assert.equal(coverage, 'candidates');
   assert.equal(generation, GENERATION);

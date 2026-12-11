@@ -4,12 +4,17 @@ import { writeRunJsonAtomic } from './atomic-json.mjs';
 import { readJsonFileSync } from './json-file.mjs';
 import { acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy } from './kernel-lock.mjs';
 import { readLiveCatalogActivation, SNAPSHOT_FILE, validateLiveCatalogSnapshot } from './live-catalog.mjs';
+import { terminalLocators } from './live-catalog-reconcile.mjs';
 import { enrollEntry, withdrawEntry } from './live-catalog-writer.mjs';
+import { readRunAttemptId } from './meta/run-attempt-id.mjs';
 
 const LOCK_WAIT_MS = 1_000;
 const LOCK_RETRY_MS = 25;
 
 export async function applyLiveCatalogChange(root, change, { acquireLock = acquireKernelLock, now = Date.now } = {}) {
+  const activationBeforeLock = readLiveCatalogActivation(root);
+  if (activationBeforeLock.coverage === 'legacy') return { applied: false, ...activationBeforeLock };
+
   if (!kernelLockStrategy(process.platform)) {
     return { applied: false, reason: `Live catalog root lock is unsupported on ${process.platform}` };
   }
@@ -48,16 +53,29 @@ export async function applyLiveCatalogChange(root, change, { acquireLock = acqui
     let result;
     switch (change.kind) {
       case 'enroll':
-        result = enrollEntry(snapshot, change);
+      case 'reconcile': {
+        // D3 frees proven terminal slots before checking the enrollment ceiling.
+        const withdrawn = terminalLocators(root, validated, {
+          readAttemptId: readRunAttemptId, readStatus: readJsonFileSync,
+        });
+        const identities = new Map(validated.entries?.map(({ locator, registrationIdentity }) => [locator, registrationIdentity]));
+        for (const locator of withdrawn) {
+          snapshot = withdrawEntry(snapshot, { locator, registrationIdentity: identities.get(locator) }).snapshot;
+        }
+        result = change.kind === 'enroll' ? enrollEntry(snapshot, change) : { snapshot, changed: false };
+        result.changed ||= withdrawn.length > 0;
+        result.withdrawn = withdrawn;
         break;
+      }
       case 'withdraw':
         result = withdrawEntry(snapshot, change);
         break;
       default:
         throw new TypeError(`Unsupported live catalog change kind: ${change.kind}`);
     }
-    if (result.changed) writeRunJsonAtomic(file, result.snapshot);
-    return { applied: true, changed: result.changed };
+    const { snapshot: nextSnapshot, ...outcome } = result;
+    if (outcome.changed) writeRunJsonAtomic(file, nextSnapshot);
+    return { applied: true, ...outcome };
   } finally {
     await lock.release();
   }
