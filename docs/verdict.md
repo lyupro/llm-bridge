@@ -392,9 +392,9 @@ External text, including Codex errors and model summaries, never starts a row: e
 with its own fixed label (`OK — `, `FAIL — `, `Signal: `, `Counter: `, `> ` and so on), and the
 external text inside it is flattened to one line by `line()` (`src/home/lib/meta/paths.mjs`), so it
 cannot form a standalone Action row. The guards are
-`tests/meta/action-coverage.test.mjs`, `tests/runner/die-action-guard.test.mjs` (also covering
-the order-gate hook's `deny` calls and exactly one deny emitter), and
-`tests/meta/action-literal-guard.test.mjs`.
+`tests/meta/action-coverage.test.mjs`, `tests/runner/die-action-guard.test.mjs`,
+`tests/runner/deny-action-guard.test.mjs` (covering the order-gate hook's `deny` calls and exactly
+one deny emitter), `tests/runner/failure-action-guard.test.mjs`, and `tests/meta/action-literal-guard.test.mjs`.
 
 `LIMIT` does not mean partial success. For build, the short response separately reports in a `Worktree:`
 line whether unfinished changes remain in the tree — for both `LIMIT` and `FAIL`. “Work was not done”
