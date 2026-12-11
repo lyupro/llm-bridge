@@ -42,6 +42,20 @@ export const buildResult = (changes, extra = {}) => ({
 
 /** A synthetic runner summary representing accepted delivery for both required calls. */
 export function provenReviewEvidence() {
+  return {
+    version: 2,
+    required: ['status', 'diff-head'],
+    missing: [],
+    capture_lost: null,
+    delivery: 'verified',
+    delivered: [
+      { operation: 'status', output_bytes: 24, output_sha256: 'a1'.repeat(32) },
+      { operation: 'diff-head', output_bytes: 196, output_sha256: 'b2'.repeat(32) },
+    ],
+  };
+}
+
+export function legacyVerifiedReviewEvidence() {
   return { version: 1, required: ['status', 'diff-head'], missing: [], capture_lost: null, delivery: 'verified' };
 }
 
