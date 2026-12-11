@@ -6,14 +6,37 @@
  * from a newer package must still be found. D12 item 4 keeps corrupt records distinct from
  * missing records so an unreadable installation record blocks removal.
  */
+import path from 'node:path';
 import { asFormat2, imageMembers, readInstallRecordFile } from './install-record.mjs';
 import { validateFormat2 } from './install-owners.mjs';
 import { imagePackageIndex, judgeImageFile } from './image-evidence.mjs';
 import { inspectHome } from './home-inspection.mjs';
 import { planHomeRemoval } from './removal-plan.mjs';
+import { resolveOccupancyRoot } from '../src/home/lib/brand-home.mjs';
 import { normalizeRepoPath } from '../src/home/lib/runner/project-dir.mjs';
 
-export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePolicy }) {
+const within = (target, root) => target === root || target.startsWith(`${root}/`);
+
+function occupancyProtection(brandRoot, occupancyRoot) {
+  const home = normalizeRepoPath(brandRoot);
+  const root = normalizeRepoPath(occupancyRoot);
+  if (!within(root, home) && !within(home, root)) return undefined;
+
+  const absolute = (relative) => normalizeRepoPath(path.join(brandRoot, relative));
+  return {
+    relative: within(root, home) ? path.relative(brandRoot, occupancyRoot).split(path.sep).join('/') : '',
+    contains: (relative) => within(absolute(relative), root),
+    keepsDirectory: (relative) => {
+      const directory = absolute(relative);
+      return within(directory, root) || within(root, directory);
+    },
+  };
+}
+
+export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePolicy,
+  occupancyRoot = resolveOccupancyRoot(),
+}) {
+  const occupancy = occupancyProtection(host.brandRoot, occupancyRoot);
   let recordState;
   let format2;
   try {
@@ -42,6 +65,7 @@ export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePo
   const imageEvidence = new Map();
   for (const file of inspection.files) {
     if (file.id !== 'install-image' || file.role !== 'primary') continue;
+    if (occupancy?.contains(file.relative)) continue;
     imageEvidence.set(file.relative, await judgeImageFile(
       host, { root: 'brand', path: file.relative }, fingerprints, packageIndex,
     ));
@@ -50,7 +74,7 @@ export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePo
   return {
     command,
     ...planHomeRemoval({
-      command, inspection, imageMembers: members, imageEvidence, imagePolicy,
+      command, inspection, imageMembers: members, imageEvidence, imagePolicy, occupancy,
       recordState, format2, ownerKey: normalizeRepoPath(host.root),
     }),
     recordState,

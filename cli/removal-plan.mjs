@@ -21,6 +21,9 @@ const byRelative = (left, right) => (
 const isRecipientDescendant = (relative) => typeof relative === 'string'
   && relative.startsWith(`${RECIPIENT_HOMES_DIR}/`);
 
+// OW-098 D39/D43: removing the store could erase live-writer evidence and require account repair.
+const occupancyKeep = { action: 'keep', reason: 'working-tree occupancy' };
+
 // The record changes only after the host is detached (cli/uninstall.mjs, hostSide.detached), so
 // every operation that changes it carries that dependency and nothing else does.
 function recordOutcome(operation, reason, blocked = false) {
@@ -84,7 +87,7 @@ function ancestorDecision(relative, inspection) {
   return { action: 'missing', reason: 'missing' };
 }
 
-export function planHomeFiles({ command, inspection, imageMembers, imageEvidence, imagePolicy }) {
+export function planHomeFiles({ command, inspection, imageMembers, imageEvidence, imagePolicy, occupancy }) {
   assertCommand(command);
   if (inspection.root === 'missing') return { rows: [], blocked: false };
   if (inspection.root === 'error') return { rows: [], blocked: true };
@@ -92,8 +95,14 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
 
   const rowsByPath = new Map();
   const add = (relative, classification, decision) => {
-    if (!rowsByPath.has(relative)) rowsByPath.set(relative, { relative, ...classification, ...decision });
+    if (rowsByPath.has(relative)) return;
+    rowsByPath.set(relative, {
+      relative, ...classification, ...(occupancy?.contains(relative) ? occupancyKeep : decision),
+    });
   };
+  if (occupancy) {
+    add(occupancy.relative, { id: null, role: null, removal: null }, occupancyKeep);
+  }
   for (const entry of inspection.links) {
     add(entry.relative, metadata(entry.relative, imageMembers), { action: 'blocked', reason: 'link' });
   }
@@ -113,7 +122,8 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
   }
   for (const file of inspection.files) {
     if (rowsByPath.has(file.relative)) continue;
-    const decision = fileDecision(file, command, imageEvidence, imagePolicy);
+    const decision = occupancy?.contains(file.relative)
+      ? occupancyKeep : fileDecision(file, command, imageEvidence, imagePolicy);
     if (decision) add(file.relative, { id: file.id, role: file.role, removal: file.removal }, decision);
   }
 
@@ -129,6 +139,7 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
     ...inspection.unknown, ...inspection.directories,
   ].map((entry) => entry.relative));
   for (const relative of expected) {
+    if (occupancy?.contains(relative)) continue;
     // D14 discovers the recipient rules on disk without expecting image members in Codex data.
     if (relative !== RECIPIENT_HOMES_DIR && !isRecipientDescendant(relative) && !inspected.has(relative)) {
       add(relative, metadata(relative, imageMembers), ancestorDecision(relative, inspection));
@@ -138,7 +149,7 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
   return { rows, blocked: rows.some((row) => row.action === 'blocked') };
 }
 
-export function planRecordOperation({ command, recordState, format2, ownerKey, imagePolicy }) {
+export function planRecordOperation({ command, recordState, format2, ownerKey, imagePolicy, occupancy }) {
   assertCommand(command);
   if (!['missing', 'corrupt', 'valid'].includes(recordState)) {
     throw new TypeError(`Invalid installation record state: ${recordState}`);
@@ -150,6 +161,7 @@ export function planRecordOperation({ command, recordState, format2, ownerKey, i
   if (recordState === 'corrupt') {
     return recordOutcome('retain', 'unreadable installation record', true);
   }
+  if (occupancy?.contains('.installed.json')) return recordOutcome('retain', occupancyKeep.reason);
   if (command === 'purge' || imagePolicy.remove) {
     return recordOutcome('delete', command === 'purge' ? 'purge' : 'last owner');
   }
@@ -162,9 +174,10 @@ export function planRecordOperation({ command, recordState, format2, ownerKey, i
   return recordOutcome('retain', 'not an owner of this home');
 }
 
-export function planHomeDirectories({ command, inspection, imageMembers, imagePolicy }) {
+export function planHomeDirectories({ command, inspection, imageMembers, imagePolicy, occupancy }) {
   if (inspection.root !== 'present') return [];
   const decide = (relative) => {
+    if (occupancy?.keepsDirectory(relative)) return { relative, ...occupancyKeep };
     // D14 manages the rules file within these Codex directories and preserves the directories.
     if (isRecipientRulesDirectory(relative)) return { relative, action: 'keep', reason: 'recipient Codex data' };
     if (command === 'purge') return { relative, action: 'remove-if-empty', reason: 'purge' };
