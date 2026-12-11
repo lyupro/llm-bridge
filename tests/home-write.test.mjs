@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { LAUNCH_ADMISSION_HOME_WRITES, OCCUPANCY_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
+import {
+  LAUNCH_ADMISSION_HOME_WRITES, OCCUPANCY_HOME_WRITES, OCCUPANCY_REPAIR_HOME_WRITES,
+} from '../scripts/home-write-inventory.mjs';
 import { writeHomeJsonAtomic } from '../src/home/lib/atomic-json.mjs';
 import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
 import { createHomeWriter } from '../src/home/lib/home-write.mjs';
@@ -111,6 +113,15 @@ test('occupancy uses the inventoried atomic operations and requires its own writ
   }
   assert.throws(() => writer.mkdirSync(artifact, root), { code: 'EHOMEREGISTRY' });
   assert.equal(fs.existsSync(root), false);
+});
+
+test('occupancy repair uses the inventoried directory creation operation', () => {
+  const { module, artifact, sinks } = OCCUPANCY_REPAIR_HOME_WRITES;
+  assert.equal(artifact, 'occupancy');
+  const source = fs.readFileSync(new URL(`../${module}`, import.meta.url), 'utf8');
+  for (const [sink, count] of Object.entries(sinks)) {
+    assert.equal(source.split(`${sink}(`).length - 1, count, sink);
+  }
 });
 
 test('wrong ids, undeclared names and paths outside the home fail before creating files', () => {

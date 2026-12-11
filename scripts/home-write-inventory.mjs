@@ -28,6 +28,13 @@ export const OCCUPANCY_HOME_WRITES = Object.freeze({
   }),
 });
 
+// OW-098 D46: account repair alone may create the registered occupancy directory.
+export const OCCUPANCY_REPAIR_HOME_WRITES = Object.freeze({
+  module: 'src/home/lib/occupancy-repair.mjs',
+  artifact: 'occupancy',
+  sinks: Object.freeze({ 'writer.mkdirSync': 1 }),
+});
+
 export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('cli/copy.mjs', 'mkdir', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
   outside('cli/copy.mjs', 'rename', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
