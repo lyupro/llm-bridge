@@ -16,8 +16,11 @@ import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { createStopRequestPoller } from './stop-request-poll.mjs';
 import { codexEnv } from './codex-env.mjs';
+import { codexSpawnSpec, unsafeForCmd } from './codex-spawn-spec.mjs';
 import { assertSuiteCodex, assertSuiteCodexSpawn } from './codex-suite-guard.mjs';
 import { sendStdin } from './stdin-send.mjs';
+
+export { codexSpawnSpec, unsafeForCmd } from './codex-spawn-spec.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
 // last, and that tail carries `item.completed` — the result the verdict is read from. A quarter
@@ -27,26 +30,6 @@ import { sendStdin } from './stdin-send.mjs';
 const STDIO_DRAIN_GRACE_MS = 30_000;
 // Plan_57 D28: a stalled taskkill must not block probe or paid-run deadline settlement forever.
 const TASKKILL_TIMEOUT_MS = 10_000;
-
-/**
- * An argument cmd.exe cannot be handed safely, or undefined. `%` is fatal because cmd
- * expands variables even inside quotes. The launcher asks first, so the refusal costs
- * nothing; the worker asks again on its own copy, because a process whose stderr goes
- * nowhere must not be the one to discover this.
- */
-export const unsafeForCmd = (args) =>
-  ['codex', ...args].find((a) => a.includes('%') || a.includes('"'));
-
-// Plan_57: preflight and paid runs must use the same Windows quoting and npm shim path.
-export function codexSpawnSpec(args, platform = process.platform) {
-  if (platform !== 'win32') return { command: 'codex', args, options: {} };
-  const cmdline = ['codex', ...args].map((a) => (/[\s&|<>^]/.test(a) ? `"${a}"` : a)).join(' ');
-  return {
-    command: process.env.ComSpec || 'cmd.exe',
-    args: ['/d', '/s', '/c', `"${cmdline}"`],
-    options: { windowsVerbatimArguments: true, windowsHide: true },
-  };
-}
 
 /**
  * Stop the process that owns the Codex invocation. On Windows that process is cmd.exe, so

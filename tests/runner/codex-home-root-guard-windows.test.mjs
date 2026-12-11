@@ -45,9 +45,21 @@ if (args.length === 1 && args[0] === '--version') {
   const source = `
 import assert from 'node:assert/strict';
 import { probeCodexAvailability } from ${JSON.stringify(runnerUrl('codex-availability'))};
+import { spawnCaptured } from ${JSON.stringify(runnerUrl('codex-cmd'))};
 import { codexHomeRootRefusal } from ${JSON.stringify(runnerUrl('codex-home-root-guard'))};
 import { lookupRelease } from ${JSON.stringify(runnerUrl('codex-home-root-refusal-releases'))};
-assert.deepEqual(await probeCodexAvailability(), { state: 'available' });
+const executable = ${JSON.stringify(path.join(bin, 'codex.CMD'))};
+const probes = [];
+assert.deepEqual(await probeCodexAvailability({
+  run: (command, args, options) => {
+    probes.push(args);
+    return spawnCaptured(command, args, options);
+  },
+}), { state: 'available', codex: { executable, versionLine: ${JSON.stringify(READINESS_RELEASE.versionLine)} } });
+assert.deepEqual(probes, [
+  ['/d', '/s', '/c', '""' + executable + '" --version"'],
+  ['/d', '/s', '/c', '""' + executable + '" login status"'],
+]);
 const refusal = await codexHomeRootRefusal({
   agent: 'codex-build', repoRoot: ${JSON.stringify(repo)},
   lookup: (input) => lookupRelease({ ...input, file: ${JSON.stringify(list)} }),

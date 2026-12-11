@@ -21,13 +21,14 @@ function canonicalPath(file) {
   }
 }
 
-// OW-134a D1: a test spawning an absolute path directly or a different cmd.exe lookup bypasses this check.
-export function assertSuiteCodex(env = process.env) {
+// OW-134a D1 covers pinned spawns through the shared helpers. A test calling spawn directly
+// with an absolute path or a different cmd.exe lookup remains outside this check.
+export function assertSuiteCodex(env = process.env, executable) {
   const suite = process.env.LLM_BRIDGE_TEST_CODEX_SHIM === undefined ? env : process.env;
   const shim = suite.LLM_BRIDGE_TEST_CODEX_SHIM;
   if (shim === undefined) return env;
 
-  const resolved = resolveCommandOnPath('codex', env);
+  const resolved = executable ?? resolveCommandOnPath('codex', env);
   const candidate = canonicalPath(resolved);
   if (candidate && (isWithin(candidate, shim) || isWithin(candidate, suite.LLM_BRIDGE_TEST_TMP))) return env;
   throw new CodexSuiteGuardError(
@@ -35,8 +36,19 @@ export function assertSuiteCodex(env = process.env) {
   );
 }
 
-// Recognizes a bare `codex` or the one proven `cmd.exe /d /s /c "codex …"` spelling of a captured spawn.
+// Recognizes the bare and pinned spellings produced by the shared command builder.
 export function assertSuiteCodexSpawn(command, args, options = {}) {
-  const windowsCodex = options.windowsVerbatimArguments && args?.[2] === '/c' && /^"codex(?: |")/.test(args[3]);
-  if (command === 'codex' || windowsCodex) assertSuiteCodex(options.env);
+  const cmdline = options.windowsVerbatimArguments && args?.[2] === '/c' ? args[3] : '';
+  if (command === 'codex' || /^"codex(?: |")/.test(cmdline)) {
+    assertSuiteCodex(options.env);
+    return;
+  }
+  if (path.isAbsolute(command) && path.basename(command, path.extname(command)) === 'codex') {
+    assertSuiteCodex(options.env, command);
+    return;
+  }
+  const pinned = /^""([^"]+)"/.exec(cmdline)?.[1];
+  if (pinned && path.win32.isAbsolute(pinned) && /^codex(?:\.(?:cmd|exe|ps1))?$/i.test(path.win32.basename(pinned))) {
+    assertSuiteCodex(options.env, pinned);
+  }
 }

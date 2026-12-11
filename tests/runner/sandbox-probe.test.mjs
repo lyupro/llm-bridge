@@ -294,6 +294,14 @@ test('codexSpawnSpec uses ComSpec when set and cmd.exe when absent', () => {
   }
 });
 
+test('codexSpawnSpec passes a pinned POSIX path and the original arguments directly', () => {
+  const executable = '/fake & bin/codex';
+  const args = ['--version', 'a b', 'x&y'];
+  const spec = codexSpawnSpec(args, 'linux', executable);
+  assert.deepEqual(spec, { command: executable, args, options: {} });
+  assert.equal(spec.args, args);
+});
+
 test('a promise-returning injected run still proves the sandbox alive', async () => {
   await withTempTree('sandbox-probe-async-', async (codexHome) => {
     const { run, calls } = fixture({ flagged: success });

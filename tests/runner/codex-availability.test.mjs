@@ -5,6 +5,10 @@ import {
 } from '../../src/home/lib/runner/codex-availability.mjs';
 
 const success = { status: 0, stdout: '', stderr: '' };
+const executable = '/fake/codex';
+const versionLine = 'codex-cli 1.2.3';
+const version = { ...success, stdout: `initial output\r\n  ${versionLine} \r\n\r\n` };
+const available = { state: 'available', codex: { executable, versionLine } };
 const signedOut = {
   status: 1,
   stdout: '',
@@ -15,7 +19,7 @@ function fixture(results, overrides = {}) {
   const calls = [];
   const options = {
     platform: 'linux',
-    resolve: () => '/fake/codex',
+    resolve: () => executable,
     run: (command, args, spawnOptions) => {
       calls.push({ command, args, options: spawnOptions });
       assert.ok(calls.length <= results.length, 'unexpected probe call');
@@ -53,7 +57,7 @@ test('a PATH miss then a hit retries once with the injected delay before version
   const env = { PATH: '/updating', CODEX_HOME: '/auth' };
   const events = [];
   let resolutions = 0;
-  const { probe, calls } = fixture([success, success], {
+  const { probe, calls } = fixture([version, success], {
     env,
     retryDelayMs: 42,
     delay: async (ms) => { events.push(['delay', ms]); },
@@ -61,12 +65,13 @@ test('a PATH miss then a hit retries once with the injected delay before version
       assert.equal(command, 'codex');
       assert.equal(receivedEnv, env);
       events.push(['resolve', ++resolutions]);
-      return resolutions === 1 ? null : '/fake/codex';
+      return resolutions === 1 ? null : executable;
     },
   });
-  assert.deepEqual(await probe(), { state: 'available' });
+  assert.deepEqual(await probe(), available);
   assert.deepEqual(events, [['resolve', 1], ['delay', 42], ['resolve', 2]]);
   assert.deepEqual(calls.map(({ args }) => args), [['--version'], ['login', 'status']]);
+  assert.deepEqual(calls.map(({ command }) => command), [executable, executable]);
 });
 
 test('version failure stops before login and uses the last non-empty stderr line', async () => {
@@ -79,14 +84,14 @@ test('version failure stops before login and uses the last non-empty stderr line
 
 test('signed in is available only after version then login status', async () => {
   const delays = [];
-  const { probe, calls } = fixture([success, success], {
+  const { probe, calls } = fixture([version, success], {
     delay: async (ms) => { delays.push(ms); },
   });
-  assert.deepEqual(await probe(), { state: 'available' });
+  assert.deepEqual(await probe(), available);
   assert.deepEqual(delays, []);
   assert.deepEqual(calls.map(({ command, args }) => ({ command, args })), [
-    { command: 'codex', args: ['--version'] },
-    { command: 'codex', args: ['login', 'status'] },
+    { command: executable, args: ['--version'] },
+    { command: executable, args: ['login', 'status'] },
   ]);
 });
 
@@ -149,8 +154,8 @@ for (const timeoutMs of [undefined, 321]) {
   test(`the original env and ${timeoutMs ?? 'default'} timeout reach every spawn`, async () => {
     const env = { PATH: '/fake', CODEX_HOME: '/same-authorization-context' };
     const overrides = timeoutMs === undefined ? { env } : { env, timeoutMs };
-    const { probe, calls } = fixture([success, success], overrides);
-    assert.deepEqual(await probe(), { state: 'available' });
+    const { probe, calls } = fixture([version, success], overrides);
+    assert.deepEqual(await probe(), available);
     assert.equal(PROBE_TIMEOUT_MS, 10_000);
     assert.equal(calls.length, 2);
     for (const call of calls) {
@@ -162,17 +167,30 @@ for (const timeoutMs of [undefined, 321]) {
 }
 
 test('Windows probes use ComSpec and the shared spawn specification', async () => {
-  const { probe, calls } = fixture([success, success], { platform: 'win32' });
-  assert.deepEqual(await probe(), { state: 'available' });
+  const executable = 'C:\\fake & bin\\codex.cmd';
+  const { probe, calls } = fixture([version, success], { platform: 'win32', resolve: () => executable });
+  assert.deepEqual(await probe(), { state: 'available', codex: { executable, versionLine } });
   assert.equal(calls.length, 2);
   for (const [index, call] of calls.entries()) {
     assert.equal(call.command, process.env.ComSpec || 'cmd.exe');
-    const command = index === 0 ? 'codex --version' : 'codex login status';
-    assert.deepEqual(call.args, ['/d', '/s', '/c', `"${command}"`]);
+    const flags = index === 0 ? '--version' : 'login status';
+    assert.deepEqual(call.args, ['/d', '/s', '/c', `""${executable}" ${flags}"`]);
     assert.equal(call.options.windowsVerbatimArguments, true);
     assert.equal(call.options.windowsHide, true);
   }
 });
+
+for (const unsafe of ['%', '"']) {
+  test(`an executable containing ${JSON.stringify(unsafe)} is inconclusive on Windows before either probe`, async () => {
+    const executable = `C:\\fake${unsafe}bin\\codex.cmd`;
+    const { probe, calls } = fixture([], { platform: 'win32', resolve: () => executable });
+    assert.deepEqual(await probe(), {
+      state: 'inconclusive',
+      detail: `Codex executable unsafe for cmd.exe (contains % or "): ${executable}`,
+    });
+    assert.equal(calls.length, 0);
+  });
+}
 
 test('resolver exceptions cannot become absence', async () => {
   const { probe, calls } = fixture([], { resolve: () => { throw new Error('cannot inspect PATH'); } });

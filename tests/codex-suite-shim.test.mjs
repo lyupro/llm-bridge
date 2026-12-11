@@ -48,6 +48,21 @@ test('the guard accepts a suite fixture and refuses an outside fake before eithe
   assert.throws(() => spawnCaptured(command, args, { ...options, env: env(outside), timeout: 500 }), expected);
   await assert.rejects(probeCodexAvailability({ env: env(outside) }), expected);
 
+  const outsidePinned = codexSpawnSpec(['--version'], process.platform, path.join(outside, fakeName));
+  assert.throws(() => spawnCaptured(outsidePinned.command, outsidePinned.args, {
+    ...outsidePinned.options, env: env(shim), timeout: 500,
+  }), expected);
+
+  const shimPinned = codexSpawnSpec(['--version'], process.platform, path.join(shim, fakeName));
+  const outsideEnv = { PATH: [outside, path.dirname(process.execPath)].join(path.delimiter), PATHEXT: '.EXE;.CMD' };
+  const pinnedResult = await spawnCaptured(shimPinned.command, shimPinned.args, {
+    ...shimPinned.options, env: outsideEnv, cwd: inside, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.ifError(pinnedResult.error);
+  assert.equal(pinnedResult.status, 1);
+  assert.equal(pinnedResult.stdout, '');
+  assert.equal(pinnedResult.stderr.trimEnd(), 'codex-suite-shim: the test suite must not start the real codex; install a test fake');
+
   const previous = process.env[marker];
   delete process.env[marker];
   try {

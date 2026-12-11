@@ -27,11 +27,13 @@ export async function probeCodexAvailability({
   retryDelayMs = 1_000, delay = (ms) => new Promise((done) => setTimeout(done, ms)),
 } = {}) {
   try {
-    if (resolve('codex', env) === null) {
+    let executable = resolve('codex', env);
+    if (executable === null) {
       // Plan_78 D5: the 2026-10-10 TradeForge refusal during an npm update showed that
       // a transient PATH miss cannot prove absence; retry once before leaving readiness unconfirmed.
       await delay(retryDelayMs);
-      if (resolve('codex', env) === null) {
+      executable = resolve('codex', env);
+      if (executable === null) {
         return {
           state: 'inconclusive', pathMiss: true,
           detail: orderDiagnosticMessage('codex-availability-detail', { variant: 'path-miss' }),
@@ -39,7 +41,7 @@ export async function probeCodexAvailability({
       }
     }
     const capture = (args) => {
-      const spec = codexSpawnSpec(args, platform);
+      const spec = codexSpawnSpec(args, platform, executable);
       return run(spec.command, spec.args, { ...spec.options, env, timeout: timeoutMs, encoding: 'utf8' });
     };
     const version = await capture(['--version']);
@@ -51,7 +53,9 @@ export async function probeCodexAvailability({
     if (login.error) {
       return { state: 'inconclusive', detail: failureDetail(login, 'codex login status') };
     }
-    if (login.status === 0) return { state: 'available' };
+    if (login.status === 0) {
+      return { state: 'available', codex: { executable, versionLine: lines(version.stdout).at(-1) } };
+    }
     if (login.status === 1 && [...lines(login.stderr), ...lines(login.stdout)].includes('Not logged in')) {
       return { state: 'logged-out', detail: orderDiagnosticMessage('codex-availability-detail', { variant: 'logged-out' }) };
     }
