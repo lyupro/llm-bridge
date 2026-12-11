@@ -1,7 +1,7 @@
 /** Routes catalog operations to the installed home, the authority under OW-116 D4. */
 import path from 'node:path';
 import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
-import { ACTIVATION_FILE } from '../src/home/lib/live-catalog.mjs';
+import { ACTIVATION_FILE, ACTIVATION_STRATEGY_KEY } from '../src/home/lib/live-catalog.mjs';
 import { loadHomeModule } from './home-module.mjs';
 
 const EXPECTED_LIVE_CATALOG_PROTOCOL = 1;
@@ -34,7 +34,7 @@ export async function loadHomeLiveCatalog(command, options = {}) {
 export function skipLiveCatalog(root) {
   try {
     const activation = readJsonFileSync(path.join(root, ACTIVATION_FILE));
-    return activation?.mode === 'legacy';
+    return activation?.[ACTIVATION_STRATEGY_KEY] === 'legacy';
   } catch (error) {
     // D4 reserves every other activation result for the installed home's reader.
     return error.code === 'ENOENT';

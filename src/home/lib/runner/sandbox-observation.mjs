@@ -7,6 +7,7 @@ import { writeHomeJsonAtomic } from '../atomic-json.mjs';
 import { resolveCodexHome } from '../codex-home.mjs';
 import { SANDBOX_OBSERVATIONS_DIRNAME } from '../home-registry.mjs';
 import { stateDirWriter } from '../home-write.mjs';
+import { parseJsonText } from '../json-file.mjs';
 import { acquireKernelLock, kernelLockAddress } from '../kernel-lock.mjs';
 
 export const SANDBOX_OBSERVATION_PROTOCOL = 1;
@@ -102,9 +103,12 @@ function observationFile(stateDir, setupKey) {
 
 function readRecord(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = fs.readFileSync(file, 'utf8');
+    // Observation records are written without a BOM and previously treated one as corrupt.
+    if (raw.startsWith('\uFEFF')) return null;
+    return parseJsonText(file, raw);
   } catch (error) {
-    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    if (error?.code === 'ENOENT' || error?.cause instanceof SyntaxError) return null;
     throw error;
   }
 }

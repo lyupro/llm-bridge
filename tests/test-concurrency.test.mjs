@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { testChildLaunch } from '../scripts/run-tests.mjs';
 import { testConcurrency, testRunnerArguments } from '../scripts/test-concurrency.mjs';
 
 test('test-file concurrency floors a quarter of host parallelism and stays between one and eight', () => {
@@ -58,5 +59,20 @@ test('a pattern resembling a Node option stays after the option separator', () =
 test('the only Node spawn in the package test runner uses the capped arguments', () => {
   const source = readFileSync(new URL('../scripts/run-tests.mjs', import.meta.url), 'utf8');
   assert.equal([...source.matchAll(/\bspawnSync\s*\(\s*process\.execPath\b/g)].length, 1);
-  assert.match(source, /\bspawnSync\s*\(\s*process\.execPath\s*,\s*testRunnerArguments\s*\(/);
+  assert.match(
+    source,
+    /\bconst\s+\{\s*args\s*,\s*options\s*\}\s*=\s*testChildLaunch\(\s*\{[^{}]*\}\s*\);\s*const\s+result\s*=\s*spawnSync\(\s*process\.execPath\s*,\s*args\s*,\s*options\s*\)/,
+    'the only Node spawn must receive the arguments returned by testChildLaunch',
+  );
+
+  const reporters = ['--test-reporter=spec', '--test-reporter-destination=stdout'];
+  const parallelism = 16;
+  for (const pattern of [undefined, 'tests/test-concurrency.test.mjs']) {
+    const { args } = testChildLaunch({
+      env: {}, isolatedRoots: [], testTmpRoot: 'test-tmp', reporters, pattern, parallelism,
+    });
+    assert.deepEqual(args, testRunnerArguments({
+      reporters, pattern: pattern ?? 'tests/**/*.test.mjs', parallelism,
+    }));
+  }
 });

@@ -121,6 +121,8 @@ test('missing, corrupt and unsupported records miss and a newer record stays byt
 
   fs.writeFileSync(file, '{"schema":', 'utf8');
   assert.equal(readSandboxObservation(request), null);
+  fs.writeFileSync(file, `\uFEFF${JSON.stringify(valid)}`, 'utf8');
+  assert.equal(readSandboxObservation(request), null);
   for (const record of [
     { ...valid, schema: 0 },
     { ...valid, modes: [] },

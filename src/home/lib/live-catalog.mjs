@@ -22,6 +22,8 @@ import path from 'node:path';
 import { readJsonFileSync } from './json-file.mjs';
 
 export const ACTIVATION_FILE = '.live-catalog-activation.json';
+// The record's field already on disk keeps its spelling here, in one place for home and CLI readers.
+export const ACTIVATION_STRATEGY_KEY = 'mode';
 export const SNAPSHOT_FILE = '.live-catalog.json';
 export const SCHEMA = 1;
 export const MAX_ENTRIES = 1_024;
@@ -100,8 +102,9 @@ export function readLiveCatalogActivation(root) {
     if (error.code === 'ENOENT') return Object.freeze({ coverage: 'legacy' });
     return unknown(readFailure('catalog activation record', error));
   }
-  if (activation?.mode === 'legacy') return Object.freeze({ coverage: 'legacy' });
-  if (activation?.mode !== 'catalog' || !hasGeneration(activation.generation)) {
+  const strategy = activation?.[ACTIVATION_STRATEGY_KEY];
+  if (strategy === 'legacy') return Object.freeze({ coverage: 'legacy' });
+  if (strategy !== 'catalog' || !hasGeneration(activation.generation)) {
     return unknown('catalog activation record is malformed');
   }
   return { coverage: 'catalog', generation: activation.generation };
