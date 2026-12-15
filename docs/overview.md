@@ -808,7 +808,7 @@ dilutes what actually must be followed.
 
 The gate is registered for `PreToolUse` on the shell tools and `SubagentHandback`, and for
 `PostToolUse` and `PostToolUseFailure` on the shell tools. It acts only for the four dispatcher
-agent types. The first line of the dispatcher's own transcript is the caller's order verbatim; the
+agent types. The first conversation message of the dispatcher's own transcript is the caller's order verbatim (service records the host writes before it are skipped, OW-136); the
 gate derives exactly one `llm-bridge run …` command from it and permits only that command,
 byte for byte. Every other tool call is refused with the command quoted in the refusal. Repeating
 the command attaches to the same run, so a dispatcher never needs `--no-wait`. The runner's own

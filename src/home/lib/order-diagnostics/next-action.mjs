@@ -3,6 +3,7 @@
 import { TROUBLESHOOTING_CASES } from '../troubleshooting-cases.mjs';
 
 const writeRefusalCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T01');
+const transcriptCase = TROUBLESHOOTING_CASES.find(({ id }) => id === 'T08');
 
 const NEXT_ACTION_TEXT = Object.freeze({
   'capacity': "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor",
@@ -45,6 +46,9 @@ const NEXT_ACTION_TEXT = Object.freeze({
   'runner-fault': 'Action: the runner failed before the work started; show this output to the operator and hand the order to the next executor; do not repeat it unchanged',
   'readiness-unconfirmed': 'Action: check codex --version for up to about 2 minutes; when it answers, repeat the same order exactly once; otherwise, or on the same refusal again, hand the order to the next executor and name that in the summary',
   'availability-unconfirmed': 'Action: show this output to the operator (codex --version, and codex login if authorization is rejected); do not treat it as signed out and do not change the order',
+  'dispatcher-transcript-unreadable': 'Action: nothing was started and no quota was spent; the host wrote the dispatcher transcript in a shape the gate cannot read: '
+    + 'do not repeat the order unchanged and do not do the task yourself; show this output to the operator and run llm-bridge doctor, '
+    + `then follow llm-bridge guidance troubleshooting, case ${transcriptCase.id}`,
 });
 
 export const NEXT_ACTION_VARIANTS = Object.freeze(Object.keys(NEXT_ACTION_TEXT));

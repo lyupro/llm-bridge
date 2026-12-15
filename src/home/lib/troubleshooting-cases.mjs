@@ -4,4 +4,5 @@ export const TROUBLESHOOTING_CASES = Object.freeze([
   Object.freeze({ id: 'T02', title: 'Every run fails with `apply deny-read ACLs` after a crash' }),
   Object.freeze({ id: 'T03', title: 'A Windows administrator prompt appears during a check or run' }),
   Object.freeze({ id: 'T04', title: 'An advise pass hits its deadline after going silent early' }),
+  Object.freeze({ id: 'T08', title: 'The dispatcher gate cannot read the order from the host transcript' }),
 ]);

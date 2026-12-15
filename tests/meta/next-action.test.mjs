@@ -45,6 +45,9 @@ const variants = [
   ['runner-fault', 'the runner failed before the work started; show this output to the operator and hand the order to the next executor; do not repeat it unchanged'],
   ['readiness-unconfirmed', 'check codex --version for up to about 2 minutes; when it answers, repeat the same order exactly once; otherwise, or on the same refusal again, hand the order to the next executor and name that in the summary'],
   ['availability-unconfirmed', 'show this output to the operator (codex --version, and codex login if authorization is rejected); do not treat it as signed out and do not change the order'],
+  ['dispatcher-transcript-unreadable', 'nothing was started and no quota was spent; the host wrote the dispatcher transcript in a shape the gate cannot read: '
+    + 'do not repeat the order unchanged and do not do the task yourself; show this output to the operator and run llm-bridge doctor, '
+    + 'then follow llm-bridge guidance troubleshooting, case T08'],
 ];
 
 for (const [variant, text] of variants) {

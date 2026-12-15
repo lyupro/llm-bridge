@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
+  line. Claude Code 2.1.347 sometimes writes service records before the order, and every such run was refused with
+  "the order could not be read". The refusal now names the skipped record types and the host version and carries an
+  `Action:` row; troubleshooting case T08 explains it (OW-136).
+
 ## [0.8.3] - 2026-11-20
 
 ### Added

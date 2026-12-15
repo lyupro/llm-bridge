@@ -105,7 +105,7 @@ folder never feeds two hosts:
   `dispatcher-gate.mjs` (PreToolUse on the shell tools and `SubagentHandback`, PostToolUse/Failure on
   the shell tools; decisions in `lib/dispatcher-gate.mjs`) lets a dispatcher run only the one
   `llm-bridge run` command its order yields and replaces its handback with the runner's stdout
-  (Plan_62 D3/D8); the order comes from the first line of the dispatcher's own transcript
+  (Plan_62 D3/D8); the order comes from the first conversation message of the dispatcher's own transcript (`dispatcher-order-reader.mjs`, OW-136)
   (`lib/dispatcher-order.mjs`, D7). `reply-guard` yields after a handback and audits that every tool call
   passed the gate (`lib/dispatcher-stop.mjs`, D13/D15). The tool list the gate is registered on is
   `DISPATCHER_TOOLS` in `lib/hook-definitions.mjs` — one spelling of the handback tool.

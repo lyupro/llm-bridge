@@ -16,7 +16,7 @@ const actionsByExit = {
     'fail-build-write-refusal-confirmed', 'fail-build-write-refusal-not-confirmed', 'fail-build-write-refusal-unmeasured',
     'fail-no-result', 'fail-output-limit', 'runner-fault', 'run-in-progress',
     'runs-root-retired', 'availability-unconfirmed', 'readiness-unconfirmed',
-    'advisor-scope-result', 'grant-decision', 'usage'],
+    'advisor-scope-result', 'grant-decision', 'usage', 'dispatcher-transcript-unreadable'],
   USAGE: ['usage', 'restart-window', 'grant-decision', 'repository-detached', 'sandbox-dead'],
   LIMIT: ['limit'],
   PENDING: ['pending', 'pending-no-run'],

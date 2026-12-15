@@ -1,6 +1,7 @@
 /** Holds dispatchers to the ordered runner because the 2026-09-23 TradeForge incident let one write and hand back without running it. */
 import { canonicalRunCommand, sameCommand } from './dispatcher-command.mjs';
-import { ownTranscriptPath, transcriptPrompt } from './dispatcher-order.mjs';
+import { readTranscriptOrder } from './dispatcher-order-reader.mjs';
+import { ownTranscriptPath } from './dispatcher-order.mjs';
 import { HANDBACK_TOOL } from './hook-definitions.mjs';
 import { dispatcherDenial, dispatcherProtocolMessage } from './dispatcher-protocol.mjs';
 import { orderDiagnosticMessage } from './order-diagnostics.mjs';
@@ -9,15 +10,21 @@ export { HANDBACK_TOOL };
 
 export function gateOrder(payload) {
   const transcriptPath = ownTranscriptPath(payload);
-  const prompt = transcriptPath ? transcriptPrompt(transcriptPath) : null;
-  if (!transcriptPath || !prompt) {
+  const found = transcriptPath ? readTranscriptOrder(transcriptPath) : null;
+  if (!found?.text) {
+    // OW-136: the refusal carries its own Action row, so the in-hook denial and the handback both show it.
     return {
-      refusal: orderDiagnosticMessage('dispatcher-order-transcript-readable', {
-        transcriptPath: transcriptPath || '(none)',
-      }),
+      refusal: [
+        orderDiagnosticMessage('dispatcher-order-transcript-readable', {
+          transcriptPath: transcriptPath || '(none)',
+          skippedTypes: found?.skippedTypes ?? [],
+          hostVersion: found?.hostVersion ?? null,
+        }),
+        orderDiagnosticMessage('next-action', { variant: 'dispatcher-transcript-unreadable' }),
+      ].join('\n'),
     };
   }
-  return canonicalRunCommand(payload.agent_type, prompt);
+  return canonicalRunCommand(payload.agent_type, found.text);
 }
 
 export function runnerOutput(payload) {
@@ -49,6 +56,11 @@ function deny(message, order, stateUpdate) {
   return decision;
 }
 
+// OW-136: the refusal, with its Action row, must reach the dispatcher that is told to hand back.
+function unreadable(order) {
+  return [dispatcherProtocolMessage('order-unreadable'), order.refusal].join('\n');
+}
+
 function allow(message) {
   return { kind: 'allow', message, stateUpdate: { handback: 'delivered' } };
 }
@@ -63,7 +75,7 @@ export function decidePreToolUse({ payload, order, state }) {
   }
   if (toolName === 'Bash') {
     if (order?.refusal) {
-      return deny(dispatcherProtocolMessage('order-unreadable'), order);
+      return deny(unreadable(order), order);
     }
     if (order?.command && sameCommand(payload.tool_input?.command, order.command)
       && payload.tool_input?.run_in_background !== true) return { kind: 'pass' };
@@ -97,7 +109,7 @@ export function decidePreToolUse({ payload, order, state }) {
   }
 
   if (order?.refusal) {
-    return deny(dispatcherProtocolMessage('order-unreadable'), order);
+    return deny(unreadable(order), order);
   }
   return deny(dispatcherProtocolMessage('canonical-before-handback'), order);
 }
