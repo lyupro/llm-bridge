@@ -185,6 +185,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
+  line. Claude Code 2.1.347 sometimes writes service records before the order, and every such run was refused with
+  "the order could not be read". The refusal now names the skipped record types and the host version and carries an
+  `Action:` row; troubleshooting case T08 explains it (OW-136).
+
 - The test runner shadows installed Codex with a failing shim and guards bridge launches to prevent accidental Windows sandbox setup prompts (OW-134a D1).
 
 - A web-research answer that cites a searched page as one inline Markdown link (`[label](https://…)`) is no longer

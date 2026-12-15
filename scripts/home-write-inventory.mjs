@@ -75,6 +75,7 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('src/home/lib/file-lock.mjs', 'open', 2, 'Exclusive outside-home opens for the Codex rules registry and non-stealing rules lock, checked by writer.assertOutside (Plan_83 D2 / Plan_65 A5 / OW-086).'),
   outside('src/home/lib/file-lock.mjs', 'rm', 1, 'Raw route of the lock, taken only after writer.assertOutside proves the lock is beyond the home (Codex rules registry).'),
   outside('src/home/lib/heartbeat.mjs', 'writeFileSync', 1, 'Heartbeat stamp inside a run folder under the runs root.'),
+  outside('src/home/lib/dispatcher-order-reader.mjs', 'openSync', 1, 'Read-only open with the r flag, reading at most 1 MiB from the start of a dispatcher transcript to find its order (OW-136).'),
   outside('src/home/lib/host-version.mjs', 'open', 1, 'Read-only open of a run transcript tail with the r flag.'),
   outside('src/home/lib/load-witness.mjs', 'openSync', 1, 'Read-only open with the r flag, reading at most the shared core byte ceiling plus one sentinel byte (Plan_64 D15 / review B8); all witness state writes use the registered load-witness artifact.'),
   outside('src/home/lib/order-text-record.mjs', 'mkdirSync', 2, 'Plan_79 D5/D6/D9 creates the outgoing/parameter journal under LLM_BRIDGE_TEST_TMP and, only on journal failure, its sibling fault directory outside the throwaway root.'),

@@ -130,6 +130,7 @@ test('decidePreToolUse denies other tools and refuses all work when no order is 
   const bash = decidePreToolUse({ payload: { tool_name: 'Bash' }, order: refusal, state: {} });
   assert.equal(bash.kind, 'deny');
   assert.match(bash.reason, /nothing may run, so hand back now/);
+  assert.ok(bash.reason.endsWith(refusal.refusal), 'the denial carries the refusal text');
   const handback = decidePreToolUse({ payload: { tool_name: HANDBACK_TOOL }, order: refusal, state: {} });
   assert.equal(handback.kind, 'allow');
   assert.equal(handback.message, `FAIL — dispatcher gate: ${refusal.refusal}`);
@@ -222,7 +223,8 @@ test('decidePreToolUse never allows any tool but the handback, whatever the stat
   // replaced input is only ever issued for the handback message, never for a command the host runs.
   const states = [{}, { runnerOutput: 'OK — done', runnerFinal: true }, { runnerOutput: 'STARTED x', runnerFinal: false },
     { handbackAttempts: 5 }, { handback: 'delivered' }];
-  const orders = [{ command }, { refusal: 'no order' }];
+  // The refusal now rides in the denial, so it must be registry text like any real one.
+  const orders = [{ command }, { refusal: orderDiagnosticMessage('dispatcher-prompt-text-required') }];
   for (const tool_name of ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Agent', 'ToolSearch']) {
     for (const state of states) {
       for (const order of orders) {

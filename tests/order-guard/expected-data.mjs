@@ -95,7 +95,7 @@ export const expectedData = {
   'dispatcher-agent-input-known': ['agentType'],
   'dispatcher-prompt-text-required': [],
   'dispatcher-refusal': [],
-  'dispatcher-order-transcript-readable': ['transcriptPath'],
+  'dispatcher-order-transcript-readable': ['transcriptPath', 'skippedTypes', 'hostVersion'],
   'dispatcher-order-refusal': [],
   'dispatcher-receipt-conflict': ['runReceipt', 'runReceiptConflict'],
   'dispatcher-did-not-delegate': ['command'],
