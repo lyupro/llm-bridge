@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-15
+
 ### Fixed
 
 - The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
