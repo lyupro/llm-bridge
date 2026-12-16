@@ -123,9 +123,18 @@ export async function tryHoldSocket(address, createServer = net.createServer, la
   }
 }
 
+function readSocketAnswer(socket, onAnswer) {
+  let data = '';
+  socket.on('data', (chunk) => {
+    data += chunk.toString('utf8');
+    const newline = data.indexOf('\n');
+    if (newline !== -1) onAnswer(data.slice(0, newline));
+  });
+  socket.once('end', () => onAnswer(data));
+}
+
 function readSocketHolder(address, timeoutMs, parseAnswer) {
   return new Promise((resolve) => {
-    let data = '';
     let settled = false;
     const socket = net.createConnection(address);
     const timer = setTimeout(() => finish(null), timeoutMs);
@@ -136,13 +145,57 @@ function readSocketHolder(address, timeoutMs, parseAnswer) {
       socket.destroy();
       resolve(holder);
     };
-    socket.on('data', (chunk) => {
-      data += chunk.toString('utf8');
-      const newline = data.indexOf('\n');
-      if (newline !== -1) finish(parseAnswer(data.slice(0, newline)));
-    });
-    socket.once('end', () => finish(parseAnswer(data)));
+    readSocketAnswer(socket, (answer) => finish(parseAnswer(answer)));
     socket.once('error', () => finish(null));
+  });
+}
+
+// D50 admission must treat an unknown state as occupied until it can establish that the name is free.
+export function queryKernelLock({ address, answerTimeoutMs, parseAnswer, connect = net.createConnection }) {
+  return new Promise((resolve) => {
+    let socket;
+    let connected = false;
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket?.destroy();
+      resolve(result);
+    };
+    const withoutAnswer = (detail) => finish(connected
+      ? { state: 'held', holder: null }
+      : { state: 'unknown', holder: null, detail });
+    const onError = (error) => {
+      if (!connected && (error?.code === 'ENOENT' || error?.code === 'ECONNREFUSED')) {
+        finish({ state: 'free', holder: null });
+      } else {
+        withoutAnswer(error?.code ?? error?.message ?? String(error));
+      }
+    };
+    const timer = setTimeout(() => withoutAnswer('Connection timed out'), answerTimeoutMs);
+
+    try {
+      socket = connect(address);
+    } catch (error) {
+      onError(error);
+      return;
+    }
+
+    socket.once('connect', () => { connected = true; });
+    socket.on('error', onError);
+    socket.once('close', () => withoutAnswer('Connection closed before acceptance'));
+    socket.setEncoding?.('utf8');
+    readSocketAnswer(socket, (answer) => {
+      if (settled || !connected) return;
+      let holder = null;
+      try {
+        if (answer.length > 0) holder = parseAnswer(answer) ?? null;
+      } catch {
+        // D50 uses the accepted connection as evidence even when its diagnostic reply is unreadable.
+      }
+      finish({ state: 'held', holder });
+    });
   });
 }
 
