@@ -185,6 +185,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `codex-build` receives the `## Verify` command on its own line between fences. It used to stand inside a sentence, and
+  a command ending in a path prefix was run with the sentence's dot, so finished work failed (OW-141).
+
 - File paths with a space, `&` or any other character Git allows no longer fail correct answers (OW-137). Advisor and
   arbiter citations are read as whole paths instead of by a list of allowed characters, which also stops an invented
   path from passing because its tail names a real file. Extra lookups are capped at 64 of each kind per answer.
