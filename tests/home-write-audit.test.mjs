@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { auditWrites } from '../scripts/home-write-audit.mjs';
-import { HOME_WRITE_INVENTORY } from '../scripts/home-write-inventory.mjs';
+import { HOME_WRITE_INVENTORY, SANDBOX_SETUP_TRANSACTION_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
 import { withTempTree } from './temp-tree.mjs';
 
 const entry = (module, sink, count = 1) => ({
@@ -30,6 +30,16 @@ test('the real repository matches its frozen write inventory', () => {
   const repositoryRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
   const { violations } = auditWrites({ repositoryRoot, inventory: HOME_WRITE_INVENTORY });
   assert.deepEqual(violations, []);
+});
+
+test('sandbox setup transaction writes are inventoried through registered home sinks', () => {
+  const { module, artifact, sinks } = SANDBOX_SETUP_TRANSACTION_HOME_WRITES;
+  assert.equal(artifact, 'sandbox-setup');
+  const source = fs.readFileSync(new URL(`../${module}`, import.meta.url), 'utf8');
+  assert.match(source, /fs\.openSync\(file, 'r'\)/);
+  for (const [sink, count] of Object.entries(sinks)) {
+    assert.equal(source.split(`${sink}(`).length - 1, count, sink);
+  }
 });
 
 test('a new filesystem write is not inventoried', async () => {

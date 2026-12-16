@@ -6,6 +6,7 @@ import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import {
   acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy, tryHoldSocket,
@@ -265,6 +266,42 @@ test('a busy lock with retries disabled returns without waiting', async (t) => {
   assert.deepEqual(busy, { held: false, holder: null });
   assert.equal(listenAttempts, 1);
 });
+
+for (const backoff of [true, false]) {
+  test(`busy kernel lock uses ${backoff ? 'bounded monotonic backoff' : 'legacy fixed pauses'}`, async (t) => {
+    let elapsed = 0;
+    let wall = 100_000;
+    let attempts = 0;
+    const pauses = [];
+    t.mock.method(Date, 'now', () => wall);
+    t.mock.method(performance, 'now', () => elapsed);
+    t.mock.method(globalThis, 'setTimeout', (callback, milliseconds) => {
+      pauses.push(milliseconds);
+      elapsed += milliseconds;
+      // Both directions of wall-clock jump must leave the opt-in budget alone.
+      wall += backoff ? (pauses.length % 2 ? 10_000 : -20_000) : milliseconds;
+      queueMicrotask(callback);
+    });
+    const createServer = () => {
+      const server = new EventEmitter();
+      server.listen = () => {
+        attempts += 1;
+        queueMicrotask(() => server.emit('error', Object.assign(new Error('busy'), { code: 'EADDRINUSE' })));
+      };
+      server.close = (callback) => callback();
+      return server;
+    };
+    const waitMs = backoff ? 1900 : 155;
+    const busy = await acquireKernelLock({
+      ...options('fake-address'), waitMs, retryMs: 25, createServer, queryHolder: false,
+      ...(backoff ? { maxRetryMs: 500 } : {}),
+    });
+    assert.deepEqual(busy, { held: false, holder: null });
+    assert.deepEqual(pauses, backoff ? [25, 50, 100, 200, 400, 500, 500, 125] : [25, 25, 25, 25, 25, 25, 5]);
+    assert.equal(elapsed, waitMs);
+    assert.equal(attempts, backoff ? pauses.length : pauses.length + 1);
+  });
+}
 
 test('acquisition unrefs the holder and release destroys accepted sockets exactly once', async () => {
   let onConnection;
