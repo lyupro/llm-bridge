@@ -11,6 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { collect } from '../src/home/lib/write-meta.mjs';
 import { questionsFromTexts } from '../src/home/lib/runner/question-kind.mjs';
 import { orderInvocation } from './runner/order-invocation.mjs';
@@ -29,8 +30,8 @@ try {
   process.stdout.write(JSON.stringify(opts));
 }
 catch (err) { process.exitCode = err.exitCode || 1; }`;
-  // raw argv: Node isolates input settlement from the suite's interactive stdin.
-  const out = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  // Node isolates input settlement from the suite's interactive stdin.
+  const out = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
     encoding: 'utf8',
     env: { ...process.env, CODEX_TEST_ARGV: JSON.stringify(argv) },
   });

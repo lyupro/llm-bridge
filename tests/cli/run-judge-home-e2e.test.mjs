@@ -1,6 +1,7 @@
 /** Checks that the real projects and prune commands obey the installed run-row judge under OW-098 D4. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -25,8 +26,9 @@ async function makeFixture(t) {
   await fs.writeFile(path.join(runDir, 'meta.json'), JSON.stringify({ status: 'OK' }), 'utf8');
   await Promise.all(transports.map((file) => fs.writeFile(file, TRANSPORT_CONTENT, 'utf8')));
 
+  const profile = makeAccountProfile();
   function cli(expectedStatus, ...args) {
-    const result = spawnSync(process.execPath, [BIN, ...args], {
+    const result = spawnSync(process.execPath, isolatedNodeArgs(profile, [BIN, ...args]), {
       encoding: 'utf8',
       windowsHide: true,
       env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: runsRoot },

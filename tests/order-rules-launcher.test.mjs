@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { ORDER_RULES, orderLabelReason, orderRuleMessage } from '../src/home/lib/order-rules.mjs';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
 import { RULES as HEADER_RULES } from '../src/home/lib/order-rules/header.mjs';
@@ -189,7 +190,7 @@ test('launcher path joins retain the timestamp shape and collision suffixes', ()
 test('D6 launcher probe journals handwritten reason text in a separate child marker', () => {
   const root = path.join(makeTempTree('order-rules-launcher-params-'), 'marker');
   const lib = new URL('../src/home/lib/', import.meta.url);
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { orderLabelReason, orderRuleMessage } from ${JSON.stringify(new URL('order-rules.mjs', lib).href)};
     import { orderDiagnosticMessage } from ${JSON.stringify(new URL('order-diagnostics.mjs', lib).href)};
@@ -214,7 +215,7 @@ test('D6 launcher probe journals handwritten reason text in a separate child mar
     assert.equal(text, 'pattern "/a.mjs" refused: hand-written launcher refusal. ' +
       'Fix: use a path relative to the repository root with forward slashes.');
     checkOutgoingRefusal(text, 'launcher-probe');
-  `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const directory = path.join(root, 'order-text-violations');

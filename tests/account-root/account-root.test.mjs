@@ -19,23 +19,18 @@ const accountFolder = (profile) => path.join(profile, '.lyupro', '.llm-bridge', 
 const systemEnv = Object.fromEntries(Object.entries(process.env)
   .filter(([name]) => /^(systemroot|windir)$/i.test(name)));
 
-function node(args, env = process.env) {
-  const result = spawnSync(process.execPath, args, {
+function output(profile, args, env = process.env) {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(profile, args), {
     env, encoding: 'utf8', windowsHide: true, timeout: 15_000,
   });
   assert.ifError(result.error);
-  return result;
-}
-
-function output(args, env) {
-  const result = node(args, env);
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trimEnd();
 }
 
 test('an inline module resolves repository account state in the private profile', () => {
   const profile = makeAccountProfile();
-  assert.equal(output(isolatedNodeArgs(profile, evalArgs(printFolder))), accountFolder(profile));
+  assert.equal(output(profile, evalArgs(printFolder)), accountFolder(profile));
 });
 
 test('a script file resolves account state without redirecting an unrelated brand-home module', () => {
@@ -52,7 +47,7 @@ test('a script file resolves account state without redirecting an unrelated bran
     'assert.equal(other(), undefined);',
     printFolder,
   ].join('\n'), 'utf8');
-  assert.equal(output(isolatedNodeArgs(profile, [script])), accountFolder(profile));
+  assert.equal(output(profile, [script]), accountFolder(profile));
 });
 
 for (const stripEnvironment of [false, true]) {
@@ -71,8 +66,7 @@ for (const stripEnvironment of [false, true]) {
       }
     `, 'utf8');
     const env = { ...(stripEnvironment ? systemEnv : process.env), LLM_BRIDGE_HOME: home };
-    const args = isolatedNodeArgs(profile, [bin, 'run']);
-    assert.deepEqual(JSON.parse(output(args, env)), {
+    assert.deepEqual(JSON.parse(output(profile, [bin, 'run'], env)), {
       folder: accountFolder(profile), hasSuiteEnv: !stripEnvironment,
     });
   });
@@ -95,7 +89,7 @@ test('the detached worker inherits the same profile and other spawns keep their 
   fs.writeFileSync(other, 'console.log(JSON.stringify({ argv: process.argv.slice(2), execArgv: process.execArgv }));\n', 'utf8');
 
   const workerArgs = [worker, '--worker', directory];
-  const args = isolatedNodeArgs(profile, evalArgs(`
+  const args = evalArgs(`
     import assert from 'node:assert/strict';
     import childProcess, { spawn } from 'node:child_process';
     import { once } from 'node:events';
@@ -121,11 +115,11 @@ test('the detached worker inherits the same profile and other spawns keep their 
     syncBuiltinESMExports();
     assert.equal(spawn(process.execPath, workerArgs), 'test replacement');
     console.log(JSON.stringify({ parent: resolveSandboxSetupRoot(), worker }));
-  `));
-  const { parent, worker: report } = JSON.parse(output(args, systemEnv));
+  `);
+  const { parent, worker: report } = JSON.parse(output(profile, args, systemEnv));
   assert.equal(parent, accountFolder(profile));
   assert.deepEqual(report, {
-    folder: parent, flag: '--worker', runDir: directory, witness: 'kept', execArgv: args.slice(0, 2),
+    folder: parent, flag: '--worker', runDir: directory, witness: 'kept', execArgv: isolatedNodeArgs(profile, []),
   });
 });
 
@@ -173,14 +167,16 @@ test('account resolver exports use the profile by default and all other exports 
     }
     assert.ok(accountExports >= 2);
   `;
-  output(isolatedNodeArgs(profile, ['--require', fixture, ...evalArgs(source)]));
+  output(profile, ['--require', fixture, ...evalArgs(source)]);
 });
 
 function assertRefused(profile, root, diagnostic) {
   const preload = new URL('./preload.mjs', import.meta.url);
   if (profile !== undefined) preload.searchParams.set('profile', profile);
   preload.searchParams.set('root', root);
-  const result = node(['--import', preload.href, ...evalArgs('console.log("entry executed")')], systemEnv);
+  const args = ['--import', preload.href, ...evalArgs('console.log("entry executed")')];
+  const result = spawnSync(process.execPath, args, { env: systemEnv, encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /Account profile preload/);

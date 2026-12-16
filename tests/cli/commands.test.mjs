@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { CLI_NAMES } from '../../src/home/lib/cli-names.mjs';
 import { commandOptions, HELP, main } from '../../bin/llm-bridge.mjs';
@@ -68,7 +69,7 @@ function sorted(commands) {
 
 test('dispatcher, --help, and README expose the same command list', async () => {
   const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
-  const result = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [BIN, '--help']), { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
 
   const expected = sorted(COMMANDS.filter((entry) => entry.section === 'public').map((entry) => entry.name));
@@ -90,7 +91,7 @@ test('package.json, --help, and README expose the same binary names', async () =
     'Every binary name must point to the dispatcher entry point, spelled the way npm publishes it.',
   );
 
-  const result = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [BIN, '--help']), { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   for (const name of packageNames) {
     assert.match(result.stdout, new RegExp(`^  ${escapeRegex(name)}\\s`, 'm'),

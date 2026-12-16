@@ -24,7 +24,7 @@ import { ADMISSION_FILES } from './order-guard/admission-files.mjs';
 import { checkRefusalSites } from './order-guard/refusal-checker.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 import { runGate, payload } from './hooks/order-gate-fixtures.mjs';
-
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 const shapeCases = [
   [{ violation: 'free-text' }, 'not a `label: value` line; free text belongs in the task file'],
   [{ violation: 'empty', label: 'task file' }, 'label `task file` has an empty value'],
@@ -188,14 +188,14 @@ test('all four producers are admitted without pending migration or unreviewed op
 function runProbe(body) {
   const root = path.join(makeTempTree('order-rules-dispatcher-probe-'), 'marker');
   const lib = new URL('../src/home/lib/', import.meta.url);
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import vm from 'node:vm';
     import { orderRuleMessage } from ${JSON.stringify(new URL('order-rules.mjs', lib).href)};
     import { checkOutgoingRefusal } from ${JSON.stringify(new URL('order-text-record.mjs', lib).href)};
     ${body}
-  `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const directory = path.join(root, 'order-text-violations');

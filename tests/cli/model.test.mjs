@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { model } from '../../cli/model.mjs';
 import { validateRunConfig } from '../../src/home/lib/config-validate.mjs';
@@ -139,7 +140,7 @@ test('model refuses unsupported actions and arguments before reading or fetching
 test('dispatcher shows the configured machine-wide profile from LLM_BRIDGE_HOME', (t) => {
   const profiles = configuredProfiles();
   const { root, configPath, source } = fixture(t, profiles);
-  const result = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'llm-bridge.mjs'), 'model'], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [path.join(ROOT, 'bin', 'llm-bridge.mjs'), 'model']), {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,
@@ -175,7 +176,8 @@ test('dispatcher forwards speed unset to the machine-wide profile without removi
   const profiles = configuredProfiles();
   profiles.build.speed = randomUUID();
   const { root, configPath } = fixture(t, profiles);
-  const result = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'llm-bridge.mjs'), 'model', 'speed', 'build', 'unset'], {
+  const args = isolatedNodeArgs(makeAccountProfile(), [path.join(ROOT, 'bin', 'llm-bridge.mjs'), 'model', 'speed', 'build', 'unset']);
+  const result = spawnSync(process.execPath, args, {
     cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, LLM_BRIDGE_HOME: root },
   });
   assert.equal(result.status, 0, result.stderr);

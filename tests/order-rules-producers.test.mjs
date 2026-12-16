@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { advisorTaskRefusal, parseAdvisorTask } from '../src/home/lib/meta/advisor-task.mjs';
 import { unavailableRows } from '../src/home/lib/meta/unavailable-rows.mjs';
 import * as reply from '../src/home/lib/meta/reply.mjs';
@@ -195,7 +196,7 @@ test('D6 producer probe journals handwritten text and unknown parameters in a se
   const tree = makeTempTree('order-rules-producers-');
   const root = path.join(tree, 'marker');
   const lib = new URL('../src/home/lib/', import.meta.url);
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import { orderRuleMessage } from ${JSON.stringify(new URL('order-rules.mjs', lib).href)};
     import { orderDiagnosticMessage } from ${JSON.stringify(new URL('order-diagnostics.mjs', lib).href)};
     import { advisorTaskRefusal } from ${JSON.stringify(new URL('meta/advisor-task.mjs', lib).href)};
@@ -205,7 +206,7 @@ test('D6 producer probe journals handwritten text and unknown parameters in a se
     checkOutgoingRefusal(unavailableRows('signed out').join('\\n'), 'producers-probe');
     orderRuleMessage('question-kind-marker', { context: 'task-input', refusal: 'handwritten refusal' });
     orderDiagnosticMessage('codex-unavailable-handoff', { variant: 'handoff', unknown: 'handwritten parameter' });
-  `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const directory = path.join(root, 'order-text-violations');

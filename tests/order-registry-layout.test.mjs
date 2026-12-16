@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as ruleRegistry from '../src/home/lib/order-rules.mjs';
 import * as diagnosticRegistry from '../src/home/lib/order-diagnostics.mjs';
@@ -170,9 +171,9 @@ test('llm-bridge guidance order prints every registered key from a copied real r
   fs.mkdirSync(path.join(home, 'guidance'));
   fs.copyFileSync(new URL('../src/home/guidance/order.md', import.meta.url),
     path.join(home, 'guidance', 'order.md'));
-  const result = spawnSync(process.execPath, [
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [
     fileURLToPath(new URL('../bin/llm-bridge.mjs', import.meta.url)), 'guidance', 'order',
-  ], {
+  ]), {
     cwd: home,
     encoding: 'utf8',
     windowsHide: true,

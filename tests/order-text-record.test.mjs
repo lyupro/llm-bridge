@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeTempTree } from './temp-tree.mjs';
 import { orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
@@ -21,13 +22,13 @@ function runCase(body, { marker = true, blocked = false } = {}) {
   const env = { ...process.env, D5_ROOT: root };
   if (marker) env.LLM_BRIDGE_TEST_TMP = root;
   else delete env.LLM_BRIDGE_TEST_TMP;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
     import { recordOrderText, checkOutgoingRefusal } from ${JSON.stringify(recorder)};
     ${body}
-  `], { env, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, blocked ? ORDER_TEXT_FAULT_EXIT : 0, result.stderr || result.stdout);
   const directory = path.join(root, 'order-text-violations');
@@ -343,10 +344,10 @@ if (fixture) {
       const env = { ...process.env, LLM_BRIDGE_TEST_TMP: tree, LLM_BRIDGE_D5_FIXTURE: kind };
       // Plan_79 D5: a separate suite must not inherit Node's recursive-test suppression marker.
       delete env.NODE_TEST_CONTEXT;
-      const result = spawnSync(process.execPath, [
+      const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [
         fileURLToPath(new URL('../scripts/run-tests.mjs', import.meta.url)),
         'tests/order-text-record.test.mjs',
-      ], {
+      ]), {
         env,
         encoding: 'utf8', windowsHide: true, timeout: 20_000,
       });
