@@ -40,7 +40,7 @@ function inspect(probes, directory = DIRECTORY) {
 test('returns the POSIX chain from the inspection that produced the result', async () => {
   const paths = [DIRECTORY, ACCOUNT_HOME + '/state', ACCOUNT_HOME, '/home', '/'];
   const visited = [];
-  const { result, chain } = await inspectOccupancyStorageWithChain(DIRECTORY, {
+  const { result, chain, facts } = await inspectOccupancyStorageWithChain(DIRECTORY, {
     platform: 'linux',
     probes: {
       ...fixtures(),
@@ -50,17 +50,17 @@ test('returns the POSIX chain from the inspection that produced the result', asy
       },
     },
   });
-  assert.deepEqual(result, await inspect(fixtures()));
+  assert.deepEqual({ result, facts }, { result: await inspect(fixtures()), facts: null });
   assert.deepEqual(visited, paths);
   assert.deepEqual(chain, paths.map((path, index) => ({ path, dev: String(DEVICE), ino: String(123 + index) })));
 });
 
 test('returns no chain when a POSIX ancestor refuses the snapshot', async () => {
   const probes = { ...fixtures(), lstat: async (entry) => directoryStats({ symlink: entry === ACCOUNT_HOME }) };
-  const { result, chain } = await inspectOccupancyStorageWithChain(DIRECTORY, { platform: 'linux', probes });
+  const { result, chain, facts } = await inspectOccupancyStorageWithChain(DIRECTORY, { platform: 'linux', probes });
   assert.equal(result.reason, 'storage-redirected');
   assert.deepEqual(result, await inspect(probes));
-  assert.equal(chain, null);
+  assert.deepEqual({ chain, facts }, { chain: null, facts: null });
 });
 
 test('exports the frozen storage reason codes', () => {
@@ -267,13 +267,13 @@ function windowsFixtures(overrides = {}) {
 }
 
 function inspectWindows(probes) {
-  return inspectOccupancyStorage(WINDOWS_DIRECTORY, { platform: 'win32', probes });
+  return inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, { platform: 'win32', probes });
 }
 
-test('Windows snapshots, probes, judges and binds in order while admission stays closed', async () => {
+test('Windows inspection returns the chain and raw facts after binding them in order', async () => {
   const calls = [];
-  const facts = { disk: WINDOWS_DISK };
-  const result = await inspectWindows(windowsFixtures({
+  const rawFacts = { disk: WINDOWS_DISK };
+  const { result, chain, facts } = await inspectWindows(windowsFixtures({
     lstat: async (entry, options) => {
       assert.deepEqual(options, { bigint: true });
       calls.push(entry);
@@ -283,23 +283,24 @@ test('Windows snapshots, probes, judges and binds in order while admission stays
       calls.push('probe');
       assert.equal(requested, WINDOWS_DIRECTORY);
       assert.ok(timeoutMs > 0 && timeoutMs <= 5_000);
-      return { ok: true, facts };
+      return { ok: true, facts: rawFacts };
     },
     judgeWindowsStorage: (received, options) => {
       calls.push('judge');
-      assert.equal(received, facts);
+      assert.equal(received, rawFacts);
       assert.deepEqual(options, { requestedPath: WINDOWS_DIRECTORY });
       return { ok: true, evidence: WINDOWS_JUDGE_EVIDENCE };
     },
   }));
   assert.deepEqual(calls, [...WINDOWS_CHAIN, 'probe', 'judge', ...WINDOWS_CHAIN]);
+  assert.equal(facts, rawFacts);
+  assert.deepEqual(chain, WINDOWS_CHAIN.map((path) => ({ path, dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE) })));
   assert.deepEqual(result, {
-    ok: false,
-    reason: 'storage-unverified',
+    ok: true,
     evidence: {
       path: WINDOWS_DIRECTORY, filesystem: 'NTFS', mountPoint: null,
       dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE), uid: null, permissionBits: null,
-      ...WINDOWS_JUDGE_EVIDENCE, admission: 'windows-closed',
+      ...WINDOWS_JUDGE_EVIDENCE,
     },
   });
 });
@@ -307,20 +308,20 @@ test('Windows snapshots, probes, judges and binds in order while admission stays
 test('returns the Windows judge refusal and its evidence without a second snapshot', async (t) => {
   const lstat = t.mock.fn(async () => directoryStats({ dev: WINDOWS_DEVICE, ino: WINDOWS_INODE }));
   const evidence = { ...WINDOWS_JUDGE_EVIDENCE, rule: 'forbidden-grant', componentPath: WINDOWS_DIRECTORY };
-  const result = await inspectWindows(windowsFixtures({
+  const { result, facts } = await inspectWindows(windowsFixtures({
     lstat,
     judgeWindowsStorage: () => ({ ok: false, reason: 'storage-not-private', evidence }),
   }));
   assert.equal(result.reason, 'storage-not-private');
   assert.equal(result.evidence.rule, evidence.rule);
   assert.equal(result.evidence.componentPath, evidence.componentPath);
-  assert.equal(result.evidence.admission, undefined);
+  assert.equal(facts, null);
   assert.equal(lstat.mock.callCount(), WINDOWS_CHAIN.length);
 });
 
 test('refuses a change to an ancestor between the two Windows snapshots', async () => {
   let probed = false;
-  const result = await inspectWindows(windowsFixtures({
+  const { result, facts } = await inspectWindows(windowsFixtures({
     lstat: async (entry) => directoryStats({
       dev: WINDOWS_DEVICE,
       ino: probed && entry === 'C:\\Users' ? WINDOWS_INODE - 1n : WINDOWS_INODE,
@@ -331,28 +332,28 @@ test('refuses a change to an ancestor between the two Windows snapshots', async 
     },
   }));
   assert.equal(result.reason, 'storage-identity-changed');
-  assert.equal(result.evidence.admission, undefined);
+  assert.equal(facts, null);
 });
 
 for (const volumeSerial of ['415F1E62', '415F1E63-invalid']) {
   test('refuses an unbound Windows volume serial ' + volumeSerial, async () => {
-    const result = await inspectWindows(windowsFixtures({
+    const { result, facts } = await inspectWindows(windowsFixtures({
       probeWindowsStorage: async () => ({ ok: true, facts: { disk: { ...WINDOWS_DISK, volumeSerial } } }),
     }));
     assert.equal(result.reason, 'storage-identity-changed');
-    assert.equal(result.evidence.admission, undefined);
+    assert.equal(facts, null);
   });
 }
 
 test('returns Windows probe failure without invoking the judge', async (t) => {
   const judgeWindowsStorage = t.mock.fn();
-  const result = await inspectWindows(windowsFixtures({
+  const { result, facts } = await inspectWindows(windowsFixtures({
     probeWindowsStorage: async () => ({ ok: false, reason: 'storage-unverified', detail: 'timeout' }),
     judgeWindowsStorage,
   }));
   assert.equal(result.reason, 'storage-unverified');
   assert.equal(result.evidence.detail, 'timeout');
-  assert.equal(result.evidence.admission, undefined);
+  assert.equal(facts, null);
   assert.equal(judgeWindowsStorage.mock.callCount(), 0);
 });
 
@@ -370,13 +371,12 @@ test('bounds a pending Windows probe by the five-second inspection deadline', as
   }));
   await started.promise;
   t.mock.timers.tick(5_000);
-  const result = await inspection;
-  assert.equal(result.reason, 'storage-unverified');
-  assert.equal(result.evidence.admission, undefined);
+  const observed = await inspection;
+  assert.deepEqual([observed.result.reason, observed.facts], ['storage-unverified', null]);
   blocked.resolve({ ok: true, facts: { disk: WINDOWS_DISK } });
   await blocked.promise;
   assert.equal(judgeWindowsStorage.mock.callCount(), 0);
-  assert.equal(result.evidence.admission, undefined);
+  assert.equal(observed.facts, null);
 });
 
 test('does not apply the macOS exception in the storage inspector', async () => {

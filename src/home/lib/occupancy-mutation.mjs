@@ -37,41 +37,46 @@ async function chainMatches(root, chain, options) {
   return snapshot.ok && sameOccupancyChain(snapshot.chain, chain, options);
 }
 
-async function publishRecord({ file, record }, { root, platform, lstat, chain, writer, published }) {
+async function publishRecord({ file, record }, { root, platform, lstat, qualification, now, writer, published }) {
   const target = path.join(root, file);
+  const { chain } = qualification;
   let detail = 'chain-before-publication';
+  const identityChanged = () => ({ ok: false, reason: 'storage-identity-changed', detail, published });
   try {
-    if (!await chainMatches(root, chain, { platform, lstat })) return detail;
+    if (!await chainMatches(root, chain, { platform, lstat })) return identityChanged();
 
     detail = 'directory-before-publication';
     const directory = await fs.open(root, 'r');
     try {
       const before = await directory.stat({ bigint: true });
       const [leaf] = chain;
-      if (String(before.dev) !== leaf.dev || String(before.ino) !== leaf.ino) return detail;
+      if (String(before.dev) !== leaf.dev || String(before.ino) !== leaf.ino) return identityChanged();
 
       detail = 'publication';
+      // D51 requires the qualification to still be fresh after the awaited storage checks.
+      const age = checkOccupancyQualificationAge(qualification, { now });
+      if (!age.ok) return age;
       writeHomeJsonAtomic(writer, 'occupancy', target, record, { parent: 'existing' });
       published.push(file);
 
       detail = 'chain-after-publication';
-      if (!await chainMatches(root, chain, { platform, lstat })) return detail;
+      if (!await chainMatches(root, chain, { platform, lstat })) return identityChanged();
 
       detail = 'directory-after-publication';
       const held = await directory.stat({ bigint: true });
       const current = await lstat(root, { bigint: true });
-      if (held.dev !== current.dev || held.ino !== current.ino) return detail;
+      if (held.dev !== current.dev || held.ino !== current.ino) return identityChanged();
 
       detail = 'read-back';
       const observed = await readJsonFile(target);
-      if (!isDeepStrictEqual(observed, record)) return detail;
+      if (!isDeepStrictEqual(observed, record)) return identityChanged();
       detail = 'directory-close';
       return null;
     } finally {
       await directory.close();
     }
   } catch {
-    return detail;
+    return identityChanged();
   }
 }
 
@@ -98,6 +103,9 @@ export async function applyOccupancyMutation(qualification, decide, {
     const decision = decide(store);
     if (decision?.ok === false && typeof decision === 'object') return decision;
     const publications = readPublications(decision);
+    if (qualification.files && publications.some(({ file }) => !qualification.files.includes(file))) {
+      return { ok: false, reason: 'storage-unverified', detail: 'qualification-scope' };
+    }
 
     const published = [];
     const publicationWriter = writer === undefined ? createOccupancyWriter({ root: canonicalRoot }) : writer;
@@ -105,10 +113,10 @@ export async function applyOccupancyMutation(qualification, decide, {
       const age = checkOccupancyQualificationAge(qualification, { now });
       if (!age.ok) return age;
 
-      const detail = await publishRecord(publication, {
-        root: canonicalRoot, platform, lstat, chain: qualification.chain, writer: publicationWriter, published,
+      const refusal = await publishRecord(publication, {
+        root: canonicalRoot, platform, lstat, qualification, now, writer: publicationWriter, published,
       });
-      if (detail) return { ok: false, reason: 'storage-identity-changed', detail, published };
+      if (refusal) return refusal;
     }
     if (verify !== undefined && published.length > 0) {
       const observed = await readOccupancyStore({ root: canonicalRoot });

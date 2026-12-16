@@ -1,4 +1,4 @@
-/** Verifies whether a directory may hold the occupancy store under OW-098 D44. */
+/** Inspects occupancy storage and reports diagnostic evidence under OW-098 D44 and D51. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { occupancyChainSnapshot, sameOccupancyChain } from './occupancy-chain.mjs';
@@ -168,18 +168,18 @@ async function windowsStorageRefusal(directory, probes, signal, inspection, dead
     return 'storage-identity-changed';
   }
   inspection.chain = before.chain;
-  // D45 binds the probe to the Node chain and the volume serial before reporting qualification.
+  // D45 binds the probe facts to the Node chain and the volume serial.
   if (typeof serial !== 'string' || !/^[0-9a-f]+$/i.test(serial) || BigInt('0x' + serial) !== BigInt(leaf.dev)) {
     return 'storage-identity-changed';
   }
-  evidence.admission = 'windows-closed';
-  return 'storage-unverified';
+  inspection.facts = probe.facts;
+  return null;
 }
 
 /** Test probes replace the OS reads and the Windows probe and judge. */
 export async function inspectOccupancyStorageWithChain(directory, { platform = process.platform, probes = systemProbes } = {}) {
   const evidence = { path: null, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, permissionBits: null };
-  const inspection = { evidence, chain: null };
+  const inspection = { evidence, chain: null, facts: null };
   const controller = new AbortController();
   const deadline = performance.now() + PROBE_TIMEOUT_MS;
   let timer;
@@ -198,9 +198,9 @@ export async function inspectOccupancyStorageWithChain(directory, { platform = p
       timeout,
     ]);
     const result = reason ? { ok: false, reason, evidence } : { ok: true, evidence };
-    return { result, chain: inspection.chain };
+    return { result, chain: inspection.chain, facts: result.ok ? inspection.facts : null };
   } catch {
-    return { result: { ok: false, reason: 'storage-unverified', evidence }, chain: inspection.chain };
+    return { result: { ok: false, reason: 'storage-unverified', evidence }, chain: inspection.chain, facts: null };
   } finally {
     clearTimeout(timer);
   }

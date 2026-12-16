@@ -150,16 +150,27 @@ test('rejects a root or platform mismatch before requesting a lock', async () =>
 });
 
 test('writes nothing when the clock is stale at 15,001 ms', () => mutationFixture(async ({ root, apply }) => {
-  assert.deepEqual(await apply(publishMarker, { now: () => 15_001 }), {
+  assert.deepEqual(await apply(publishMarker, {
+    now: () => 15_001,
+    lstat: () => assert.fail('checked the chain after the qualification expired'),
+  }), {
     ok: false, reason: 'storage-unverified', detail: 'qualification-stale', ageMs: 15_001,
   });
   assert.deepEqual(await fs.readdir(root), []);
 }));
 
 test('accepts 15,000 ms and checks the age again before the next publication', () => mutationFixture(async ({ root, apply }) => {
+  const writer = createOccupancyWriter({ root });
   let time = 15_000;
   const result = await apply(() => ({ ok: true, publications: [markerPublication, recordPublication] }), {
-    now: () => time++,
+    now: () => time,
+    writer: {
+      ...writer,
+      renameSync(id, temporary, target) {
+        writer.renameSync(id, temporary, target);
+        time = 15_001;
+      },
+    },
   });
   assert.deepEqual(result, { ok: false, reason: 'storage-unverified', detail: 'qualification-stale', ageMs: 15_001 });
   assert.deepEqual(await fs.readdir(root), [OCCUPANCY_MARKER_FILE]);

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   checkOccupancyQualificationAge,
   claimOccupancyQualification,
+  issueOccupancyQualification,
   OCCUPANCY_QUALIFICATION_MAX_AGE_MS,
   qualifyOccupancyStorage,
 } from '../src/home/lib/occupancy-qualification.mjs';
@@ -97,6 +98,36 @@ test('rejects structural copies and JSON round trips for both claim and age chec
   assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
 });
 
+test('issues frozen qualifications with an optional copied file restriction', async () => {
+  const { chain } = await inspectOccupancyStorageWithChain(DIRECTORY, linuxOptions());
+  const input = { root: DIRECTORY, platform: 'linux', chain, startedAt: 123 };
+  const unrestricted = issueOccupancyQualification(input);
+  assert.deepEqual(unrestricted, input);
+  assert.ok(Object.isFrozen(unrestricted));
+  assert.equal(Object.hasOwn(unrestricted, 'files'), false);
+
+  const files = ['first.json', 'second.json'];
+  const restricted = issueOccupancyQualification({ ...input, files });
+  files[0] = 'replacement.json';
+  assert.deepEqual(restricted, { ...input, files: ['first.json', 'second.json'] });
+  assert.ok(Object.isFrozen(restricted));
+  assert.ok(Object.isFrozen(restricted.files));
+  for (const qualification of [unrestricted, restricted]) {
+    assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
+    assert.deepEqual(checkOccupancyQualificationAge(qualification, { now: () => 123 }), { ok: true, ageMs: 0 });
+  }
+});
+
+test('rejects invalid file restrictions and an empty chain when issuing qualifications', async () => {
+  const { chain } = await inspectOccupancyStorageWithChain(DIRECTORY, linuxOptions());
+  const input = { root: DIRECTORY, platform: 'linux', chain, startedAt: 123 };
+  for (const files of [null, 'store.json', [], Array(1), [1], [''], ['.'], ['..'], ['../store.json'],
+    ['nested\\store.json'], ['store.json:stream'], ['store\0.json']]) {
+    assert.throws(() => issueOccupancyQualification({ ...input, files }), TypeError);
+  }
+  assert.throws(() => issueOccupancyQualification({ ...input, chain: [] }), TypeError);
+});
+
 const WINDOWS_DIRECTORY = 'C:\\Users\\account\\occupancy';
 const WINDOWS_DEVICE = 0x415f1e63n;
 const WINDOWS_INODE = 9_007_199_254_740_993n;
@@ -113,17 +144,17 @@ function windowsOptions() {
   };
 }
 
-test('Windows admission stays closed even when the probe and chain checks pass', async () => {
+test('Windows qualification refuses before calling any injected probe or the clock', async (t) => {
   const options = windowsOptions();
-  const { result, chain } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, options);
-  assert.deepEqual(chain, [WINDOWS_DIRECTORY, 'C:\\Users\\account', 'C:\\Users', 'C:\\'].map((path) => ({
-    path,
-    dev: String(WINDOWS_DEVICE),
-    ino: String(WINDOWS_INODE),
-  })));
-  assert.equal(result.evidence.admission, 'windows-closed');
-  assert.equal(result.reason, 'storage-unverified');
-  assert.deepEqual(await qualifyOccupancyStorage(WINDOWS_DIRECTORY, { ...options, now: () => 0 }), result);
+  const probes = Object.fromEntries(Object.entries({ ...linuxOptions().probes, ...options.probes })
+    .map(([name, probe]) => [name, t.mock.fn(probe)]));
+  const now = t.mock.fn(() => 0);
+  assert.deepEqual(await qualifyOccupancyStorage(WINDOWS_DIRECTORY, { ...options, probes, now }), {
+    ok: false, reason: 'storage-unverified', evidence: { admission: 'windows-closed' },
+  });
+  for (const [name, probe] of Object.entries({ ...probes, now })) {
+    assert.equal(probe.mock.callCount(), 0, name);
+  }
 });
 
 test('inspection returns no Windows chain when the second snapshot disagrees', async () => {
@@ -137,7 +168,8 @@ test('inspection returns no Windows chain when the second snapshot disagrees', a
     probed = true;
     return { ok: true, facts: { disk: WINDOWS_DISK } };
   };
-  const { result, chain } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, options);
+  const { result, chain, facts } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, options);
   assert.equal(result.reason, 'storage-identity-changed');
   assert.equal(chain, null);
+  assert.equal(facts, null);
 });
