@@ -36,10 +36,11 @@ import { testRunnerArguments } from './test-concurrency.mjs';
 import { snapshotRoot, addedEntries } from './root-guard/root-entries.mjs';
 import { orderTextFaultDirectory } from '../src/home/lib/order-text-record.mjs';
 import { envValue } from '../src/home/lib/command-path.mjs';
+import { accountProfilePreload } from '../tests/account-root/preload-url.mjs';
 
 const codexShim = fileURLToPath(new URL('../tests/fixtures/codex-suite-shim', import.meta.url));
 
-export function testChildLaunch({ env, isolatedRoots, testTmpRoot, reporters, pattern, parallelism }) {
+export function testChildLaunch({ env, isolatedRoots, testTmpRoot, preload, reporters, pattern, parallelism }) {
   // OW-134a D1: both invocation modes must shadow the installed Codex before any test starts.
   const windows = process.platform === 'win32';
   const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => {
@@ -52,7 +53,7 @@ export function testChildLaunch({ env, isolatedRoots, testTmpRoot, reporters, pa
     inherited.PATHEXT = extensions.join(';');
   }
   return {
-    args: testRunnerArguments({ reporters, pattern: pattern || 'tests/**/*.test.mjs', parallelism }),
+    args: testRunnerArguments({ preload, reporters, pattern: pattern || 'tests/**/*.test.mjs', parallelism }),
     options: {
       stdio: 'inherit',
       env: {
@@ -151,9 +152,13 @@ try {
     const { mode } = fs.statSync(executable);
     if (!(mode & 0o111)) fs.chmodSync(executable, mode | 0o111);
   }
+  // On 2026-12-16 an in-process doctor test wrote a sandbox record to the operator's profile.
+  // Node passes this import to every test-file process, including tests that never launch a child.
+  const profile = fs.mkdtempSync(path.join(testTmpRoot, 'account-profile-'));
+  const preload = accountProfilePreload(profile, testTmpRoot);
   const before = snapshotRoot(repositoryRoot);
   const { args, options } = testChildLaunch({
-    env: process.env, isolatedRoots: created, testTmpRoot,
+    env: process.env, isolatedRoots: created, testTmpRoot, preload,
     reporters, pattern: process.argv[2], parallelism: os.availableParallelism(),
   });
   const result = spawnSync(process.execPath, args, options);

@@ -84,6 +84,7 @@ test('the same runner builds the guarded environment for default and one-file ar
       env: { Path: inheritedPath, Pathext: '.EXE', [marker]: 'stale-shim' },
       isolatedRoots: [['CODEX_HOME', 'isolated-codex-home']],
       testTmpRoot: process.env.LLM_BRIDGE_TEST_TMP,
+      preload: 'file:///test/account-root/preload.mjs?profile=private&root=suite',
       reporters: [], pattern, parallelism: 4,
     });
     assert.equal(launch.args.at(-1), expected);

@@ -9,10 +9,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brandStateDir, resolveAccountStateDir, resolveBrandHome, resolveSandboxSetupRoot } from '../src/home/lib/brand-home.mjs';
+import { brandStateDir, resolveBrandHome } from '../src/home/lib/brand-home.mjs';
 import { ENV_KEYS } from '../src/home/lib/package-identity.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 
@@ -21,9 +22,22 @@ test('brandStateDir is the shared state path resolver', () => {
   assert.equal(brandStateDir(root), resolveBrandHome({ env: { LLM_BRIDGE_HOME: root } }).stateDir);
 });
 
-test('the account root is lazy and ignores LLM_BRIDGE_HOME', (t) => {
+test('the account root is lazy and ignores LLM_BRIDGE_HOME', async (t) => {
   const profile = makeTempTree('account-state-profile-');
   const userInfo = t.mock.method(os, 'userInfo', () => ({ homedir: profile }));
+  // The preload added after the 2026-12-16 doctor leak injects userHomedir. Resolve this one
+  // import directly so the original resolver exercises the mocked OS lookup instead.
+  const resolverURL = new URL('../src/home/lib/brand-home.mjs', import.meta.url).href;
+  const originalImport = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === resolverURL && context.parentURL === import.meta.url) {
+        return { url: resolverURL, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  const { resolveAccountStateDir, resolveSandboxSetupRoot } = await import(resolverURL)
+    .finally(() => originalImport.deregister());
   const override = path.join(profile, 'relocated');
   const expected = path.join(profile, '.lyupro', '.llm-bridge', 'state', 'sandbox-setup');
   const saved = process.env[ENV_KEYS.home];
