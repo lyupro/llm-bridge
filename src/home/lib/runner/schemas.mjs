@@ -89,19 +89,17 @@ const BUILD_SCHEMA = {
         additionalProperties: false,
         required: ['file', 'what', 'why'],
         properties: {
-          // One entry, one path. As a bare non-empty string this field legitimately
-          // collected `src/cost/{types,reader}.ts` and `a/*.test.ts; b/*.test.ts` — honest
-          // answers to "which files", and unmatchable against the worktree, so a run that
-          // really had done the work was failed for the way it described it (2026-07-31,
-          // run 120340). The pattern makes the folded forms impossible instead of merely
-          // discouraged: no `*`, `?`, braces, `;`, `,` or whitespace.
+          // Run 120340 (2026-07-31) folded paths into braces and lists, so the description
+          // still asks for one path per row. OW-137 relaxes the pattern after an actual
+          // path containing spaces left run 2026-12-14_145230 with no reported changes.
           file: {
             type: 'string',
             minLength: 1,
-            pattern: '^[^*?{};,\\s]+$',
+            pattern: '^[^\\r\\n]+$',
             description:
               'Exactly one repository-root-relative path, in the form printed by git ' +
-              '(for example packages/agent-sdk/src/cost/types.ts). Globs, brace expansion, ' +
+              '(for example packages/agent-sdk/src/cost/types.ts). Keep spaces and punctuation ' +
+              'that belong to the name as they are. Globs, brace expansion, ' +
               'and lists are prohibited — use a separate entry for each file.',
           },
           what: { type: 'string' },

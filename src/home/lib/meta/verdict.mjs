@@ -9,7 +9,6 @@
 import path from 'node:path';
 import {
   SERVICE_RE,
-  declaredHits,
   displayPath,
   expandDeclared,
   globToRegExp,
@@ -17,6 +16,7 @@ import {
   normalizePath,
   readJson,
   readText,
+  reportNamesPath,
 } from './paths.mjs';
 import { chainBaseline } from './chain.mjs';
 import { splitRunChanges } from './environment.mjs';
@@ -69,6 +69,13 @@ export function outOfScope(touchedPaths, patterns) {
   return bad;
 }
 
+// The environment split returns display paths. Keep the snapshot spelling for OW-137.
+function reportWorkPaths(runDir, changed, snapshots) {
+  const { environment } = splitRunChanges(runDir, changed, snapshots);
+  const ignored = new Set(environment);
+  return changed.filter((file) => !ignored.has(displayPath(file)));
+}
+
 /**
  * Does the report describe the work that actually happened? A schema cannot answer this:
  * a well-formed report about unrelated work is indistinguishable from a well-formed
@@ -81,25 +88,26 @@ export function outOfScope(touchedPaths, patterns) {
  * outcome, and failing it would punish the one honest way to say so.
  */
 export function reportVersusWork(runDir, result, ctx) {
-  const declared = (result?.changes || []).flatMap((c) => expandDeclared(c?.file));
+  const files = (result?.changes || []).map((c) => c?.file).filter(Boolean);
   const snapshots = readRunSnapshots(runDir);
   const comparison = compareSnapshots(snapshots.before, snapshots.after);
   const broken = (reason) => ({ ok: false, carried: false, reason });
   if (!comparison.ok) return broken(snapshotRefusal(comparison));
   // Only the run's own work is compared: a report that names nothing is honest when the sole
   // change in the tree was written by the tooling around the run.
-  const touched = splitRunChanges(runDir, comparison.changed, snapshots).work;
+  const touched = reportWorkPaths(runDir, comparison.changed, snapshots);
   const agreed = (carried = false) => ({ ok: true, carried, reason: null });
 
-  if (!declared.length && !touched.length) return agreed();
-  if (!declared.length) {
+  if (!files.length && !touched.length) return agreed();
+  if (!files.length) {
     return broken(buildReason('build-report-names-nothing', { touched }));
   }
-  if (declared.some((d) => declaredHits(d, touched))) return agreed();
+  if (reportNamesPath(files, touched)) return agreed();
 
   // Ahead of the chain lookup: no earlier pass of any task grants the right to edit `.git/`
   // or `.claude/`, so finding such a path in the chain would excuse the one thing that is
   // never excusable.
+  const declared = files.flatMap(expandDeclared);
   const service = declared.filter((f) => SERVICE_RE.test(f));
   if (service.length) {
     return broken(buildReason('build-report-service-directories', { service }));
@@ -110,12 +118,14 @@ export function reportVersusWork(runDir, result, ctx) {
     const chainSnapshots = { before: baseline, after: snapshots.after };
     const chain = compareSnapshots(chainSnapshots.before, chainSnapshots.after);
     if (chain.ok) {
-      const accumulated = splitRunChanges(runDir, chain.changed, chainSnapshots).work;
-      if (declared.some((d) => declaredHits(d, accumulated))) return agreed(true);
+      const accumulated = reportWorkPaths(runDir, chain.changed, chainSnapshots);
+      if (reportNamesPath(files, accumulated)) return agreed(true);
     }
   }
 
-  if (touched.length) return broken(buildReason('build-report-mismatch', { declared, touched }));
+  if (touched.length) return broken(buildReason('build-report-mismatch', {
+    declared: declared.length ? declared : files, touched,
+  }));
   return broken(buildReason('build-report-no-change'));
 }
 
