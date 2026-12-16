@@ -1,5 +1,6 @@
 /** Collects the raw Windows facts that OW-098 D45 judges the occupancy store by. */
 import { win32 } from 'node:path';
+import { parseJsonText } from './json-file.mjs';
 import { isWindowsDrivePath } from './occupancy-chain.mjs';
 import { spawnCaptured } from './runner/codex-cmd.mjs';
 
@@ -113,7 +114,7 @@ export async function probeWindowsStorage(requestedPath, {
 
   let facts;
   try {
-    facts = JSON.parse(result.stdout);
+    facts = parseJsonText('Windows probe stdout', result.stdout);
   } catch {
     return unverified('malformed-output');
   }

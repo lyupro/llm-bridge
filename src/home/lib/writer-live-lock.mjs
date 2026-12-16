@@ -1,6 +1,7 @@
 /** Holds the kernel lock on a writing worker's tree for the worker's lifetime. */
 // D50: a restore or sync client can roll back the file that records occupancy.
 // The kernel lock survives that rollback and disappears with its holder.
+import { parseJsonText } from './json-file.mjs';
 import { acquireKernelLock, kernelLockAddress, kernelLockStrategy, queryKernelLock } from './kernel-lock.mjs';
 import { writerTreeKey } from './writer-tree-lock.mjs';
 
@@ -12,7 +13,7 @@ const UNSUPPORTED_REASON = 'writer-live-lock-unsupported';
 
 function parseHolder(answer) {
   try {
-    const holder = JSON.parse(answer);
+    const holder = parseJsonText('writer-live holder', answer);
     if (Number.isSafeInteger(holder?.pid) && holder.pid > 0 && typeof holder.requestedAt === 'string') {
       return holder;
     }

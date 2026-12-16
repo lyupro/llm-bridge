@@ -1,6 +1,7 @@
 /** Serializes writer admission on a working tree. */
 // D37 lock order: tree → occupancy set → live-run catalog.
 // Readers never take this lock; keep slow probes and waits outside it.
+import { parseJsonText } from './json-file.mjs';
 import { acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy } from './kernel-lock.mjs';
 
 const LOCK_WAIT_MS = 1_000;
@@ -14,7 +15,7 @@ export function writerTreeKey(treeRoot) {
 
 function parseHolder(answer) {
   try {
-    const holder = JSON.parse(answer);
+    const holder = parseJsonText('writer-tree holder', answer);
     if (Number.isSafeInteger(holder?.pid) && holder.pid > 0 && typeof holder.requestedAt === 'string') {
       return holder;
     }

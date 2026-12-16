@@ -80,7 +80,7 @@ for (const [filesystems, reason] of [
 ]) {
   for (const filesystem of filesystems) {
     test('classifies ' + filesystem, async () => {
-      const evidence = { path: DIRECTORY, filesystem, mountPoint: '/', dev: DEVICE, ino: 123, uid: UID, mode: 0o40700 };
+      const evidence = { path: DIRECTORY, filesystem, mountPoint: '/', dev: DEVICE, ino: 123, uid: UID, permissionBits: 0o40700 };
       assert.deepEqual(await inspect(fixtures(mountRow(filesystem))), reason
         ? { ok: false, reason, evidence }
         : { ok: true, evidence });
@@ -195,7 +195,7 @@ for (const code of ['EACCES', 'ETIMEDOUT']) {
     assert.deepEqual(result, {
       ok: false,
       reason: 'storage-unverified',
-      evidence: { path: DIRECTORY, filesystem: null, mountPoint: null, dev: DEVICE, ino: 123, uid: UID, mode: 0o40700 },
+      evidence: { path: DIRECTORY, filesystem: null, mountPoint: null, dev: DEVICE, ino: 123, uid: UID, permissionBits: 0o40700 },
     });
   });
 }
@@ -211,7 +211,7 @@ test('times out a pending probe and leaves returned evidence intact', async (t) 
   blocked.resolve(directoryStats());
   await blocked.promise;
   assert.deepEqual(result.evidence, {
-    path: DIRECTORY, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, mode: null,
+    path: DIRECTORY, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, permissionBits: null,
   });
 });
 
@@ -240,6 +240,14 @@ test('refuses if stat sees a different inode than lstat', async () => {
   const result = await inspect({ ...fixtures(), stat: async () => directoryStats({ ino: 124 }) });
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'storage-unverified');
+});
+
+test('refuses if stat sees a different device, owner, or permissions than lstat', async () => {
+  for (const attributes of [{ dev: 2050 }, { uid: 1001 }, { mode: 0o40750 }]) {
+    const result = await inspect({ ...fixtures(), stat: async () => directoryStats(attributes) });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'storage-unverified');
+  }
 });
 
 const WINDOWS_DIRECTORY = 'C:\\Users\\account\\occupancy';
@@ -290,7 +298,7 @@ test('Windows snapshots, probes, judges and binds in order while admission stays
     reason: 'storage-unverified',
     evidence: {
       path: WINDOWS_DIRECTORY, filesystem: 'NTFS', mountPoint: null,
-      dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE), uid: null, mode: null,
+      dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE), uid: null, permissionBits: null,
       ...WINDOWS_JUDGE_EVIDENCE, admission: 'windows-closed',
     },
   });

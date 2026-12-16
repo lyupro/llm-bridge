@@ -13,6 +13,7 @@ import { resolveBrandHome, resolveOccupancyRoot } from '../../src/home/lib/brand
 import {
   buildOccupancyMarker, OCCUPANCY_MARKER_FILE, occupancyRecordFile,
 } from '../../src/home/lib/occupancy-format.mjs';
+import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const occupancyDirectory = 'state/occupancy';
 const treeKey = 'a'.repeat(64);
@@ -31,8 +32,8 @@ async function write(root, relative, content) {
 }
 
 async function fixture(t, { override = false, recordState = 'valid' } = {}) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'removal-keeps-occupancy-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = makeTempTree('removal-keeps-occupancy-');
+  t.after(() => removeTempTree(root));
   const profile = path.join(root, 'profile');
   const defaultHome = resolveBrandHome({ homedir: profile, env: {} }).root;
   const brandRoot = override ? `${defaultHome}-override` : defaultHome;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { writeHomeJsonAtomic } from './atomic-json.mjs';
 import { resolveOccupancyRoot } from './brand-home.mjs';
+import { readJsonFile } from './json-file.mjs';
 import { occupancyChainSnapshot, sameOccupancyChain } from './occupancy-chain.mjs';
 import { checkOccupancyQualificationAge, claimOccupancyQualification } from './occupancy-qualification.mjs';
 import { withOccupancySetLock } from './occupancy-set-lock.mjs';
@@ -62,7 +63,7 @@ async function publishRecord({ file, record }, { root, platform, lstat, chain, w
       if (held.dev !== current.dev || held.ino !== current.ino) return detail;
 
       detail = 'read-back';
-      const observed = JSON.parse(await fs.readFile(target, 'utf8'));
+      const observed = await readJsonFile(target);
       if (!isDeepStrictEqual(observed, record)) return detail;
       detail = 'directory-close';
       return null;

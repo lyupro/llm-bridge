@@ -22,7 +22,7 @@ const REMOTE_FILESYSTEMS = new Set([
   'nfs', 'nfs4', 'cifs', 'smb3', 'smbfs', 'sshfs', 'fuse.sshfs', '9p', 'ceph', 'glusterfs',
 ]);
 const IDENTITY_FIELDS = ['dev', 'ino', 'filesystem', 'mountPoint'];
-const STAT_FIELDS = ['dev', 'ino', 'uid', 'mode'];
+const STAT_FIELDS = Object.entries({ dev: 'dev', ino: 'ino', uid: 'uid', permissionBits: 'mode' });
 const PROBE_TIMEOUT_MS = 5_000;
 
 const systemProbes = {
@@ -106,7 +106,7 @@ async function storageRefusal(directory, platform, probes, signal, inspection) {
       // D46 preserves the leaf evidence even if an ancestor later fails or times out.
       if (leafStats && !recordedLeaf && !signal.aborted) {
         recordedLeaf = true;
-        for (const field of STAT_FIELDS) evidence[field] = statEvidence(leafStats[field]);
+        for (const [field, statKey] of STAT_FIELDS) evidence[field] = statEvidence(leafStats[statKey]);
       }
       return leafStats;
     },
@@ -116,8 +116,8 @@ async function storageRefusal(directory, platform, probes, signal, inspection) {
   const [{ path: nearest }] = snapshot.chain;
 
   const currentUid = statEvidence(probes.getuid?.());
-  if (currentUid === null || evidence.uid === null || evidence.mode === null) return 'storage-unverified';
-  if (evidence.uid !== currentUid || (BigInt(evidence.mode) & 0o022n) !== 0n) return 'storage-not-private';
+  if (currentUid === null || evidence.uid === null || evidence.permissionBits === null) return 'storage-unverified';
+  if (evidence.uid !== currentUid || (BigInt(evidence.permissionBits) & 0o022n) !== 0n) return 'storage-not-private';
   if (platform !== 'linux') return 'storage-unverified';
 
   const mountInfo = await probes.readFile('/proc/self/mountinfo', { encoding: 'utf8', signal });
@@ -130,8 +130,8 @@ async function storageRefusal(directory, platform, probes, signal, inspection) {
 
   const stats = await probes.stat(nearest);
   signal.throwIfAborted();
-  const statMatches = STAT_FIELDS.every((field) =>
-    evidence[field] !== null && evidence[field] === statEvidence(stats[field]));
+  const statMatches = STAT_FIELDS.every(([field, statKey]) =>
+    evidence[field] !== null && evidence[field] === statEvidence(stats[statKey]));
   if (!stats.isDirectory() || !statMatches || !matchesLinuxDevice(evidence.dev, mount)) return 'storage-unverified';
 
   return filesystemRefusal(mount.filesystem);
@@ -178,7 +178,7 @@ async function windowsStorageRefusal(directory, probes, signal, inspection, dead
 
 /** Test probes replace the OS reads and the Windows probe and judge. */
 export async function inspectOccupancyStorageWithChain(directory, { platform = process.platform, probes = systemProbes } = {}) {
-  const evidence = { path: null, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, mode: null };
+  const evidence = { path: null, filesystem: null, mountPoint: null, dev: null, ino: null, uid: null, permissionBits: null };
   const inspection = { evidence, chain: null };
   const controller = new AbortController();
   const deadline = performance.now() + PROBE_TIMEOUT_MS;
