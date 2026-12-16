@@ -59,7 +59,9 @@ for (const agent of ORDER_AGENTS) {
       assert.ok(decision.reason.startsWith(prefix));
       used.add('denial');
       const lines = decision.reason.slice(prefix.length).split('\n');
-      for (const sentence of lines.filter((line) => line !== command)) {
+      // OW-136: the order's own refusal rides in the denial as registry text, whole lines of it and nothing else.
+      const refusalLines = currentOrder.refusal ? currentOrder.refusal.split('\n') : [];
+      for (const sentence of lines.filter((line) => line !== command && !refusalLines.includes(line))) {
         assert.ok(protocol.includes(sentence), `${agent}: ${sentence}`);
         const key = sentenceKeys.find((key) => dispatcherProtocolMessage(key) === sentence);
         assert.ok(key, `deny sentence outside the catalog: ${sentence}`);

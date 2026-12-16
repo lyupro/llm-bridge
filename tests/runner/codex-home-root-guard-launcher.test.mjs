@@ -37,8 +37,13 @@ function fixture() {
   fs.mkdirSync(repo);
   fs.writeFileSync(path.join(repo, 'existing.mjs'), 'export default 1;\n', 'utf8');
   writeReleases(list, WORKER_RELEASE);
+  // A real file inside the suite's temp root: the probes now spawn this pinned path, and the suite
+  // guard refuses a pinned Codex that does not exist under LLM_BRIDGE_TEST_TMP.
+  const executable = path.join(root, 'fixture bin', 'codex.cmd');
+  fs.mkdirSync(path.dirname(executable));
+  fs.writeFileSync(executable, '@echo off\r\n', 'utf8');
   return {
-    root, repo, list, runsRoot, project: resolveProjectRunsDir(runsRoot, repo).dir,
+    root, repo, list, runsRoot, executable, project: resolveProjectRunsDir(runsRoot, repo).dir,
     trace: path.join(root, 'trace'),
   };
 }
@@ -72,12 +77,17 @@ function invocation(tree, { grant, capture = 'listed', readinessRefuses = false 
   });
   // Plan_86 D3 observes guard calls separately from captures while keeping the real identity and list reader.
   const guardWrapper = `
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { codexHomeRootRefusal as guard } from ORIGINAL_URL;
 import { lookupRelease } from READER_URL;
 const trace = ${JSON.stringify(tree.trace)};
 const mode = ${JSON.stringify(capture)};
 export async function codexHomeRootRefusal(input) {
+  assert.deepEqual(input.codex, {
+    executable: ${JSON.stringify(tree.executable)},
+    versionLine: ${JSON.stringify(READINESS_RELEASE.versionLine)},
+  });
   fs.appendFileSync(trace, 'guard\\n', 'utf8');
   return guard({
     ...input, platform: 'win32',
@@ -98,6 +108,22 @@ export async function codexHomeRootRefusal(input) {
   });
 }
 `;
+  const availabilityWrapper = `
+import fs from 'node:fs';
+import { probeCodexAvailability as probe } from ORIGINAL_URL;
+export function probeCodexAvailability() {
+  return probe({
+    platform: 'win32',
+    resolve: () => ${JSON.stringify(tree.executable)},
+    run: (_command, args) => {
+      const version = args.at(-1).endsWith('--version"');
+      fs.appendFileSync(${JSON.stringify(tree.trace)}, (version ? 'readiness version' : 'readiness login') + '\\n', 'utf8');
+      if (version && ${readinessRefuses}) throw new Error('fixture readiness failure');
+      return { status: 0, stdout: version ? ${JSON.stringify(READINESS_RELEASE.versionLine)} : '', stderr: '' };
+    },
+  });
+}
+`;
   const source = `
 import fs from 'node:fs';
 import childProcess from 'node:child_process';
@@ -107,20 +133,19 @@ const trace = ${JSON.stringify(tree.trace)};
 const record = (event) => fs.appendFileSync(trace, event + '\\n', 'utf8');
 const fakeSpawn = childProcess.spawn;
 childProcess.spawn = (command, args, options) => {
-  const words = args.join(' ');
   if (args.includes('--worker')) record('worker');
   else if (launcherMocksIsProbe(args)) record('sandbox');
-  else if (words.includes('--version')) {
-    record('readiness version');
-    if (${readinessRefuses}) throw new Error('fixture readiness failure');
-  } else if (words.includes('login status')) record('readiness login');
-  else throw new Error('Unexpected spawn: ' + words);
+  else throw new Error('Unexpected spawn: ' + args.join(' '));
   return fakeSpawn(command, args, options);
 };
 syncBuiltinESMExports();
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const resolved = nextResolve(specifier, context);
+    if (specifier === './codex-availability.mjs' && context.parentURL?.endsWith('/preflight.mjs')) {
+      const wrapper = ${JSON.stringify(availabilityWrapper)}.replace('ORIGINAL_URL', JSON.stringify(resolved.url));
+      return { url: 'data:text/javascript,' + encodeURIComponent(wrapper), shortCircuit: true };
+    }
     if (specifier !== './codex-home-root-guard.mjs') return resolved;
     const wrapper = ${JSON.stringify(guardWrapper)}
       .replace('ORIGINAL_URL', JSON.stringify(resolved.url))

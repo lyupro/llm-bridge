@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { workerOrder } from '../../src/home/lib/runner/worker-order.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 import { withFakeCodex } from './fake-codex.mjs';
 
 const workerUrl = new URL('../../src/home/lib/runner/worker.mjs', import.meta.url).href;
@@ -44,6 +45,8 @@ async function runArbiter({ blockReport }, check) {
     const order = workerOrder({
       agent, repo, isGitRepo: false, launcherPid: process.pid,
       slug: 'arbiter-run', orderId: 'arbiter-run', phase: 'default', budgetMinutes: 0.5,
+      // The launcher writes the identity its availability check found; this test calls the worker directly.
+      codex: { executable: fakeCodexIdentity().executable, versionLine: 'fixture' },
       args: ['exec', '--json', '--output-last-message', path.join(runDir, 'result.json'), '-'],
     });
     write('worker.json', order);

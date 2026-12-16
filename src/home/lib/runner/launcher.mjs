@@ -125,13 +125,14 @@ export async function launcher(argv = process.argv.slice(2)) {
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
     // a PATH miss, after one retry, is the free readiness-unconfirmed refusal (exit 1, Plan_78 D5).
     const availability = await codexAvailabilityRefusal();
-    if (availability?.unavailable) { process.stdout.write(`${withActionRow(availability.text, 'unavailable')}\n`); return EXIT.UNAVAILABLE; }
-    if (availability) die(availability.text, { action: availability.action, exit: EXIT.FAIL });
-    const homeRootRefusal = await codexHomeRootRefusal({ agent: opts.agent, repoRoot });
+    if (availability.unavailable) { process.stdout.write(`${withActionRow(availability.text, 'unavailable')}\n`); return EXIT.UNAVAILABLE; }
+    if (!availability.available) die(availability.text, { action: availability.action, exit: EXIT.FAIL });
+    const { codex } = availability;
+    const homeRootRefusal = await codexHomeRootRefusal({ agent: opts.agent, repoRoot, codex });
     if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL });
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
-    const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot });
+    const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot, codex });
     if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' });
     // Everything that can refuse without touching the tree is asked here, after the probe so the
     // busy check sees writers that registered while it waited, and before makeRunDir below: on
@@ -283,6 +284,7 @@ export async function launcher(argv = process.argv.slice(2)) {
       launcherPid: process.pid,
       taskBody: taskBodyLocation,
       ...(handoff.marked ? { handoffToken: handoff.token } : {}),
+      codex,
     });
 
     // detached + unref + no stdio: the worker leaves the caller's process group, so a Ctrl+C

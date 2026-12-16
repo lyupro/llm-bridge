@@ -54,7 +54,7 @@ function directoryContainsArtifact(entry, relativeDirectory, imageMembers) {
 function directoryIsAllowed(id, relativeDirectory, imageMembers, rootKind) {
   const entry = HOME_ARTIFACTS.find((candidate) => candidate.id === id && candidate.rootKind === rootKind);
   if (!entry) return false;
-  if (rootKind === 'occupancy') return relativeDirectory === '';
+  if (rootKind !== 'brand') return relativeDirectory === '';
 
   // Plan_85 D14 reserves this directory chain for the rules writer even if image members name it.
   const recipientRulesDirectory = isRecipientRulesDirectory(relativeDirectory);
@@ -107,6 +107,10 @@ export function createHomeWriter({ root, imageMembers } = {}) {
 
 export function createOccupancyRootWriter(root) {
   return createRootWriter(root, 'occupancy');
+}
+
+export function createSandboxSetupRootWriter(root) {
+  return createRootWriter(root, 'sandbox-setup');
 }
 
 function createRootWriter(root, rootKind, imageMembers) {

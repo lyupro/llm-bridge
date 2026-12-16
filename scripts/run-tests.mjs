@@ -33,6 +33,36 @@ import { readmeText, suiteCountMismatch } from './suite-count.mjs';
 import { testRunnerArguments } from './test-concurrency.mjs';
 import { snapshotRoot, addedEntries } from './root-guard/root-entries.mjs';
 import { orderTextFaultDirectory } from '../src/home/lib/order-text-record.mjs';
+import { envValue } from '../src/home/lib/command-path.mjs';
+
+const codexShim = fileURLToPath(new URL('../tests/fixtures/codex-suite-shim', import.meta.url));
+
+export function testChildLaunch({ env, isolatedRoots, testTmpRoot, reporters, pattern, parallelism }) {
+  // OW-134a D1: both invocation modes must shadow the installed Codex before any test starts.
+  const windows = process.platform === 'win32';
+  const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => {
+    const name = key.toLowerCase();
+    return name !== 'path' && !(windows && name === 'pathext');
+  }));
+  if (windows) {
+    const extensions = (envValue(env, 'pathext') || '.COM;.EXE;.BAT;.CMD').split(';');
+    if (!extensions.some((extension) => extension.toUpperCase() === '.CMD')) extensions.push('.CMD');
+    inherited.PATHEXT = extensions.join(';');
+  }
+  return {
+    args: testRunnerArguments({ reporters, pattern: pattern || 'tests/**/*.test.mjs', parallelism }),
+    options: {
+      stdio: 'inherit',
+      env: {
+        ...inherited,
+        ...Object.fromEntries(isolatedRoots),
+        PATH: [codexShim, envValue(env, 'path')].filter(Boolean).join(path.delimiter),
+        LLM_BRIDGE_TEST_TMP: testTmpRoot,
+        LLM_BRIDGE_TEST_CODEX_SHIM: codexShim,
+      },
+    },
+  };
+}
 
 // Plan_79 B5b2b D5/D6: migration is complete, so every journal line is fatal.
 export function inspectOutgoingRefusals(directory, report) {
@@ -90,7 +120,6 @@ const created = ISOLATED_ROOTS.map((name) => [
 ]);
 // Fixtures created temporary trees no one removed, so keep them under one disposable root.
 const testTmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-bridge-test-tmp-'));
-const pattern = process.argv[2] || 'tests/**/*.test.mjs';
 // Only a whole-suite run can judge the README's number; a single file legitimately reports two.
 const wholeSuite = !process.argv[2];
 const tapFile = wholeSuite
@@ -105,13 +134,18 @@ const reporters = tapFile
   : [];
 
 try {
+  if (process.platform !== 'win32') {
+    // A shim added from Windows can reach a POSIX checkout without its executable bit.
+    const executable = path.join(codexShim, 'codex');
+    const { mode } = fs.statSync(executable);
+    if (!(mode & 0o111)) fs.chmodSync(executable, mode | 0o111);
+  }
   const before = snapshotRoot(repositoryRoot);
-  const result = spawnSync(process.execPath, testRunnerArguments({
-    reporters, pattern, parallelism: os.availableParallelism(),
-  }), {
-    stdio: 'inherit',
-    env: { ...process.env, ...Object.fromEntries(created), LLM_BRIDGE_TEST_TMP: testTmpRoot },
+  const { args, options } = testChildLaunch({
+    env: process.env, isolatedRoots: created, testTmpRoot,
+    reporters, pattern: process.argv[2], parallelism: os.availableParallelism(),
   });
+  const result = spawnSync(process.execPath, args, options);
   const additions = addedEntries(before, snapshotRoot(repositoryRoot));
   process.exitCode = result.status ?? 1;
   // Plan_79 D5: inspect before cleanup, even when every expected refusal test passed.

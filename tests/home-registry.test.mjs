@@ -22,6 +22,8 @@ const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', '
 function samples(entry) {
   if (entry.id === 'install-image') return ['image/hooks/guard.mjs'];
   if (entry.id === 'launch-admission') return [`${entry.primary.dir}/${launchAdmissionRecordName(Buffer.alloc(32))}`];
+  if (entry.id === 'sandbox-observation') return [`${entry.primary.dir}/${'a'.repeat(64)}.json`];
+  if (entry.id === 'sandbox-setup') return [`${'b'.repeat(64)}.json`];
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
   }
@@ -46,8 +48,10 @@ function sidePath(primaryPath, side) {
 test('each artifact and declared side spelling classifies to its owner', () => {
   for (const entry of HOME_ARTIFACTS) {
     for (const primary of samples(entry)) {
-      const imageMembers = entry.id === 'install-image' ? [primary] : undefined;
-      const options = { imageMembers, rootKind: entry.rootKind };
+      const options = {
+        rootKind: entry.rootKind,
+        imageMembers: entry.id === 'install-image' ? [primary] : undefined,
+      };
       assert.deepEqual(classifyHomePath(primary, options), { id: entry.id, role: 'primary' });
 
       for (const side of entry.sides) {
@@ -170,6 +174,41 @@ test('purge discovers admission records and leaves unrelated names alone', () =>
   assert.deepEqual(inspection.unknown, [{ relative: unrelated, kind: 'file' }]);
 });
 
+test('sandbox observations declare only purgeable setup records and atomic temporaries', () => {
+  const directory = 'state/sandbox-observations';
+  const artifact = homeArtifact('sandbox-observation');
+  const [relative] = samples(artifact);
+  assert.equal(artifact.removal, 'purge-only');
+  assert.deepEqual(artifact.sides, ['atomic-temporary']);
+  assert.equal(directoryArtifact(directory), artifact.id);
+  for (const name of [
+    `${'a'.repeat(63)}.json`,
+    `${'a'.repeat(65)}.json`,
+    `${'A'.repeat(64)}.json`,
+    `${path.posix.basename(relative)}\n`,
+    `${path.posix.basename(relative)}.lock`,
+  ]) {
+    assert.equal(classifyHomePath(`${directory}/${name}`), null, name);
+  }
+});
+
+test('shared sandbox setup spellings belong only to the account root', () => {
+  const artifact = homeArtifact('sandbox-setup');
+  const [primary] = samples(artifact);
+  const side = sidePath(primary, 'atomic-temporary');
+  const options = { rootKind: 'sandbox-setup', imageMembers: ['image.mjs'] };
+  assert.equal(artifact.removal, 'preserved');
+  assert.deepEqual(artifact.sides, ['atomic-temporary']);
+  assert.equal(classifyHomePath(primary), null);
+  assert.equal(classifyHomePath(side), null);
+  assert.equal(classifyHomePath(`state/sandbox-setup/${primary}`), null);
+  assert.equal(directoryArtifact('state/sandbox-setup'), null);
+  for (const invalid of [primary.toUpperCase(), `${'b'.repeat(63)}.json`, `${'b'.repeat(65)}.json`,
+    `${primary}\n`, `nested/${primary}`, `nested/${side}`, 'config.json', 'image.mjs']) {
+    assert.equal(classifyHomePath(invalid, options), null, invalid);
+  }
+});
+
 test('only the managed rules and their atomic temporaries belong to recipient generations', () => {
   const artifact = homeArtifact('recipient-rules');
   assert.equal(artifact.removal, 'purge-only');
@@ -222,15 +261,18 @@ test('home inspection walks only the rules chain of recipient generations', () =
 });
 
 test('registry metadata is complete and no declared paths overlap', () => {
-  assert.deepEqual(HOME_DIRECTORIES, ['state', 'state/dispatchers', 'state/diagnostics', 'state/admissions']);
+  assert.deepEqual(HOME_DIRECTORIES, [
+    'state', 'state/dispatchers', 'state/diagnostics', 'state/admissions', 'state/sandbox-observations',
+  ]);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
   assert.equal(Object.isFrozen(HOME_DIRECTORIES), true);
   const removalClasses = new Set(['install-owned', 'purge-only', 'protected', 'preserved']);
+  const accountRoots = new Set(['occupancy', 'sandbox-setup']);
   const claims = new Map();
 
   for (const entry of HOME_ARTIFACTS) {
+    assert.equal(entry.rootKind, accountRoots.has(entry.id) ? entry.id : 'brand');
     assert.ok(removalClasses.has(entry.removal), entry.id);
-    assert.ok(['brand', 'occupancy'].includes(entry.rootKind), entry.id);
     assert.match(entry.consequence, /^[^.!?]+[.!?]$/, entry.id);
     assert.equal(Object.isFrozen(entry), true);
     for (const primary of samples(entry)) {

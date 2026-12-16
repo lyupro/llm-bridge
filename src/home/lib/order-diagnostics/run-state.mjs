@@ -34,9 +34,14 @@ export const DIAGNOSTICS = Object.freeze({
     message: () => 'Codex was not started; quota was not spent',
   }),
   'dispatcher-order-transcript-readable': Object.freeze({
-    data: Object.freeze(['transcriptPath']),
+    data: Object.freeze(['transcriptPath', 'skippedTypes', 'hostVersion']),
     category: 'run-state',
-    message: ({ transcriptPath }) => `the order could not be read from the agent transcript ${transcriptPath}`,
+    // OW-136: the skipped record types and the host version are what a 2026-12-15 style host change shows first.
+    message: ({ transcriptPath, skippedTypes, hostVersion }) =>
+      `the order could not be read from the agent transcript ${transcriptPath}`
+      + (Array.isArray(skippedTypes) && skippedTypes.length > 0
+        ? `; records skipped before the first message: ${skippedTypes.join(', ')}` : '')
+      + (typeof hostVersion === 'string' && hostVersion.length > 0 ? `; host version ${hostVersion}` : ''),
   }),
   'dispatcher-order-refusal': Object.freeze({
     data: Object.freeze([]),

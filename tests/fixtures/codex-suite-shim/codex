@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+/** Fails accidental Codex invocations from the test suite. */
+process.stderr.write('codex-suite-shim: the test suite must not start the real codex; install a test fake\n');
+process.exitCode = 1;

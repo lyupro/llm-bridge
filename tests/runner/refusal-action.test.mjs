@@ -178,10 +178,15 @@ export const branchName = () => ''; export const worktreeSnapshot = () => '';`;
     if (cause === 'readiness' || cause === 'availability') {
       const original = JSON.stringify(moduleUrl('runner/preflight.mjs'));
       wrappers['./preflight.mjs'] = `export * from ${original};
+import assert from 'node:assert/strict';
 import { codexAvailabilityRefusal as original } from ${original};
-export const codexAvailabilityRefusal = () => original({ probe: async () => ({
-  state: 'inconclusive', pathMiss: ${cause === 'readiness'}, detail: 'fixture probe evidence',
-}) });`;
+export const codexAvailabilityRefusal = async () => {
+  const refusal = await original({ probe: async () => ({
+    state: 'inconclusive', pathMiss: ${cause === 'readiness'}, detail: 'fixture probe evidence',
+  }) });
+  assert.equal(refusal.available, false);
+  return refusal;
+};`;
     }
     const source = `
 import childProcess from 'node:child_process';

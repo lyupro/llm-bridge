@@ -20,7 +20,7 @@ test('spawnCaptured returns the exit code and separate UTF-8 output streams', as
   const result = await spawnCaptured(process.execPath, ['-e',
     "process.stdout.write('out'); process.stderr.write('err'); process.exitCode = 3",
   ], { timeout: 5_000 });
-  assert.deepEqual(result, { status: 3, signal: null, error: null, stdout: 'out', stderr: 'err' });
+  assert.deepEqual(result, { status: 3, signal: null, error: null, stdout: 'out', stderr: 'err', completion: 'closed' });
 });
 
 test('spawnCaptured captures a real process marker after 70000 bytes', async () => {
@@ -105,7 +105,9 @@ test('spawnCaptured forwards process options but omits shell, timeout and encodi
     child.stdout.write(Buffer.from('caf\u00e9'));
     child.stderr.write(Buffer.from('\u03bb'));
     child.emit('close', 0, null);
-    assert.deepEqual(await pending, { status: 0, signal: null, error: null, stdout: 'caf\u00e9', stderr: '\u03bb' });
+    assert.deepEqual(await pending, {
+      status: 0, signal: null, error: null, stdout: 'caf\u00e9', stderr: '\u03bb', completion: 'closed',
+    });
   });
 });
 
@@ -138,6 +140,7 @@ test('spawnCaptured keeps the first 1 MiB of stdout and reports overflow without
     assert.equal(result.status, 7);
     assert.equal(result.error.code, 'ENOBUFS');
     assert.equal(result.error.message, 'stdout exceeded 1048576 bytes');
+    assert.equal(result.completion, 'overflow');
     assert.equal(Buffer.byteLength(result.stdout), limit);
     assert.equal(result.stdout, output.slice(0, limit));
   });
@@ -163,7 +166,9 @@ test('spawnCaptured keeps ETIMEDOUT when stdout overflows before or after the de
     t.mock.timers.tick(500);
     child.stdout.write('y'.repeat(1024 * 1024 + 1));
     child.emit('close', null, 'SIGKILL');
-    assert.equal((await pending).error.code, 'ETIMEDOUT');
+    const result = await pending;
+    assert.equal(result.error.code, 'ETIMEDOUT');
+    assert.equal(result.completion, 'timeout');
   });
 });
 
@@ -206,7 +211,7 @@ test('spawnCaptured gives inherited pipes two seconds after exit then preserves 
     child.stderr.write('drained after exit');
     t.mock.timers.tick(1);
     assert.deepEqual(await pending, {
-      status: null, signal: 'SIGTERM', error: null, stdout: 'before exit', stderr: 'drained after exit',
+      status: null, signal: 'SIGTERM', error: null, stdout: 'before exit', stderr: 'drained after exit', completion: 'drained',
     });
     assert.equal(child.stdout.destroyed, true);
     assert.equal(child.stderr.destroyed, true);
@@ -222,7 +227,7 @@ test('spawnCaptured clears the deadline and exit grace when close arrives', asyn
     child.emit('exit', 3, null);
     child.stdout.write('drained');
     child.emit('close', 3, null);
-    assert.deepEqual(await pending, { status: 3, signal: null, error: null, stdout: 'drained', stderr: '' });
+    assert.deepEqual(await pending, { status: 3, signal: null, error: null, stdout: 'drained', stderr: '', completion: 'closed' });
     child.emit('exit', 9, null);
     t.mock.timers.tick(60_000);
     assert.equal(child.stdout.destroyed, false);
@@ -241,7 +246,7 @@ test('spawnCaptured settles once on spawn error and ignores later close and exit
     child.emit('close', -2, null);
     child.emit('exit', -2, null);
     t.mock.timers.tick(60_000);
-    assert.deepEqual(await pending, { status: null, signal: null, error, stdout: '', stderr: '' });
+    assert.deepEqual(await pending, { status: null, signal: null, error, stdout: '', stderr: '', completion: 'failed' });
     assert.equal(child.unref.mock.callCount(), 1);
     assert.equal(stop.mock.callCount(), 0);
     assert.equal(child.kill.mock.callCount(), 0);
@@ -260,7 +265,7 @@ test('spawnCaptured stops once on pipe error and ignores a second pipe error and
     child.emit('close', 0, null);
     child.emit('exit', 0, null);
     t.mock.timers.tick(60_000);
-    assert.deepEqual(await pending, { status: null, signal: null, error, stdout: 'out', stderr: 'err' });
+    assert.deepEqual(await pending, { status: null, signal: null, error, stdout: 'out', stderr: 'err', completion: 'failed' });
     assert.equal(settlements, 1);
     assert.equal(child.stdout.destroyed, true);
     assert.equal(child.stderr.destroyed, true);
@@ -285,6 +290,7 @@ for (const closes of [false, true]) {
       assert.equal(result.signal, 'SIGKILL');
       assert.equal(result.error.code, 'ETIMEDOUT');
       assert.equal(result.error.message, 'timed out after 500 ms');
+      assert.equal(result.completion, 'timeout');
       t.mock.timers.tick(60_000);
       assert.equal(child.stdout.destroyed, !closes);
       assert.equal(child.stderr.destroyed, !closes);
@@ -367,7 +373,8 @@ setInterval(() => {}, 1000);
   const started = performance.now();
   try {
     process.env.PATH = [bin, originalPath].filter(Boolean).join(path.delimiter);
-    result = await probeSandbox({ agent: 'codex-scout', repo: root, platform: 'win32', timeoutMs: 2_000 });
+    result = await probeSandbox({ agent: 'codex-scout', repo: root, platform: 'win32', timeoutMs: 2_000,
+      codex: { executable: path.join(bin, 'codex.cmd'), versionLine: 'codex-cli fixture' } });
   } finally {
     if (originalPath === undefined) delete process.env.PATH;
     else process.env.PATH = originalPath;

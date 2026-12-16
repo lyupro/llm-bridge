@@ -9,6 +9,7 @@ import test from 'node:test';
 import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { sendStdin } from '../../src/home/lib/runner/stdin-send.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 import { withFakeCodex } from './fake-codex.mjs';
 
 const completed = (buffer) => ({
@@ -113,7 +114,8 @@ test('runCodex passes the same buffer and reports send while its child is still 
 
     const buffer = Buffer.from([0xff]);
     const onSendOutcome = t.mock.fn();
-    const run = runCodex([], buffer, path.join(root, 'events.jsonl'), null, { onSendOutcome });
+    const run = runCodex([], buffer, path.join(root, 'events.jsonl'), null,
+      { onSendOutcome, codex: fakeCodexIdentity() });
     const [written, callback] = child.stdin.end.mock.calls[0]?.arguments ?? [];
     callback?.();
     child.stdin.emit('finish');
@@ -145,7 +147,8 @@ process.exitCode = Buffer.concat(chunks).toString('hex') === '${expectedHex}' ? 
 `, async (root) => {
       const onSendOutcome = t.mock.fn();
       const watchdog = { record: () => onSendOutcome.mock.callCount() };
-      const result = await runCodex([], task, path.join(root, 'events.jsonl'), null, { onSendOutcome, watchdog });
+      const result = await runCodex([], task, path.join(root, 'events.jsonl'), null,
+        { onSendOutcome, watchdog, codex: fakeCodexIdentity() });
       assert.equal(result.exit, 7);
       assert.equal(result.watchdog, 1);
       assert.equal(onSendOutcome.mock.callCount(), 1);
@@ -160,6 +163,7 @@ test('a failed spawn reports failed with no digest', { timeout: 5000 }, (t) =>
     const result = await runCodex([], 'prompt', path.join(root, 'events.jsonl'), null, {
       cwd: path.join(root, 'missing'),
       onSendOutcome,
+      codex: fakeCodexIdentity(),
     });
     assert.equal(result.exit, 1);
     assert.equal(onSendOutcome.mock.callCount(), 1);
@@ -173,6 +177,7 @@ test('a synchronous spawn exception reports failed and still propagates', (t) =>
     assert.throws(() => runCodex([], 'prompt', path.join(root, 'events.jsonl'), null, {
       cwd: 17,
       onSendOutcome,
+      codex: fakeCodexIdentity(),
     }), { code: 'ERR_INVALID_ARG_TYPE' });
     assert.equal(onSendOutcome.mock.callCount(), 1);
     assert.deepEqual(onSendOutcome.mock.calls[0].arguments[0], failed('ERR_INVALID_ARG_TYPE'));

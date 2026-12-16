@@ -13,6 +13,7 @@ import { snapshotSandboxLogs, diagnoseSandbox, formatSandboxDiagnosis }
   from '../../src/home/lib/runner/sandbox-diagnosis.mjs';
 
 const now = new Date(2026, 9, 10, 12);
+const codex = { executable: '//fixture/share/codex.cmd', versionLine: 'codex-cli fixture' };
 const dead = 'The Codex sandbox on this host cannot start a process.';
 const noRepair = 'No verified repair signature; inspect this log.';
 const failures = [
@@ -199,7 +200,7 @@ for (const platform of ['win32', 'linux']) {
     test(`probe reason and refusal exact output: ${platform}, case ${index}`, async () => {
       await withTempTree('sandbox-text-reason-', async (home) => {
         let attempt = 0;
-        const result = await probeSandbox({ agent: 'codex-scout', repo: home, platform, codexHome: home,
+        const result = await probeSandbox({ agent: 'codex-scout', repo: home, codex, platform, codexHome: home,
           clock: () => now, run: () => {
             assert.ok(attempt < responses.length);
             return responses[attempt++];
@@ -215,7 +216,7 @@ for (const platform of ['win32', 'linux']) {
 
 test('missing repository preserves the exact contract error', async () => {
   await withTempTree('sandbox-text-repository-', async (home) => {
-    await assert.rejects(probeSandbox({ agent: 'codex-scout', platform: 'win32', codexHome: home }),
+    await assert.rejects(probeSandbox({ agent: 'codex-scout', codex, platform: 'win32', codexHome: home }),
       { message: 'sandbox probe requires a repository path' });
   });
 });
@@ -310,6 +311,7 @@ test('real probe refusals compose registered outputs without journaling host evi
       for (const platform of ['win32', 'linux']) {
         let count = 0;
         const result = await probeSandbox({ agent: 'codex-scout', repo: home, codexHome: home, platform,
+          codex: ${JSON.stringify(codex)},
           clock: () => new Date(2026, 9, 10, 12), run: () => {
             if (count === 0) fs.appendFileSync(log, 'setup error: deny_read_acl_state.json: expected value at line 1 column 1\\n');
             return { status: ++count === 3 ? 0 : 1, stderr: 'unregistered host stderr' };

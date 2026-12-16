@@ -53,6 +53,10 @@ The file is created after all task/schema/snapshot artifacts and before the work
   },
   "task_body": null,
   "resume": null,
+  "codex": {
+    "executable": "C:\\tools\\codex.cmd",
+    "version_line": "codex-cli 0.100.0"
+  },
   "args": ["exec", "--disable", "hooks", "--disable", "plugins"]
 }
 ```
@@ -74,6 +78,7 @@ The file is created after all task/schema/snapshot artifacts and before the work
 | `task_body` | always | For a fresh task-file run, `{ "sha256": "<hex digest>", "offset": 29, "length": 104 }` locates the original task body in `task.md`. The offset is zero-based, and both offset and length are in bytes. The digest covers exactly that slice. Stdin orders, manual resumes, and automatic recoveries store `null`. |
 | `resume` | always | `null` for a fresh run. For a resume run, `{ "thread_id": "<UUID>", "resumed_from": "<failed run folder>", "sandbox_mode": "read-only" }` freezes the thread id, the run folder it continues, and the literal sandbox mode carried by `args`. Only `codex-scout`, `codex-review`, and `codex-advisor` can resume. The worker does not read it; `meta.json` will. |
 | `handoff_token` | marked attempts only | Token issued by the launcher under the attempt gate for worker admission. |
+| `codex` | always for new launches | The launcher records `executable`, the absolute path found by the availability check, and `version_line`, the version output it observed. Automatic continuation copies both values from the parent order. |
 | `args` | always | Full argv for the Codex command, including the sandbox, output schema, and result path. |
 
 `args` already contains the decisions about `hooks` and `plugins`, `effort`, directory, schema, and
@@ -118,6 +123,9 @@ The worker reads the fields below.
 
 - `repo` — for post-execution snapshots;
 - `agent` — to select build artifacts and the result;
+- `codex.executable` — to spawn exactly the file identified by the availability check (OW-134b3 D3).
+  The absolute path avoids a fresh command lookup that could select a shadow `codex.cmd` in the
+  repository or follow a lookup shim retargeted to a different file after the probe;
 - `args` — to start Codex;
 - `task_body` — to check the raw body slice's bounds and digest in the `task.md` buffer before
   passing that same buffer to Codex. A mismatch refuses the attempt before Codex starts;

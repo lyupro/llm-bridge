@@ -133,3 +133,21 @@ On verified releases, the Codex Windows sandbox excludes a write root equal to `
 **Repair**
 
 Use a separate working copy outside the Codex home or make the edit by hand. The bridge never changes sandbox settings, ACLs or Git trust.
+
+## T08 — The dispatcher gate cannot read the order from the host transcript
+
+**Symptom**
+
+A dispatcher call ends at once with `FAIL — dispatcher gate: the order could not be read from the agent transcript <path>`, followed by an `Action:` row. No run folder exists and no quota was spent. The refusal may list the types of records skipped before the first message and the host version.
+
+**Check**
+
+Run `llm-bridge doctor` and read the host version it reports. Open the named transcript and look at its first records: the order is the first `user` message that is not flagged `isMeta`, and records of any other type before it are skipped. The gate fails closed when the first message is an `assistant` one, when that user message has no text, when a line before the order is not valid JSON, or when the order is not found within the first 1 MiB.
+
+**Cause**
+
+The host wrote the dispatcher transcript in a shape the gate cannot read. The gate never reads text from a service record, so an order that appears only inside one does not count.
+
+**Repair**
+
+Do not repeat the order unchanged and do not do the task yourself. Show the refusal, the skipped record types and the host version to the operator, who decides whether the host release or the gate needs changing. After the operator resolves it, repeat the same order.

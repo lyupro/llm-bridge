@@ -15,7 +15,6 @@ import { SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE } from '../../src/home/lib/meta/r
 import { writeStatus } from '../../src/home/lib/meta/run-state.mjs';
 import { abortedPreStart } from '../../src/home/lib/meta/pre-start.mjs';
 import { stop } from '../../cli/stop.mjs';
-
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 
 const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
@@ -30,7 +29,6 @@ const PARENT_FINISH = '2026-10-17T00:01:00.000Z';
 const CHILD_FINISH = '2026-10-17T00:03:00.000Z';
 const NO_RECOVERY = { disposition: 'not_applicable', childRunId: null, reason: null };
 const RESERVED = { disposition: 'reserved', childRunId: CHILD_ID, reason: null };
-
 function register(dir, runId, cfg, marked) {
   publishRunId(dir, runId);
   if (!marked) return;
@@ -53,6 +51,7 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
   const childDir = path.join(root, childName);
   const cfg = {
     agent: 'codex-scout', repo: path.join(root, 'parent-repo'), args: ['exec', '--parent'],
+    codex: { executable: path.join(root, 'checked codex.cmd'), version_line: 'codex-cli 0.100.0' },
     budget_minutes: 3, order_id: 'parent-order', is_git_repo: false,
     silence_policy: { threshold_ms: null }, recovery_policy: { watchdog: { arming: 'off' } },
   };
@@ -97,6 +96,7 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
       runs.push({ args, task, eventsPath, budget, options });
       assert.equal(fs.existsSync(path.join(runDir, 'meta.json')), false);
       const child = runDir === childDir;
+      assert.deepEqual(options.codex, (child ? order : cfg).codex);
       const trigger = child ? childTrigger : parentTrigger;
       return { exit: 1, stoppedOnDeadline: trigger === 'deadline',
         stop: trigger === null ? undefined : { trigger,

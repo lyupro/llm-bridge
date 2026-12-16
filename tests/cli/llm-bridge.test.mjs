@@ -9,6 +9,7 @@ import { main } from '../../bin/llm-bridge.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { makeHomeImage } from '../home-image.mjs';
 import { orderInvocation } from '../runner/order-invocation.mjs';
+import { recordingCodexFixture } from './doctor-fixtures.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -137,17 +138,19 @@ test('update flags reach the command handler', (t) => {
   assert.doesNotMatch(result.stderr, /unknown update option/);
 });
 
-test('doctor subcommand diagnoses only the explicit temporary host', (t) => {
+test('doctor subcommand diagnoses only the explicit temporary host', async (t) => {
   const host = makeTempTree('bridge-bin-doctor-');
   t.after(() => removeTempTree(host));
+  const fake = await recordingCodexFixture(t);
   // raw argv: doctor diagnoses only the explicit temporary installation host.
   const result = run(
     ['doctor', '--host', host],
-    { CODEX_HOME: path.join(host, 'codex-home'), LLM_BRIDGE_HOME: path.join(host, 'brand') },
+    { CODEX_HOME: path.join(host, 'codex-home'), LLM_BRIDGE_HOME: path.join(host, 'brand'), PATH: fake.path },
   );
   assert.equal(result.status, 1);
   assert.match(result.stdout, /installation: not installed/);
   assert.match(result.stdout, new RegExp(host.replaceAll('\\', '\\\\')));
+  await fake.assertSandboxChecks(result.stdout);
 });
 
 // Plan_83 D3: the public route must select CODEX_HOME before touching run records or host options.

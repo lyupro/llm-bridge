@@ -1,7 +1,6 @@
 /** Reads the run identity carried between dispatcher hook boundaries. */
-import fs from 'node:fs';
 import path from 'node:path';
-import { parseJsonText } from './json-file.mjs';
+import { readTranscriptOrder } from './dispatcher-order-reader.mjs';
 import { firstStdoutReceiptDir } from './run-receipts.mjs';
 
 /** Plan_63 D10: extracts the first run folder reported by the runner's own stdout. */
@@ -29,24 +28,7 @@ export function ownTranscriptPath(payload) {
   return path.join(path.dirname(transcript_path), session_id, 'subagents', `agent-${agent_id}.jsonl`);
 }
 
-function firstEntry(transcriptPath) {
-  try {
-    const line = fs.readFileSync(transcriptPath, 'utf8').split(/\r?\n/, 1)[0];
-    const entry = parseJsonText(transcriptPath, line);
-    const content = entry?.message?.content;
-    const text = typeof content === 'string'
-      ? content
-      : Array.isArray(content)
-        ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n')
-        : '';
-    return { type: entry?.type, text };
-  } catch {
-    return null;
-  }
-}
-
-/** Reads the first user message; missing or malformed host transcript evidence fails closed. */
+/** Reads the first conversation message; missing or malformed host transcript evidence fails closed. */
 export function transcriptPrompt(transcriptPath) {
-  const entry = firstEntry(transcriptPath);
-  return entry?.type === 'user' ? entry.text : null;
+  return readTranscriptOrder(transcriptPath).text;
 }

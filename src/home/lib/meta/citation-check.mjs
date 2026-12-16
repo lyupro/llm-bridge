@@ -1,10 +1,7 @@
 /** Checks answer text and repository citations consistently for the OW-097 design chosen by the advise run named in `advice:`. */
 import fs from 'node:fs';
 import path from 'node:path';
-
-const ADDRESS_TOKEN = /(?<![\p{L}\p{N}_./\\:~-])(?:[a-zA-Z]:)?[\p{L}\p{N}_@!$~.%+/\\-]+:\d+(?:-\d+)?(?![\p{L}\p{N}_:\d-])/gu;
-const QUOTED_ADDRESS = /`([^`\r\n]+:\d+(?:-\d+)?)`|"([^"\r\n]+:\d+(?:-\d+)?)"|'([^'\r\n]+:\d+(?:-\d+)?)'/u;
-const ADDRESS = new RegExp(`${QUOTED_ADDRESS.source}|(${ADDRESS_TOKEN.source})`, 'gu');
+import { createAddressFinder } from './citation-address.mjs';
 
 export function* strings(value, field = '') {
   if (typeof value === 'string') yield { field, value };
@@ -22,21 +19,35 @@ function isInside(root, absolute) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-export function entryInRepo(root, raw) {
+function absoluteInRepo(root, raw) {
   const normalized = raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
   if (path.posix.isAbsolute(normalized) || /^[a-z]:/i.test(normalized)) return null;
   const absolute = path.resolve(root, normalized);
-  if (!isInside(root, absolute)) return null;
+  return isInside(root, absolute) ? absolute : null;
+}
+
+function readRepoEntry(root, realRoot, absolute) {
+  // Plan_59 D3 requires real containment: a repository symlink cannot authorize outside evidence.
+  const real = absolute === root ? realRoot : fs.realpathSync(absolute);
+  if (!isInside(realRoot, real)) return null;
+  const stat = fs.statSync(absolute);
+  return {
+    real,
+    absolute,
+    relative: path.relative(root, absolute).replace(/\\/g, '/'),
+    isFile: stat.isFile(),
+    isDirectory: stat.isDirectory(),
+  };
+}
+
+export function entryInRepo(root, raw) {
+  const absolute = absoluteInRepo(root, raw);
+  if (absolute === null) return null;
   try {
-    // Plan_59 D3 requires real containment: a repository symlink cannot authorize outside evidence.
-    if (!isInside(fs.realpathSync(root), fs.realpathSync(absolute))) return null;
-    const stat = fs.statSync(absolute);
-    return {
-      absolute,
-      relative: path.relative(root, absolute).replace(/\\/g, '/'),
-      isFile: stat.isFile(),
-      isDirectory: stat.isDirectory(),
-    };
+    const result = readRepoEntry(root, fs.realpathSync(root), absolute);
+    if (result === null) return null;
+    const { real, ...entry } = result;
+    return entry;
   } catch {
     return null;
   }
@@ -49,43 +60,12 @@ export function lineCount(absolute) {
   return lines.length - (lines.at(-1) === '' ? 1 : 0);
 }
 
-function* addressesIn(value, root) {
-  for (const match of value.matchAll(ADDRESS)) {
-    const address = match.slice(1).find(Boolean);
-    if (!match[4]) {
-      // Plan_59 D3 must distinguish a quoted path with spaces from prose quoting several citations.
-      const embedded = [...address.matchAll(ADDRESS_TOKEN)].map((token) => token[0]);
-      const file = address.match(/^(.+):\d+(?:-\d+)?$/)[1];
-      if (embedded.length && !entryInRepo(root, file)?.isFile &&
-        (embedded.length > 1 || !/^[^\s]*[/\\]/.test(address))) {
-        yield* embedded;
-        continue;
-      }
-    }
-    yield address;
-  }
-}
-
-// Plan_68 D7: `<anything>:<digits>` is not evidence of intent. On 2026-09-28 the prose "so 00:05 under
-// yesterday's log" failed a complete advise run as file `00`, line 5 — a lost pass of the quota. A left side
-// with a directory is always a claim and stays strict; a bare name is one only when that root file exists,
-// so times, ratios and host:port pass while package.json and Makefile keep the read boundary. No extension
-// test: `api.example.com:443` would fail as a file. The accepted cost — an invented bare name is not caught.
-function isCitationInProse(address, root) {
-  const file = address.match(/^(.+):\d+(?:-\d+)?$/)?.[1];
-  return file !== undefined && (/[\\/]/.test(file) || entryInRepo(root, file)?.isFile === true);
-}
-
-function citationProblem(file, start, end, root, allowed) {
+function citationProblem(file, start, end, lookup, countLines, allowed) {
   if (typeof file !== 'string' || !file) return { key: 'citation-path', values: {} };
-  const entry = entryInRepo(root, file);
+  const entry = lookup(file);
   if (!entry?.isFile) return { key: 'citation-existing-file', values: {} };
-  let count;
-  try {
-    count = lineCount(entry.absolute);
-  } catch {
-    return { key: 'citation-readable-file', values: {} };
-  }
+  const count = countLines(entry);
+  if (count === null) return { key: 'citation-readable-file', values: {} };
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end > count) {
     return { key: 'citation-line-range', values: { count } };
   }
@@ -98,13 +78,46 @@ function citationProblem(file, start, end, root, allowed) {
 
 export function createCitationCheck({ repoRoot, allowedPaths, reportProblem }) {
   const root = path.resolve(repoRoot);
-  const allowed = allowedPaths.map((raw) => entryInRepo(root, raw)).filter(Boolean);
+  let realRoot = null;
+  try {
+    realRoot = fs.realpathSync(root);
+  } catch {
+    // An unavailable root has no entries to cite.
+  }
+  // OW-137 keeps lookups and reads shared across all fields in one answer.
+  const entries = new Map();
+  const counts = new Map();
+  const lookup = (raw) => {
+    const absolute = absoluteInRepo(root, raw);
+    if (absolute === null || realRoot === null) return null;
+    if (!entries.has(absolute)) {
+      try {
+        entries.set(absolute, readRepoEntry(root, realRoot, absolute));
+      } catch {
+        entries.set(absolute, null);
+      }
+    }
+    return entries.get(absolute);
+  };
+  const countLines = ({ absolute, real }) => {
+    if (!counts.has(real)) {
+      try {
+        counts.set(real, lineCount(absolute));
+      } catch {
+        counts.set(real, null);
+      }
+    }
+    return counts.get(real);
+  };
+  const isFile = (file) => lookup(file)?.isFile === true;
+  const addressesIn = createAddressFinder(isFile);
+  const allowed = allowedPaths.map(lookup).filter(Boolean);
   const locationLabel = ({ file, line_start, line_end }) =>
     `${file}:${line_start}${line_end === line_start ? '' : `-${line_end}`}`;
   const checkLocation = (field, location) => {
     const { file, line_start: start, line_end: end } = location;
     const label = locationLabel(location);
-    const problem = citationProblem(file, start, end, root, allowed);
+    const problem = citationProblem(file, start, end, lookup, countLines, allowed);
     if (problem) reportProblem(problem.key, { field, label, ...problem.values });
   };
   const checkAddress = (field, raw) => {
@@ -113,22 +126,24 @@ export function createCitationCheck({ repoRoot, allowedPaths, reportProblem }) {
       reportProblem('prose-address', { field, label: raw });
       return;
     }
-    const start = Number(match[2]);
+    // Plan_68 D7: on 2026-09-28 a time such as 00:05 failed an entire advise run.
+    // Directory paths are strict claims. A bare name is a claim only if the root file exists.
+    const [, file, first, last] = match;
+    if (!/[\\/]/.test(file) && !isFile(file)) return;
+    const start = Number(first);
     checkLocation(field, {
-      file: match[1],
+      file,
       line_start: start,
-      line_end: match[3] === undefined ? start : Number(match[3]),
+      line_end: last === undefined ? start : Number(last),
     });
   };
   return {
     allowFile(raw) {
-      const entry = entryInRepo(root, raw);
+      const entry = lookup(raw);
       if (entry?.isFile) allowed.push(entry);
     },
     checkProse(field, value) {
-      for (const address of addressesIn(value, root)) {
-        if (isCitationInProse(address, root)) checkAddress(field, address);
-      }
+      for (const address of addressesIn(value)) checkAddress(field, address);
     },
     checkEvidence(field, evidence) {
       for (const [index, location] of evidence.entries()) checkLocation(`${field}[${index}]`, location);

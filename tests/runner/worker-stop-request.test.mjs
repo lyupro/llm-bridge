@@ -31,6 +31,7 @@ import { NO_RECOVERY } from '../../src/home/lib/runner/worker-terminal.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
 import { AGENTS, collect, prepareVerdict, publishVerdict } from '../../src/home/lib/write-meta.mjs';
 import { withTempTree } from '../temp-tree.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 
 const parentId = 'c0e8ab00-09df-4d97-a9fe-65d9782f9036';
 const childId = 'da23cedd-6587-4a43-9957-a7fe233ddb09';
@@ -96,6 +97,10 @@ function fakeCodex(t) {
   return { children, stop };
 }
 
+function runWithFakeCodex(args, task, eventsPath, budget, options) {
+  return runCodex(args, task, eventsPath, budget, { ...options, codex: fakeCodexIdentity() });
+}
+
 function withWorker(t, work, { marked = true } = {}) {
   return withTempTree('worker-stop-request-', async (root) => {
     const { runDir: parentDir, order } = makePass(root, 'parent', marked ? parentId : undefined);
@@ -114,7 +119,7 @@ function withWorker(t, work, { marked = true } = {}) {
       admitWorker, collect, prepareVerdict, publishVerdict, acquireTerminalAuthority, closeWorkerAttempt,
       publishSettlementIntent, applySettlementIntent, prepareChildHandoff: prepareLauncherHandoff,
       runCodex: t.mock.fn(async (...args) => {
-        const pending = runCodex(...args);
+        const pending = runWithFakeCodex(...args);
         children.at(-1).finish();
         return pending;
       }),
@@ -167,7 +172,7 @@ test('parent and recovery child poll their own attempts when a late request addr
     deps.closeWorkerAttempt = t.mock.fn();
     const results = [];
     deps.runCodex = t.mock.fn(async (...args) => {
-      const pending = runCodex(...args);
+      const pending = runWithFakeCodex(...args);
       if (children.length === 2) await requestStop({ runDir: parentDir, credential: attemptCredentialFor(parentDir) });
       await heartbeat();
       children.at(-1).finish();
@@ -195,7 +200,7 @@ test('parent and recovery child poll their own attempts when a late request addr
 test('an accepted request settles the marked worker through v2 and reserves no recovery child', { timeout: 5000 }, (t) =>
   withWorker(t, async ({ parentDir, deps, children, stop, heartbeat, execute }) => {
     deps.runCodex = t.mock.fn(async (...args) => {
-      const pending = runCodex(...args);
+      const pending = runWithFakeCodex(...args);
       await requestStop(args[4].stopRequest);
       await heartbeat();
       return pending;

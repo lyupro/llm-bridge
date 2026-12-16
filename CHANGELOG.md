@@ -185,6 +185,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- File paths with a space, `&` or any other character Git allows no longer fail correct answers (OW-137). Advisor and
+  arbiter citations are read as whole paths instead of by a list of allowed characters, which also stops an invented
+  path from passing because its tail names a real file. Extra lookups are capped at 64 of each kind per answer.
+- `codex-build` can report a changed file under any single-line name. The report schema refused spaces and list
+  characters, so such a run left `changes` empty and finished work failed with "the report names no changes" (OW-137).
+
+- The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
+  line. Claude Code 2.1.347 sometimes writes service records before the order, and every such run was refused with
+  "the order could not be read". The refusal now names the skipped record types and the host version and carries an
+  `Action:` row; troubleshooting case T08 explains it (OW-136).
+
+- The test runner shadows installed Codex with a failing shim and guards bridge launches to prevent accidental Windows sandbox setup prompts (OW-134a D1).
+
 - A web-research answer that cites a searched page as one inline Markdown link (`[label](https://…)`) is no longer
   failed with "no valid HTTP(S) reference": an evidence item counts when it is wholly a bare absolute HTTP(S) URL or
   exactly one complete Markdown link, and only its target is judged against the searched hosts. Prose around a URL

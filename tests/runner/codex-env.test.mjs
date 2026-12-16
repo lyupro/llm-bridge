@@ -11,10 +11,11 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { makeTempTree } from '../temp-tree.mjs';
+import { makeTempTree, withTempTree } from '../temp-tree.mjs';
 import { codexEnv } from '../../src/home/lib/runner/codex-env.mjs';
 import { codexSpawnSpec, runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 
 test('codexEnv adds Python UTF-8 mode in a new object without changing either parent', () => {
   const inherited = Object.freeze({ Path: 'C:\\Tools;C:\\Python', OTHER: '  — Привет\r\n\t' });
@@ -43,8 +44,12 @@ test('codexEnv overrides every inherited value and removes case-insensitive dupl
 for (const [kind, args] of [
   ['fresh', ['exec', '--json', '-']],
   ['resume', ['exec', 'resume', '--json', 'fixture-thread', '-']],
+  ['pinned', ['exec', '--json', '-']],
 ]) {
-  test(`runCodex passes the UTF-8 environment to the ${kind} spawn`, async (t) => {
+  const name = kind === 'pinned'
+    ? 'runCodex spawns the pinned executable with the Windows /c spelling'
+    : `runCodex passes the UTF-8 environment to the ${kind} spawn`;
+  test(name, async (t) => {
     const root = makeTempTree('codex-env-spawn-');
     const previous = process.env.PYTHONUTF8;
     process.env.PYTHONUTF8 = '0';
@@ -62,7 +67,8 @@ for (const [kind, args] of [
     const spawn = t.mock.method(childProcess, 'spawn', () => child);
     syncBuiltinESMExports();
 
-    const pending = runCodex(args, 'fixture', path.join(root, 'events.jsonl'), null, { cwd: root });
+    const codex = fakeCodexIdentity(inherited);
+    const pending = runCodex(args, 'fixture', path.join(root, 'events.jsonl'), null, { cwd: root, codex });
     child.stdout.end();
     child.stderr.end();
     child.emit('exit', 0);
@@ -70,9 +76,17 @@ for (const [kind, args] of [
     assert.equal((await pending).exit, 0);
     assert.equal(spawn.mock.callCount(), 1);
     const [command, passedArgs, options] = spawn.mock.calls[0].arguments;
-    const spec = codexSpawnSpec(args);
+    const spec = codexSpawnSpec(args, process.platform, codex.executable);
     assert.equal(command, spec.command);
     assert.deepEqual(passedArgs, spec.args);
+    if (kind === 'pinned') {
+      if (process.platform === 'win32') {
+        assert.equal(passedArgs[2], '/c');
+        assert.ok(passedArgs[3].startsWith(`""${codex.executable}"`), passedArgs[3]);
+      } else {
+        assert.equal(command, codex.executable);
+      }
+    }
     assert.deepEqual(options, {
       ...spec.options, cwd: root, env: codexEnv(inherited),
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
@@ -81,6 +95,23 @@ for (const [kind, args] of [
     assert.deepEqual({ ...process.env }, inherited);
   });
 }
+
+test('runCodex rejects a missing or invalid identity before opening either log', (t) =>
+  withTempTree('codex-env-missing-identity-', (root) => {
+    t.mock.method(fs, 'createWriteStream', () => assert.fail('an invalid identity must not open logs'));
+    t.mock.method(childProcess, 'spawn', () => assert.fail('an invalid identity must not spawn Codex'));
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    const eventsPath = path.join(root, 'events.jsonl');
+    for (const codex of [undefined, {}, { executable: '' }, { executable: 42 }]) {
+      assert.throws(() => runCodex([], 'fixture', eventsPath, null, { codex }), {
+        name: 'TypeError',
+        message: 'runCodex requires the Codex identity from worker.json',
+      });
+    }
+    assert.equal(fs.existsSync(eventsPath), false);
+    assert.equal(fs.existsSync(path.join(root, 'stderr.log')), false);
+  }));
 
 test('build working rules require the patch tool and explicit UTF-8 for script reads and writes', () => {
   const rules = INSTRUCTIONS['codex-build']({ verify: 'fixture' });

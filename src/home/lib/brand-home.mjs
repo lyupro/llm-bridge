@@ -36,8 +36,17 @@ export function resolveBrandHome({ homedir = os.homedir(), env = process.env } =
   };
 }
 
-export function resolveOccupancyRoot({ userHomedir = os.userInfo().homedir } = {}) {
-  return path.resolve(userHomedir, '.lyupro', HOME_DIR_NAME, 'state', 'occupancy');
+// OW-098 D39 and OW-134 D5: all bridge homes for the OS account share the same state folders.
+export function resolveAccountStateDir(leaf, { userHomedir = os.userInfo().homedir } = {}) {
+  return path.resolve(userHomedir, '.lyupro', HOME_DIR_NAME, 'state', leaf);
+}
+
+export function resolveOccupancyRoot(options) {
+  return resolveAccountStateDir('occupancy', options);
+}
+
+export function resolveSandboxSetupRoot(options) {
+  return resolveAccountStateDir('sandbox-setup', options);
 }
 
 /**

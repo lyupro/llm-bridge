@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
+import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { ownsAttempt, setRun, setWorkerDir } from '../../src/home/lib/runner/run-context.mjs';
 import { worker } from '../../src/home/lib/runner/worker.mjs';
+import { workerOrder } from '../../src/home/lib/runner/worker-order.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 function fixture(t, { parentRefusal = null, continuation = false, childRefusal = null } = {}) {
   const root = makeTempTree('worker-ownership-');
   const parentDir = path.join(root, 'parent');
   const childDir = path.join(root, 'child');
-  const cfg = { agent: 'codex-scout', repo: root, args: ['exec'], budget_minutes: 1, order_id: 'parent-order' };
+  const cfg = { agent: 'codex-scout', repo: root, args: ['exec'], budget_minutes: 1, order_id: 'parent-order',
+    codex: { executable: path.join(root, 'checked codex.cmd'), version_line: 'codex-cli 0.100.0' } };
   const order = { ...cfg, order_id: 'child-order' };
   const calls = [];
 
@@ -46,8 +51,10 @@ function fixture(t, { parentRefusal = null, continuation = false, childRefusal =
       const reason = runDir === parentDir ? parentRefusal : childRefusal;
       return reason ? { admitted: false, reason, holder: null } : { admitted: true };
     },
-    async runCodex(_args, _task, eventsPath) {
-      observe('runCodex', path.dirname(eventsPath));
+    async runCodex(_args, _task, eventsPath, _budget, options) {
+      const runDir = path.dirname(eventsPath);
+      observe('runCodex', runDir);
+      assert.deepEqual(options.codex, (runDir === parentDir ? cfg : order).codex);
       return { exit: 0, stoppedOnDeadline: false, elapsedMs: 1, stdioDrained: true,
         stop: { trigger: 'exit' } };
     },
@@ -117,4 +124,37 @@ test('a refused continuation child never becomes owned', async (t) => {
     ['close:parent', 'parent'], ['commit:parent', 'parent'], ['admit:child'], ['writeFailure:child'],
     ['close:child'], ['commit:child'], ['exit'],
   ]);
+});
+
+test('the checked Codex identity is serialized before argv', () => {
+  const codex = { executable: path.join(makeTempTree('worker-order-codex-'), 'codex.cmd'),
+    versionLine: 'codex-cli 0.100.0' };
+  const order = workerOrder({ codex, args: ['exec'] });
+  assert.deepEqual(order.codex, { executable: codex.executable, version_line: codex.versionLine });
+  assert.deepEqual(Object.keys(order).slice(-2), ['codex', 'args']);
+});
+
+test('runCodex passes the pinned file to spawn', (t) => {
+  const root = makeTempTree('worker-pinned-codex-');
+  const executable = path.join(root, 'checked codex.cmd');
+  fs.writeFileSync(executable, '@exit /b 0\r\n', 'utf8');
+  const intercepted = new Error('test intercepted spawn');
+  const spawn = t.mock.method(childProcess, 'spawn', () => { throw intercepted; });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => runCodex(['exec'], 'fixture task', path.join(root, 'events.jsonl'), 1,
+      { cwd: root, codex: { executable } }), (error) => error === intercepted);
+    assert.equal(spawn.mock.callCount(), 1);
+    const [command, args] = spawn.mock.calls[0].arguments;
+    if (process.platform === 'win32') {
+      assert.equal(command, process.env.ComSpec || 'cmd.exe');
+      assert.deepEqual(args, ['/d', '/s', '/c', `""${executable}" exec"`]);
+    } else {
+      assert.equal(command, executable);
+      assert.deepEqual(args, ['exec']);
+    }
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

@@ -6,6 +6,9 @@ import { packageSource } from './package-source.mjs';
 import { readInstallRecord, packageInfo } from './manifest.mjs';
 import { readInstallRecordFile, recordTarget } from './install-record.mjs';
 import { runsRootResolution } from '../src/home/lib/runner/runs-root.mjs';
+import { assertSuiteCodex } from '../src/home/lib/runner/codex-suite-guard.mjs';
+import { resolveCommandOnPath } from '../src/home/lib/command-path.mjs';
+import { codexSpawnSpec } from '../src/home/lib/runner/codex-spawn-spec.mjs';
 import { check, renderDoctor } from './doctor-format.mjs';
 import { homeImageCheck } from './doctor-home-image.mjs';
 import { pendingInstallChecks } from './doctor-pending.mjs';
@@ -54,16 +57,26 @@ function sourceCheck() {
 }
 
 export function probeCodex() {
-  const command = process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : 'codex';
-  const args = process.platform === 'win32' ? ['/d', '/s', '/c', 'codex --version'] : ['--version'];
-  const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+  assertSuiteCodex();
+  const executable = resolveCommandOnPath('codex', process.env);
+  if (!executable) return { available: false, value: 'not found' };
+  let spec;
+  try {
+    spec = codexSpawnSpec(['--version'], process.platform, executable);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return { available: false, value: error.message };
+  }
+  const result = spawnSync(spec.command, spec.args, { ...spec.options, encoding: 'utf8', windowsHide: true, timeout: 15_000 });
   if (result.error?.code === 'ETIMEDOUT') {
     return { available: false, value: 'Codex CLI version check timed out after 15000 ms.' };
   }
   if (result.error || result.status !== 0) {
     return { available: false, value: (result.stderr || result.error?.message || 'not found').trim() };
   }
-  return { available: true, value: (result.stdout || result.stderr).trim() };
+  const value = (result.stdout || result.stderr).trim();
+  const versionLine = (result.stdout ?? '').trim().split(/\r?\n/).at(-1).trim();
+  return { available: true, value, executable, versionLine };
 }
 
 export function probeLlmBridge() {
@@ -111,6 +124,8 @@ export async function diagnose({
   activeHosts: injectedActiveHosts,
   now,
   observations,
+  reconcileCatalog = false,
+  catalogReconcileOptions,
 } = {}) {
   const checks = [sourceCheck()];
   const hostExists = await exists(host.root);
@@ -222,7 +237,11 @@ export async function diagnose({
 
   const codex = codexProbe();
   checks.push(check('codex', codex.available ? 'ok' : 'warn', codex.value || 'available'));
-  if (typeof sandbox === 'function') checks.push(...await sandbox({ codexAvailable: codex.available }));
+  if (typeof sandbox === 'function') checks.push(...await sandbox({
+    codexAvailable: codex.available,
+    codex: codex.available ? { executable: codex.executable, versionLine: codex.versionLine } : null,
+    homeRoot: host.brandRoot,
+  }));
   if (typeof sessionLog === 'function') checks.push(await sessionLog({ now }));
   const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10);
   checks.push(check('node', nodeMajor >= 24 ? 'ok' : 'fail', `${process.versions.node} (requires >=24)`));
@@ -232,7 +251,11 @@ export async function diagnose({
   checks.push(runsRoot);
   const unavailable = 'unavailable: LLM_BRIDGE_RUNS_ROOT points under a retired runs root';
   checks.push(resolution?.staleOverride ? check('liveCatalog', 'warn', `unknown: ${unavailable}`)
-    : resolution ? liveCatalogCheck(resolution.root)
+    : resolution ? await liveCatalogCheck(resolution.root, {
+      homeRoot: host.brandRoot,
+      reconcile: reconcileCatalog,
+      reconcileOptions: catalogReconcileOptions,
+    })
       : check('liveCatalog', 'warn', `unknown: runs root unavailable: ${runsRoot.value}`));
   const projectRuns = resolution?.staleOverride ? check('projectRuns', 'fail', unavailable)
     : resolution ? projectRunsCheck(resolution) : check('projectRuns', 'fail', runsRoot.value);

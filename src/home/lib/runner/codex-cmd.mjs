@@ -16,7 +16,11 @@ import { createStdoutArrivals } from './stdout-arrivals.mjs';
 import { createStopObservation } from './stop-record.mjs';
 import { createStopRequestPoller } from './stop-request-poll.mjs';
 import { codexEnv } from './codex-env.mjs';
+import { codexSpawnSpec, unsafeForCmd } from './codex-spawn-spec.mjs';
+import { assertSuiteCodex, assertSuiteCodexSpawn } from './codex-suite-guard.mjs';
 import { sendStdin } from './stdin-send.mjs';
+
+export { codexSpawnSpec, unsafeForCmd } from './codex-spawn-spec.mjs';
 
 // Thirty seconds, not a fraction of one: after `exit` the pipe still holds whatever Codex wrote
 // last, and that tail carries `item.completed` — the result the verdict is read from. A quarter
@@ -26,26 +30,6 @@ import { sendStdin } from './stdin-send.mjs';
 const STDIO_DRAIN_GRACE_MS = 30_000;
 // Plan_57 D28: a stalled taskkill must not block probe or paid-run deadline settlement forever.
 const TASKKILL_TIMEOUT_MS = 10_000;
-
-/**
- * An argument cmd.exe cannot be handed safely, or undefined. `%` is fatal because cmd
- * expands variables even inside quotes. The launcher asks first, so the refusal costs
- * nothing; the worker asks again on its own copy, because a process whose stderr goes
- * nowhere must not be the one to discover this.
- */
-export const unsafeForCmd = (args) =>
-  ['codex', ...args].find((a) => a.includes('%') || a.includes('"'));
-
-// Plan_57: preflight and paid runs must use the same Windows quoting and npm shim path.
-export function codexSpawnSpec(args, platform = process.platform) {
-  if (platform !== 'win32') return { command: 'codex', args, options: {} };
-  const cmdline = ['codex', ...args].map((a) => (/[\s&|<>^]/.test(a) ? `"${a}"` : a)).join(' ');
-  return {
-    command: process.env.ComSpec || 'cmd.exe',
-    args: ['/d', '/s', '/c', `"${cmdline}"`],
-    options: { windowsVerbatimArguments: true, windowsHide: true },
-  };
-}
 
 /**
  * Stop the process that owns the Codex invocation. On Windows that process is cmd.exe, so
@@ -86,6 +70,8 @@ export function spawnCaptured(command, args, options) {
   if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
     throw new TypeError('spawnCaptured requires a finite timeout greater than zero');
   }
+  // Covers the availability, sandbox, UTF-8 witness and home-root release probes.
+  assertSuiteCodexSpawn(command, args, rest);
   return new Promise((resolve) => {
     const child = spawn(command, args, { ...rest, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = Buffer.alloc(0);
@@ -107,7 +93,13 @@ export function spawnCaptured(command, args, options) {
         child.stderr.destroy();
         child.unref();
       }
-      resolve({ status, signal, error, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8') });
+      // OW-134 D4: keep deadline and overflow evidence even if a later pipe error settles capture.
+      let completion = 'closed';
+      if (captureError?.code === 'ETIMEDOUT') completion = 'timeout';
+      else if (captureError) completion = 'overflow';
+      else if (error) completion = 'failed';
+      else if (destroyStreams) completion = 'drained';
+      resolve({ status, signal, error, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), completion });
     };
     const stop = () => {
       if (stopped) return;
@@ -159,7 +151,12 @@ export function spawnCaptured(command, args, options) {
  * Stdout streams to disk so a killed worker leaves the evidence spawnSync lost (2026-07-31, run 114736).
  * MAX_LOG caps the stream without killing the run. A separate bounded file keeps stderr out of JSONL.
  */
-export function runCodex(args, task, eventsPath, budgetMinutes, { graceMs = STDIO_DRAIN_GRACE_MS, cwd, watchdog, stopRequest, onSendOutcome } = {}) {
+export function runCodex(args, task, eventsPath, budgetMinutes,
+  { graceMs = STDIO_DRAIN_GRACE_MS, cwd, codex, watchdog, stopRequest, onSendOutcome } = {}) {
+  // OW-134b3 D3 ties a paid launch to the executable checked before the worker started.
+  if (typeof codex?.executable !== 'string' || codex.executable.length === 0) {
+    throw new TypeError('runCodex requires the Codex identity from worker.json');
+  }
   const onWindows = process.platform === 'win32';
   const deadlineMs =
     Number.isFinite(budgetMinutes) && budgetMinutes > 0
@@ -242,14 +239,15 @@ export function runCodex(args, task, eventsPath, budgetMinutes, { graceMs = STDI
   if (onWindows) {
     // Thrown rather than died: in the worker a bare exit would leave the run open, while a
     // throw goes through the crash handler and closes it with meta.json like any failure.
-    const bad = unsafeForCmd(args);
+    const bad = unsafeForCmd(args, codex.executable);
     if (bad) throw new Error(`argument unsafe for cmd.exe (contains % or "): ${bad}`);
   }
-  const spec = codexSpawnSpec(args);
+  const spec = codexSpawnSpec(args, process.platform, codex.executable);
   let child;
   try {
     child = spawn(spec.command, spec.args, {
-      ...spec.options, cwd, env: codexEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+      ...spec.options, cwd, env: assertSuiteCodex(codexEnv(process.env), codex.executable),
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
   } catch (error) {
     for (const log of [eventsLog, stderrLog]) log.on('error', () => {}).destroy();

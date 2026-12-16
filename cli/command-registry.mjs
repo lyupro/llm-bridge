@@ -229,7 +229,7 @@ ${SETTINGS_SUMMARY}`);
           io.log(`probe: ${name} ${verdict.result} — ${verdict.detail}`);
         }
       }
-      const result = await diagnose({ host, sandbox: sandboxChecks, sessionLog: sessionLogCheck, silenceCalibration: silenceCalibrationCheck, silenceWatchdogShadow: silenceWatchdogShadowCheck, recoveryBudgetDrift: recoveryBudgetDriftCheck, recoveryEnablingGates: recoveryEnablingGatesCheck, adviseDeadline: adviseDeadlineCheck });
+      const result = await diagnose({ host, reconcileCatalog: true, sandbox: sandboxChecks, sessionLog: sessionLogCheck, silenceCalibration: silenceCalibrationCheck, silenceWatchdogShadow: silenceWatchdogShadowCheck, recoveryBudgetDrift: recoveryBudgetDriftCheck, recoveryEnablingGates: recoveryEnablingGatesCheck, adviseDeadline: adviseDeadlineCheck });
       io.log(renderDoctor(result));
       // An inconclusive probe wrote nothing and measured nothing; exiting 0 would let a failed
       // measurement pass silently in a script (Plan_52 D26).

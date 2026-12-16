@@ -157,12 +157,10 @@ export function globToRegExp(pattern) {
 }
 
 /**
- * The paths one changes[].file entry actually names. BUILD_SCHEMA asks only for a non-empty
- * string, so Codex folds several files into one: 2026-07-31_120340 edited three real files
- * and called them `.../cost/{types,phase-cost-recorder,tier1-capture}.ts`, a string no git
- * path can ever equal. Enumerations split on `;` and `,` outside braces, braces expand one
- * level, and globs come back as patterns — `src/*.test.ts` is a claim about a set of files,
- * not a file. Nested braces are deliberately unsupported: Codex has never written one.
+ * Legacy parsing for a folded changes[].file entry. Run 2026-07-31_120340 edited three files
+ * and called them `.../cost/{types,phase-cost-recorder,tier1-capture}.ts`. Enumerations split
+ * on `;` and `,` outside braces, braces expand one level, and globs such as `src/*.test.ts`
+ * come back as patterns. Nested braces are deliberately unsupported: Codex has never written one.
  */
 export function expandDeclared(file) {
   const raw = String(file ?? '');
@@ -211,3 +209,12 @@ export const declaredHits = (declared, paths) => {
   const re = globToRegExp(declared);
   return paths.some((p) => re.test(p));
 };
+
+/** OW-137: try the original spelling before interpreting punctuation as legacy syntax. */
+export function reportNamesPath(files, paths) {
+  const literalPaths = new Set(paths);
+  if (files.some((file) => literalPaths.has(file))) return true;
+
+  const displayed = paths.map(displayPath).filter(normalizePath);
+  return files.some((file) => expandDeclared(file).some((declared) => declaredHits(declared, displayed)));
+}

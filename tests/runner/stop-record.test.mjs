@@ -11,6 +11,7 @@ import { makeTempTree } from '../temp-tree.mjs';
 import { AGENTS } from '../../src/home/lib/write-meta.mjs';
 import { runCodex } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { buildStopRecord, createStopObservation } from '../../src/home/lib/runner/stop-record.mjs';
+import { fakeCodexIdentity } from './codex-identity-fixture.mjs';
 
 const arrivals = { lines: 0, last_received_at: null, incomplete: false, truncated: false, write_error: null };
 const run = {
@@ -164,7 +165,8 @@ function fakeCodex(t, stopChild) {
 test('runCodex exit records the exit event time before a delayed stdio settlement', async (t) => {
   const { dir } = resultTree();
   const { child, close } = fakeCodex(t, () => assert.fail('normal exit must not kill'));
-  const pending = runCodex([], 'task', path.join(dir, 'events.jsonl'), null, { graceMs: 1000 });
+  const pending = runCodex([], 'task', path.join(dir, 'events.jsonl'), null,
+    { graceMs: 1000, codex: fakeCodexIdentity() });
   const beforeExit = Date.now();
   child.emit('exit', 7, null);
   const afterExit = Date.now();
@@ -188,7 +190,8 @@ test('runCodex exit records the exit event time before a delayed stdio settlemen
 test('runCodex drain grace keeps the original exit timestamp', async (t) => {
   const { dir } = resultTree();
   const { child } = fakeCodex(t, () => assert.fail('grace fallback must not kill'));
-  const pending = runCodex([], 'task', path.join(dir, 'events.jsonl'), null, { graceMs: 30 });
+  const pending = runCodex([], 'task', path.join(dir, 'events.jsonl'), null,
+    { graceMs: 30, codex: fakeCodexIdentity() });
   child.emit('exit', null, 'SIGTERM');
   const exitedAt = Date.now();
   const result = await pending;
@@ -212,7 +215,8 @@ test('runCodex deadline before exit records deadline time and eventual signal', 
       close(null);
     }, 30);
   });
-  const result = await runCodex([], 'task', path.join(dir, 'events.jsonl'), 10 / 60000, { graceMs: 1000 });
+  const result = await runCodex([], 'task', path.join(dir, 'events.jsonl'), 10 / 60000,
+    { graceMs: 1000, codex: fakeCodexIdentity() });
   assert.equal(result.stoppedOnDeadline, true);
   assert.equal(result.stop.trigger, 'deadline');
   assert.equal(result.stop.signal, 'SIGKILL');
@@ -236,7 +240,7 @@ test('runCodex log stream error stops the child and records the error before exi
     stops++;
     queueMicrotask(() => { child.emit('exit', 9, null); close(9); });
   });
-  const result = await runCodex([], 'task', events, null, { graceMs: 1000 });
+  const result = await runCodex([], 'task', events, null, { graceMs: 1000, codex: fakeCodexIdentity() });
   assert.equal(stops, 1);
   assert.equal(result.exit, 1);
   assert.equal(result.stop.trigger, 'stream-error');
@@ -248,7 +252,8 @@ test('runCodex log stream error stops the child and records the error before exi
 test('runCodex spawn error without exit keeps null exit facts', async (t) => {
   const { dir } = resultTree();
   const { child, close } = fakeCodex(t, () => assert.fail('spawn error must not acquire a deadline'));
-  const pending = runCodex([], 'task', path.join(dir, 'events.jsonl'), null, { graceMs: 1000 });
+  const pending = runCodex([], 'task', path.join(dir, 'events.jsonl'), null,
+    { graceMs: 1000, codex: fakeCodexIdentity() });
   child.emit('error', new Error('spawn refused'));
   close(-2);
   const result = await pending;

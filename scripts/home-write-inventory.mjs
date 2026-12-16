@@ -35,6 +35,15 @@ export const OCCUPANCY_REPAIR_HOME_WRITES = Object.freeze({
   sinks: Object.freeze({ 'writer.mkdirSync': 1 }),
 });
 
+export const SANDBOX_OBSERVATION_HOME_WRITES = Object.freeze({
+  module: 'src/home/lib/runner/sandbox-observation.mjs',
+  artifact: 'sandbox-observation',
+  sinks: Object.freeze({
+    writeHomeJsonAtomic: 1, // Publishes only through the registered atomic temporary.
+    'writer.unlinkSync': 1, // Revokes the setup's registered record.
+  }),
+});
+
 export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('cli/copy.mjs', 'mkdir', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
   outside('cli/copy.mjs', 'rename', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
@@ -85,6 +94,7 @@ export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('src/home/lib/file-lock.mjs', 'open', 2, 'Exclusive outside-home opens for the Codex rules registry and non-stealing rules lock, checked by writer.assertOutside (Plan_83 D2 / Plan_65 A5 / OW-086).'),
   outside('src/home/lib/file-lock.mjs', 'rm', 1, 'Raw route of the lock, taken only after writer.assertOutside proves the lock is beyond the home (Codex rules registry).'),
   outside('src/home/lib/heartbeat.mjs', 'writeFileSync', 1, 'Heartbeat stamp inside a run folder under the runs root.'),
+  outside('src/home/lib/dispatcher-order-reader.mjs', 'openSync', 1, 'Read-only open with the r flag, reading at most 1 MiB from the start of a dispatcher transcript to find its order (OW-136).'),
   outside('src/home/lib/host-version.mjs', 'open', 1, 'Read-only open of a run transcript tail with the r flag.'),
   outside('src/home/lib/load-witness.mjs', 'openSync', 1, 'Read-only open with the r flag, reading at most the shared core byte ceiling plus one sentinel byte (Plan_64 D15 / review B8); all witness state writes use the registered load-witness artifact.'),
   outside('src/home/lib/occupancy-mutation.mjs', 'open', 1, 'Read-only open of the occupancy store directory with the r flag; D45 R7 compares its fstat with lstat around each publication (OW-098 D46).'),

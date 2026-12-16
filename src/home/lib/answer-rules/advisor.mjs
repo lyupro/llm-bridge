@@ -48,7 +48,7 @@ export const RULES = Object.freeze({
   'advisor-prose-address': Object.freeze({
     phases: BOTH,
     when: 'always',
-    rule: 'Write prose code addresses as repository-relative path:line or path:line-line, including quoted addresses; addresses with a slash or backslash, or a bare name resolving to an existing root file, are checked throughout text fields except structured evidence and early_check.target.',
+    rule: 'Write prose code addresses as repository-relative path:line or path:line-line, including quoted addresses; addresses with a slash or backslash, or a bare name resolving to an existing root file, are checked throughout text fields except structured evidence and early_check.target. Put an address whose path contains a space in backticks.',
     message: ({ field, label }) => `D3 ${field} ${JSON.stringify(label)}: use a repository-relative path:line or path:line-line address.`,
     data: Object.freeze(['field', 'label']),
   }),
