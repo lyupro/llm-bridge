@@ -1,0 +1,139 @@
+/** Implements D51 acquisition for import only by occupancy-acquisition.mjs and tests. */
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as pauseFor } from 'node:timers/promises';
+import { occupancyChainSnapshot } from './occupancy-chain.mjs';
+import { buildOccupancyEvidence, checkOccupancyEvidence } from './occupancy-evidence.mjs';
+import { OCCUPANCY_EVIDENCE_FILE } from './occupancy-format.mjs';
+import { applyOccupancyMutation } from './occupancy-mutation.mjs';
+import { issueOccupancyQualification } from './occupancy-qualification.mjs';
+import { tryOccupancyQualifyLock, waitForOccupancyQualifyLock } from './occupancy-qualify-lock.mjs';
+import { inspectOccupancyStorageWithChain } from './occupancy-volume.mjs';
+import { judgeWindowsStorage } from './occupancy-windows-judge.mjs';
+import { probeWindowsStorage, WINDOWS_OCCUPANCY_PROBE_SCRIPT_DIGEST } from './occupancy-windows-probe.mjs';
+import { readJsonFile } from './json-file.mjs';
+
+const storageUnverified = (detail) => ({ ok: false, reason: 'storage-unverified', detail });
+
+function fromWarmCheck(check) {
+  return check.state === 'miss' ? storageUnverified(check.detail) : check;
+}
+
+export async function acquireOccupancyStorageCore({
+  root, platform, windowsAdmissionOpen,
+  lstat = fs.lstat, probes = {}, userInfo = os.userInfo, wallNow = Date.now,
+  bootTime = () => wallNow() - os.uptime() * 1_000,
+  monotonicNow = () => performance.now(), pause = pauseFor,
+}) {
+  if (typeof platform !== 'string' || platform.length === 0) {
+    throw new TypeError('Expected an explicit occupancy platform');
+  }
+  if (typeof windowsAdmissionOpen !== 'boolean') {
+    throw new TypeError('Expected an explicit Windows admission gate');
+  }
+  if (platform === 'win32' && !windowsAdmissionOpen) {
+    return { ok: false, reason: 'storage-unverified', evidence: { admission: 'windows-closed' } };
+  }
+
+  const inspectionProbes = {
+    lstat: (entry) => lstat(entry, { bigint: true }),
+    stat: probes.stat ?? ((entry) => fs.stat(entry, { bigint: true })),
+    readFile: probes.readFile ?? fs.readFile,
+    getuid: probes.getuid ?? process.getuid,
+    probeWindowsStorage: probes.probeWindowsStorage ?? probeWindowsStorage,
+    judgeWindowsStorage,
+  };
+  const inspect = () => inspectOccupancyStorageWithChain(root, { platform, probes: inspectionProbes });
+  if (platform !== 'win32') {
+    const startedAt = monotonicNow();
+    const { result, chain } = await inspect();
+    if (!result.ok) return result;
+    const qualification = issueOccupancyQualification({ root: result.evidence.path, platform, chain, startedAt });
+    return { ok: true, qualification };
+  }
+
+  const evidenceContext = (chain) => ({
+    root: chain[0].path,
+    platform,
+    account: userInfo(),
+    chain,
+    scriptDigest: WINDOWS_OCCUPANCY_PROBE_SCRIPT_DIGEST,
+    bootTimeMs: bootTime(),
+  });
+
+  async function warmCheck() {
+    const startedAt = monotonicNow();
+    let lookingAtLeaf = true;
+    let missingLeaf = false;
+    const snapshot = await occupancyChainSnapshot(root, {
+      platform,
+      lstat: async (entry, options) => {
+        const isLeaf = lookingAtLeaf;
+        lookingAtLeaf = false;
+        try {
+          return await lstat(entry, options);
+        } catch (error) {
+          if (isLeaf && error?.code === 'ENOENT') missingLeaf = true;
+          throw error;
+        }
+      },
+    });
+    if (missingLeaf) return { ok: false, reason: 'needs-account-repair' };
+    if (!snapshot.ok) return snapshot;
+
+    const { chain } = snapshot;
+    const directory = chain[0].path;
+    const record = await readJsonFile(path.win32.join(directory, OCCUPANCY_EVIDENCE_FILE)).catch(() => undefined);
+    const checked = checkOccupancyEvidence(record, { ...evidenceContext(chain), nowMs: wallNow() });
+    if (checked.state === 'identity-changed') return { ok: false, reason: 'storage-identity-changed' };
+    if (checked.state === 'miss') return checked;
+
+    const qualification = issueOccupancyQualification({ root: directory, platform, chain, startedAt });
+    return { ok: true, qualification };
+  }
+
+  async function renew() {
+    const recheck = await warmCheck();
+    if (recheck.state !== 'miss') return recheck;
+
+    const startedAt = monotonicNow();
+    const { result, chain, facts } = await inspect();
+    if (!result.ok) return result;
+    const directory = result.evidence.path;
+    if (chain[0].path !== directory) return { ok: false, reason: 'storage-identity-changed', detail: 'inspection-leaf' };
+
+    const record = buildOccupancyEvidence({ ...evidenceContext(chain), facts, issuedAtMs: wallNow() });
+    const file = OCCUPANCY_EVIDENCE_FILE;
+    const qualification = issueOccupancyQualification({ root: directory, platform, chain, startedAt, files: [file] });
+    const published = await applyOccupancyMutation(qualification, () => ({ ok: true, publications: [{ file, record }] }), {
+      root: directory, platform, now: monotonicNow,
+    }).catch(() => storageUnverified('evidence-publication-error'));
+    if (!published.ok) return { ...published, ok: false };
+
+    // D51 issues a fresh qualification only after the normal warm path validates the publication.
+    return fromWarmCheck(await warmCheck());
+  }
+
+  const initial = await warmCheck();
+  if (initial.state !== 'miss') return initial;
+
+  // D51 order: caller's own writer-live → occupancy-qualify → set.
+  // Enter with no tree, set, catalog, attempt, sandbox-setup or order-claim lock; release before any tree transition.
+  const lock = await tryOccupancyQualifyLock({ root, platform, wallNow });
+  if (!lock.ok) {
+    if (lock.reason !== 'occupancy-qualify-lock-busy') return lock;
+    const waited = await waitForOccupancyQualifyLock({ root, platform, monotonicNow, pause });
+    return waited.ok ? fromWarmCheck(await warmCheck()) : waited;
+  }
+
+  let outcome;
+  try {
+    outcome = await renew();
+  } finally {
+    await lock.release().catch(() => {
+      outcome = { ok: false, reason: 'occupancy-qualify-lock-error', detail: 'release' };
+    });
+  }
+  return outcome;
+}
