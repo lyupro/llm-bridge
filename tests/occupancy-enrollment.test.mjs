@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import { acquireOccupancyStorageCore } from '../src/home/lib/occupancy-acquisition-core.mjs';
 import { enrollOccupancyTree, updateOccupancyRecord } from '../src/home/lib/occupancy-enrollment.mjs';
 import {
   buildOccupancyMarker,
@@ -10,7 +11,6 @@ import {
   OCCUPANCY_MARKER_FILE,
   occupancyRecordFile,
 } from '../src/home/lib/occupancy-format.mjs';
-import { qualifyOccupancyStorage } from '../src/home/lib/occupancy-qualification.mjs';
 import { readOccupancyStore } from '../src/home/lib/occupancy-store.mjs';
 import { createOccupancyWriter } from '../src/home/lib/occupancy-writer.mjs';
 import { withTempTree } from './temp-tree.mjs';
@@ -39,10 +39,10 @@ async function withQualifiedRoot(root, work) {
   const platform = 'linux';
   const now = () => 0;
   const qualify = async () => {
-    const result = await qualifyOccupancyStorage(root, {
-      platform, now,
+    const result = await acquireOccupancyStorageCore({
+      root, platform, windowsAdmissionOpen: false, monotonicNow: now,
+      lstat: linuxStats,
       probes: {
-        lstat: linuxStats,
         stat: linuxStats,
         readFile: async () => `31 20 ${major}:${minor} / / rw,relatime - ext4 disk rw\n`,
         getuid: () => 1000,

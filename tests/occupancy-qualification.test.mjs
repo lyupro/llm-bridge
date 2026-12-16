@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { acquireOccupancyStorageCore } from '../src/home/lib/occupancy-acquisition-core.mjs';
 import {
   checkOccupancyQualificationAge,
   claimOccupancyQualification,
   issueOccupancyQualification,
   OCCUPANCY_QUALIFICATION_MAX_AGE_MS,
-  qualifyOccupancyStorage,
 } from '../src/home/lib/occupancy-qualification.mjs';
 import { inspectOccupancyStorageWithChain } from '../src/home/lib/occupancy-volume.mjs';
 
@@ -29,11 +29,15 @@ function linuxOptions(filesystem = 'ext4') {
   };
 }
 
+function acquireLinux(root, { platform, probes: { lstat, ...probes } }, monotonicNow) {
+  return acquireOccupancyStorageCore({ root, platform, windowsAdmissionOpen: false, lstat, probes, monotonicNow });
+}
+
 test('qualifies the resolved root with the frozen chain captured by inspection', async () => {
   const directory = DIRECTORY + '/.';
   const options = linuxOptions();
   const { chain } = await inspectOccupancyStorageWithChain(directory, options);
-  const { ok, qualification } = await qualifyOccupancyStorage(directory, { ...options, now: () => 123 });
+  const { ok, qualification } = await acquireLinux(directory, options, () => 123);
   assert.equal(ok, true);
   assert.deepEqual(qualification, { root: DIRECTORY, platform: 'linux', chain, startedAt: 123 });
   assert.ok(Object.isFrozen(qualification));
@@ -47,7 +51,7 @@ test('passes through a storage refusal even if the POSIX chain was captured', as
   const { result, chain } = await inspectOccupancyStorageWithChain(DIRECTORY, options);
   assert.deepEqual(chain.map(({ path }) => path), [DIRECTORY, '/home/account/state', '/home/account', '/home', '/']);
   assert.equal(result.reason, 'storage-remote');
-  assert.deepEqual(await qualifyOccupancyStorage(DIRECTORY, { ...options, now: () => 0 }), result);
+  assert.deepEqual(await acquireLinux(DIRECTORY, options, () => 0), result);
 });
 
 test('counts time spent inspecting and accepts age checks through exactly 15 seconds after claim', async () => {
@@ -59,7 +63,7 @@ test('counts time spent inspecting and accepts age checks through exactly 15 sec
     return directoryStats();
   };
 
-  const { qualification } = await qualifyOccupancyStorage(DIRECTORY, { ...options, now });
+  const { qualification } = await acquireLinux(DIRECTORY, options, now);
   assert.equal(qualification.startedAt, 700);
   assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
   assert.deepEqual(checkOccupancyQualificationAge(qualification, { now }), { ok: true, ageMs: 1_000 });
@@ -76,7 +80,7 @@ test('counts time spent inspecting and accepts age checks through exactly 15 sec
 
 test('uses the monotonic clock by default and allows only one claim', async () => {
   const before = performance.now();
-  const { qualification } = await qualifyOccupancyStorage(DIRECTORY, linuxOptions());
+  const { qualification } = await acquireLinux(DIRECTORY, linuxOptions());
   assert.ok(qualification.startedAt >= before);
   assert.ok(checkOccupancyQualificationAge(qualification).ageMs >= 0);
   assert.deepEqual(claimOccupancyQualification(qualification), { ok: true });
@@ -87,7 +91,8 @@ test('uses the monotonic clock by default and allows only one claim', async () =
 
 test('rejects structural copies and JSON round trips for both claim and age checks', async () => {
   const now = () => 123;
-  const { qualification } = await qualifyOccupancyStorage(DIRECTORY, { ...linuxOptions(), now });
+  const { chain } = await inspectOccupancyStorageWithChain(DIRECTORY, linuxOptions());
+  const qualification = issueOccupancyQualification({ root: DIRECTORY, platform: 'linux', chain, startedAt: now() });
   const invalid = { ok: false, reason: 'storage-unverified', detail: 'qualification-invalid' };
   for (const forged of [{ ...qualification }, JSON.parse(JSON.stringify(qualification))]) {
     assert.deepEqual(forged, qualification);
@@ -144,15 +149,17 @@ function windowsOptions() {
   };
 }
 
-test('Windows qualification refuses before calling any injected probe or the clock', async (t) => {
+test('Windows acquisition refuses before calling any injected probe or the clock', async (t) => {
   const options = windowsOptions();
-  const probes = Object.fromEntries(Object.entries({ ...linuxOptions().probes, ...options.probes })
+  const { lstat, ...probes } = Object.fromEntries(Object.entries({ ...linuxOptions().probes, ...options.probes })
     .map(([name, probe]) => [name, t.mock.fn(probe)]));
   const now = t.mock.fn(() => 0);
-  assert.deepEqual(await qualifyOccupancyStorage(WINDOWS_DIRECTORY, { ...options, probes, now }), {
+  assert.deepEqual(await acquireOccupancyStorageCore({
+    root: WINDOWS_DIRECTORY, platform: options.platform, windowsAdmissionOpen: false, lstat, probes, monotonicNow: now,
+  }), {
     ok: false, reason: 'storage-unverified', evidence: { admission: 'windows-closed' },
   });
-  for (const [name, probe] of Object.entries({ ...probes, now })) {
+  for (const [name, probe] of Object.entries({ lstat, ...probes, now })) {
     assert.equal(probe.mock.callCount(), 0, name);
   }
 });

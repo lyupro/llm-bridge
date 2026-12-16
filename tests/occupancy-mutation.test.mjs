@@ -3,9 +3,9 @@ import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import { acquireOccupancyStorageCore } from '../src/home/lib/occupancy-acquisition-core.mjs';
 import { buildOccupancyMarker, OCCUPANCY_MARKER_FILE, occupancyRecordFile } from '../src/home/lib/occupancy-format.mjs';
 import { applyOccupancyMutation } from '../src/home/lib/occupancy-mutation.mjs';
-import { qualifyOccupancyStorage } from '../src/home/lib/occupancy-qualification.mjs';
 import { createOccupancyWriter } from '../src/home/lib/occupancy-writer.mjs';
 import { withTempTree } from './temp-tree.mjs';
 
@@ -33,11 +33,10 @@ async function withQualifiedRoot(root, work) {
   const major = ((dev >> 8n) & 0xfffn) | ((dev >> 32n) & ~0xfffn);
   const minor = (dev & 0xffn) | ((dev >> 12n) & ~0xffn);
   const platform = 'linux';
-  const result = await qualifyOccupancyStorage(root, {
-    platform,
-    now: () => 0,
+  const result = await acquireOccupancyStorageCore({
+    root, platform, windowsAdmissionOpen: false, monotonicNow: () => 0,
+    lstat: linuxStats,
     probes: {
-      lstat: linuxStats,
       stat: linuxStats,
       readFile: async () => `31 20 ${major}:${minor} / / rw,relatime - ext4 disk rw\n`,
       getuid: () => 1000,

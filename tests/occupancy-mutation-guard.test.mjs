@@ -89,7 +89,7 @@ function* scanTree(directory) {
 }
 
 test('only the mutation module can publish occupancy records under D46', () => {
-  assert.deepEqual([...scanTree('src'), ...scanTree('cli')], []);
+  assert.deepEqual(['src', 'cli', 'bin', 'scripts'].flatMap((directory) => [...scanTree(directory)]), []);
 });
 
 test('guard reports a second publisher, a writer alias and directory creation', () => {
