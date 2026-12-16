@@ -172,10 +172,10 @@ the first matching branch determines the status. The order is therefore part of 
     evidence is ignored: no accusation without evidence. Tier B suspicions never change status;
     the successful build reply adds one `Encoding: <n> suspected — <first locations>; check before accepting`
     row, separate from `Flags:`, using up to three recorded locations (byte offsets for malformed UTF-8).
-18. **Build report matches actual work.** `changes[].file` entries are first compared with the current
-    run's delta. If there are no matches, service paths are rejected before examining the chain. The
-    declared files are then searched in the accumulated diff from the chain's first `state-before.txt`
-    through the current `state-after.txt`.
+18. **Build report matches actual work.** Each comparison tries literal `changes[].file` names first,
+    then falls back to legacy list, brace, glob and suffix matching. The current run's delta is
+    checked first, with service paths rejected before searching the accumulated diff from the
+    chain's first `state-before.txt` through the current `state-after.txt`.
 19. **Success.** A match only with accumulated work returns `OK` and `carried: true`; normal completion
     returns `OK` without a reason.
 
