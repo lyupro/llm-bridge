@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { acquireOccupancyStorage } from '../src/home/lib/occupancy-acquisition.mjs';
+import { acquireOccupancyStorage, repairAccountOccupancy } from '../src/home/lib/occupancy-acquisition.mjs';
 import { acquireOccupancyStorageCore } from '../src/home/lib/occupancy-acquisition-core.mjs';
 import { OCCUPANCY_EVIDENCE_FILE } from '../src/home/lib/occupancy-format.mjs';
 import {
@@ -86,6 +86,32 @@ test('D51 shipped entry ignores caller overrides and uses its own platform and a
     assert.ok(leaf.startsWith(home + path.sep));
   }
 });
+
+test('D51 shipped repair accepts only maintenance and uses the same Windows gate', (t) =>
+  withTempTree('occupancy-shipped-repair-', async (home) => {
+    const account = t.mock.method(os, 'userInfo', () => ({ ...FIXTURE_ACCOUNT, homedir: home }));
+    const read = t.mock.method(fsp, 'readdir', async () => { throw osError('EACCES'); });
+    const maintenance = t.mock.fn(async () => ({ ok: true }));
+    const overrides = new Proxy({ maintenance }, {
+      get(target, key) {
+        assert.equal(key, 'maintenance');
+        return target[key];
+      },
+      ownKeys() { assert.fail('shipped repair copied caller options'); },
+    });
+    const result = await repairAccountOccupancy(overrides);
+    assert.equal(maintenance.mock.callCount(), 1);
+    assert.equal(account.mock.callCount(), 1);
+    if (process.platform === 'win32') {
+      assert.deepEqual(result, CLOSED);
+      assert.equal(read.mock.callCount(), 0);
+    } else {
+      assert.equal(read.mock.callCount(), 1);
+      const [root] = read.mock.calls[0].arguments;
+      assert.ok(root.startsWith(home + path.sep));
+      assert.deepEqual(result, { ok: false, reason: 'needs-repair', problems: [{ entry: root, reason: 'unreadable' }] });
+    }
+  }));
 
 test('D51 core requires an explicit platform and Windows gate before observing storage', async (t) => {
   const lstat = t.mock.fn(async () => { throw new Error('unexpected directory read'); });

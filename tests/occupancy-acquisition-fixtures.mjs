@@ -72,14 +72,15 @@ export function observeAcquisition(t, root, platform) {
   return counts;
 }
 
-export function withWindowsStore(t, work) {
+export function withWindowsStore(t, work, { absent = false } = {}) {
   return withTempTree('occupancy-acquisition-', async (tree) => {
     const root = path.join(tree, 'store');
-    await fsp.mkdir(root);
+    if (!absent) await fsp.mkdir(root);
     const { ok, chain } = await occupancyChainSnapshot(root, { platform: 'win32', lstat: fsp.lstat });
     assert.equal(ok, true);
     const facts = windowsFacts(chain);
     const counts = observeAcquisition(t, root, 'win32');
+    const inspected = [];
     const options = {
       root, platform: 'win32', windowsAdmissionOpen: true,
       userInfo: () => FIXTURE_ACCOUNT, wallNow: () => NOW_MS, bootTime: () => BOOT_MS,
@@ -87,11 +88,18 @@ export function withWindowsStore(t, work) {
         probeWindowsStorage: async (requested) => {
           counts.inspections += 1;
           assert.equal(requested, root);
-          return { ok: true, facts };
+          if (!absent) {
+            inspected.push(chain[0].path);
+            return { ok: true, facts };
+          }
+          const current = await occupancyChainSnapshot(root, { platform: 'win32', lstat: fsp.lstat });
+          assert.equal(current.ok, true);
+          inspected.push(current.chain[0].path);
+          return { ok: true, facts: { ...windowsFacts(current.chain), requested } };
         },
       },
     };
-    return work({ tree, root, chain, facts, counts, options, evidencePath: path.join(root, OCCUPANCY_EVIDENCE_FILE) });
+    return work({ tree, root, chain, facts, counts, options, inspected, evidencePath: path.join(root, OCCUPANCY_EVIDENCE_FILE) });
   });
 }
 

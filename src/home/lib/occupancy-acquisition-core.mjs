@@ -1,4 +1,4 @@
-/** Implements D51 acquisition for import only by occupancy-acquisition.mjs and tests. */
+/** Implements D51 acquisition for the shipped entry, account repair and tests. */
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,12 +20,7 @@ function fromWarmCheck(check) {
   return check.state === 'miss' ? storageUnverified(check.detail) : check;
 }
 
-export async function acquireOccupancyStorageCore({
-  root, platform, windowsAdmissionOpen,
-  lstat = fs.lstat, probes = {}, userInfo = os.userInfo, wallNow = Date.now,
-  bootTime = () => wallNow() - os.uptime() * 1_000,
-  monotonicNow = () => performance.now(), pause = pauseFor,
-}) {
+export function checkOccupancyAdmission(platform, windowsAdmissionOpen) {
   if (typeof platform !== 'string' || platform.length === 0) {
     throw new TypeError('Expected an explicit occupancy platform');
   }
@@ -35,16 +30,62 @@ export async function acquireOccupancyStorageCore({
   if (platform === 'win32' && !windowsAdmissionOpen) {
     return { ok: false, reason: 'storage-unverified', evidence: { admission: 'windows-closed' } };
   }
+  return { ok: true };
+}
 
-  const inspectionProbes = {
-    lstat: (entry) => lstat(entry, { bigint: true }),
-    stat: probes.stat ?? ((entry) => fs.stat(entry, { bigint: true })),
-    readFile: probes.readFile ?? fs.readFile,
-    getuid: probes.getuid ?? process.getuid,
-    probeWindowsStorage: probes.probeWindowsStorage ?? probeWindowsStorage,
-    judgeWindowsStorage,
-  };
-  const inspect = () => inspectOccupancyStorageWithChain(root, { platform, probes: inspectionProbes });
+function inspectStorage(root, platform, lstat, probes) {
+  return inspectOccupancyStorageWithChain(root, {
+    platform,
+    probes: {
+      lstat: (entry) => lstat(entry, { bigint: true }),
+      stat: probes.stat ?? ((entry) => fs.stat(entry, { bigint: true })),
+      readFile: probes.readFile ?? fs.readFile,
+      getuid: probes.getuid ?? process.getuid,
+      probeWindowsStorage: probes.probeWindowsStorage ?? probeWindowsStorage,
+      judgeWindowsStorage,
+    },
+  });
+}
+
+export async function qualifyOccupancyCreationSite({
+  root, platform, windowsAdmissionOpen,
+  lstat = fs.lstat, probes = {}, monotonicNow = () => performance.now(),
+}) {
+  const admission = checkOccupancyAdmission(platform, windowsAdmissionOpen);
+  if (!admission.ok) return admission;
+
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const startedAt = monotonicNow();
+  const { result, chain } = await inspectStorage(root, platform, lstat, probes);
+  if (!result.ok) return result;
+
+  const requested = paths.resolve(root);
+  const changed = { ok: false, reason: 'storage-identity-changed', detail: 'chain-before-creation' };
+  if (chain[0].path === requested) return changed;
+  try {
+    await lstat(requested, { bigint: true });
+    return changed;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return changed;
+  }
+
+  // D51 lets the ancestor snapshot justify creation. Its chain can never match a real store for publication.
+  const qualification = issueOccupancyQualification({
+    root: requested, platform, chain, startedAt, files: [OCCUPANCY_EVIDENCE_FILE],
+  });
+  return { ok: true, qualification };
+}
+
+export async function acquireOccupancyStorageCore({
+  root, platform, windowsAdmissionOpen, allowRebind = false,
+  lstat = fs.lstat, probes = {}, userInfo = os.userInfo, wallNow = Date.now,
+  bootTime = () => wallNow() - os.uptime() * 1_000,
+  monotonicNow = () => performance.now(), pause = pauseFor,
+}) {
+  const admission = checkOccupancyAdmission(platform, windowsAdmissionOpen);
+  if (!admission.ok) return admission;
+
+  const inspect = () => inspectStorage(root, platform, lstat, probes);
   if (platform !== 'win32') {
     const startedAt = monotonicNow();
     const { result, chain } = await inspect();
@@ -62,7 +103,7 @@ export async function acquireOccupancyStorageCore({
     bootTimeMs: bootTime(),
   });
 
-  async function warmCheck() {
+  async function warmCheck(canRebind = false) {
     const startedAt = monotonicNow();
     let lookingAtLeaf = true;
     let missingLeaf = false;
@@ -86,7 +127,10 @@ export async function acquireOccupancyStorageCore({
     const directory = chain[0].path;
     const record = await readJsonFile(path.win32.join(directory, OCCUPANCY_EVIDENCE_FILE)).catch(() => undefined);
     const checked = checkOccupancyEvidence(record, { ...evidenceContext(chain), nowMs: wallNow() });
-    if (checked.state === 'identity-changed') return { ok: false, reason: 'storage-identity-changed' };
+    if (checked.state === 'identity-changed') {
+      if (canRebind) return { state: 'miss', rebound: true };
+      return { ok: false, reason: 'storage-identity-changed' };
+    }
     if (checked.state === 'miss') return checked;
 
     const qualification = issueOccupancyQualification({ root: directory, platform, chain, startedAt });
@@ -94,7 +138,7 @@ export async function acquireOccupancyStorageCore({
   }
 
   async function renew() {
-    const recheck = await warmCheck();
+    const recheck = await warmCheck(allowRebind);
     if (recheck.state !== 'miss') return recheck;
 
     const startedAt = monotonicNow();
@@ -112,10 +156,11 @@ export async function acquireOccupancyStorageCore({
     if (!published.ok) return { ...published, ok: false };
 
     // D51 issues a fresh qualification only after the normal warm path validates the publication.
-    return fromWarmCheck(await warmCheck());
+    const renewed = fromWarmCheck(await warmCheck());
+    return renewed.ok && recheck.rebound ? { ...renewed, rebound: true } : renewed;
   }
 
-  const initial = await warmCheck();
+  const initial = await warmCheck(allowRebind);
   if (initial.state !== 'miss') return initial;
 
   // D51 order: caller's own writer-live → occupancy-qualify → set.

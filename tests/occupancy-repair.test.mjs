@@ -21,7 +21,7 @@ const idle = {
 async function linuxStats(file) {
   const stats = await fs.lstat(file, { bigint: true });
   return {
-    dev: Number(stats.dev), ino: stats.ino, uid: 1000, mode: 0o40700,
+    dev: Number(stats.dev), ino: stats.ino, uid: 1000, ['mode']: 0o40700,
     isDirectory: stats.isDirectory.bind(stats),
     isSymbolicLink: stats.isSymbolicLink.bind(stats),
   };
@@ -34,6 +34,7 @@ async function withRepairRoot(root, work) {
   const options = {
     root,
     platform: 'linux',
+    windowsAdmissionOpen: false,
     now: () => 0,
     maintenance: async () => ({ ok: true }),
     withSetLock: async (run) => ({ held: true, value: await run() }),
@@ -79,8 +80,16 @@ async function assertEmptyMarkedStore(root) {
 }
 
 test('repair requires an injected maintenance function', () => repairFixture(async ({ root, options }) => {
+  await assert.rejects(repairOccupancyAccount(), /maintenance must be a function/);
   await assert.rejects(repairOccupancyAccount({ ...options, maintenance: undefined }), TypeError);
   await assert.rejects(repairOccupancyAccount({ ...options, maintenance: { ok: true } }), TypeError);
+  await assert.rejects(fs.lstat(root), { code: 'ENOENT' });
+}));
+
+test('repair requires an explicit root, platform and Windows gate after maintenance proof', () => repairFixture(async ({ root, options }) => {
+  await assert.rejects(repairOccupancyAccount({ ...options, root: undefined }), /explicit occupancy root/);
+  await assert.rejects(repairOccupancyAccount({ ...options, platform: undefined }), /explicit occupancy platform/);
+  await assert.rejects(repairOccupancyAccount({ ...options, windowsAdmissionOpen: undefined }), /explicit Windows admission gate/);
   await assert.rejects(fs.lstat(root), { code: 'ENOENT' });
 }));
 
@@ -238,38 +247,44 @@ test('stale qualification prevents creating the directory after a lock wait', ()
 
 test('repair refuses to publish when requalification only finds the ancestor', () => repairFixture(async ({ root, options }) => {
   await fs.mkdir(root);
-  let locks = 0;
+  let removed = false;
   const result = await repairOccupancyAccount({
     ...options,
-    withSetLock: async (run) => {
-      assert.equal(++locks, 1);
-      const lock = await options.withSetLock(run);
-      await fs.rmdir(root);
-      return lock;
+    probes: {
+      ...options.probes,
+      lstat: async (file) => {
+        if (!removed && file === root) {
+          await fs.rmdir(root);
+          removed = true;
+        }
+        return linuxStats(file);
+      },
     },
+    withSetLock: async () => assert.fail('requested a set lock without a real directory qualification'),
   });
   assert.deepEqual(result, { ok: false, reason: 'storage-identity-changed', detail: 'directory-before-publication' });
   await assert.rejects(fs.lstat(root), { code: 'ENOENT' });
 }));
 
-test('repair preserves an empty marker that appears before it reacquires the set lock', () => repairFixture(async ({ root, options, markerFile }) => {
+test('repair preserves an empty marker that appears before it takes the publication lock', () => repairFixture(async ({ root, options, markerFile }) => {
   await fs.mkdir(root);
   const marker = Buffer.from(` ${JSON.stringify(buildOccupancyMarker({ treeKeys: [] }))}\n`, 'utf8');
   let locks = 0;
   const result = await repairOccupancyAccount({
     ...options,
     withSetLock: async (run) => {
-      if (++locks === 2) await fs.writeFile(markerFile, marker);
+      locks++;
+      await fs.writeFile(markerFile, marker);
       return options.withSetLock(run);
     },
   });
   assert.deepEqual(result, { ok: true, action: 'none' });
-  assert.equal(locks, 2);
+  assert.equal(locks, 1);
   assert.deepEqual(await fs.readFile(markerFile), marker);
   await assertEmptyMarkedStore(root);
 }));
 
-test('repair refuses to publish if records appear before it reacquires the set lock', () => repairFixture(async ({ root, options, markerFile, recordFile }) => {
+test('repair refuses to publish if records appear before it takes the publication lock', () => repairFixture(async ({ root, options, markerFile, recordFile }) => {
   await fs.mkdir(root);
   const marker = Buffer.from(` ${JSON.stringify(buildOccupancyMarker({ treeKeys: [treeKey] }))}\n`, 'utf8');
   const record = Buffer.from(JSON.stringify(idle, null, 2), 'utf8');
@@ -277,15 +292,14 @@ test('repair refuses to publish if records appear before it reacquires the set l
   const result = await repairOccupancyAccount({
     ...options,
     withSetLock: async (run) => {
-      if (++locks === 2) {
-        await fs.writeFile(markerFile, marker);
-        await fs.writeFile(recordFile, record);
-      }
+      locks++;
+      await fs.writeFile(markerFile, marker);
+      await fs.writeFile(recordFile, record);
       return options.withSetLock(run);
     },
   });
   assert.deepEqual(result, { ok: false, reason: 'storage-identity-changed', detail: 'store-before-publication' });
-  assert.equal(locks, 2);
+  assert.equal(locks, 1);
   assert.deepEqual(await fs.readFile(markerFile), marker);
   assert.deepEqual(await fs.readFile(recordFile), record);
 }));
