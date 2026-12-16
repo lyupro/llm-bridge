@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -200,7 +201,7 @@ export function queryKernelLock({ address, answerTimeoutMs, parseAnswer, connect
 }
 
 export async function acquireKernelLock({
-  address, holder, waitMs, retryMs, answerTimeoutMs, parseAnswer, label,
+  address, holder, waitMs, retryMs, maxRetryMs, answerTimeoutMs, parseAnswer, label,
   createServer = net.createServer, queryHolder = true, retry = true,
 }) {
   const accepted = new Set();
@@ -209,7 +210,11 @@ export async function acquireKernelLock({
     socket.once('close', () => accepted.delete(socket));
     socket.end(`${JSON.stringify(holder)}\n`);
   };
-  const deadline = Date.now() + waitMs;
+  const backoff = maxRetryMs !== undefined;
+  // OW-134 D5: limit contention work and keep wall-clock changes out of the wait budget.
+  const clock = backoff ? () => performance.now() : () => Date.now();
+  const deadline = clock() + waitMs;
+  let pause = backoff ? Math.min(retryMs, maxRetryMs) : retryMs;
 
   for (;;) {
     const server = createServer(onConnection);
@@ -229,9 +234,13 @@ export async function acquireKernelLock({
       await closeQuietly(server);
       if (!error || error.code !== 'EADDRINUSE') throw error;
       if (!retry) break;
-      const remaining = deadline - Date.now();
+      const remaining = deadline - clock();
       if (remaining <= 0) break;
-      await wait(Math.min(retryMs, remaining));
+      await wait(Math.min(pause, remaining));
+      if (backoff) {
+        if (clock() >= deadline) break;
+        pause = Math.min(pause * 2, maxRetryMs);
+      }
     }
   }
 

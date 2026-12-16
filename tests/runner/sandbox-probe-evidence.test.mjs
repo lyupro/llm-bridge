@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sandboxProbeReusable, sandboxProbeSettled } from '../../src/home/lib/runner/sandbox-probe-evidence.mjs';
+import {
+  sandboxProbeInterrupted, sandboxProbeReusable, sandboxProbeSettled,
+} from '../../src/home/lib/runner/sandbox-probe-evidence.mjs';
 
 const attempt = { form: 'flagged', status: 0, marker: true, completion: 'closed' };
 const witness = { status: 'observed', exit: 0, completion: 'closed' };
@@ -21,6 +23,7 @@ for (const completion of ['drained', 'timeout', 'overflow', 'failed', null, 'unk
     test(`${part} completion ${completion} prevents settlement and reuse`, () => {
       assert.equal(sandboxProbeSettled(result), false);
       assert.equal(sandboxProbeReusable(result), false);
+      assert.equal(sandboxProbeInterrupted(result), completion !== null);
     });
   }
 }
@@ -52,6 +55,16 @@ for (const [defect, result] of [
     assert.equal(sandboxProbeReusable(result), false);
   });
 }
+
+test('interruption requires usable attempts and checks every capture that started', () => {
+  for (const result of [null, {}, { attempts: [] }, { attempts: new Array(1) }, { attempts: [null] }]) {
+    assert.equal(sandboxProbeInterrupted(result), true);
+  }
+  assert.equal(sandboxProbeInterrupted({ ...clean, attempts: [attempt, { completion: 'drained' }] }), true);
+  for (const result of [clean, withoutWitness, { ...clean, witness: null }, { ...clean, attempts: [oldAttempt] }]) {
+    assert.equal(sandboxProbeInterrupted(result), false);
+  }
+});
 
 for (const [defect, result] of [
   ['old attempt without completion', { ...clean, attempts: [oldAttempt] }],

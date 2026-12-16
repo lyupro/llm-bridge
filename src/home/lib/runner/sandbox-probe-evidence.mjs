@@ -20,3 +20,15 @@ export function sandboxProbeReusable(result) {
   return attempt.form === 'flagged' && attempt.status === 0 && attempt.marker === true
     && witness?.exit === 0 && ['observed', 'mismatch', 'no-python'].includes(witness.status);
 }
+
+const interrupted = (capture) => typeof capture?.completion === 'string' && capture.completion !== 'closed';
+
+export function sandboxProbeInterrupted(result) {
+  const attempts = result?.attempts;
+  if (!Array.isArray(attempts) || attempts.length === 0) return true;
+  for (const attempt of attempts) {
+    if (!isRecord(attempt) || interrupted(attempt)) return true;
+  }
+  // OW-134 D5: an unstarted witness can prevent reuse without delaying the next live check.
+  return interrupted(result.witness);
+}

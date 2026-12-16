@@ -37,15 +37,15 @@ const live = (retained = {}) => ({ action: 'check', retained });
 test('builders produce complete deterministic records in the two versioned formats', () => {
   assert.deepEqual([SANDBOX_SETUP_FORMAT, SANDBOX_POSITIVE_FORMAT, SANDBOX_SETUP_MAX_BYTES,
     SANDBOX_SETUP_MAX_MODES, SANDBOX_SETUP_COOLDOWN_MS], [1, 1, 65536, 8, 120000]);
-  const pending = { format: 1, setupKey, token, at: iso(now), state: 'pending', retryAt: null, recovery: null, positives: null };
+  const pending = { format: 1, setupKey, token, at: iso(now), state: 'pending', retryAt: null, cooldownReason: null, positives: null };
   assert.deepEqual(pendingSandboxSetup(base), pending);
   assert.deepEqual(ready(), {
     ...pending, state: 'ready', positives: { format: 1, fingerprint, modes: { [modeKey]: observation } },
   });
   assert.deepEqual(ready({ observation: null }), { ...pending, state: 'ready' });
   assert.deepEqual(ready({ fingerprint: missingStamp }), { ...pending, state: 'ready' });
-  assert.deepEqual(cooldown({ recovery: 'future-deadline' }), {
-    ...pending, state: 'cooldown', retryAt: iso(now + 120000), recovery: 'future-deadline',
+  assert.deepEqual(cooldown({ cooldownReason: 'future-deadline' }), {
+    ...pending, state: 'cooldown', retryAt: iso(now + 120000), cooldownReason: 'future-deadline',
   });
   for (const record of [pending, ready(), cooldown()]) {
     assert.deepEqual(read(record), { kind: 'record', record });
@@ -57,7 +57,7 @@ test('builders produce complete deterministic records in the two versioned forma
 test('builders reject invalid arguments with TypeError', () => {
   for (const builder of [pendingSandboxSetup, readySandboxSetup, cooldownSandboxSetup]) {
     for (const invalid of [{ setupKey: 'short' }, { token: '' }, { token: undefined }, { now: '0' },
-      { now: Infinity }, { now: 1e20 }, { recovery: 123 }]) {
+      { now: Infinity }, { now: 1e20 }, { cooldownReason: 123 }]) {
       assert.throws(() => builder({ ...base, modeKey, fingerprint, observation, retryAt: now, ...invalid }), TypeError);
     }
   }
@@ -96,7 +96,8 @@ test('parser refuses malformed headers, other setup keys, unknown states and inv
     [[], 'invalid-record'],
     [{ ...pending, format: 2 }, 'invalid-record'],
     [{ ...pending, token: null }, 'invalid-record'],
-    [{ ...pending, recovery: 3 }, 'invalid-record'],
+    [{ ...pending, cooldownReason: 3 }, 'invalid-record'],
+    [{ ...pending, cooldownReason: undefined }, 'invalid-record'],
     [{ ...pending, positives: undefined }, 'invalid-record'],
     [{ ...pending, setupKey: key(6) }, 'setup-key-mismatch'],
     [{ ...pending, state: 'running' }, 'unknown-state'],
@@ -217,7 +218,7 @@ test('abandoned pending and unreadable bytes start a cooldown from the supplied 
 test('a far-future deadline is repaired once and a second clock shift permits a live check', () => {
   const anchor = decide(read(cooldown({ retryAt: now + 120001 })));
   assert.deepEqual(anchor, { action: 'anchor', reason: 'future-deadline', retryAt: iso(now + 120000) });
-  const repaired = read(cooldown({ retryAt: anchor.retryAt, recovery: anchor.reason }));
+  const repaired = read(cooldown({ retryAt: anchor.retryAt, cooldownReason: anchor.reason }));
   assert.deepEqual(decide(repaired), { action: 'defer', retryAt: anchor.retryAt });
   assert.deepEqual(decide(repaired, { now: now - 1 }), live());
 });

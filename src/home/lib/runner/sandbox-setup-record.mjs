@@ -1,4 +1,6 @@
 /** OW-134 D5: the shared setup record and the decision made while holding its setup lock. */
+import { parseJsonText } from '../json-file.mjs';
+
 export const SANDBOX_SETUP_FORMAT = 1;
 export const SANDBOX_POSITIVE_FORMAT = 1;
 export const SANDBOX_SETUP_MAX_BYTES = 65536;
@@ -14,7 +16,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
 const isKey = (value) => typeof value === 'string' && KEY.test(value);
-const validRecovery = (value) => value === null || nonempty(value);
+const validCooldownReason = (value) => value === null || nonempty(value);
 
 function validTime(value) {
   const date = typeof value === 'string' && ISO_TIME.exec(value);
@@ -64,12 +66,12 @@ const validModes = (modes) => isObject(modes) && Object.entries(modes).every(([k
   isKey(key) && validObservation(observation)
 ));
 
-function makeRecord({ setupKey, token, now, recovery = null }, state) {
-  if (!isKey(setupKey) || !nonempty(token) || !validRecovery(recovery)) {
-    throw new TypeError('Expected a setup key, a token and a valid recovery reason');
+function makeRecord({ setupKey, token, now, cooldownReason = null }, state) {
+  if (!isKey(setupKey) || !nonempty(token) || !validCooldownReason(cooldownReason)) {
+    throw new TypeError('Expected a setup key, a token and a valid cooldown reason');
   }
   const at = isoTime(now);
-  return { format: SANDBOX_SETUP_FORMAT, setupKey, state, token, at, retryAt: null, recovery, positives: null };
+  return { format: SANDBOX_SETUP_FORMAT, setupKey, state, token, at, retryAt: null, cooldownReason, positives: null };
 }
 
 function boundedRecord(record) {
@@ -140,15 +142,15 @@ export function parseSandboxSetup(bytes, setupKey) {
 
   let value;
   try {
-    value = JSON.parse(text);
+    value = parseJsonText('sandbox setup record', text);
   } catch {
     return unreadable('invalid-json');
   }
   if (!isObject(value) || value.format !== SANDBOX_SETUP_FORMAT || !isKey(value.setupKey)
-    || !nonempty(value.token) || !validRecovery(value.recovery) || !Object.hasOwn(value, 'positives')) {
+    || !nonempty(value.token) || !validCooldownReason(value.cooldownReason) || !Object.hasOwn(value, 'positives')) {
     return unreadable('invalid-record');
   }
-  const { format, setupKey: recordKey, state, token, at, retryAt, recovery, positives } = value;
+  const { format, setupKey: recordKey, state, token, at, retryAt, cooldownReason, positives } = value;
   if (recordKey !== setupKey) return unreadable('setup-key-mismatch');
   if (!STATES.has(state)) return unreadable('unknown-state');
   if (!validTime(at) || (state === 'cooldown' ? !validTime(retryAt) : retryAt !== null)) {
@@ -157,7 +159,7 @@ export function parseSandboxSetup(bytes, setupKey) {
   return {
     kind: 'record',
     // D5: optional cache data can expire independently of the coordination state and its deadline.
-    record: { format, setupKey, state, token, at, retryAt, recovery, positives: state === 'ready' ? parsePositives(positives) : null },
+    record: { format, setupKey, state, token, at, retryAt, cooldownReason, positives: state === 'ready' ? parsePositives(positives) : null },
   };
 }
 
@@ -170,7 +172,7 @@ export function decideSandboxSetup({ parsed, now, modeKey, fingerprint, forceLiv
   isoTime(now);
   if (parsed.kind === 'missing') return check();
   if (parsed.kind === 'unreadable') return anchor(parsed.reason, now);
-  const { state, retryAt, recovery, positives } = parsed.record;
+  const { state, retryAt, cooldownReason, positives } = parsed.record;
   // A reader reaches this decision only under the lock, so pending means its writer died.
   if (state === 'pending') return anchor('abandoned-pending', now);
   if (state === 'cooldown') {
@@ -178,7 +180,7 @@ export function decideSandboxSetup({ parsed, now, modeKey, fingerprint, forceLiv
     if (remaining <= 0) return check();
     if (remaining <= SANDBOX_SETUP_COOLDOWN_MS) return { action: 'defer', retryAt };
     // D5 repairs a clock-shifted deadline once so it cannot defer a live check forever.
-    return recovery === 'future-deadline' ? check() : anchor('future-deadline', now);
+    return cooldownReason === 'future-deadline' ? check() : anchor('future-deadline', now);
   }
   if (forceLive || !positives || !sameFingerprint(positives.fingerprint, fingerprint)) return check();
   const observation = Object.hasOwn(positives.modes, modeKey) ? positives.modes[modeKey] : null;

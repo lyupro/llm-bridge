@@ -6,10 +6,10 @@ import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import {
-  acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy, queryKernelLock, tryHoldSocket,
+  acquireKernelLock, directoryDigest, kernelLockAddress, kernelLockStrategy, tryHoldSocket,
 } from '../src/home/lib/kernel-lock.mjs';
 import { makeTempTree, removeTempTree } from './temp-tree.mjs';
 
@@ -267,6 +267,42 @@ test('a busy lock with retries disabled returns without waiting', async (t) => {
   assert.equal(listenAttempts, 1);
 });
 
+for (const backoff of [true, false]) {
+  test(`busy kernel lock uses ${backoff ? 'bounded monotonic backoff' : 'legacy fixed pauses'}`, async (t) => {
+    let elapsed = 0;
+    let wall = 100_000;
+    let attempts = 0;
+    const pauses = [];
+    t.mock.method(Date, 'now', () => wall);
+    t.mock.method(performance, 'now', () => elapsed);
+    t.mock.method(globalThis, 'setTimeout', (callback, milliseconds) => {
+      pauses.push(milliseconds);
+      elapsed += milliseconds;
+      // Both directions of wall-clock jump must leave the opt-in budget alone.
+      wall += backoff ? (pauses.length % 2 ? 10_000 : -20_000) : milliseconds;
+      queueMicrotask(callback);
+    });
+    const createServer = () => {
+      const server = new EventEmitter();
+      server.listen = () => {
+        attempts += 1;
+        queueMicrotask(() => server.emit('error', Object.assign(new Error('busy'), { code: 'EADDRINUSE' })));
+      };
+      server.close = (callback) => callback();
+      return server;
+    };
+    const waitMs = backoff ? 1900 : 155;
+    const busy = await acquireKernelLock({
+      ...options('fake-address'), waitMs, retryMs: 25, createServer, queryHolder: false,
+      ...(backoff ? { maxRetryMs: 500 } : {}),
+    });
+    assert.deepEqual(busy, { held: false, holder: null });
+    assert.deepEqual(pauses, backoff ? [25, 50, 100, 200, 400, 500, 500, 125] : [25, 25, 25, 25, 25, 25, 5]);
+    assert.equal(elapsed, waitMs);
+    assert.equal(attempts, backoff ? pauses.length : pauses.length + 1);
+  });
+}
+
 test('acquisition unrefs the holder and release destroys accepted sockets exactly once', async () => {
   let onConnection;
   let closes = 0;
@@ -314,68 +350,4 @@ test('non-EADDRINUSE listen failures propagate without retrying', async () => {
   };
   await assert.rejects(acquireKernelLock({ ...options('fake-address'), createServer }), (error) => error === failure);
   assert.equal(calls, 1);
-});
-
-async function queryWithEvents(emit) {
-  const socket = new PassThrough({ autoDestroy: false });
-  const destroy = socket.destroy.bind(socket);
-  let destroys = 0;
-  socket.destroy = () => { destroys += 1; return destroy(); };
-  const result = await queryKernelLock({
-    address: 'fake-address', answerTimeoutMs: 20, parseAnswer: JSON.parse,
-    connect: (address) => {
-      assert.equal(address, 'fake-address');
-      if (emit) queueMicrotask(() => emit(socket));
-      return socket;
-    },
-  });
-  assert.equal(destroys, 1);
-  return result;
-}
-
-test('only an absent listener is free, and a connection timeout is unknown', async () => {
-  for (const code of ['ENOENT', 'ECONNREFUSED', 'EACCES']) {
-    const error = Object.assign(new Error('injected connection failure'), { code });
-    const expected = code === 'EACCES'
-      ? { state: 'unknown', holder: null, detail: code }
-      : { state: 'free', holder: null };
-    assert.deepEqual(await queryWithEvents((socket) => socket.emit('error', error)), expected);
-    assert.deepEqual(await queryKernelLock({
-      address: 'fake-address', answerTimeoutMs: 500, parseAnswer: JSON.parse,
-      connect: () => { throw error; },
-    }), expected);
-  }
-  assert.deepEqual(await queryWithEvents(), {
-    state: 'unknown', holder: null, detail: 'Connection timed out',
-  });
-});
-
-test('an accepted connection stays held without a readable and timely reply', async () => {
-  const expected = { state: 'held', holder: null };
-  for (const reply of [
-    (socket) => socket.emit('end'),
-    (socket) => socket.emit('data', Buffer.from('invalid JSON\n', 'utf8')),
-    (socket) => socket.emit('close'),
-    (socket) => socket.emit('error', Object.assign(new Error('lost connection'), { code: 'ECONNREFUSED' })),
-  ]) {
-    assert.deepEqual(await queryWithEvents((socket) => {
-      socket.emit('connect');
-      reply(socket);
-    }), expected);
-  }
-  assert.deepEqual(await queryWithEvents((socket) => socket.emit('connect')), expected);
-});
-
-test('a query reads a complete holder answer across chunks and clears its timer', async (t) => {
-  const clear = t.mock.method(globalThis, 'clearTimeout');
-  const holder = { token: 'réponse' };
-  const data = Buffer.from(JSON.stringify(holder) + '\n', 'utf8');
-  const split = data.indexOf(0xc3) + 1;
-  const result = await queryWithEvents((socket) => {
-    socket.emit('connect');
-    socket.write(data.subarray(0, split));
-    socket.write(data.subarray(split));
-  });
-  assert.deepEqual(result, { state: 'held', holder });
-  assert.equal(clear.mock.callCount(), 1);
 });

@@ -1,0 +1,203 @@
+/** OW-134 D5: coordinates a sandbox check and admission through the account's shared record. */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { writeHomeJsonAtomic } from '../atomic-json.mjs';
+import { resolveSandboxSetupRoot } from '../brand-home.mjs';
+import { createSandboxSetupRootWriter } from '../home-write.mjs';
+import { acquireKernelLock, kernelLockAddress } from '../kernel-lock.mjs';
+import { sandboxSetupFingerprint } from './sandbox-observation.mjs';
+import { sandboxProbeInterrupted, sandboxProbeReusable } from './sandbox-probe-evidence.mjs';
+import {
+  SANDBOX_SETUP_COOLDOWN_MS, SANDBOX_SETUP_MAX_BYTES,
+  cooldownSandboxSetup, decideSandboxSetup, parseSandboxSetup, pendingSandboxSetup, readySandboxSetup,
+} from './sandbox-setup-record.mjs';
+
+const ARTIFACT = 'sandbox-setup';
+const KEY = /^[0-9a-f]{64}$/;
+
+function readRecord(file, setupKey) {
+  let descriptor;
+  try {
+    descriptor = fs.openSync(file, 'r');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return parseSandboxSetup(null, setupKey);
+    throw error;
+  }
+  try {
+    const bytes = Buffer.allocUnsafe(SANDBOX_SETUP_MAX_BYTES + 1);
+    const length = fs.readSync(descriptor, bytes, 0, bytes.length, null);
+    return parseSandboxSetup(bytes.subarray(0, length), setupKey);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+function unchangedFingerprint(before, after) {
+  return ['setupMarker', 'sandboxUsers'].every((name) => {
+    const left = before[name];
+    const right = after[name];
+    return left !== 'missing' && right !== 'missing'
+      && left.size === right.size && left.mtimeMs === right.mtimeMs;
+  });
+}
+
+const skipped = (reason) => ({ state: 'skipped', reason });
+const storageFailed = (error) => ({ state: 'storage-failed', error });
+
+export function runSandboxSetupTransaction(options, { check, admit }) {
+  return transact(options, { check, admit, forceLive: false });
+}
+
+export function refreshSandboxSetupTransaction(options, { check }) {
+  return transact(options, { check, forceLive: true });
+}
+
+async function transact({
+  setupKey, modeKey, codexHome, root, waitMs = 5000, now = Date.now, newToken = randomUUID,
+}, { check, admit, forceLive }) {
+  const address = kernelLockAddress('sandbox-setup', setupKey);
+  if (address === null) return { state: 'unsupported' };
+  if (typeof setupKey !== 'string' || !KEY.test(setupKey)) throw new TypeError('Expected a sandbox setup key');
+  if (!forceLive && (typeof modeKey !== 'string' || !KEY.test(modeKey))) throw new TypeError('Expected a sandbox mode key');
+  if (typeof check !== 'function' || (!forceLive && typeof admit !== 'function')) {
+    throw new TypeError('Expected a check callback and an admit callback for launch');
+  }
+  if (!Number.isFinite(waitMs) || waitMs < 0) throw new TypeError('waitMs must be nonnegative and finite');
+
+  const lock = await acquireKernelLock({
+    address, holder: { pid: process.pid }, waitMs, retryMs: 25, maxRetryMs: 500,
+    queryHolder: false, label: 'sandbox setup lock',
+  });
+  if (!lock.held) return { state: 'contended' };
+  try {
+    const recordRoot = path.resolve(root === undefined ? resolveSandboxSetupRoot() : root);
+    const file = path.join(recordRoot, `${setupKey}.json`);
+    const read = () => readRecord(file, setupKey);
+    const write = (record) => {
+      // The record builder bounds compact JSON. The atomic writer adds indentation on disk.
+      if (Buffer.byteLength(`${JSON.stringify(record, null, 2)}\n`) > SANDBOX_SETUP_MAX_BYTES) {
+        throw new TypeError('Sandbox setup record exceeds the on-disk byte limit');
+      }
+      writeHomeJsonAtomic(createSandboxSetupRootWriter(recordRoot), ARTIFACT, file, record);
+    };
+
+    let decision;
+    let fingerprint;
+    let at;
+    let token;
+    try {
+      const parsed = read();
+      at = now();
+      // A cooldown entry can decide from the record alone until it permits a live check.
+      if (parsed.record?.state !== 'cooldown') fingerprint = sandboxSetupFingerprint(codexHome);
+      decision = decideSandboxSetup({ parsed, now: at, modeKey, fingerprint, forceLive });
+      if (decision.action === 'defer') return { state: 'deferred', retryAt: decision.retryAt };
+      if (decision.action === 'anchor') {
+        const { retryAt, reason } = decision;
+        write(cooldownSandboxSetup({ setupKey, token: newToken(), now: at, retryAt, cooldownReason: reason }));
+        return { state: 'deferred', retryAt, reason };
+      }
+      if (decision.action === 'check') {
+        fingerprint ??= sandboxSetupFingerprint(codexHome);
+        token = newToken();
+        write(pendingSandboxSetup({ setupKey, token, now: at }));
+      }
+    } catch (error) {
+      return storageFailed(error);
+    }
+
+    if (decision.action === 'hit') {
+      const { observation } = decision;
+      const { value } = await admit({ source: 'record', observation });
+      return { state: 'hit', value, observation };
+    }
+
+    return await checkPending({ setupKey, modeKey, codexHome, now, token, fingerprint, retained: decision.retained }, {
+      check, admit, forceLive, read, write,
+    });
+  } finally {
+    await lock.release();
+  }
+}
+
+async function checkPending({
+  setupKey, modeKey, codexHome, now, token, fingerprint, retained,
+}, { check, admit, forceLive, read, write }) {
+  function finish(build, publication) {
+    try {
+      const record = build();
+      const parsed = read();
+      // OW-134 D5: even under the lock an externally replaced record must survive our check.
+      if (parsed.record?.state !== 'pending' || parsed.record.token !== token) return skipped('pending-replaced');
+      write(record);
+      return publication;
+    } catch (error) {
+      return { state: 'failed', error };
+    }
+  }
+
+  function coolDown(cooldownReason) {
+    const at = now();
+    const retryAt = at + SANDBOX_SETUP_COOLDOWN_MS;
+    finish(() => cooldownSandboxSetup({ setupKey, token, now: at, retryAt, cooldownReason }));
+    return new Date(retryAt).toISOString();
+  }
+
+  const ready = ({ observation = null, after = null } = {}) => readySandboxSetup({
+    // The builder requires a digest even when a refresh writes no mode data.
+    setupKey, token, now: now(), modeKey: forceLive ? setupKey : modeKey,
+    fingerprint: after, observation, retained: observation ? retained : {},
+  });
+
+  let result;
+  try {
+    result = await check();
+  } catch (error) {
+    // A failed cooldown write must leave the check's failure visible to the caller.
+    try { coolDown('check-threw'); } catch { /* Preserve the original error. */ }
+    throw error;
+  }
+  const interrupted = forceLive
+    ? !Array.isArray(result) || result.some(sandboxProbeInterrupted)
+    : sandboxProbeInterrupted(result);
+  if (interrupted) return { state: 'interrupted', result, retryAt: coolDown('interrupted') };
+
+  let value;
+  let runFolder;
+  if (!forceLive) {
+    try {
+      ({ runFolder, value } = await admit({ source: 'live', result }));
+    } catch (error) {
+      // An ordinary admission refusal must not look like a check killed in progress.
+      finish(ready);
+      throw error;
+    }
+  }
+
+  let publication;
+  if (forceLive) {
+    publication = finish(ready, skipped('force-live'));
+  } else if (!sandboxProbeReusable(result)) {
+    publication = finish(ready, skipped('probe-not-reusable'));
+  } else if (typeof runFolder !== 'string' || runFolder.trim().length === 0) {
+    publication = finish(ready, skipped('no-run-folder'));
+  } else {
+    try {
+      const after = sandboxSetupFingerprint(codexHome);
+      if (unchangedFingerprint(fingerprint, after)) {
+        publication = finish(() => ready({
+          observation: { outcome: result.outcome, observedAt: new Date(now()).toISOString(), runFolder, witness: result.witness },
+          after,
+        }), { state: 'published' });
+        // OW-134: A clean check must not look abandoned when its positive cannot be published.
+        if (publication.state === 'failed') finish(ready);
+      } else {
+        publication = finish(ready, skipped('fingerprint-changed'));
+      }
+    } catch (error) {
+      publication = finish(ready, { state: 'failed', error });
+    }
+  }
+  return { state: 'checked', result, value, publication };
+}
