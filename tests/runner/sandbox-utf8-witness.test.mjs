@@ -27,7 +27,7 @@ function observe(response, options = {}) {
 
 function assertObservation(result) {
   assert.deepEqual(Object.keys(result).sort(),
-    ['interpreter', 'ms', 'pythonutf8', 'status', 'stderrTail', 'utf8_mode']);
+    ['completion', 'exit', 'interpreter', 'ms', 'pythonutf8', 'status', 'stderrTail', 'utf8_mode']);
   assert.ok(Number.isInteger(result.ms) && result.ms >= 0);
   assert.equal(typeof result.stderrTail, 'string');
   assert.ok(result.stderrTail.length <= 300);
@@ -79,10 +79,10 @@ for (const [name, response, status, pythonutf8, mode, executable] of [
   ['mode zero', { ...success, stdout: output('1', '0') }, 'mismatch', '1', 0, interpreter],
   ['empty variable with mode one', { ...success, stdout: output('', '1') }, 'mismatch', '', 1, interpreter],
   ['wrong variable with mode one', { ...success, stdout: output('0', '1') }, 'mismatch', '0', 1, interpreter],
-  ['marker without Python output', { ...success, stdout: `${marker}1\n` }, 'no-python', '1', null, null],
+  ['marker without Python output', { ...success, stdout: `${marker}1\n` }, 'malformed', '1', null, null],
   ['shell reports Python missing', { status: 1, stdout: `${marker}1\nllm-bridge-sandbox-no-python\n`,
     stderr: 'python was not found' }, 'no-python', '1', null, null],
-  ['timeout result', { ...success, error: { code: 'ETIMEDOUT' } }, 'timeout', null, null, null],
+  ['timeout result', { ...success, error: { code: 'ETIMEDOUT' }, completion: 'timeout' }, 'timeout', null, null, null],
   ['missing marker', { ...success, stdout: `1\n${interpreter}\n` }, 'malformed', null, null, null],
   ['two markers', { ...success, stdout: output() + output() }, 'malformed', null, null, null],
   ['non-numeric mode', { ...success, stdout: output('1', 'unknown') }, 'malformed', '1', null, null],
@@ -98,10 +98,22 @@ for (const [name, response, status, pythonutf8, mode, executable] of [
     assert.equal(calls.length, 1);
     assertObservation(result);
     assert.equal(result.status, status);
+    assert.equal(result.exit, response.status ?? null);
+    assert.equal(result.completion, response.completion ?? null);
     assert.equal(result.pythonutf8, pythonutf8);
     assert.equal(result.utf8_mode, mode);
     assert.equal(result.interpreter, executable);
     assert.equal(result.stderrTail, String(response.stderr ?? '').slice(-300));
+  });
+}
+
+for (const exit of [0, 1, null]) {
+  test(`matching output keeps the same status with child exit ${exit}`, async () => {
+    const { result } = await observe({ ...success, status: exit, completion: 'closed' });
+    assertObservation(result);
+    assert.equal(result.status, 'observed');
+    assert.equal(result.exit, exit);
+    assert.equal(result.completion, 'closed');
   });
 }
 
@@ -125,7 +137,7 @@ test('a thrown spawn error keeps only the last 300 stderr characters', async () 
 
 test('Linux skips without invoking run or validating an unused agent', async () => {
   const { result, calls } = await observe(success, { platform: 'linux', agent: 'codex-unknown' });
-  assert.deepEqual(result, { status: 'skipped' });
+  assert.deepEqual(result, { status: 'skipped', exit: null, completion: null });
   assert.equal(calls.length, 0);
 });
 
@@ -139,6 +151,8 @@ test('a Codex executable unsafe for cmd.exe is malformed without spawning', asyn
   });
   assertObservation(result);
   assert.equal(result.status, 'malformed');
+  assert.equal(result.exit, null);
+  assert.equal(result.completion, null);
   assert.equal(calls.length, 0);
 });
 
@@ -168,7 +182,7 @@ test('an alive probe awaits liveness before calling the witness with the same ru
     assert.equal(result.outcome, 'alive');
     assert.equal(result.reason, 'The Codex sandbox started a process.');
     assert.equal(result.attempts.length, 1);
-    assert.deepEqual(result.attempts[0], { form: 'flagged', status: 0, marker: true,
+    assert.deepEqual(result.attempts[0], { form: 'flagged', status: 0, marker: true, completion: null,
       ms: result.attempts[0].ms, stderrTail: '' });
     assert.ok(Number.isInteger(result.attempts[0].ms) && result.attempts[0].ms >= 0);
   });

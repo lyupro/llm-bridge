@@ -75,7 +75,7 @@ export async function probeSandbox({
     });
     const marker = String(result.stdout ?? '').includes(SANDBOX_PROBE_MARKER);
     attempts.push({
-      form, status: result.status ?? null, marker,
+      form, status: result.status ?? null, marker, completion: result.completion ?? null,
       ms: Math.round(performance.now() - started),
       // D2: stderr is evidence for the operator, never input to the verdict.
       stderrTail: String(result.stderr ?? '').slice(-300),

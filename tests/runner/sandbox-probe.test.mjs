@@ -15,7 +15,7 @@ const repo = 'C:\\repository with spaces & punctuation';
 const codex = { executable: '//fixture/share/fake bin/codex.cmd', versionLine: 'codex-cli fixture' };
 const success = { status: 0, stdout: `${MARKER}\r\n` };
 const failure = { status: 1 };
-const version = { status: 0, stdout: 'codex-cli fixture' };
+const version = { status: 0, stdout: 'codex-cli fixture', completion: 'closed' };
 const now = new Date(2026, 9, 10, 12);
 const locked = 'runtime read/execute validation failed: C:\\Codex\\runtimes\\file.dll: '
   + 'open ACL target for root-only update: C:\\Codex\\runtimes\\file.dll (os error 32)';
@@ -55,7 +55,7 @@ function assertAttempts(result, calls, forms) {
   assert.deepEqual(result.attempts.map(({ form }) => form), forms);
   assert.deepEqual(calls.map(({ form }) => form), forms);
   for (const attempt of result.attempts) {
-    assert.deepEqual(Object.keys(attempt).sort(), ['form', 'marker', 'ms', 'status', 'stderrTail']);
+    assert.deepEqual(Object.keys(attempt).sort(), ['completion', 'form', 'marker', 'ms', 'status', 'stderrTail']);
     assert.equal(typeof attempt.marker, 'boolean');
     assert.ok(Number.isFinite(attempt.ms) && attempt.ms >= 0);
     assert.equal(typeof attempt.stderrTail, 'string');
@@ -111,8 +111,8 @@ test('two failed sandbox forms and a live CLI prove dead, with the supplied time
   assert.equal(result.outcome, 'dead');
   assert.match(result.reason, /cannot start a process/);
   assertAttempts(result, calls, ['flagged', 'control', 'version']);
-  assert.deepEqual(result.attempts.map(({ status, marker }) => [status, marker]),
-    [[1, false], [1, false], [0, false]]);
+  assert.deepEqual(result.attempts.map(({ status, marker, completion }) => [status, marker, completion]),
+    [[1, false, null], [1, false, null], [0, false, 'closed']]);
   assert.deepEqual(calls[1].args, ['/d', '/s', '/c', `""${codex.executable}" sandbox -- cmd /d /c echo ${MARKER}"`]);
   assert.deepEqual(calls[2].args, ['/d', '/s', '/c', `""${codex.executable}" --version"`]);
   for (const call of calls) {

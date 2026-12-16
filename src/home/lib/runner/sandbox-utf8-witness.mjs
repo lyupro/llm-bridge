@@ -24,10 +24,10 @@ export async function witnessSandboxUtf8({
     throw new TypeError('witnessSandboxUtf8 requires the Codex identity from the availability check');
   }
   // Only Windows has live evidence for this defect; other platforms are not judged.
-  if (platform !== 'win32') return { status: 'skipped' };
+  if (platform !== 'win32') return { status: 'skipped', exit: null, completion: null };
   const started = performance.now();
   const observation = { status: 'malformed', pythonutf8: null, utf8_mode: null,
-    interpreter: null, ms: 0, stderrTail: '' };
+    interpreter: null, ms: 0, stderrTail: '', exit: null, completion: null };
   try {
     const args = ['sandbox', ...runSandboxArgs(platform), '-c', `sandbox_mode=${sandboxModeFor(agent)}`,
       '--', 'powershell.exe', '-NoProfile', '-Command', SCRIPT];
@@ -36,6 +36,8 @@ export async function witnessSandboxUtf8({
     const result = await run(spec.command, spec.args, {
       ...spec.options, cwd: repo, encoding: 'utf8', timeout: timeoutMs,
     });
+    observation.exit = result.status ?? null;
+    observation.completion = result.completion ?? null;
     observation.stderrTail = String(result.stderr ?? '').slice(-300);
     if (result.error || result.signal) {
       observation.status = result.error?.code === 'ETIMEDOUT' ? 'timeout' : 'malformed';
@@ -46,7 +48,8 @@ export async function witnessSandboxUtf8({
     if (markers.length !== 1) return observation;
     observation.pythonutf8 = markers[0].slice(MARKER.length);
     const output = lines.slice(lines.indexOf(markers[0]) + 1);
-    if (!output.length || output.includes(NO_PYTHON)) {
+    // OW-134 D4: only the explicit marker proves Python was unavailable.
+    if (output.includes(NO_PYTHON)) {
       observation.status = 'no-python';
       return observation;
     }

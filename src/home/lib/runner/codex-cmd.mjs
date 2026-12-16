@@ -93,7 +93,13 @@ export function spawnCaptured(command, args, options) {
         child.stderr.destroy();
         child.unref();
       }
-      resolve({ status, signal, error, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8') });
+      // OW-134 D4: keep deadline and overflow evidence even if a later pipe error settles capture.
+      let completion = 'closed';
+      if (captureError?.code === 'ETIMEDOUT') completion = 'timeout';
+      else if (captureError) completion = 'overflow';
+      else if (error) completion = 'failed';
+      else if (destroyStreams) completion = 'drained';
+      resolve({ status, signal, error, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), completion });
     };
     const stop = () => {
       if (stopped) return;
