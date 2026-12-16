@@ -42,7 +42,7 @@ export const RULES = Object.freeze({
   'arbiter-prose-address': Object.freeze({
     phases: DEFAULT,
     when: 'always',
-    rule: 'Write prose code addresses as repository-relative path:line or path:line-line, including quoted addresses.',
+    rule: 'Write prose code addresses as repository-relative path:line or path:line-line, including quoted addresses. Put an address whose path contains a space in backticks.',
     message: ({ field, label }) => `${field} ${JSON.stringify(label)}: use a repository-relative path:line or path:line-line address.`,
     data: Object.freeze(['field', 'label']),
   }),
