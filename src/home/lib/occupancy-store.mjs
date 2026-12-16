@@ -4,6 +4,7 @@ import path from 'node:path';
 import { classifyHomePath } from './home-registry.mjs';
 import { readJsonFile } from './json-file.mjs';
 import {
+  OCCUPANCY_EVIDENCE_FILE,
   OCCUPANCY_MARKER_FILE,
   occupancySetDigest,
   validateOccupancyMarker,
@@ -39,11 +40,11 @@ export async function readOccupancyStore({ root }) {
 
   const treeKeys = [];
   let markerPresent = false;
-  let temporaryCount = 0;
+  let ignoredCount = 0;
   for (const entry of entries) {
     const artifact = classifyHomePath(entry, { rootKind: 'occupancy' });
-    if (artifact?.role === 'atomic-temporary') {
-      temporaryCount += 1;
+    if (artifact?.role === 'atomic-temporary' || entry === OCCUPANCY_EVIDENCE_FILE) {
+      ignoredCount += 1;
     } else if (artifact?.role !== 'primary') {
       store.problems.push({ entry, reason: 'unknown-entry' });
     } else if (entry === OCCUPANCY_MARKER_FILE) {
@@ -70,7 +71,7 @@ export async function readOccupancyStore({ root }) {
   }
 
   if (store.problems.length === 0) {
-    store.status = entries.length === temporaryCount ? 'empty' : 'consistent';
+    store.status = entries.length === ignoredCount ? 'empty' : 'consistent';
   }
   return store;
 }

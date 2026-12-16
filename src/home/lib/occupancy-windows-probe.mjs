@@ -1,4 +1,5 @@
 /** Collects the raw Windows facts that OW-098 D45 judges the occupancy store by. */
+import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { parseJsonText } from './json-file.mjs';
 import { isWindowsDrivePath } from './occupancy-chain.mjs';
@@ -80,6 +81,7 @@ $ascii = foreach ($part in ($json -csplit '([^\x00-\x7f])')) {
 -join $ascii
 `;
 const ENCODED_SCRIPT = Buffer.from(SCRIPT, 'utf16le').toString('base64');
+export const WINDOWS_OCCUPANCY_PROBE_SCRIPT_DIGEST = createHash('sha256').update(SCRIPT, 'utf8').digest('hex');
 
 function unverified(detail) {
   return { ok: false, reason: 'storage-unverified', detail };

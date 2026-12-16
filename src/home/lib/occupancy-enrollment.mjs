@@ -4,6 +4,7 @@ import {
   buildOccupancyMarker,
   OCCUPANCY_FORMAT_VERSION,
   OCCUPANCY_MARKER_FILE,
+  OCCUPANCY_RECORD_FORMAT,
   occupancyRecordFile,
   validateOccupancyRecord,
 } from './occupancy-format.mjs';
@@ -19,7 +20,7 @@ export async function enrollOccupancyTree(qualification, treeKey, {
     if (verdict !== 'new-tree') return { ok: false, reason: verdict, ...details };
 
     const record = {
-      format: 'llm-bridge-occupancy-record', version: OCCUPANCY_FORMAT_VERSION, treeKey, state: 'idle', since,
+      format: OCCUPANCY_RECORD_FORMAT, version: OCCUPANCY_FORMAT_VERSION, treeKey, state: 'idle', since,
     };
     const validation = validateOccupancyRecord(record, { treeKey });
     if (!validation.ok) throw new TypeError(`Invalid occupancy record: ${validation.reason}`);

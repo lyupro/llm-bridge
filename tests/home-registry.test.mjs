@@ -14,7 +14,7 @@ import {
   RECIPIENT_HOMES_DIR,
 } from '../src/home/lib/home-registry.mjs';
 import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
-import { OCCUPANCY_MARKER_FILE, occupancyRecordFile } from '../src/home/lib/occupancy-format.mjs';
+import { OCCUPANCY_EVIDENCE_FILE, OCCUPANCY_MARKER_FILE, occupancyRecordFile } from '../src/home/lib/occupancy-format.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 
 const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', 'copy-temporary', 'pid-temporary'];
@@ -27,7 +27,7 @@ function samples(entry) {
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
   }
-  if (entry.id === 'occupancy') return [OCCUPANCY_MARKER_FILE, occupancyRecordFile('a'.repeat(64))];
+  if (entry.id === 'occupancy') return [OCCUPANCY_MARKER_FILE, OCCUPANCY_EVIDENCE_FILE, occupancyRecordFile('a'.repeat(64))];
   if (Array.isArray(entry.primary)) return entry.primary;
   return [`${entry.primary.dir}/${'a'.repeat(32)}.json`];
 }

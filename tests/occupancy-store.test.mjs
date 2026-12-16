@@ -5,10 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildOccupancyMarker,
+  OCCUPANCY_EVIDENCE_FILE,
   OCCUPANCY_FORMAT_VERSION,
   OCCUPANCY_MARKER_FILE,
   occupancyRecordFile,
 } from '../src/home/lib/occupancy-format.mjs';
+import { buildOccupancyEvidence } from '../src/home/lib/occupancy-evidence.mjs';
 import { decideTreeAdmission, readOccupancyStore } from '../src/home/lib/occupancy-store.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 
@@ -86,6 +88,46 @@ test('a matching three-record store admits enrolled and new trees and ignores wr
     record: recordFor(treeKeys[0]),
   });
   assert.deepEqual(decideTreeAdmission(store, newTreeKey), { verdict: 'new-tree' });
+});
+
+test('valid and corrupt evidence stay outside the occupancy set and are never opened', async (t) => {
+  const { root: consistent } = makeConsistentStore();
+  const { root: inconsistent, markerPath } = makeConsistentStore();
+  writeJson(markerPath, buildOccupancyMarker({ treeKeys: [] }));
+  const empty = makeTempTree('occupancy-store-evidence-only-');
+  const lstat = t.mock.method(fsp, 'lstat');
+
+  const drive = 'C:\\';
+  const evidence = buildOccupancyEvidence({
+    platform: 'win32',
+    root: drive,
+    account: { username: 'SYSTEM', homedir: 'C:\\Windows\\System32\\config\\systemprofile' },
+    chain: [{ path: drive, dev: '42', ino: '1' }],
+    facts: {
+      requested: drive,
+      userSid: 'S-1-5-18',
+      components: [{ path: drive, attributes: 16, sddl: 'O:SYD:(A;;FA;;;SY)' }],
+      disk: { fileSystem: 'NTFS', driveType: 3, volumeSerial: '0000002A' },
+      shellFolders: {},
+      syncRoots: [],
+      profile: { roaming: false, status: 0 },
+    },
+    scriptDigest: 'a'.repeat(64),
+    bootTimeMs: 1_798_000_000_000,
+    issuedAtMs: 1_798_000_060_000,
+  });
+
+  for (const [root, status] of [[consistent, 'consistent'], [inconsistent, 'inconsistent'], [empty, 'empty']]) {
+    const baseline = await readOccupancyStore({ root });
+    assert.equal(baseline.status, status);
+    const file = path.join(root, OCCUPANCY_EVIDENCE_FILE);
+    fs.writeFileSync(file + '.' + temporaryId + '.tmp', '{', 'utf8');
+    for (const content of [JSON.stringify(evidence), '{']) {
+      fs.writeFileSync(file, content, 'utf8');
+      assert.deepEqual(await readOccupancyStore({ root }), baseline);
+    }
+    assert.ok(lstat.mock.calls.every(({ arguments: [entry] }) => entry !== file));
+  }
 });
 
 const damagedStores = [

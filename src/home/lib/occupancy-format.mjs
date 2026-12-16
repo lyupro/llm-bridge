@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 
 export const OCCUPANCY_FORMAT_VERSION = 1;
 export const OCCUPANCY_MARKER_FILE = 'marker.json';
+export const OCCUPANCY_EVIDENCE_FILE = 'storage-evidence.json';
+export const OCCUPANCY_RECORD_FORMAT = 'llm-bridge-occupancy-record';
 export const OCCUPANCY_STATES = Object.freeze(['idle', 'pending', 'active']);
 export const OCCUPANCY_INVALID_REASONS = Object.freeze([
   'not-object', 'wrong-format', 'unknown-version', 'bad-count', 'bad-digest',
@@ -10,7 +12,6 @@ export const OCCUPANCY_INVALID_REASONS = Object.freeze([
 ]);
 
 const MARKER_FORMAT = 'llm-bridge-occupancy-marker';
-const RECORD_FORMAT = 'llm-bridge-occupancy-record';
 const COMMON_FIELDS = Object.freeze(['format', 'version', 'treeKey', 'state', 'since']);
 const PENDING_FIELDS = Object.freeze([...COMMON_FIELDS, 'runDir', 'runId', 'token', 'launcher']);
 const RECORD_FIELDS = Object.freeze({
@@ -120,7 +121,7 @@ function processProblem(value) {
 }
 
 export function validateOccupancyRecord(value, { treeKey }) {
-  const header = headerProblem(value, RECORD_FORMAT);
+  const header = headerProblem(value, OCCUPANCY_RECORD_FORMAT);
   if (header) return invalid(header);
   if (!Object.hasOwn(value, 'treeKey') || value.treeKey !== treeKey || !isOccupancyTreeKey(treeKey)) {
     return invalid('key-mismatch');

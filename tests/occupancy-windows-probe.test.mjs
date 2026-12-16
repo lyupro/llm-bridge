@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { probeWindowsStorage } from '../src/home/lib/occupancy-windows-probe.mjs';
+import { probeWindowsStorage, WINDOWS_OCCUPANCY_PROBE_SCRIPT_DIGEST } from '../src/home/lib/occupancy-windows-probe.mjs';
 
 const ENV = { SystemRoot: 'D:\\Windows' };
 const DIRECTORY = "C:\\Users\\O'Neil [é]\\occupancy";
@@ -62,6 +63,7 @@ test('passes the requested path only through the child environment and uses a CL
         env: { ...ENV, LLM_BRIDGE_OCCUPANCY_PATH: DIRECTORY },
       });
       const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+      assert.equal(WINDOWS_OCCUPANCY_PROBE_SCRIPT_DIGEST, createHash('sha256').update(script, 'utf8').digest('hex'));
       assert.ok(script.includes('$env:LLM_BRIDGE_OCCUPANCY_PATH'));
       assert.ok(!script.includes(DIRECTORY));
       assert.ok(!script.includes("O'Neil"));

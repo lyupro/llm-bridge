@@ -10,7 +10,9 @@
  */
 import path from 'node:path';
 import { LAUNCH_ADMISSION_NAME } from './launch-admission-format.mjs';
-import { isOccupancyTreeKey, OCCUPANCY_MARKER_FILE, occupancyRecordFile } from './occupancy-format.mjs';
+import {
+  isOccupancyTreeKey, OCCUPANCY_EVIDENCE_FILE, OCCUPANCY_MARKER_FILE, occupancyRecordFile,
+} from './occupancy-format.mjs';
 
 // Plan_85 D14: each canonical generation has one managed rules file alongside Codex data.
 export const RECIPIENT_HOMES_DIR = 'recipient';
@@ -24,7 +26,9 @@ const SANDBOX_OBSERVATIONS_DIR = `state/${SANDBOX_OBSERVATIONS_DIRNAME}`;
 
 function isOccupancyPrimary(name) {
   const treeKey = path.posix.parse(name).name;
+  // D50 ships this name with the first store release because older readers block every writer on unknown-entry.
   return name === OCCUPANCY_MARKER_FILE
+    || name === OCCUPANCY_EVIDENCE_FILE
     || (isOccupancyTreeKey(treeKey) && name === occupancyRecordFile(treeKey));
 }
 
