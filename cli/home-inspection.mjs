@@ -27,6 +27,7 @@ function knownDirectories(imageMembers) {
     }
   };
   for (const artifact of HOME_ARTIFACTS) {
+    if (artifact.rootKind !== 'brand') continue;
     if (Array.isArray(artifact.primary)) {
       for (const relative of artifact.primary) addAncestors(relative);
     } else if (typeof artifact.primary.dir === 'string') {

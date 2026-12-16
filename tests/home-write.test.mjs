@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { LAUNCH_ADMISSION_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
 import { launchAdmissionRecordName } from '../src/home/lib/launch-admission-format.mjs';
-import { createHomeWriter } from '../src/home/lib/home-write.mjs';
+import { createHomeWriter, createSandboxSetupRootWriter } from '../src/home/lib/home-write.mjs';
+import { HOME_ARTIFACTS } from '../src/home/lib/home-registry.mjs';
 import { makeTempTree, removeTempTree } from './temp-tree.mjs';
 
 function isRegistryError(error, id, absolutePath) {
@@ -21,6 +22,35 @@ function dotTemporary(absolutePath) {
     `.${path.basename(absolutePath)}.${randomUUID()}.tmp`,
   );
 }
+
+test('sandbox setup and brand writers refuse each other’s ids before mkdir', () => {
+  const tree = makeTempTree('sandbox-setup-writer-');
+  const home = path.join(tree, 'home');
+  const root = path.join(home, 'state', 'sandbox-setup');
+  const file = path.join(root, `${'b'.repeat(64)}.json`);
+  const brand = createHomeWriter({ root: home });
+  const setup = createSandboxSetupRootWriter(root);
+  const refused = { code: 'EHOMEREGISTRY' };
+
+  assert.throws(() => brand.mkdirSync('sandbox-setup', home), refused);
+  assert.throws(() => brand.mkdir('sandbox-setup', root), refused);
+  assert.throws(() => brand.assertArtifact('sandbox-setup', file), refused);
+  for (const { id, rootKind } of HOME_ARTIFACTS) {
+    if (rootKind !== 'brand') continue;
+    assert.throws(() => setup.mkdirSync(id, root), refused);
+    assert.throws(() => setup.assertArtifact(id, file), refused);
+  }
+  assert.throws(() => setup.mkdir('sandbox-setup', home), refused);
+  assert.throws(() => setup.mkdirSync('sandbox-setup', path.join(root, 'nested')), refused);
+  assert.throws(() => setup.assertArtifact('sandbox-setup', path.join(home, path.basename(file))), refused);
+  assert.equal(fs.existsSync(home), false);
+
+  const side = `${file}.${randomUUID()}.tmp`;
+  setup.mkdirSync('sandbox-setup', root);
+  setup.writeFileSync('sandbox-setup', side, 'shared');
+  setup.renameSync('sandbox-setup', side, file);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'shared');
+});
 
 test('admission writes are inventoried and confined to their registered paths', async () => {
   const { module, artifact, sinks } = LAUNCH_ADMISSION_HOME_WRITES;

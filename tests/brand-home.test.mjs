@@ -12,12 +12,37 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brandStateDir, resolveBrandHome } from '../src/home/lib/brand-home.mjs';
+import { brandStateDir, resolveAccountStateDir, resolveBrandHome, resolveSandboxSetupRoot } from '../src/home/lib/brand-home.mjs';
 import { ENV_KEYS } from '../src/home/lib/package-identity.mjs';
+import { makeTempTree } from './temp-tree.mjs';
 
 test('brandStateDir is the shared state path resolver', () => {
   const root = path.join(os.tmpdir(), 'brand-state-dir');
   assert.equal(brandStateDir(root), resolveBrandHome({ env: { LLM_BRIDGE_HOME: root } }).stateDir);
+});
+
+test('the account root is lazy and ignores LLM_BRIDGE_HOME', (t) => {
+  const profile = makeTempTree('account-state-profile-');
+  const userInfo = t.mock.method(os, 'userInfo', () => ({ homedir: profile }));
+  const override = path.join(profile, 'relocated');
+  const expected = path.join(profile, '.lyupro', '.llm-bridge', 'state', 'sandbox-setup');
+  const saved = process.env[ENV_KEYS.home];
+  t.after(() => {
+    if (saved === undefined) delete process.env[ENV_KEYS.home];
+    else process.env[ENV_KEYS.home] = saved;
+  });
+  delete process.env[ENV_KEYS.home];
+  assert.equal(resolveSandboxSetupRoot(), expected);
+  process.env[ENV_KEYS.home] = override;
+  assert.equal(resolveBrandHome().root, override);
+  assert.equal(resolveSandboxSetupRoot(), expected);
+
+  const injected = path.join(profile, 'injected');
+  const state = path.join(injected, '.lyupro', '.llm-bridge', 'state');
+  assert.equal(resolveSandboxSetupRoot({ userHomedir: injected }), path.join(state, 'sandbox-setup'));
+  assert.equal(resolveAccountStateDir('other', { userHomedir: injected }), path.join(state, 'other'));
+  assert.equal(userInfo.mock.callCount(), 2);
+  assert.equal(fs.existsSync(expected), false);
 });
 
 test('brand home reports whether its root came from the environment or the default', () => {

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { inspectHome } from '../../cli/home-inspection.mjs';
+import { planHomeRemoval } from '../../cli/removal-plan.mjs';
+import { resolveBrandHome, resolveSandboxSetupRoot } from '../../src/home/lib/brand-home.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const UUID = '12345678-1234-4123-8123-123456789abc';
@@ -20,6 +22,49 @@ function write(root, relative, content = 'fixture') {
   fs.writeFileSync(filename, content);
   return filename;
 }
+
+test('the account sandbox directory is unknown as a whole to brand-home inspection', (t) => {
+  const root = tree(t);
+  const name = `${'a'.repeat(64)}.json`;
+  write(root, name);
+  write(root, `state/sandbox-setup/${name}`);
+  const trace = journal(root);
+  const result = inspectHome(root, trace);
+  assert.deepEqual(result.files, []);
+  assert.deepEqual(result.unknown, [
+    { relative: name, kind: 'file' },
+    { relative: 'state/sandbox-setup', kind: 'directory' },
+  ]);
+  assert.deepEqual(result.directories, [{ relative: 'state' }]);
+  assert.equal(trace.calls.some(({ operation, relative }) => (
+    operation === 'readdir' && relative === 'state/sandbox-setup'
+  )), false);
+});
+
+test('default-home uninstall and purge keep the account sandbox directory and its files', (t) => {
+  const profile = tree(t);
+  const { root } = resolveBrandHome({ homedir: profile, env: {} });
+  const shared = resolveSandboxSetupRoot({ userHomedir: profile });
+  const relative = 'state/sandbox-setup';
+  const name = `${'b'.repeat(64)}.json`;
+  assert.equal(shared, path.join(root, relative));
+  const primary = write(root, `${relative}/${name}`);
+  const temporary = write(root, `${relative}/${name}.${UUID}.tmp`);
+
+  for (const command of ['uninstall', 'purge']) {
+    const result = planHomeRemoval({ command, inspection: inspectHome(root), recordState: 'missing',
+      imageMembers: [], imageEvidence: new Map(), imagePolicy: { remove: true, reason: 'last owner' } });
+    assert.deepEqual(result.rows.filter((row) => row.relative.startsWith(relative)), [
+      { relative, id: null, role: null, removal: null, action: 'keep', reason: 'unknown directory' },
+    ]);
+    assert.equal(result.directories.some((entry) => entry.relative.startsWith(relative)), false);
+    assert.equal(result.directories.find((entry) => entry.relative === 'state').action,
+      command === 'purge' ? 'remove-if-empty' : 'keep');
+    assert.equal(result.blocked, false);
+    assert.equal(fs.readFileSync(primary, 'utf8'), 'fixture');
+    assert.equal(fs.readFileSync(temporary, 'utf8'), 'fixture');
+  }
+});
 
 function journal(root) {
   const calls = [];

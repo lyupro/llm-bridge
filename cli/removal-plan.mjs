@@ -119,6 +119,7 @@ export function planHomeFiles({ command, inspection, imageMembers, imageEvidence
 
   const expected = new Set(imageMembers);
   for (const artifact of HOME_ARTIFACTS) {
+    if (artifact.rootKind !== 'brand') continue;
     if (artifact.id === 'install-image' || artifact.id === 'install-record') continue;
     if (Array.isArray(artifact.primary)) {
       for (const relative of artifact.primary) expected.add(relative);

@@ -128,6 +128,14 @@ const entries = [
     sides: ['atomic-temporary'], // OW-134 D2 uses a kernel lock with no side file.
   },
   {
+    id: 'sandbox-setup',
+    rootKind: 'sandbox-setup', // OW-134 D5: paths are relative to the OS-profile sandbox setup root.
+    removal: 'preserved',
+    consequence: 'Losing the record costs one live sandbox check.',
+    primary: { dir: '', pattern: /^[0-9a-f]{64}\.json$/ },
+    sides: ['atomic-temporary'],
+  },
+  {
     id: 'recipient-rules',
     removal: 'purge-only',
     consequence: 'Carded Codex-window launches stay refused until the recipient home is prepared again.',
@@ -167,6 +175,7 @@ const entries = [
 ];
 
 export const HOME_ARTIFACTS = Object.freeze(entries.map((entry) => Object.freeze({
+  rootKind: 'brand',
   ...entry,
   primary: Array.isArray(entry.primary)
     ? Object.freeze([...entry.primary])
@@ -240,20 +249,21 @@ function sideMatches(entry, relativePath) {
   return null;
 }
 
-export function classifyHomePath(relativePath, { imageMembers } = {}) {
+export function classifyHomePath(relativePath, { imageMembers, rootKind = 'brand' } = {}) {
   if (!validRelativePath(relativePath)) return null;
-  const images = imagePathSet(imageMembers);
 
   for (const entry of HOME_ARTIFACTS) {
-    if (entry.id === 'install-image') continue;
+    if (entry.rootKind !== rootKind || entry.id === 'install-image') continue;
     if (primaryMatches(entry, relativePath)) return { id: entry.id, role: 'primary' };
   }
   for (const entry of HOME_ARTIFACTS) {
-    if (entry.id === 'install-image') continue;
+    if (entry.rootKind !== rootKind || entry.id === 'install-image') continue;
     const role = sideMatches(entry, relativePath);
     if (role) return { id: entry.id, role };
   }
 
+  if (rootKind !== 'brand') return null;
+  const images = imagePathSet(imageMembers);
   if (images.has(relativePath)) return { id: 'install-image', role: 'primary' };
   const imageArtifact = artifactsById.get('install-image');
   const role = sideMatches({ ...imageArtifact, primary: [...images] }, relativePath);
@@ -275,6 +285,7 @@ export function directoryArtifact(relativeDirectory, { imageMembers } = {}) {
     return 'install-image';
   }
   for (const entry of HOME_ARTIFACTS) {
+    if (entry.rootKind !== 'brand') continue;
     const containsArtifact = Array.isArray(entry.primary)
       ? entry.primary.some((primary) => primary.startsWith(prefix))
       : entry.primary.dir === relativeDirectory || entry.primary.dir?.startsWith(prefix);

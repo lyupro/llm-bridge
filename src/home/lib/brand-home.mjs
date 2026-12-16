@@ -34,6 +34,15 @@ export function resolveBrandHome({ homedir = os.homedir(), env = process.env } =
   };
 }
 
+// OW-134 D5: all bridge homes for the OS account share the same Codex setup state.
+export function resolveAccountStateDir(leaf, { userHomedir = os.userInfo().homedir } = {}) {
+  return path.resolve(userHomedir, '.lyupro', HOME_DIR_NAME, 'state', leaf);
+}
+
+export function resolveSandboxSetupRoot(options) {
+  return resolveAccountStateDir('sandbox-setup', options);
+}
+
 /**
  * Resolved once per process, deliberately: a run reads its configuration in the launcher and must
  * not see the answer change underneath it. Code that needs the answer for another home — a test, an
