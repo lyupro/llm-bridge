@@ -29,6 +29,8 @@ import { spawnSync } from 'node:child_process';
 import { ISOLATED_ROOTS } from './isolated-roots.mjs';
 import { auditWrites } from './home-write-audit.mjs';
 import { HOME_WRITE_INVENTORY } from './home-write-inventory.mjs';
+import { auditTestLaunches } from './account-root-guard/launch-audit.mjs';
+import { PENDING_LAUNCHES, LAUNCH_EXEMPTIONS } from './account-root-guard/pending-launches.mjs';
 import { readmeText, suiteCountMismatch } from './suite-count.mjs';
 import { testRunnerArguments } from './test-concurrency.mjs';
 import { snapshotRoot, addedEntries } from './root-guard/root-entries.mjs';
@@ -110,6 +112,15 @@ const { violations } = auditWrites({ repositoryRoot, inventory: HOME_WRITE_INVEN
 if (violations.length) {
   for (const { module, sink, problem } of violations) {
     process.stderr.write(`run-tests: home-write audit: ${module} ${sink} — ${problem}\n`);
+  }
+  process.exit(2);
+}
+
+// OW-098 D47 applies even when the caller selects only one test file.
+const launches = auditTestLaunches({ repositoryRoot, pending: PENDING_LAUNCHES, exemptions: LAUNCH_EXEMPTIONS });
+if (launches.violations.length) {
+  for (const { file, line, reason } of launches.violations) {
+    process.stderr.write(`run-tests: account-root launch audit: ${file}:${line} — ${reason}. Use isolatedNodeArgs from tests/account-root/launch.mjs or update a stale entry.\n`);
   }
   process.exit(2);
 }
