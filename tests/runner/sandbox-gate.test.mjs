@@ -3,6 +3,7 @@ import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,7 +34,7 @@ function fixture(t, scenario) {
   const runsRoot = path.join(root, 'runs');
   fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'src', 'existing.mjs'), 'export default 1;\n');
-  return { root, repo, runsRoot };
+  return { root, repo, runsRoot, profile: makeAccountProfile() };
 }
 
 function installFakeCodex(root, scenario) {
@@ -90,15 +91,15 @@ function baseArgs(agent, repo) {
   }).argv;
 }
 
-function runner(args, env, cwd) {
-  return spawnSync(process.execPath, [RUN_CODEX, ...args], {
+function runner(profile, args, env, cwd) {
+  return spawnSync(process.execPath, isolatedNodeArgs(profile, [RUN_CODEX, ...args]), {
     cwd, env, input: '', encoding: 'utf8', timeout: 20_000, windowsHide: true,
   });
 }
 
 const WORKER_SOURCE = launcherProcessMocks({ worker: 'spawn', probe: 'real' });
 
-function mockedLauncher(source, args, env, cwd) {
+function mockedLauncher(profile, source, args, env, cwd) {
   const script = `
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -116,7 +117,7 @@ try {
   process.exitCode = error.exitCode;
 }
 `;
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  return spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', script]), {
     cwd, env, input: '', encoding: 'utf8', timeout: 20_000, windowsHide: true,
   });
 }
@@ -144,7 +145,7 @@ function assertSilentProbe(output) {
 test('a dead sandbox refuses the real CLI before creating a run or checking Codex again', (t) => {
   if (process.platform !== 'win32') return t.skip(WINDOWS_ONLY);
   const tree = fixture(t, 'dead');
-  const output = runner(baseArgs('codex-review', tree.repo), fakeEnv(tree, 'dead'), tree.repo);
+  const output = runner(tree.profile, baseArgs('codex-review', tree.repo), fakeEnv(tree, 'dead'), tree.repo);
 
   assert.equal(output.status, 2, `${output.stdout}\n${output.stderr}`);
   assert.match(output.stderr, /The Codex sandbox on this host cannot start a process/);
@@ -164,7 +165,7 @@ test('a dead sandbox refuses the real CLI before creating a run or checking Code
 test('changed Codex flags continue silently and record both real probe attempts', (t) => {
   if (process.platform !== 'win32') return t.skip(WINDOWS_ONLY);
   const tree = fixture(t, 'changed-flags');
-  const output = mockedLauncher(WORKER_SOURCE, baseArgs('codex-review', tree.repo), fakeEnv(tree, 'changed-flags'), tree.repo);
+  const output = mockedLauncher(tree.profile, WORKER_SOURCE, baseArgs('codex-review', tree.repo), fakeEnv(tree, 'changed-flags'), tree.repo);
 
   assert.equal(output.status, 0, `${output.stdout}\n${output.stderr}`);
   const probe = runStatus(output).sandbox_probe;
@@ -190,7 +191,7 @@ for (const [agent, sandbox] of [['codex-build', 'workspace-write'], ['codex-scou
   test(`a live sandbox records one attempt using ${agent}'s permission profile`, (t) => {
     if (process.platform !== 'win32') return t.skip(WINDOWS_ONLY);
     const tree = fixture(t, agent);
-    const output = mockedLauncher(WORKER_SOURCE, baseArgs(agent, tree.repo), fakeEnv(tree, 'alive'), tree.repo);
+    const output = mockedLauncher(tree.profile, WORKER_SOURCE, baseArgs(agent, tree.repo), fakeEnv(tree, 'alive'), tree.repo);
 
     assert.equal(output.status, 0, `${output.stdout}\n${output.stderr}`);
     const probe = runStatus(output).sandbox_probe;
@@ -226,7 +227,7 @@ test('a writer registered during an alive probe refuses on stderr without creati
   const tree = fixture(t, 'busy');
   const env = fakeEnv(tree, 'alive');
   const project = resolveProjectRunsDir(tree.runsRoot, tree.repo).dir;
-  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  const holder = spawn(process.execPath, isolatedNodeArgs(tree.profile, ['-e', 'setInterval(() => {}, 1000)']), { stdio: 'ignore', windowsHide: true });
   const holderExited = once(holder, 'exit');
   try {
     await once(holder, 'spawn');
@@ -242,7 +243,7 @@ if (args[0] === 'sandbox') {
   fs.writeFileSync(${JSON.stringify(path.join(holderRun, 'status.json'))}, ${JSON.stringify(holderStatus)});
 }
 `);
-    const output = runner(baseArgs('codex-build', tree.repo), env, tree.repo);
+    const output = runner(tree.profile, baseArgs('codex-build', tree.repo), env, tree.repo);
 
     assert.equal(output.status, 1, `${output.stdout}\n${output.stderr}`);
     assert.match(output.stderr, /already active for this repository/);
@@ -268,7 +269,7 @@ test('a dead sandbox refuses a busy writing tree before creating a run', async (
   const tree = fixture(t, 'busy-dead');
   const env = fakeEnv(tree, 'dead');
   const project = resolveProjectRunsDir(tree.runsRoot, tree.repo).dir;
-  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  const holder = spawn(process.execPath, isolatedNodeArgs(tree.profile, ['-e', 'setInterval(() => {}, 1000)']), { stdio: 'ignore', windowsHide: true });
   const holderExited = once(holder, 'exit');
   try {
     await once(holder, 'spawn');
@@ -277,7 +278,7 @@ test('a dead sandbox refuses a busy writing tree before creating a run', async (
       state: 'running', pid: holder.pid, agent: 'codex-build', repo: tree.repo,
       slug: 'other-task', task_hash: 'other-hash', order_id: 'other-order', started_at: new Date().toISOString(),
     }));
-    const output = runner(baseArgs('codex-build', tree.repo), env, tree.repo);
+    const output = runner(tree.profile, baseArgs('codex-build', tree.repo), env, tree.repo);
 
     assert.equal(output.status, 2, `${output.stdout}\n${output.stderr}`);
     assert.match(output.stderr, /The Codex sandbox on this host cannot start a process/);
@@ -302,7 +303,7 @@ test('an unsupported platform records the entire skipped result', (t) => {
 Object.defineProperty(process, 'platform', { value: 'darwin' });
 ${launcherProcessMocks({ worker: 'spawn', probe: 'forbidden' })}
 `;
-  const output = mockedLauncher(source, baseArgs('codex-review', tree.repo), {
+  const output = mockedLauncher(tree.profile, source, baseArgs('codex-review', tree.repo), {
     ...process.env, LLM_BRIDGE_RUNS_ROOT: tree.runsRoot,
   }, tree.repo);
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { test } from 'node:test';
 import { readJsonFileSync } from '../../src/home/lib/json-file.mjs';
 import { RUNNER_CRASH_NOTE_FILE } from '../../src/home/lib/meta/runner-crash-note.mjs';
@@ -59,7 +60,7 @@ function crash({ dir, currentAgent = agent, parent, launcher = false, failPublic
     `}
     throw new Error(${JSON.stringify(crashMessage)});
   `;
-  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', code], {
+  const child = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '--eval', code]), {
     encoding: 'utf8', timeout: 10_000,
   });
   assert.ifError(child.error);

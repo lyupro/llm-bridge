@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -27,7 +28,7 @@ function fixture(t) {
   fs.writeFileSync(path.join(repo, 'source.mjs'), 'export default 1;\n');
   fs.writeFileSync(path.join(state, 'runs-root.json'), JSON.stringify({ version: 1, retired }));
   t.after(() => removeTempTree(root));
-  return { root, repo, home, oldRoot, runs, retired };
+  return { root, repo, home, oldRoot, runs, retired, profile: makeAccountProfile() };
 }
 
 function movedText(tree, suffix) {
@@ -70,7 +71,7 @@ catch (error) {
   process.exitCode = error.exitCode;
 }
 `;
-  return spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  return spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: override },
   });

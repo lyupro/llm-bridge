@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -204,7 +205,7 @@ const { launcher } = await import(${JSON.stringify(launcher)});
 try { process.exitCode = await launcher(${JSON.stringify(argv)}); }
 catch (error) { if (typeof error?.exitCode !== 'number') throw error; process.exitCode = error.exitCode; }
 `;
-    const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
       cwd: repo, input: '', encoding: 'utf8', timeout: 10_000, windowsHide: true,
       env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: runs },
     });
@@ -264,7 +265,7 @@ syncBuiltinESMExports();
 const { launcher } = await import(${JSON.stringify(launcher)});
 process.exitCode = await launcher(${JSON.stringify(argv)});
 `;
-    const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
       cwd: repo, input: '', encoding: 'utf8', timeout: 10_000, windowsHide: true,
       env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: runs },
     });

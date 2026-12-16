@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { runsPrefixInside, worktreeSnapshot } from '../src/home/lib/run-codex.mjs';
 import { codexArgs } from '../src/home/lib/runner/codex-args.mjs';
 import { orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
@@ -44,8 +45,8 @@ test('importing the runner starts nothing', () => {
   const source = `await import(${JSON.stringify(RUN_CODEX)});
 process.stdout.write('imported');`;
 
-  // raw argv: Node imports the facade in isolation to prove that import has no side effects.
-  const out = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  // Node imports the facade in isolation to prove that import has no side effects.
+  const out = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
     encoding: 'utf8',
     cwd,
     input: '',
@@ -60,7 +61,7 @@ process.stdout.write('imported');`;
 });
 
 // Plan_63 D8 keeps order validation after transport parsing, on the task-header path.
-function headerArgsInChild(order, { grant, agent = 'codex-scout', launch = false } = {}) {
+function headerArgsInChild(profile, order, { grant, agent = 'codex-scout', launch = false } = {}) {
   const root = makeTempTree('header-args-');
   const { argv } = orderInvocation({
     agent, order: { repository: root, ...order }, grant, advice: agent === 'codex-build' ? 'mechanical' : undefined, questions: ['Describe the current implementation.'], dir: root,
@@ -83,17 +84,18 @@ try {
     process.stdout.write(JSON.stringify(opts));
   }
 } catch (err) { process.exit(err.exitCode || 1); }`;
-  // raw argv: Node executes the isolated header-validation child without starting a worker.
-  const out = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  // The header-validation child exits without starting a worker.
+  const out = spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', source]), {
     encoding: 'utf8', env: { ...process.env, CODEX_TEST_ARGV: jsonAscii(argv), LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs') },
   });
   return { code: out.status, stderr: out.stderr || '', opts: out.stdout ? JSON.parse(out.stdout) : null };
 }
 
 test('the header refuses a run with no order label', () => {
+  const profile = makeAccountProfile();
   // The two self-restarts incident requires an orchestrator-issued label, never a runner default.
   for (const order of [{}, { 'order id': '   ' }]) {
-    const { code, stderr } = headerArgsInChild(order);
+    const { code, stderr } = headerArgsInChild(profile, order);
     assert.equal(code, 2, JSON.stringify(order));
     assert.match(stderr, Object.hasOwn(order, 'order id')
       ? /header label "order id" has an empty value/
@@ -102,27 +104,28 @@ test('the header refuses a run with no order label', () => {
 });
 
 test('the order label is stored trimmed from the header', () => {
-  const { code, opts, stderr } = headerArgsInChild({ 'order id': '  order-42  ' });
+  const { code, opts, stderr } = headerArgsInChild(makeAccountProfile(), { 'order id': '  order-42  ' });
   assert.equal(code, 0, stderr);
   assert.equal(opts.orderId, 'order-42');
 });
 
 test('a continuation or retry grant alone authorises continuation and preserves scope', () => {
+  const profile = makeAccountProfile();
   for (const kind of ['continue', 'retry']) {
-    const { code, opts, stderr } = headerArgsInChild({ 'order id': 'ord-1', scope: 'src/**' }, {
+    const { code, opts, stderr } = headerArgsInChild(profile, { 'order id': 'ord-1', scope: 'src/**' }, {
       agent: 'codex-build', grant: { kind, run: 'previous-run', reason: 'finish the task' },
     });
     assert.equal(code, 0, stderr);
     assert.equal(opts.continue, true, kind);
     assert.deepEqual(opts.scopePatterns, ['src/**'], kind);
   }
-  const { code, opts, stderr } = headerArgsInChild({ 'order id': 'ord-1' });
+  const { code, opts, stderr } = headerArgsInChild(profile, { 'order id': 'ord-1' });
   assert.equal(code, 0, stderr);
   assert.equal(opts.continue, false);
 });
 
 test('the header refuses a whitespace-containing effort with its label and exit code 2', () => {
-  const { code, stderr } = headerArgsInChild({ 'order id': 'ord-1', effort: 'two words' });
+  const { code, stderr } = headerArgsInChild(makeAccountProfile(), { 'order id': 'ord-1', effort: 'two words' });
   assert.equal(code, 2, stderr);
   assert.equal(stderr.trim(),
     'run-codex: `effort:` must be a non-empty single word with no whitespace; got "two words"\n'
@@ -130,13 +133,14 @@ test('the header refuses a whitespace-containing effort with its label and exit 
 });
 
 test('the header refuses an unusable slug and shell-unsafe effort before starting', () => {
+  const profile = makeAccountProfile();
   for (const [order, refusal] of [
     [{ 'order id': 'ord-1', slug: '___' }, /`slug:` produces an unusable run folder name/],
     [{ 'order id': 'ord-1', effort: '$(echo)' }, /`effort:` contains forbidden shell sequence/],
   ]) {
     const { code, stderr } = Object.hasOwn(order, 'effort')
-      ? headerArgsInChild({ ...order, scope: '/absolute-is-refused' }, { agent: 'codex-build', launch: true })
-      : headerArgsInChild(order);
+      ? headerArgsInChild(profile, { ...order, scope: '/absolute-is-refused' }, { agent: 'codex-build', launch: true })
+      : headerArgsInChild(profile, order);
     assert.equal(code, 2, stderr);
     assert.match(stderr, refusal);
   }

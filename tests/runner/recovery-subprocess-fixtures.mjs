@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
 import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { installFakeCodex } from './fake-codex.mjs';
 import { orderInvocation } from './order-invocation.mjs';
 
@@ -149,6 +150,7 @@ export async function runRecoveryScenario({ injectEligibility, settlementMarking
   assert.equal(typeof injectEligibility, 'boolean');
   assert.equal(typeof settlementMarking, 'boolean');
   const root = makeTempTree('recovery-subprocess-');
+  const profile = makeAccountProfile();
   const home = path.join(root, 'home');
   const runs = path.join(root, 'runs');
   const repo = path.join(root, 'repo');
@@ -183,7 +185,7 @@ export async function runRecoveryScenario({ injectEligibility, settlementMarking
     agent: 'codex-arbiter', dir: root, task: TASK,
     order: { repository: repo, slug: ORDER_ID, 'order id': ORDER_ID },
   });
-  const launch = spawnSync(process.execPath, [launcherEntry, ...argv], {
+  const launch = spawnSync(process.execPath, isolatedNodeArgs(profile, [launcherEntry, ...argv]), {
     cwd: repo, env, input: '', encoding: 'utf8', timeout: WAIT_MS, windowsHide: true,
   });
   let parentDir;

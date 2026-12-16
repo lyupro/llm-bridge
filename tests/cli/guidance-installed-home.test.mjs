@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,11 +15,11 @@ async function installedHost(t) {
   const host = await hostFixture(t);
   const result = await install({ host });
   assert.equal(result.exitCode, 0, result.output);
-  return host;
+  return { ...host, profile: makeAccountProfile() };
 }
 
 function runGuidance(host, ...args) {
-  const result = spawnSync(process.execPath, [BIN, 'guidance', ...args], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(host.profile, [BIN, 'guidance', ...args]), {
     env: { ...process.env, LLM_BRIDGE_HOME: host.brandRoot },
     encoding: 'utf8', windowsHide: true, timeout: 10_000,
   });

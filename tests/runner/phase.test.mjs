@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -18,6 +19,7 @@ const ADVISOR_TASK = '## Options\n- keep: Keep the boundary.\n- split: Split the
 
 function launch({ budget = 15, phase, overrides, extraConfig, refuse = false, agent = 'codex-scout', continue: isContinue = false, taskText, tree, grant } = {}) {
   const root = tree?.root ?? makeTempTree('run-phase-');
+  const profile = tree?.profile ?? makeAccountProfile();
   const repo = tree?.repo ?? path.join(root, 'repo');
   const home = tree?.home ?? path.join(root, 'home');
   const runs = tree?.runs ?? path.join(repo, 'runs');
@@ -49,11 +51,11 @@ const { runCodex } = await import(${JSON.stringify(RUNNER)});
 process.exitCode = await runCodex(${JSON.stringify(args)});
 `;
   // raw argv: run the launcher with mocked process APIs in an isolated Node module.
-  const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  const output = spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', source]), {
     cwd: repo, input: '', encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: runs },
   });
-  return { output, runs, repo, root, home };
+  return { output, runs, repo, root, home, profile };
 }
 
 function workerFrom(output) {
@@ -195,7 +197,7 @@ process.argv = [process.execPath, fileURLToPath(${JSON.stringify(CONFIG.href)})]
 await import(${JSON.stringify(CONFIG.href)});
 `;
     // raw argv: isolate the run-config entry point to verify its exact display output.
-    const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
       encoding: 'utf8', windowsHide: true, env: { ...process.env, LLM_BRIDGE_HOME: home },
     });
     assert.equal(output.status, 0, output.stderr);

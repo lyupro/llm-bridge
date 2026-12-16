@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { test } from 'node:test';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
@@ -88,7 +89,7 @@ function crash(dir, { launcher = false, owned = true, checkOrder = false, saveCr
     assert.ok(!fs.existsSync(path.join(dir, 'meta.json')));
     throw new Error(${JSON.stringify(crashMessage)});
   `;
-  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', code], {
+  const child = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '--eval', code]), {
     encoding: 'utf8', timeout: 10_000,
   });
   assert.ifError(child.error);

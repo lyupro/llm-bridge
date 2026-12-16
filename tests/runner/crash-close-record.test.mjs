@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { test } from 'node:test';
 import { RUNNER_CRASH_NOTE_FILE } from '../../src/home/lib/meta/runner-crash-note.mjs';
 import { SETTLEMENT_CLOSE_FILE, settlementCloseBytes } from '../../src/home/lib/meta/run-settlement-close.mjs';
@@ -66,7 +67,7 @@ function crash(dir, meta, { throwOnCloseRead = false, provenReply } = {}) {
     ${provenReply === undefined ? '' : `emitReply(${JSON.stringify(provenReply)});`}
     throw new Error(${JSON.stringify(crashMessage)});
   `;
-  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', code], {
+  const child = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '--eval', code]), {
     encoding: 'utf8', timeout: 10_000,
   });
   assert.ifError(child.error);

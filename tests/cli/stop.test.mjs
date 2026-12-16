@@ -15,13 +15,16 @@ const realSpawnSync = childProcess.spawnSync;
 if (process.platform === 'win32') {
   // The managed test host denies the real taskkill utility; preserve the production call shape
   // while killing the fixture process through the same recorded pid in this test process.
-  childProcess.spawnSync = (command, args, options) => {
-    if (command !== 'taskkill') return realSpawnSync(command, args, options);
-    try {
-      process.kill(Number(args[1]), 'SIGKILL');
-    } catch {}
-    return { status: 0, error: null };
-  };
+  // Forward other production calls through the original function with their arguments intact.
+  childProcess.spawnSync = new Proxy(realSpawnSync, {
+    apply(target, _receiver, [command, args, options]) {
+      if (command !== 'taskkill') return Reflect.apply(target, undefined, [command, args, options]);
+      try {
+        process.kill(Number(args[1]), 'SIGKILL');
+      } catch {}
+      return { status: 0, error: null };
+    },
+  });
   syncBuiltinESMExports();
 }
 const { stop } = await import('../../cli/stop.mjs');

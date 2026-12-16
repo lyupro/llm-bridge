@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
@@ -56,7 +57,7 @@ function installFakeCodex(root, source) {
 
 function runner(args, env, cwd) {
   // raw argv: Node transports the helper invocation unchanged (Plan_63 D8).
-  return spawnSync(process.execPath, [RUN_CODEX, ...args], {
+  return spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [RUN_CODEX, ...args]), {
     cwd,
     env: { ...process.env, ...env },
     input: '',

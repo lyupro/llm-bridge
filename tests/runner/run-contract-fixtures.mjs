@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { collect } from '../../src/home/lib/write-meta.mjs';
 import { fixture, run } from './attach-fixtures.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
@@ -10,6 +11,7 @@ const LAUNCHER = new URL('../../src/home/lib/runner/launcher.mjs', import.meta.u
 
 export function runContractFixture(t) {
   const root = fixture(t);
+  const profile = makeAccountProfile();
   const home = path.join(root, 'home');
   const repo = path.join(root, 'repo');
   const runsRoot = path.join(root, 'runs');
@@ -47,7 +49,7 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
 
   function invoke() {
     const { error, status: code, stdout, stderr, signal } = spawnSync(process.execPath,
-      ['--input-type=module', '-e', child], {
+      isolatedNodeArgs(profile, ['--input-type=module', '-e', child]), {
         cwd: repo,
         encoding: 'utf8',
         env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: runsRoot },

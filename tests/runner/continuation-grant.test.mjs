@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { parseTaskHeader } from '../../src/home/lib/task-header.mjs';
@@ -27,7 +28,7 @@ function fixture(t) {
 }
 
 function runner(args, input, runsRoot, repo) {
-  return spawnSync(process.execPath, [RUN_CODEX, ...args], {
+  return spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [RUN_CODEX, ...args]), {
     cwd: repo,
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot },
     input,
@@ -35,7 +36,7 @@ function runner(args, input, runsRoot, repo) {
   });
 }
 
-function mockedRunner(args, input, runsRoot, repo, refuse = false) {
+function mockedRunner(profile, args, input, runsRoot, repo, refuse = false) {
   const script = [
     "import childProcess from 'node:child_process';",
     "import { syncBuiltinESMExports } from 'node:module';",
@@ -46,7 +47,7 @@ function mockedRunner(args, input, runsRoot, repo, refuse = false) {
     'if (code !== undefined) process.exitCode = code;',
   ].join('\n');
   // raw argv: isolate the mocked launcher; -- separates Node flags from transport arguments.
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script, '--', ...args], {
+  return spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', script, '--', ...args]), {
     cwd: repo,
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot },
     input,
@@ -98,7 +99,7 @@ test('a grant alone starts continuation without a separate flag', (t) => {
   createPriorRun(project, repo);
 
   const { argv } = invocation(repo, root, { kind: 'continue', run: LAST_RUN, reason: GRANT_REASON });
-  const output = mockedRunner(argv, undefined, runsRoot, repo);
+  const output = mockedRunner(makeAccountProfile(), argv, undefined, runsRoot, repo);
 
   assert.equal(output.status, 0, output.stderr);
   assert.doesNotMatch(output.stdout, /ATTACH=/);
@@ -129,7 +130,7 @@ test('a continuation grant for another repository refuses before attaching or la
   fs.writeFileSync(path.join(repeated, 'reply.txt'), 'OK - must not attach\n');
   const before = runFolders(project);
   const { argv } = invocation(repo, root, { kind: 'continue', run: LAST_RUN, reason: GRANT_REASON });
-  const output = mockedRunner(argv, undefined, runsRoot, repo, true);
+  const output = mockedRunner(makeAccountProfile(), argv, undefined, runsRoot, repo, true);
 
   assert.equal(output.status, 2, output.stderr);
   assert.equal(output.stdout, '');
@@ -153,7 +154,7 @@ test('a grant after prose is refused for free as misplaced metadata and names it
   // Plan_63 D8: keep the misplaced grant after prose, following the required order header.
   fs.writeFileSync(taskFile,
     `order id: ${ORDER_ID}\nscope: src/existing.mjs\nadvice: test-only\n\nThe order needs a second pass.\ncontinue: ${LAST_RUN} \u2014 ${GRANT_REASON}\n`);
-  const output = mockedRunner(argv, undefined, runsRoot, repo, true);
+  const output = mockedRunner(makeAccountProfile(), argv, undefined, runsRoot, repo, true);
 
   assert.equal(output.status, 2, output.stderr);
   assert.equal(output.stdout, '');
@@ -201,7 +202,8 @@ test('repeating a header continuation attaches to its run without creating anoth
   command.splice(command.indexOf('--task-file'), 2);
   const input = orderTaskText(invocation);
 
-  const first = mockedRunner(command, input, runsRoot, repo);
+  const profile = makeAccountProfile();
+  const first = mockedRunner(profile, command, input, runsRoot, repo);
 
   assert.equal(first.status, 0, first.stderr);
   const afterStart = runFolders(project);
@@ -211,7 +213,7 @@ test('repeating a header continuation attaches to its run without creating anoth
   fs.writeFileSync(path.join(continuationDir, 'meta.json'), '{"status":"OK"}\n');
   fs.writeFileSync(path.join(continuationDir, 'reply.txt'), 'OK — continuation answered\n');
 
-  const repeated = mockedRunner(command, input, runsRoot, repo);
+  const repeated = mockedRunner(profile, command, input, runsRoot, repo);
 
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.ok(repeated.stdout.includes(`ATTACH=${continuationDir} order-id=${ORDER_ID}`), repeated.stdout);

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -260,7 +261,7 @@ test('--order passes the ID verbatim and lists all matches and unknowns in folde
 test('--order prints an unknown row to stdout when there are no matches', async (t) => {
   const root = fixture(t);
   const home = await makeHomeImage(t);
-  const result = spawnSync(process.execPath, [BIN, 'projects', ...ORDER_ARGS], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [BIN, 'projects', ...ORDER_ARGS]), {
     encoding: 'utf8',
     windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: root },

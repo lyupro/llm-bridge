@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 import { ORDER_RULES, orderRuleMessage, orderProblemLine, orderHeaderHelp } from '../src/home/lib/order-rules.mjs';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
@@ -181,14 +182,14 @@ function runProbe(body) {
   const recorder = new URL('../src/home/lib/order-text-record.mjs', import.meta.url).href;
   const schema = new URL('../src/home/lib/order-schema.mjs', import.meta.url).href;
   const header = new URL('../src/home/lib/task-header.mjs', import.meta.url).href;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { orderRuleMessage } from ${JSON.stringify(rules)};
     import { checkOrderTextParameters, checkOutgoingRefusal } from ${JSON.stringify(recorder)};
     import { orderInputName, orderFromHeader, renderOrderProblems, renderOrderHeaderHelp } from ${JSON.stringify(schema)};
     import { parseTaskHeader } from ${JSON.stringify(header)};
     ${body}
-  `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const directory = path.join(root, 'order-text-violations');

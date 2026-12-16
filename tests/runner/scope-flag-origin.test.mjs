@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +30,7 @@ function runner(t, scopeOrder) {
   });
   const runs = path.join(root, 'runs');
   // raw argv: Node transports the helper header-backed invocation unchanged (Plan_63 D8).
-  const output = spawnSync(process.execPath, [RUN_CODEX, ...argv],
+  const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [RUN_CODEX, ...argv]),
     { cwd: repo, env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runs }, input: '', encoding: 'utf8' });
   return { output, runs };
 }

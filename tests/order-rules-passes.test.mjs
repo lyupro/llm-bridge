@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 import { ORDER_RULES, orderRuleMessage } from '../src/home/lib/order-rules.mjs';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
@@ -266,7 +267,7 @@ test('issued text composes cleanly while handwritten text and unknown parameters
   const rules = new URL('../src/home/lib/order-rules.mjs', import.meta.url).href;
   const diagnostics = new URL('../src/home/lib/order-diagnostics.mjs', import.meta.url).href;
   const recorder = new URL('../src/home/lib/order-text-record.mjs', import.meta.url).href;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { orderRuleMessage } from ${JSON.stringify(rules)};
     import { orderDiagnosticMessage } from ${JSON.stringify(diagnostics)};
@@ -291,7 +292,7 @@ test('issued text composes cleanly while handwritten text and unknown parameters
     orderRuleMessage('repeat-task-grant-required', { ...${JSON.stringify(repeat)}, violation: 'existing', hints: 'handwritten refusal' });
     orderRuleMessage('advise-scope-run-required', { violation: 'meta', failed: 'handwritten metadata' });
     orderRuleMessage('retry-pass-identity', { agent: 'codex-build', phase: 'default', unknown: 'handwritten parameter' });
-  `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const directory = path.join(root, 'order-text-violations');

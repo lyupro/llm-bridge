@@ -1,6 +1,7 @@
 /** Guards OW-098 D34 byte-for-byte output and the D4 installed-home boundary. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -141,7 +142,7 @@ test('the public command streams a real version 2 settlement from the installed-
   const bytes = await fs.readFile(path.join(dir, SETTLEMENT_FILE));
   assert.equal(parseSettlementBytes(bytes).version, 2);
 
-  const result = spawnSync(process.execPath, [BIN, 'runs', 'show', ...ARGS], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [BIN, 'runs', 'show', ...ARGS]), {
     env: { ...process.env, [ENV_KEYS.home]: REAL_HOME, [ENV_KEYS.runsRoot]: options.runsRootPath },
   });
   assert.ifError(result.error);

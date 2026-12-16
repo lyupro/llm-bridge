@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
@@ -31,7 +32,7 @@ function fixture(t) {
   const runsRoot = path.join(root, 'runs');
   fs.mkdirSync(repo);
   const project = resolveProjectRunsDir(runsRoot, repo).dir;
-  return { repo, runsRoot, project, children };
+  return { repo, runsRoot, project, children, profile: makeAccountProfile() };
 }
 
 function runFolders(project) {
@@ -71,7 +72,7 @@ try {
   process.exitCode = error.exitCode;
 }
 `;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+  const child = spawn(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', script]), {
     cwd: tree.repo,
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: tree.runsRoot },
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
@@ -214,7 +215,7 @@ await once(asyncProbe, 'close');
 assert.equal(marker, 'llm-bridge-sandbox-ok\\n');
 assert.ok(performance.now() - asyncStart >= delay - 20);
 `;
-    const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
       encoding: 'utf8', timeout: 10_000, windowsHide: true,
     });
     assert.equal(output.error, undefined, output.error?.message);

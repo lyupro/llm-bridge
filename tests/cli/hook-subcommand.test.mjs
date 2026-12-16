@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { HOOK_DEFINITIONS } from '../../src/home/lib/hook-definitions.mjs';
 import { encodeSnapshot } from '../../src/home/lib/meta/snapshot-format.mjs';
@@ -12,8 +13,8 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const BIN = path.join(ROOT, 'bin', 'llm-bridge.mjs');
 
-function run(args, input, env = {}) {
-  return spawnSync(process.execPath, [BIN, ...args], {
+function run(profile, args, input, env = {}) {
+  return spawnSync(process.execPath, isolatedNodeArgs(profile, [BIN, ...args]), {
     input,
     encoding: 'utf8',
     windowsHide: true,
@@ -56,11 +57,12 @@ function hookEnvironment(root, runsRoot = path.join(root, 'runs')) {
 
 test('every definition name reaches its existing top-level guard', async (t) => {
   for (const definition of HOOK_DEFINITIONS) {
+    const profile = makeAccountProfile();
     const root = await fixture(t, `bridge-hook-${definition.name}-`);
     const env = hookEnvironment(root);
     if (definition.file === 'reply-guard.mjs') {
       const input = { agent_type: 'not-a-codex-dispatcher', marker: 'reply-probe' };
-      const result = run(['hook', definition.name], JSON.stringify(input), env);
+      const result = run(profile, ['hook', definition.name], JSON.stringify(input), env);
       assert.equal(result.status, 0, `${definition.name}: ${result.stderr}`);
       const saved = JSON.parse(await fs.readFile(
         path.join(root, '.lyupro', '.llm-bridge', 'state', 'diagnostics', 'reply-guard.last.json'),
@@ -77,7 +79,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
         tool_input: { subagent_type: 'codex-build', prompt: '' },
         marker: 'order-probe',
       };
-      const result = run(['hook', definition.name], JSON.stringify(input), env);
+      const result = run(profile, ['hook', definition.name], JSON.stringify(input), env);
       assert.equal(result.status, 0, definition.name);
       assert.match(result.stdout, /Order gate denied/, definition.name);
       const saved = JSON.parse(await fs.readFile(path.join(
@@ -90,7 +92,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
     if (definition.file === 'worktree-lock.mjs') {
       const repo = path.join(root, 'repository');
       const runsRoot = await liveRun(root, repo);
-      const result = run(['hook', definition.name], JSON.stringify({
+      const result = run(profile, ['hook', definition.name], JSON.stringify({
         tool_name: 'Write',
         tool_input: { file_path: path.join(repo, 'file.txt') },
         cwd: repo,
@@ -116,7 +118,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
       await fs.writeFile(path.join(dir, 'state-before.txt'), encodeSnapshot([]));
       await fs.writeFile(path.join(dir, 'scope.txt'), 'src/**\n');
       await fs.writeFile(path.join(repo, 'CHANGELOG.md'), 'changed by another hand\n');
-      const result = run(['hook', definition.name], JSON.stringify({
+      const result = run(profile, ['hook', definition.name], JSON.stringify({
         hook_event_name: 'PostToolUse',
         tool_name: 'Bash',
         tool_input: { command: 'python - <<PY' },
@@ -131,7 +133,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
       continue;
     }
     if (definition.file === 'prune-guard.mjs') {
-      const result = run(['hook', definition.name], JSON.stringify({
+      const result = run(profile, ['hook', definition.name], JSON.stringify({
         tool_name: 'Bash',
         tool_input: { command: 'llm-bridge prune project -f' },
       }), env);
@@ -143,7 +145,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
       const core = path.join(root, '.claude', 'rules', 'llm-bridge', 'core.md');
       await fs.mkdir(path.dirname(core), { recursive: true });
       await fs.writeFile(core, 'core\n');
-      const result = run(['hook', definition.name], JSON.stringify({
+      const result = run(profile, ['hook', definition.name], JSON.stringify({
         hook_event_name: definition.event, session_id: 'session-load-witness', file_path: core,
         load_reason: 'session_start', transcript_path: path.join(root, 'transcript.jsonl'), cwd: root,
       }), env);
@@ -165,7 +167,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
         tool_input: { command: 'cat C:/abs/task.md' },
       };
       await fs.cp(path.join(ROOT, 'src', 'home'), root, { recursive: true });
-      const result = run(['hook', definition.name], JSON.stringify(input), {
+      const result = run(profile, ['hook', definition.name], JSON.stringify(input), {
         ...env,
         LLM_BRIDGE_HOME: root,
       });
@@ -179,7 +181,7 @@ test('every definition name reaches its existing top-level guard', async (t) => 
     }
     const repo = path.join(root, 'repository');
     const runsRoot = await liveRun(root, repo);
-    const result = run(['hook', definition.name], JSON.stringify({
+    const result = run(profile, ['hook', definition.name], JSON.stringify({
       tool_name: 'TaskStop',
       tool_input: { task_id: 'host-task' },
       cwd: repo,
@@ -199,8 +201,9 @@ test('stdin and the guard exit status pass through the CLI unchanged', async (t)
   });
   const env = hookEnvironment(root);
   const guard = path.join(ROOT, 'src', 'home', 'hooks', 'order-gate.mjs');
-  const direct = spawnSync(process.execPath, [guard], { input, encoding: 'utf8', env: { ...process.env, ...env } });
-  const dispatched = run(['hook', 'order-gate'], input, env);
+  const profile = makeAccountProfile();
+  const direct = spawnSync(process.execPath, isolatedNodeArgs(profile, [guard]), { input, encoding: 'utf8', env: { ...process.env, ...env } });
+  const dispatched = run(profile, ['hook', 'order-gate'], input, env);
   assert.equal(dispatched.status, direct.status, dispatched.stderr);
   assert.equal(dispatched.stdout, direct.stdout);
   assert.equal(dispatched.stderr, direct.stderr);
@@ -217,13 +220,14 @@ test('unknown, missing, and extra names fail with exit 1', async (t) => {
   const names = HOOK_DEFINITIONS.map(({ name }) => name);
   const root = await fixture(t);
   const env = { LLM_BRIDGE_HOME: path.join(root, '.lyupro', '.llm-bridge') };
+  const profile = makeAccountProfile();
   const cases = [
     ['hook'],
     ['hook', 'not-a-hook'],
     ['hook', names[0], 'extra'],
   ];
   for (const args of cases) {
-    const result = run(args, '', env);
+    const result = run(profile, args, '', env);
     assert.equal(result.status, 1, args.join(' '));
     if (args.length === 2) assert.match(result.stderr, /unknown hook name/, args.join(' '));
     else assert.match(result.stderr, /Usage: llm-bridge hook/, args.join(' '));

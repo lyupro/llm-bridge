@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { makeTempTree } from './temp-tree.mjs';
 import { ORDER_RULES, orderRuleMessage } from '../src/home/lib/order-rules.mjs';
 import { RULES as CALL_RULES } from '../src/home/lib/order-rules/call.mjs';
@@ -224,7 +225,7 @@ test('availability catch without a system message preserves its fallback detail'
 test('issued holder text composes cleanly while handwritten or unknown parameters are journaled', () => {
   const root = path.join(makeTempTree('order-rules-claims-params-'), 'marker');
   const lib = new URL('../src/home/lib/', import.meta.url);
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { orderRuleMessage } from ${JSON.stringify(new URL('order-rules.mjs', lib).href)};
     import { orderDiagnosticMessage } from ${JSON.stringify(new URL('order-diagnostics.mjs', lib).href)};
@@ -250,7 +251,7 @@ test('issued holder text composes cleanly while handwritten or unknown parameter
     });
     checkOutgoingRefusal([text, orderDiagnosticMessage('run-not-created')].join(' '), 'claims-probe');
     orderDiagnosticMessage('codex-availability-detail', { variant: 'failed', unknown: 'handwritten parameter' });
-  `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: root }, encoding: 'utf8', windowsHide: true, timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const entries = fs.readdirSync(path.join(root, 'order-text-violations')).flatMap((file) =>

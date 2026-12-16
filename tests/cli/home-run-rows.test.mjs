@@ -1,6 +1,7 @@
 /** Verifies the installed run-row judge is required by projects under OW-098 D4. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -86,7 +87,7 @@ test('projects --json exits 1 without JSON when the installed judge is missing',
   await fs.mkdir(run, { recursive: true });
   await fs.writeFile(path.join(run, 'meta.json'), JSON.stringify({ agent: 'sample-agent', status: 'PASS' }), 'utf8');
 
-  const result = spawnSync(process.execPath, [BIN, 'projects', '--json'], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [BIN, 'projects', '--json']), {
     encoding: 'utf8',
     windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: home, LLM_BRIDGE_RUNS_ROOT: runsRoot },

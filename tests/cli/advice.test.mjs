@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
@@ -24,11 +25,11 @@ function fixture(t, installed = true) {
   const run = path.join(root, 'project', '2000-01-01_090000_advice');
   fs.mkdirSync(run, { recursive: true });
   fs.writeFileSync(path.join(run, 'meta.json'), JSON.stringify(VALID));
-  return { root, home, run };
+  return { root, home, run, profile: makeAccountProfile() };
 }
 
 function invoke(tree, args) {
-  const result = spawnSync(process.execPath, [BIN, 'advice', ...args], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(tree.profile, [BIN, 'advice', ...args]), {
     encoding: 'utf8', windowsHide: true,
     env: { ...process.env, HOME: tree.root, USERPROFILE: tree.root,
       LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: path.join(tree.home, 'runs') },
@@ -213,7 +214,7 @@ test('public and action help keep the usage line unique', (t) => {
   const tree = fixture(t, false);
   const usage = 'llm-bridge advice check <value> [--json]';
   for (const args of [['advice', '-h'], ['advice', 'check', '-h'], ['--help']]) {
-    const command = spawnSync(process.execPath, [BIN, ...args], {
+    const command = spawnSync(process.execPath, isolatedNodeArgs(tree.profile, [BIN, ...args]), {
       encoding: 'utf8', windowsHide: true, env: { ...process.env, LLM_BRIDGE_HOME: tree.home },
     });
     assert.equal(command.status, 0, command.stderr);
