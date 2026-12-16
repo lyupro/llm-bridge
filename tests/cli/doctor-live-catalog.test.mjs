@@ -1,14 +1,17 @@
 /** Checks how doctor reports OW-116 catalog coverage for the configured runs root. */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { main } from '../../bin/llm-bridge.mjs';
+import { fileURLToPath } from 'node:url';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { diagnose, renderDoctor } from '../../cli/doctor.mjs';
 import { newRunId, publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { codexProbe, honestInstalledFixture, ownPackage, recordingCodexFixture, runsRootFixture } from './doctor-fixtures.mjs';
 
+const BIN = fileURLToPath(new URL('../../bin/llm-bridge.mjs', import.meta.url));
 const generation = 'doctor-fixture';
 const activationFile = '.live-catalog-activation.json';
 const snapshotFile = '.live-catalog.json';
@@ -83,23 +86,16 @@ test('diagnose stays read-only and the public doctor withdraws a terminal attemp
   assert.equal(await fs.readFile(file, 'utf8'), before);
 
   const fake = await recordingCodexFixture(t);
-  const previousHome = process.env.LLM_BRIDGE_HOME;
-  const previousPath = process.env.PATH;
-  process.env.LLM_BRIDGE_HOME = host.brandRoot;
-  process.env.PATH = fake.path;
-  t.after(() => {
-    if (previousHome === undefined) delete process.env.LLM_BRIDGE_HOME;
-    else process.env.LLM_BRIDGE_HOME = previousHome;
-    process.env.PATH = previousPath;
+  // OW-134b3b3a: run in this process, doctor wrote its sandbox record into the operator's own profile.
+  const doctor = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [BIN, 'doctor', '--host', host.root]), {
+    env: { ...process.env, LLM_BRIDGE_HOME: host.brandRoot, PATH: fake.path },
+    encoding: 'utf8', windowsHide: true, timeout: 60_000,
   });
-  const output = [];
-  await main(['doctor', '--host', host.root], {
-    log: (line) => output.push(line),
-    error: (error) => assert.fail(error),
-  });
-  assert.match(output.join('\n'), /^\[ok\] liveCatalog: idle \(0 candidates\)$/m);
+  assert.ifError(doctor.error);
+  assert.equal(doctor.stderr, '');
+  assert.match(doctor.stdout, /^\[ok\] liveCatalog: idle \(0 candidates\)$/m);
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).entries, []);
-  await fake.assertSandboxChecks(output.join('\n'));
+  await fake.assertSandboxChecks(doctor.stdout);
 });
 
 test('doctor reports a mismatched home protocol and still renders other rows', async (t) => {

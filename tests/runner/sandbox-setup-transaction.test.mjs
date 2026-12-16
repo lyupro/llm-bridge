@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
@@ -8,7 +9,7 @@ import {
   SANDBOX_SETUP_COOLDOWN_MS, SANDBOX_SETUP_MAX_BYTES,
 } from '../../src/home/lib/runner/sandbox-setup-record.mjs';
 import {
-  refreshSandboxSetupTransaction, runSandboxSetupTransaction,
+  refreshSandboxSetup, refreshSandboxSetupTransaction, runSandboxSetupTransaction,
 } from '../../src/home/lib/runner/sandbox-setup-transaction.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
@@ -52,6 +53,14 @@ function assertReady(record, modes = []) {
   if (modes.length === 0) assert.equal(record.positives, null);
   else assert.deepEqual(Object.keys(record.positives.modes), modes);
 }
+
+test('the installed refresh API exits before resolving identity on unsupported platforms', async (t) => {
+  t.mock.method(os, 'platform', () => 'linux');
+  const env = { get CODEX_HOME() { assert.fail('unsupported refresh resolved identity'); } };
+  const root = path.join(makeTempTree('setup-unsupported-'), 'record');
+  assert.deepEqual(await refreshSandboxSetup({ env, root, waitMs: 0 }, { check: unexpected }), { state: 'unsupported' });
+  assert.equal(fs.existsSync(root), false);
+});
 
 test('a publishable miss replaces the record twice and a hit does not write or check', supported, async (t) => {
   const { run, record, file } = fixture();

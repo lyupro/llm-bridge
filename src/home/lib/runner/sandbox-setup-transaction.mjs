@@ -1,17 +1,20 @@
 /** OW-134 D5: coordinates a sandbox check and admission through the account's shared record. */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { writeHomeJsonAtomic } from '../atomic-json.mjs';
 import { resolveSandboxSetupRoot } from '../brand-home.mjs';
 import { createSandboxSetupRootWriter } from '../home-write.mjs';
 import { acquireKernelLock, kernelLockAddress } from '../kernel-lock.mjs';
-import { sandboxSetupFingerprint } from './sandbox-observation.mjs';
 import { sandboxProbeInterrupted, sandboxProbeReusable } from './sandbox-probe-evidence.mjs';
+import { sandboxSetupFingerprint, sandboxSetupIdentity, sandboxSetupKey } from './sandbox-setup-identity.mjs';
 import {
   SANDBOX_SETUP_COOLDOWN_MS, SANDBOX_SETUP_MAX_BYTES,
   cooldownSandboxSetup, decideSandboxSetup, parseSandboxSetup, pendingSandboxSetup, readySandboxSetup,
 } from './sandbox-setup-record.mjs';
+
+export const SANDBOX_SETUP_PROTOCOL = 1;
 
 const ARTIFACT = 'sandbox-setup';
 const KEY = /^[0-9a-f]{64}$/;
@@ -51,6 +54,13 @@ export function runSandboxSetupTransaction(options, { check, admit }) {
 
 export function refreshSandboxSetupTransaction(options, { check }) {
   return transact(options, { check, forceLive: true });
+}
+
+export async function refreshSandboxSetup({ env, waitMs, root }, { check }) {
+  if (os.platform() !== 'win32') return { state: 'unsupported' };
+  const identity = sandboxSetupIdentity({ env });
+  const setupKey = sandboxSetupKey(identity);
+  return refreshSandboxSetupTransaction({ setupKey, codexHome: identity.codexHome, waitMs, root }, { check });
 }
 
 async function transact({
