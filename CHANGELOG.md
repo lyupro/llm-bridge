@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.8.4] - 2026-12-15
+## [0.8.5] - 2026-12-16
 
 ### Fixed
 
@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   path from passing because its tail names a real file. Extra lookups are capped at 64 of each kind per answer.
 - `codex-build` can report a changed file under any single-line name. The report schema refused spaces and list
   characters, so such a run left `changes` empty and finished work failed with "the report names no changes" (OW-137).
+
+## [0.8.4] - 2026-12-15
+
+### Fixed
 
 - The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
   line. Claude Code 2.1.347 sometimes writes service records before the order, and every such run was refused with
