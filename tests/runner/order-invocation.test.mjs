@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import {
   ALL_ORDER_LABELS, ORDER_AGENTS, orderInputName, orderFromHeader, renderOrderHeaderHelp,
@@ -22,7 +23,7 @@ function fixture(t) {
 }
 
 // Plan_63 D8: exercise the stdin boundary without replacing the host process's stdin.
-function settle(argv, input, launch = false) {
+function settle(profile, argv, input, launch = false) {
   const argsUrl = new URL('../../src/home/lib/runner/args.mjs', import.meta.url).href;
   const inputUrl = new URL('../../src/home/lib/runner/task-input.mjs', import.meta.url).href;
   const launcherUrl = new URL('../../src/home/lib/runner/launcher.mjs', import.meta.url).href;
@@ -41,7 +42,7 @@ function settle(argv, input, launch = false) {
       }
     } catch (error) { process.exitCode = error.exitCode ?? 1; }
   `;
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify(argv)],
+  return spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', script, JSON.stringify(argv)]),
     { input, encoding: 'utf8' });
 }
 
@@ -178,8 +179,9 @@ test('the same order settles from a task file and stdin with only document quest
     'order id': 'plan-63-input', repository: dir, scope: 'src/**', effort: 'none', slug: 'chosen',
   }, task: 'Inspect it.', questions: ['[context-only] What exists?'], verify: 'npm test' };
   const { argv } = orderInvocation({ ...options, dir });
-  const fromFile = settle(argv, '');
-  const fromStdin = settle(['--agent', options.agent], orderTaskText(options));
+  const profile = makeAccountProfile();
+  const fromFile = settle(profile, argv, '');
+  const fromStdin = settle(profile, ['--agent', options.agent], orderTaskText(options));
   for (const result of [fromFile, fromStdin]) {
     assert.equal(result.status, 0, result.stderr);
     const { opts, task, header } = JSON.parse(result.stdout);
@@ -195,7 +197,7 @@ test('the same order settles from a task file and stdin with only document quest
     assert.equal(task.trim(), 'Inspect it.');
     assert.equal(header.fields['order id'], opts.orderId);
   }
-  const both = settle(argv, orderTaskText(options));
+  const both = settle(profile, argv, orderTaskText(options));
   assert.equal(both.status, 2);
   assert.match(both.stderr, /both stdin and --task-file/);
 });
@@ -205,10 +207,11 @@ test('header grants alone set continuation and refuse no-wait for both grant kin
   for (const kind of ['continue', 'retry']) {
     const text = orderTaskText({ order: { repository, 'order id': 'plan-63' },
       grant: { kind, run: 'prior', reason: 'finish it' } });
-    const allowed = settle(['--agent', 'codex-review'], text);
+    const profile = makeAccountProfile();
+    const allowed = settle(profile, ['--agent', 'codex-review'], text);
     assert.equal(allowed.status, 0, allowed.stderr);
     assert.equal(JSON.parse(allowed.stdout).opts.continue, true);
-    const refused = settle(['--agent', 'codex-review', '--no-wait'], text);
+    const refused = settle(profile, ['--agent', 'codex-review', '--no-wait'], text);
     assert.equal(refused.status, 2);
     assert.match(refused.stderr, new RegExp(`--no-wait cannot be combined with a \`${kind}:\` grant: ` +
       'checking an existing run must never authorize a new one'));
@@ -222,12 +225,12 @@ test('header and normalization problems refuse before phase resolution in the la
     [{ phase: 'undeclared-phase' }, /missing required header label "order id:"/],
     [{ 'order id': 'plan-63', phase: 'undeclared-phase', effort: 'two words' }, /`effort:` must be a non-empty single word/],
   ]) {
-    const result = settle(['--agent', 'codex-advisor'], orderTaskText({ order }), true);
+    const result = settle(makeAccountProfile(), ['--agent', 'codex-advisor'], orderTaskText({ order }), true);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, pattern);
     assert.doesNotMatch(result.stderr, /undeclared `phase:`/);
   }
-  const result = settle(['--agent', 'codex-advisor', '--no-wait'], orderTaskText({
+  const result = settle(makeAccountProfile(), ['--agent', 'codex-advisor', '--no-wait'], orderTaskText({
     order: { repository, 'order id': 'plan-63', phase: 'undeclared-phase' },
     grant: { kind: 'retry', run: 'prior', reason: 'finish it' },
   }), true);
@@ -237,7 +240,8 @@ test('header and normalization problems refuse before phase resolution in the la
 });
 
 test('header problems print one per line followed by help and keep required order/scope boundaries', () => {
-  const result = settle(['--agent', 'codex-build'], orderTaskText({
+  const profile = makeAccountProfile();
+  const result = settle(profile, ['--agent', 'codex-build'], orderTaskText({
     order: { 'scope new': 'new.mjs' }, advice: 'mechanical',
   }));
   assert.equal(result.status, 2);
@@ -250,17 +254,18 @@ test('header problems print one per line followed by help and keep required orde
     assert.ok(orderFromHeader(agent, parseTaskHeader('scope new: new.mjs')).problems
       .some(({ reason }) => reason.includes('not accepted')));
   }
-  const invalidGrant = settle(['--agent', 'codex-review'], 'order id: plan-63\ncontinue: none\n\n## Task\nInspect.');
+  const invalidGrant = settle(profile, ['--agent', 'codex-review'], 'order id: plan-63\ncontinue: none\n\n## Task\nInspect.');
   assert.equal(invalidGrant.status, 2);
   assert.ok(invalidGrant.stderr.trimEnd().endsWith(`${renderOrderHeaderHelp('codex-review')}\n${usageAction}`));
 });
 
 test('scout questions remain required and advisor advise without a grant remains refused', (t) => {
   const repository = fixture(t);
-  const scout = settle(['--agent', 'codex-scout'], orderTaskText({ order: { repository, 'order id': 'plan-63' } }));
+  const profile = makeAccountProfile();
+  const scout = settle(profile, ['--agent', 'codex-scout'], orderTaskText({ order: { repository, 'order id': 'plan-63' } }));
   assert.equal(scout.status, 2);
   assert.match(scout.stderr, /a sub-question is required/);
-  const advisor = settle(['--agent', 'codex-advisor'], orderTaskText({
+  const advisor = settle(profile, ['--agent', 'codex-advisor'], orderTaskText({
     order: { repository, 'order id': 'plan-63', phase: 'advise' },
   }), true);
   assert.equal(advisor.status, 2, advisor.stderr);

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -30,7 +31,7 @@ export function fixture() {
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
     models: { advisor: { model: randomUUID(), effort: 'high' } },
   }));
-  return { root, repo, home, codexHome, runs: path.join(repo, 'runs') };
+  return { root, repo, home, codexHome, runs: path.join(repo, 'runs'), profile: makeAccountProfile() };
 }
 
 export function launch(tree, phase, grant, { decisions, note = NOTE, expectedStatus = 0, originConflict = false } = {}) {
@@ -87,7 +88,7 @@ catch (error) {
   process.exitCode = error.exitCode;
 }
 `;
-  const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  const output = spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, input: '', encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs, CODEX_HOME: tree.codexHome },
   });

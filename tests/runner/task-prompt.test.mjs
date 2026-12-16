@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +26,7 @@ function fixture() {
   const home = path.join(root, 'home');
   const codexHome = path.join(root, 'codex-home');
   for (const dir of [repo, home, codexHome]) fs.mkdirSync(dir);
-  return { root, repo, home, codexHome };
+  return { root, repo, home, codexHome, profile: makeAccountProfile() };
 }
 
 function orderBytes(repo, body, resumeHeader = '') {
@@ -48,7 +49,7 @@ syncBuiltinESMExports();
 const { launcher } = await import(${JSON.stringify(LAUNCHER)});
 process.exitCode = await launcher(${JSON.stringify(argv)});
 `;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, input: channel === 'stdin' ? order : '', encoding: 'utf8',
     timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, CODEX_HOME: tree.codexHome,

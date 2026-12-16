@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import test from 'node:test';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { validAdvice, validScope } from '../meta/advisor-fixtures.mjs';
@@ -35,11 +36,11 @@ function fixture(t, ledger) {
     fs.mkdirSync(path.join(repo, 'docs'));
     fs.writeFileSync(path.join(repo, LEDGER), '# Decisions\n\nR1: Keep validation in the current boundary.\n');
   }
-  return { root, repo, home, runs: path.join(repo, 'runs') };
+  return { root, repo, home, runs: path.join(repo, 'runs'), profile: makeAccountProfile() };
 }
 
 function execute(tree, source) {
-  const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  const output = spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, encoding: 'utf8', timeout: 15_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs },
   });

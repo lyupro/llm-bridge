@@ -127,8 +127,10 @@ test('the real inventory passes and each pending entry covers its observed calls
     .map(([name, sites]) => [name, sites.length]));
   assert.deepEqual(counts, PENDING_LAUNCHES);
 
-  const [removed] = Object.keys(PENDING_LAUNCHES);
-  const { [removed]: count, ...pending } = PENDING_LAUNCHES;
-  const result = auditTestLaunches({ ...options, pending });
-  assert.deepEqual(result.violations.map((site) => site.file), Array(count).fill(removed));
+  // The pending list is empty once every launch is migrated (OW-134 i4), so the live probe drops an exemption.
+  for (const dropped of LAUNCH_EXEMPTIONS) {
+    const exemptions = LAUNCH_EXEMPTIONS.filter((entry) => entry !== dropped);
+    const result = auditTestLaunches({ repositoryRoot, exemptions, pending: PENDING_LAUNCHES });
+    assert.deepEqual(result.violations.map((site) => site.file), Array(dropped.count).fill(dropped.file));
+  }
 });

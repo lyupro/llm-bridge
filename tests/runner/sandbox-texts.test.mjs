@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { ADMISSION_FILES } from '../order-guard/admission-files.mjs';
 import { checkRefusalSites } from '../order-guard/refusal-checker.mjs';
@@ -256,10 +257,10 @@ test('D6 journals handwritten unknown parameters in an isolated child marker', a
   await withTempTree('sandbox-text-parameter-', async (tree) => {
     const marker = path.join(tree, 'marker');
     const diagnostics = new URL('../../src/home/lib/order-diagnostics.mjs', import.meta.url).href;
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const child = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
       import { orderDiagnosticMessage } from ${JSON.stringify(diagnostics)};
       orderDiagnosticMessage('sandbox-probe-reason', { variant: 'dead', unknown: 'handwritten sandbox text' });
-    `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: marker },
+    `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: marker },
       encoding: 'utf8', windowsHide: true, timeout: 10_000 });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr || child.stdout);
@@ -299,7 +300,7 @@ test('real probe refusals compose registered outputs without journaling host evi
     const marker = path.join(tree, 'marker');
     const probeUrl = new URL('../../src/home/lib/runner/sandbox-probe.mjs', import.meta.url).href;
     const recorder = new URL('../../src/home/lib/order-text-record.mjs', import.meta.url).href;
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const child = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', `
       import fs from 'node:fs';
       import path from 'node:path';
       import { probeSandbox, sandboxRefusal } from ${JSON.stringify(probeUrl)};
@@ -318,7 +319,7 @@ test('real probe refusals compose registered outputs without journaling host evi
           } });
         checkOutgoingRefusal(sandboxRefusal(result, platform), 'sandbox-test');
       }
-    `], { env: { ...process.env, LLM_BRIDGE_TEST_TMP: marker },
+    `]), { env: { ...process.env, LLM_BRIDGE_TEST_TMP: marker },
       encoding: 'utf8', windowsHide: true, timeout: 10_000 });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr || child.stdout);

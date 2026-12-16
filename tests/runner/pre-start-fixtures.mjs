@@ -1,5 +1,6 @@
 /** Holds the mocked-launcher helpers shared by the pre-start tests and the receipt goldens. */
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import path from 'node:path';
 import { orderInvocation } from './order-invocation.mjs';
 
@@ -26,7 +27,7 @@ try {
 }
 `;
   // raw argv: Node evaluates process mocks, not an order (Plan_63 D8).
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  return spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', script]), {
     cwd,
     env: { ...process.env, ...env },
     input: '',

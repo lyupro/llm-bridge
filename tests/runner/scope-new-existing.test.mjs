@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { firstStdoutReceiptDir, receiptRunId } from '../../src/home/lib/run-receipts.mjs';
@@ -19,7 +20,7 @@ function fixture() {
   const repo = path.join(root, 'repo');
   fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'src', 'existing.mjs'), 'export default 1;\n', 'utf8');
-  return { root, repo, runsRoot: path.join(root, 'runs') };
+  return { root, repo, runsRoot: path.join(root, 'runs'), profile: makeAccountProfile() };
 }
 
 function git(repo, ...args) {
@@ -38,7 +39,7 @@ function buildOrder(repo, pattern, { orderId = 'ow102-build', grant, task = 'Wri
   }).argv;
 }
 
-function launch({ repo, runsRoot }, argv, modes) {
+function launch({ repo, runsRoot, profile }, argv, modes) {
   const script = `
     import childProcess from 'node:child_process';
     import { syncBuiltinESMExports } from 'node:module';
@@ -53,7 +54,7 @@ function launch({ repo, runsRoot }, argv, modes) {
     }
   `;
   // raw argv: use the real launcher and replace only its Codex process calls.
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  const result = spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', script]), {
     cwd: repo, env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot },
     encoding: 'utf8', timeout: 20_000,
   });

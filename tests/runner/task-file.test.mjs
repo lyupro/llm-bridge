@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { parseTaskDocument } from '../../src/home/lib/runner/task-file.mjs';
@@ -36,7 +37,7 @@ function run(t, text, extra = [], questions) {
     `process.exitCode = await runCodexCommand(${JSON.stringify([...argv, ...extra])});`,
   ].join('\n');
   // raw argv: isolate the launcher with mocked probes and workers to prove section acceptance safely.
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  return spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', script]), {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs') },

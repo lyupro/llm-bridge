@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { validScope } from '../meta/advisor-fixtures.mjs';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
@@ -35,6 +36,7 @@ function finish(dir, status, verdict) {
 
 function fixture(t, agent = 'codex-build') {
   const root = makeTempTree('recommission-route-');
+  const profile = makeAccountProfile();
   t.after(() => removeTempTree(root));
   const repo = path.join(root, 'repo');
   const runsRoot = path.join(root, 'runs');
@@ -71,7 +73,7 @@ function fixture(t, agent = 'codex-build') {
       'const code = await runCodexCommand(process.argv.slice(1));',
       'if (code !== undefined) process.exitCode = code;',
     ].join('\n');
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, '--', ...argv], {
+    const result = spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', script, '--', ...argv]), {
       cwd: repo, env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot }, encoding: 'utf8',
     });
     assert.ifError(result.error);

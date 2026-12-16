@@ -1,6 +1,7 @@
 /** Guards OW-097 D4 through the real worker and collection with successful and blocked report publication. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,13 +65,13 @@ async function runArbiter({ blockReport }, check) {
     });
     fs.writeFileSync(path.join(runDir, 'task.md'), 'Choose an option.', 'utf8');
 
-    const child = spawnSync(process.execPath, [
+    const child = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [
       '--input-type=module', '--eval',
       `import { worker } from ${JSON.stringify(workerUrl)};
 import { setWorkerDir } from ${JSON.stringify(contextUrl)};
 setWorkerDir(process.argv[1]);
 await worker(process.argv[1]);`, runDir,
-    ], { encoding: 'utf8', timeout: 35_000 });
+    ]), { encoding: 'utf8', timeout: 35_000 });
     assert.ifError(child.error);
     const metaPath = path.join(runDir, 'meta.json');
     assert.ok(fs.existsSync(metaPath), `Worker exited ${child.status} without meta.json\n${child.stderr}`);

@@ -6,6 +6,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
@@ -20,7 +21,10 @@ if (process.platform === 'win32') {
   // The managed test host denies the real taskkill utility. Keep the production call shape,
   // but terminate these fixture PIDs through the same explicit process boundary in-process.
   childProcess.spawnSync = (command, args, options) => {
-    if (command !== 'taskkill') return realSpawnSync(command, args, options);
+    if (command === process.execPath) {
+      return realSpawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [...args]), options);
+    }
+    if (command !== 'taskkill') return Reflect.apply(realSpawnSync, childProcess, [command, args, options]);
     taskkillCalls.push({ command, args });
     const pids = [Number(args[1])];
     // The real /T flag walks the process tree at kill time; this stand-in can only read pids a

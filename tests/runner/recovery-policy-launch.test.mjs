@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation } from './order-invocation.mjs';
@@ -28,7 +29,7 @@ function fixture() {
       scout: { model: randomUUID(), effort: 'high' },
     },
   }));
-  return { root, repo, home, codexHome, runs: path.join(repo, 'runs') };
+  return { root, repo, home, codexHome, runs: path.join(repo, 'runs'), profile: makeAccountProfile() };
 }
 
 function launch(tree, { agent = 'codex-advisor', phase = 'scope', grant, brake, changeBrake = false } = {}) {
@@ -81,7 +82,7 @@ catch (error) {
   const env = { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs, CODEX_HOME: tree.codexHome };
   delete env[BRAKE_KEY];
   if (brake !== undefined) env[BRAKE_KEY] = brake;
-  return spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  return spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, input: '', encoding: 'utf8', timeout: 10_000, windowsHide: true, env,
   });
 }

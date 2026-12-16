@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation, orderTaskText } from './order-invocation.mjs';
@@ -38,7 +39,7 @@ function fixture(config = {}) {
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(repo, 'source.mjs'), 'export default 1;\n');
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config));
-  return { root, repo, home, runs };
+  return { root, repo, home, runs, profile: makeAccountProfile() };
 }
 
 function launch(tree, { phase, task = TASK, refuse = false, grant, taskFile = true, decisions } = {}) {
@@ -65,7 +66,7 @@ catch (error) {
 }
 `;
   // raw argv: run the launcher with mocked process APIs in an isolated Node module.
-  return spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  return spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, input: taskFile ? '' : orderTaskText(invocation), encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs },
   });
@@ -155,7 +156,7 @@ try {
 } catch (error) { if (typeof error?.exitCode !== 'number') throw error; process.exitCode = error.exitCode; }
 `;
     // raw argv: isolate phase refusal exit codes in a Node module subprocess.
-    const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
       encoding: 'utf8', timeout: 10_000, windowsHide: true,
     });
     assert.equal(output.status, exitCode, output.stderr || output.error?.message);

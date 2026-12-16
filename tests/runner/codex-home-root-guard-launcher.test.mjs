@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { once } from 'node:events';
 import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
@@ -164,7 +165,7 @@ process.exitCode = await runCodexCommand(process.argv.slice(1));
 }
 
 function launch({ args, cwd, env }) {
-  return spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+  return spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [...args]), { cwd, env, encoding: 'utf8', timeout: 20_000, windowsHide: true });
 }
 
 for (const grant of [undefined, 'retry', 'continue']) {
@@ -223,7 +224,7 @@ for (const capture of ['timeout', 'throw', 'signal', 'nonzero', 'overflow', 'mul
 test('interrupting the launcher during version capture leaves no run folder or worker spawn', async () => {
   const tree = fixture();
   const { args, cwd, env } = invocation(tree, { capture: 'hold' });
-  const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+  const child = spawn(process.execPath, isolatedNodeArgs(makeAccountProfile(), [...args]), { cwd, env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
   const closed = once(child, 'close');
   const timeout = setTimeout(() => child.kill(), 15_000);
   try {

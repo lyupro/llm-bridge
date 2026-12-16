@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation, orderTaskText } from './order-invocation.mjs';
@@ -30,7 +31,7 @@ function fixture() {
   fs.mkdirSync(repo);
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(repo, 'source.mjs'), 'export default 1;\n');
-  return { root, repo, home, runs };
+  return { root, repo, home, runs, profile: makeAccountProfile() };
 }
 
 function launch(tree, agent, taskText, { advice, refuse = false, taskFile = false, raw = false } = {}) {
@@ -70,7 +71,7 @@ catch (error) {
 }
 `;
   // raw argv: isolate the launcher with mocked process APIs in a Node module.
-  return spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  return spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
     cwd: tree.repo, input: raw && !taskFile ? taskText : '', encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs },
   });
@@ -246,7 +247,7 @@ const input = settleTaskInput(opts);
 process.stdout.write(JSON.stringify({ input, questions: opts.questions, verify: opts.verify, continued: opts.continue, orderId: opts.orderId }));
 `;
         // raw argv: isolate stdin/file settlement without a launcher or paid process.
-        const output = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+        const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
           input: taskFile ? '' : text, encoding: 'utf8', timeout: 10_000, windowsHide: true,
         });
         assert.equal(output.status, 0, output.stderr || output.error?.message);

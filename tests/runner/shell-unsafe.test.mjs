@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { parseArgs } from '../../src/home/lib/runner/args.mjs';
@@ -23,12 +24,12 @@ function fixture(t, task) {
   fs.mkdirSync(repo);
   fs.writeFileSync(taskFile, task);
   t.after(() => removeTempTree(root));
-  return { root, repo, taskFile };
+  return { root, repo, taskFile, profile: makeAccountProfile() };
 }
 
-function run({ root, repo }, argv) {
+function run({ root, repo, profile }, argv) {
   // raw argv: the executable path wraps helper-generated transport arguments only.
-  return spawnSync(process.execPath, [RUNNER, ...argv], {
+  return spawnSync(process.execPath, isolatedNodeArgs(profile, [RUNNER, ...argv]), {
     cwd: repo,
     encoding: 'utf8',
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs') },
@@ -66,7 +67,7 @@ try {
   }
 } catch (err) { process.exitCode = err.exitCode || 1; }`;
   // raw argv: Node isolates input settlement from the suite's interactive stdin.
-  const out = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+  const out = spawnSync(process.execPath, isolatedNodeArgs(context.profile, ['--input-type=module', '-e', source]), {
     encoding: 'utf8', env: { ...process.env, CODEX_TEST_ARGV: JSON.stringify(argv),
       LLM_BRIDGE_RUNS_ROOT: path.join(context.root, 'runs') },
   });
