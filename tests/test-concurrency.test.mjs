@@ -4,6 +4,8 @@ import test from 'node:test';
 import { testChildLaunch } from '../scripts/run-tests.mjs';
 import { testConcurrency, testRunnerArguments } from '../scripts/test-concurrency.mjs';
 
+const preload = 'file:///test/account-root/preload.mjs?profile=private&root=suite';
+
 test('test-file concurrency floors a quarter of host parallelism and stays between one and eight', () => {
   const cases = [
     [1, 1], [2, 1], [3, 1], [4, 1], [7, 1], [8, 2],
@@ -20,8 +22,8 @@ test('full-run arguments contain one cap and preserve reporter order', () => {
     '--test-reporter=tap', '--test-reporter-destination=summary.tap',
   ];
   const pattern = 'tests/**/*.test.mjs';
-  assert.deepEqual(testRunnerArguments({ reporters, pattern, parallelism: 32 }), [
-    '--test', '--test-concurrency=8',
+  assert.deepEqual(testRunnerArguments({ preload, reporters, pattern, parallelism: 32 }), [
+    '--import', preload, '--test', '--test-concurrency=8',
     '--test-reporter=spec', '--test-reporter-destination=stdout',
     '--test-reporter=tap', '--test-reporter-destination=summary.tap',
     '--', 'tests/**/*.test.mjs',
@@ -30,9 +32,16 @@ test('full-run arguments contain one cap and preserve reporter order', () => {
 
 test('filtered-run arguments contain one cap and keep the exact file pattern', () => {
   const pattern = 'tests/test-concurrency.test.mjs';
-  assert.deepEqual(testRunnerArguments({ reporters: [], pattern, parallelism: 16 }), [
-    '--test', '--test-concurrency=4', '--', 'tests/test-concurrency.test.mjs',
+  assert.deepEqual(testRunnerArguments({ preload, reporters: [], pattern, parallelism: 16 }), [
+    '--import', preload, '--test', '--test-concurrency=4', '--', 'tests/test-concurrency.test.mjs',
   ]);
+});
+
+test('test runner arguments refuse a missing account profile preload', () => {
+  const options = { reporters: [], pattern: 'tests/sample.test.mjs', parallelism: 8 };
+  const error = { name: 'TypeError', message: /requires an account profile preload URL/ };
+  assert.throws(() => testRunnerArguments(options), error);
+  assert.throws(() => testRunnerArguments({ ...options, preload: '' }), error);
 });
 
 test('a concurrency environment variable cannot raise the host cap', (t) => {
@@ -44,15 +53,15 @@ test('a concurrency environment variable cannot raise the host cap', (t) => {
   });
   process.env[key] = '64';
 
-  assert.deepEqual(testRunnerArguments({ reporters: [], pattern: 'tests/sample.test.mjs', parallelism: 8 }), [
-    '--test', '--test-concurrency=2', '--', 'tests/sample.test.mjs',
+  assert.deepEqual(testRunnerArguments({ preload, reporters: [], pattern: 'tests/sample.test.mjs', parallelism: 8 }), [
+    '--import', preload, '--test', '--test-concurrency=2', '--', 'tests/sample.test.mjs',
   ]);
 });
 
 test('a pattern resembling a Node option stays after the option separator', () => {
   const pattern = '--test-concurrency=64';
-  assert.deepEqual(testRunnerArguments({ reporters: [], pattern, parallelism: 32 }), [
-    '--test', '--test-concurrency=8', '--', '--test-concurrency=64',
+  assert.deepEqual(testRunnerArguments({ preload, reporters: [], pattern, parallelism: 32 }), [
+    '--import', preload, '--test', '--test-concurrency=8', '--', '--test-concurrency=64',
   ]);
 });
 
@@ -69,10 +78,10 @@ test('the only Node spawn in the package test runner uses the capped arguments',
   const parallelism = 16;
   for (const pattern of [undefined, 'tests/test-concurrency.test.mjs']) {
     const { args } = testChildLaunch({
-      env: {}, isolatedRoots: [], testTmpRoot: 'test-tmp', reporters, pattern, parallelism,
+      env: {}, isolatedRoots: [], testTmpRoot: 'test-tmp', preload, reporters, pattern, parallelism,
     });
     assert.deepEqual(args, testRunnerArguments({
-      reporters, pattern: pattern ?? 'tests/**/*.test.mjs', parallelism,
+      preload, reporters, pattern: pattern ?? 'tests/**/*.test.mjs', parallelism,
     }));
   }
 });

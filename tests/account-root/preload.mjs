@@ -10,6 +10,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { strictlyInside } from './account-home.mjs';
 
 function canonicalDirectory(value, label) {
   const fail = (reason) => new Error(`Account profile preload: ${label} ${reason}`);
@@ -27,12 +28,6 @@ function canonicalDirectory(value, label) {
   return real;
 }
 
-function strictlyInside(root, candidate) {
-  const relative = path.relative(root, candidate);
-  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`)
-    && !path.isAbsolute(relative);
-}
-
 const preload = new URL(import.meta.url);
 const root = canonicalDirectory(preload.searchParams.get('root'), 'suite temporary root');
 const profile = canonicalDirectory(preload.searchParams.get('profile'), 'private profile');
@@ -46,6 +41,7 @@ const optionPositions = {
   resolveSandboxSetupRoot: 0,
   resolveOccupancyRoot: 0,
 };
+const accountHomeURL = new URL('./account-home.mjs', import.meta.url).href;
 const originalURLs = new Map();
 const require = createRequire(import.meta.url);
 let inspectingFile;
@@ -94,11 +90,12 @@ registerHooks({
     const source = `
       import * as original from ${JSON.stringify(originalURL)};
       export * from ${JSON.stringify(originalURL)};
+      import { testAccountHome } from ${JSON.stringify(accountHomeURL)};
       function wrap(resolve, index) {
         return (...args) => {
           const options = args[index];
           if (options !== null && options?.userHomedir === undefined) {
-            args[index] = { ...options, userHomedir: ${JSON.stringify(profile)} };
+            args[index] = { ...options, userHomedir: testAccountHome(${JSON.stringify(root)}, ${JSON.stringify(profile)}) };
           }
           return resolve(...args);
         };

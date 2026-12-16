@@ -10,7 +10,7 @@ import { OCCUPANCY_EVIDENCE_FILE } from '../src/home/lib/occupancy-format.mjs';
 import {
   BOOT_MS, FIXTURE_ACCOUNT, NOW_MS, ONE_DAY_MS, observeAcquisition, windowsRecord,
 } from './occupancy-acquisition-fixtures.mjs';
-import { withTempTree } from './temp-tree.mjs';
+import { makeTempTree, withTempTree } from './temp-tree.mjs';
 
 const CLOSED = { ok: false, reason: 'storage-unverified', evidence: { admission: 'windows-closed' } };
 const osError = (code) => Object.assign(new Error(code), { code });
@@ -68,7 +68,7 @@ for (const [label, text] of [
 }
 
 test('D51 shipped entry ignores caller overrides and uses its own platform and account', async (t) => {
-  const home = path.resolve('acquisition-test-home');
+  const home = makeTempTree('acquisition-test-home-');
   const account = t.mock.method(os, 'userInfo', () => ({ ...FIXTURE_ACCOUNT, homedir: home }));
   const lstat = t.mock.method(fsp, 'lstat', async () => { throw osError('EACCES'); });
   const read = t.mock.method(fsp, 'readFile', async () => { throw new Error('unexpected evidence read'); });

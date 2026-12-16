@@ -9,23 +9,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  brandStateDir, resolveAccountStateDir, resolveBrandHome, resolveOccupancyRoot, resolveSandboxSetupRoot,
-} from '../src/home/lib/brand-home.mjs';
+import { brandStateDir, resolveBrandHome, resolveOccupancyRoot } from '../src/home/lib/brand-home.mjs';
 import { ENV_KEYS, HOME_DIR_NAME } from '../src/home/lib/package-identity.mjs';
 import { makeTempTree } from './temp-tree.mjs';
+
+async function importOriginalResolver() {
+  // The preload added after the 2026-12-16 doctor leak injects userHomedir. Resolve this one
+  // import directly so the original resolver exercises the OS account lookup instead.
+  const resolverURL = new URL('../src/home/lib/brand-home.mjs', import.meta.url).href;
+  const originalImport = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === resolverURL && context.parentURL === import.meta.url) {
+        return { url: resolverURL, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  return import(resolverURL).finally(() => originalImport.deregister());
+}
 
 test('brandStateDir is the shared state path resolver', () => {
   const root = path.join(os.tmpdir(), 'brand-state-dir');
   assert.equal(brandStateDir(root), resolveBrandHome({ env: { LLM_BRIDGE_HOME: root } }).stateDir);
 });
 
-test('the account root is lazy and ignores LLM_BRIDGE_HOME', (t) => {
+test('the account root is lazy and ignores LLM_BRIDGE_HOME', async (t) => {
   const profile = makeTempTree('account-state-profile-');
   const userInfo = t.mock.method(os, 'userInfo', () => ({ homedir: profile }));
+  const { resolveAccountStateDir, resolveSandboxSetupRoot } = await importOriginalResolver();
   const override = path.join(profile, 'relocated');
   const expected = path.join(profile, '.lyupro', '.llm-bridge', 'state', 'sandbox-setup');
   const saved = process.env[ENV_KEYS.home];
@@ -90,7 +105,8 @@ test('occupancy root resolves under an injected user home', () => {
   );
 });
 
-test('occupancy root ignores the brand home override, HOME and USERPROFILE', () => {
+test('occupancy root ignores the brand home override, HOME and USERPROFILE', async () => {
+  const original = await importOriginalResolver();
   const override = path.join(os.tmpdir(), 'bridge-occupancy-override');
   const temporaryHome = path.join(os.tmpdir(), 'bridge-occupancy-env-home');
   const keys = [ENV_KEYS.home, 'HOME', 'USERPROFILE'];
@@ -101,7 +117,7 @@ test('occupancy root ignores the brand home override, HOME and USERPROFILE', () 
     process.env.HOME = temporaryHome;
     process.env.USERPROFILE = temporaryHome;
 
-    const root = resolveOccupancyRoot();
+    const root = original.resolveOccupancyRoot();
     const { stateDir } = resolveBrandHome();
     assert.equal(root, path.resolve(os.userInfo().homedir, '.lyupro', HOME_DIR_NAME, 'state', 'occupancy'));
     assert.equal(stateDir, path.join(override, 'state'));
@@ -114,8 +130,9 @@ test('occupancy root ignores the brand home override, HOME and USERPROFILE', () 
   }
 });
 
-test('occupancy root defaults to the account home', () => {
-  assert.equal(resolveOccupancyRoot(), resolveOccupancyRoot({ userHomedir: os.userInfo().homedir }));
+test('occupancy root defaults to the account home', async () => {
+  const original = await importOriginalResolver();
+  assert.equal(original.resolveOccupancyRoot(), resolveOccupancyRoot({ userHomedir: os.userInfo().homedir }));
 });
 
 function filesUnder(directory) {
