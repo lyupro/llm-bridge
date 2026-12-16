@@ -146,9 +146,9 @@ the first matching branch determines the status. The order is therefore part of 
     still `OK` when its required explanation and evidence are valid: it asks the orchestrator to provide
     the missing paths. `LIMIT` means the quota is exhausted and calls for the opposite reaction, so
     insufficient scope must never be classified as `LIMIT`.
-    In prose, an address counts as a citation when its left side (before the final line suffix) contains
-    `/` or `\`, or names an existing file directly in the repository root; it must still resolve inside
-    task scope and within a valid line range. Other `word:number` text is ordinary prose.
+    In prose, the advisor and arbiter try the whole path before using delimiters or bounded lookback.
+    Put addresses with spaces in backticks. A directory path is a claim even when missing, and a bare
+    name is a claim only if it resolves to an existing root file. URLs remain ordinary prose.
 15. **Arbiter contract (OW-097 D4).** At the same point, the arbiter judge reads the repository
     from `status.json#repo` and the frozen task and evidence from version 1 of `arbiter-input.json`.
     Missing or invalid inputs fail the contract with a reason naming the file. A judge `TypeError`
