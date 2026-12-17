@@ -95,7 +95,7 @@ export async function sandboxChecks({
   };
   if (codexAvailable === false) return withoutProbes('Codex CLI is unavailable', 'not touched: Codex CLI is unavailable');
   if (platform !== 'win32') {
-    return withProbeRows(await runLiveChecks(), 'warn', `not touched: sandbox observations are Windows-only (${platform})`);
+    return withProbeRows(await runLiveChecks(), 'warn', `not touched: the shared sandbox record is Windows-only (${platform})`);
   }
 
   // OW-134 D5: the installed transaction owns every Windows check, even when its record is unavailable.

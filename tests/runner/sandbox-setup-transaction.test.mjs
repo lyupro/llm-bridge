@@ -112,6 +112,17 @@ test('a publishable miss replaces the record twice and a hit does not write or c
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 
+test('a UTF-8 witness survives publication and a record hit', supported, async () => {
+  const { run } = fixture();
+  const witness = { ...clean.witness, detail: 'test witness π', samples: ['日本語'] };
+  const checked = await run({ check: () => ({ ...clean, witness }) });
+  assert.deepEqual(checked.publication, { state: 'published' });
+
+  const hit = await run({ check: unexpected });
+  assert.equal(hit.state, 'hit');
+  assert.deepEqual(hit.observation.witness, witness);
+});
+
 test('a fingerprint change drops both positives and checks live', supported, async () => {
   const { run, marker, record } = fixture();
   await run();
@@ -324,6 +335,32 @@ test('a clean doctor refresh clears prior positives and an interrupted mode trig
   assert.equal(record().retryAt, retryAt);
   assert.equal(record().positives, null);
   assert.deepEqual(await refresh(unexpected), { state: 'deferred', retryAt });
+});
+
+test('a refresh holds the setup lock until its callback settles and a timed-out refresh leaves the record intact', supported, async () => {
+  const { file, options } = fixture();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const holder = refreshSandboxSetupTransaction(options, {
+    async check() {
+      entered.resolve();
+      await release.promise;
+      return [clean, clean];
+    },
+  });
+  try {
+    await Promise.race([entered.promise, holder]);
+    const before = fs.readFileSync(file);
+    const waiter = await refreshSandboxSetupTransaction({ ...options, waitMs: 40 }, { check: unexpected });
+    assert.deepEqual(waiter, { state: 'contended' });
+    assert.deepEqual(fs.readFileSync(file), before);
+  } finally {
+    release.resolve();
+    await holder;
+  }
+  assert.equal((await holder).state, 'checked');
+  const next = await refreshSandboxSetupTransaction(options, { check: () => [clean, clean] });
+  assert.equal(next.state, 'checked');
 });
 
 test('a live interruption starts cooldown at detection and a cooldown entry only reads once', supported, async (t) => {

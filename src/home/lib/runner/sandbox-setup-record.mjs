@@ -37,7 +37,7 @@ function isoTime(milliseconds) {
   return new Date(milliseconds).toISOString();
 }
 
-// Match the existing sandbox observation stamp without loading its filesystem and lock code.
+// Match the setup identity's file metadata stamps without inspecting the filesystem.
 const validStamp = (stamp) => isObject(stamp) && Object.keys(stamp).length === 2
   && Number.isSafeInteger(stamp.size) && stamp.size >= 0 && Number.isFinite(stamp.mtimeMs);
 const validFingerprint = (fingerprint, allowMissing = false) => isObject(fingerprint)

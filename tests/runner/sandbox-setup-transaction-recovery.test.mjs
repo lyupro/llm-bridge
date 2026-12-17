@@ -75,8 +75,9 @@ test('a failed anchor write returns storage-failed and leaves the abandoned reco
   assert.deepEqual(record(), original);
 });
 
-test('the setup lock serializes check and admission across modes', supported, async () => {
-  const { run, record } = fixture();
+test('the setup lock serializes check and admission across modes while another setup proceeds', supported, async () => {
+  const { run, record, options } = fixture();
+  const otherSetupKey = createHash('sha256').update(`other-${options.setupKey}`).digest('hex');
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   const sequence = [];
@@ -98,6 +99,9 @@ test('the setup lock serializes check and admission across modes', supported, as
   }, { modeKey: 'b'.repeat(64), waitMs: 2000 });
   try {
     assert.deepEqual(await run({ check: unexpected, admit: unexpected }), { state: 'contended' });
+    const other = await run({}, { setupKey: otherSetupKey });
+    assert.equal(other.state, 'checked');
+    assert.equal(other.value, 'admitted');
     assert.deepEqual(sequence, ['first check', 'first admit']);
   } finally {
     release.resolve();

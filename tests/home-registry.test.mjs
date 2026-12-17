@@ -21,7 +21,6 @@ const SIDE_NAMES = ['lock', 'clear-gate', 'atomic-temporary', 'dot-temporary', '
 function samples(entry) {
   if (entry.id === 'install-image') return ['image/hooks/guard.mjs'];
   if (entry.id === 'launch-admission') return [`${entry.primary.dir}/${launchAdmissionRecordName(Buffer.alloc(32))}`];
-  if (entry.id === 'sandbox-observation') return [`${entry.primary.dir}/${'a'.repeat(64)}.json`];
   if (entry.id === 'sandbox-setup') return [`${'b'.repeat(64)}.json`];
   if (entry.id === 'recipient-rules') {
     return [1, 12].map((generation) => `recipient/codex-home-${generation}/rules/llm-bridge.rules`);
@@ -152,24 +151,6 @@ test('purge discovers admission records and leaves unrelated names alone', () =>
   assert.deepEqual(inspection.unknown, [{ relative: unrelated, kind: 'file' }]);
 });
 
-test('sandbox observations declare only purgeable setup records and atomic temporaries', () => {
-  const directory = 'state/sandbox-observations';
-  const artifact = homeArtifact('sandbox-observation');
-  const [relative] = samples(artifact);
-  assert.equal(artifact.removal, 'purge-only');
-  assert.deepEqual(artifact.sides, ['atomic-temporary']);
-  assert.equal(directoryArtifact(directory), artifact.id);
-  for (const name of [
-    `${'a'.repeat(63)}.json`,
-    `${'a'.repeat(65)}.json`,
-    `${'A'.repeat(64)}.json`,
-    `${path.posix.basename(relative)}\n`,
-    `${path.posix.basename(relative)}.lock`,
-  ]) {
-    assert.equal(classifyHomePath(`${directory}/${name}`), null, name);
-  }
-});
-
 test('shared sandbox setup spellings belong only to the account root', () => {
   const artifact = homeArtifact('sandbox-setup');
   const [primary] = samples(artifact);
@@ -240,7 +221,7 @@ test('home inspection walks only the rules chain of recipient generations', () =
 
 test('registry metadata is complete and no declared paths overlap', () => {
   assert.deepEqual(HOME_DIRECTORIES, [
-    'state', 'state/dispatchers', 'state/diagnostics', 'state/admissions', 'state/sandbox-observations',
+    'state', 'state/dispatchers', 'state/diagnostics', 'state/admissions',
   ]);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
   assert.equal(Object.isFrozen(HOME_DIRECTORIES), true);

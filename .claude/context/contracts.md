@@ -213,7 +213,7 @@ here. Nothing was reworded on the way out.
   path: there is no fallback to a lookup. `llm-bridge doctor` resolves and pins its own copy the same
   way. Why: a bare `codex` inside `cmd.exe` is looked up in the current directory first, so a shadow
   `codex.cmd` in the repository, or a shim retargeted between the probe and the run, would bill a
-  Codex nobody checked — and a cached sandbox observation would describe the wrong file.
+  Codex nobody checked — and a remembered sandbox check would describe the wrong file.
 - **One instrument answers "what changed in this worktree", and hooks never ask git directly.**
   `worktreeSnapshot()` in `src/home/lib/runner/git-state.mjs` is it: the run-folder prefix removed,
   gitignored paths absent by construction, `--no-renames` so every row is a real path rather than the
