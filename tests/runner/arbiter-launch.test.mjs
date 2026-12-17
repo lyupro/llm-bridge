@@ -254,7 +254,7 @@ test('the OW-097 D4 launch saves the source and input before the prompt reaches 
   };
   assertInOrder(launcher, [
     'await passGate(',
-    'await probeSandbox(',
+    'check: () => probeSandbox(',
     'registerAttempt({',
     'buildLaunchSnapshot(',
     'for (const { name, bytes, atomicBytes } of files)',

@@ -1,22 +1,26 @@
 /** OW-134 B3: coordinates live sandbox checks and admission without publishing probe observations. */
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { sandboxModeFor } from './codex-args.mjs';
+import { EXIT } from './exit-codes.mjs';
 import { WINDOWS_SANDBOX } from './sandbox-flags.mjs';
 import {
   SANDBOX_PROBE_POLICY_REVISION, sandboxModeKey, sandboxSetupIdentity, sandboxSetupKey,
 } from './sandbox-setup-identity.mjs';
 import { runSandboxSetupTransaction } from './sandbox-setup-transaction.mjs';
 
-const deferredAction = 'sandbox-setup-deferred';
 const errorDetail = (error) => error?.message ?? String(error);
 
-function refusal(key, values, action) {
-  const text = [orderDiagnosticMessage(key, values), orderDiagnosticMessage('run-not-created')].join('\n\n');
-  return { refusal: { text, action } };
+const refusalText = (key, values) =>
+  [orderDiagnosticMessage(key, values), orderDiagnosticMessage('run-not-created')].join('\n\n');
+
+// Each refusal names its action and exit literally, so the die-action guard can check them (OW-075).
+function deferredRefusal(key, values) {
+  return { refusal: { text: refusalText(key, values), action: 'sandbox-setup-deferred', exit: EXIT.FAIL } };
 }
 
 function storageRefusal(error) {
-  return refusal('sandbox-setup-storage-failed', { detail: errorDetail(error) }, 'sandbox-setup-record');
+  const text = refusalText('sandbox-setup-storage-failed', { detail: errorDetail(error) });
+  return { refusal: { text, action: 'sandbox-setup-record', exit: EXIT.FAIL } };
 }
 
 function rejectRecordHit() {
@@ -73,11 +77,11 @@ export async function admitThroughSandboxSetup({
       const { retryAt } = state;
       const seconds = Math.max(0, Math.ceil((Date.parse(retryAt) - now()) / 1000));
       if (state.state === 'deferred') {
-        return refusal('sandbox-setup-check-deferred', { retryAt, seconds }, deferredAction);
+        return deferredRefusal('sandbox-setup-check-deferred', { retryAt, seconds });
       }
-      return refusal('sandbox-setup-check-interrupted', { reason: state.result?.reason, retryAt, seconds }, deferredAction);
+      return deferredRefusal('sandbox-setup-check-interrupted', { reason: state.result?.reason, retryAt, seconds });
     }
-    case 'contended': return refusal('sandbox-setup-check-contended', { seconds: waitMs / 1000 }, deferredAction);
+    case 'contended': return deferredRefusal('sandbox-setup-check-contended', { seconds: waitMs / 1000 });
     case 'storage-failed': return storageRefusal(state.error);
     case 'hit': return rejectRecordHit();
     default: throw new Error(`Unknown sandbox admission state: ${state.state}`);

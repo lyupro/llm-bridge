@@ -49,7 +49,7 @@ for (const [key, values, transactionResult, action, expected] of cases) {
     assert.equal(ORDER_DIAGNOSTICS[key].category, 'host-state');
     assert.equal(orderDiagnosticMessage(key, values), expected);
     assert.equal(orderDiagnosticMessage('run-not-created'), noRun);
-    assert.deepEqual(result, { refusal: { text: `${expected}\n\n${noRun}`, action } });
+    assert.deepEqual(result, { refusal: { text: `${expected}\n\n${noRun}`, action, exit: 1 } });
     assert.equal(orderDiagnosticMessage('next-action', { variant: result.refusal.action }), actionRows[action]);
   });
 }
