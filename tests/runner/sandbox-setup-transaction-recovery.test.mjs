@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { SANDBOX_SETUP_COOLDOWN_MS } from '../../src/home/lib/runner/sandbox-setup-record.mjs';
 import { runSandboxSetupTransaction } from '../../src/home/lib/runner/sandbox-setup-transaction.mjs';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const supported = { skip: kernelLockStrategy() === null && 'kernel lock unavailable' };
@@ -113,6 +114,35 @@ test('the setup lock serializes check and admission across modes while another s
   assert.equal(record().state, 'ready');
 });
 
+test('one setup key contends only within the same resolved record root', supported, async () => {
+  const { tree, options, run, record } = fixture();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = run({
+    async check() {
+      entered.resolve();
+      await release.promise;
+      return completed;
+    },
+  });
+  try {
+    await Promise.race([entered.promise, first]);
+    const sameRoot = process.platform === 'win32' ? options.root.toUpperCase() : options.root;
+    const alias = `${sameRoot}${path.sep}.`;
+    assert.deepEqual(await run({ check: unexpected, admit: unexpected }, { root: alias }), { state: 'contended' });
+    const otherRoot = path.join(tree, 'other-record');
+    const second = await run({}, { root: otherRoot });
+    assert.equal(second.state, 'checked');
+    const other = JSON.parse(fs.readFileSync(path.join(otherRoot, `${options.setupKey}.json`), 'utf8'));
+    assert.equal(other.state, 'ready');
+    assert.equal(record().state, 'pending');
+  } finally {
+    release.resolve();
+    await first;
+  }
+  assert.equal(record().state, 'ready');
+});
+
 function startPendingChild(tree, options) {
   const script = path.join(tree, 'hold-pending.mjs');
   const url = new URL('../../src/home/lib/runner/sandbox-setup-transaction.mjs', import.meta.url).href;
@@ -127,7 +157,7 @@ function startPendingChild(tree, options) {
       admit() { throw new Error('the held check never completes'); },
     });
   `, 'utf8');
-  return spawn(process.execPath, [script], { windowsHide: true });
+  return spawn(process.execPath, isolatedNodeArgs(makeAccountProfile(), [script]), { windowsHide: true });
 }
 
 async function killChild(child) {
@@ -183,7 +213,11 @@ test('an unsupported kernel namespace never opens storage or resolves the accoun
   t.after(() => Object.defineProperty(process, 'platform', platform));
   t.mock.method(os, 'userInfo', unexpected);
   t.mock.method(fs, 'openSync', unexpected);
-  assert.deepEqual(await runSandboxSetupTransaction(options, {
+  const callbacks = { check: unexpected, admit: unexpected };
+  await assert.rejects(runSandboxSetupTransaction({ ...options, setupKey: 'invalid' }, callbacks), {
+    name: 'TypeError', message: 'Expected a sandbox setup key',
+  });
+  assert.deepEqual(await runSandboxSetupTransaction({ ...options, root: undefined }, {
     check: unexpected, admit: unexpected,
   }), { state: 'unsupported' });
 });

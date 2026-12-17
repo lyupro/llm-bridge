@@ -48,6 +48,11 @@ const NEXT_ACTION_TEXT = Object.freeze({
     + `show the checkout, owner and Git user to the operator and follow llm-bridge guidance troubleshooting, case ${dubiousOwnershipCase.id}; `
     + 'never change Git trust yourself and never retry around a host refusal; repeat the same order only after the operator has resolved it',
   'sandbox-dead': 'Action: nothing was started and no quota was spent; the Codex sandbox cannot start on this host: show this output to the operator, do not change the order, and hand it to the next executor if it cannot wait',
+  'sandbox-setup-deferred': 'Action: nothing was started and no quota was spent. '
+    + 'Wait until the time named above, or a few seconds if another check holds the lock, then repeat the same order unchanged once. '
+    + 'If you get the same refusal again, show the output to the operator and hand the order to the next executor.',
+  'sandbox-setup-record': 'Action: nothing was started and no quota was spent. Repeating the order will not help. '
+    + 'Show the output to the operator, who can run llm-bridge doctor. Hand the order to the next executor if it cannot wait.',
   'codex-home-root': 'Action: nothing was started and no quota was spent. The repository is the Codex home, where the Codex Windows sandbox refuses writes on this release. '
     + `Use a separate working copy outside the Codex home or make the edit by hand. Follow llm-bridge guidance troubleshooting, case ${codexHomeRootCase.id}.`,
   'advisor-scope-result': 'Action: nothing was started and no quota was spent; the scope run named in continue: has no usable result: repeat that scope with retry: or under a new order id, then call advise again',

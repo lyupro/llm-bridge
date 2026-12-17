@@ -1,12 +1,12 @@
 /** OW-134 D5: coordinates a sandbox check and admission through the account's shared record. */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeHomeJsonAtomic } from '../atomic-json.mjs';
 import { resolveSandboxSetupRoot } from '../brand-home.mjs';
 import { createSandboxSetupRootWriter } from '../home-write.mjs';
-import { acquireKernelLock, kernelLockAddress } from '../kernel-lock.mjs';
+import { acquireKernelLock, kernelLockAddress, kernelLockStrategy } from '../kernel-lock.mjs';
 import { sandboxProbeInterrupted, sandboxProbeReusable } from './sandbox-probe-evidence.mjs';
 import { sandboxSetupFingerprint, sandboxSetupIdentity, sandboxSetupKey } from './sandbox-setup-identity.mjs';
 import {
@@ -66,22 +66,26 @@ export async function refreshSandboxSetup({ env, waitMs, root }, { check }) {
 async function transact({
   setupKey, modeKey, codexHome, root, waitMs = 5000, now = Date.now, newToken = randomUUID,
 }, { check, admit, forceLive }) {
-  const address = kernelLockAddress('sandbox-setup', setupKey);
-  if (address === null) return { state: 'unsupported' };
   if (typeof setupKey !== 'string' || !KEY.test(setupKey)) throw new TypeError('Expected a sandbox setup key');
+  const platform = process.platform;
+  if (kernelLockStrategy(platform) === null) return { state: 'unsupported' };
   if (!forceLive && (typeof modeKey !== 'string' || !KEY.test(modeKey))) throw new TypeError('Expected a sandbox mode key');
   if (typeof check !== 'function' || (!forceLive && typeof admit !== 'function')) {
     throw new TypeError('Expected a check callback and an admit callback for launch');
   }
   if (!Number.isFinite(waitMs) || waitMs < 0) throw new TypeError('waitMs must be nonnegative and finite');
 
+  const recordRoot = path.resolve(root === undefined ? resolveSandboxSetupRoot() : root);
+  // Separate account profiles can share a setup key, so the lock must also identify the record root.
+  const rootKey = platform === 'win32' ? recordRoot.toLowerCase() : recordRoot;
+  const digest = createHash('sha256').update(JSON.stringify([rootKey, setupKey])).digest('hex');
+  const address = kernelLockAddress('sandbox-setup', digest, platform);
   const lock = await acquireKernelLock({
     address, holder: { pid: process.pid }, waitMs, retryMs: 25, maxRetryMs: 500,
     queryHolder: false, label: 'sandbox setup lock',
   });
   if (!lock.held) return { state: 'contended' };
   try {
-    const recordRoot = path.resolve(root === undefined ? resolveSandboxSetupRoot() : root);
     const file = path.join(recordRoot, `${setupKey}.json`);
     const read = () => readRecord(file, setupKey);
     const write = (record) => {
