@@ -428,7 +428,7 @@ Main files:
 | `stderr.log` | What the CLI said outside the protocol: panics, rejection of an unknown flag, execpolicy refusals. It is not normally empty—a live probe on 2026-08-05 found 488 bytes there in a healthy run. |
 | `result.json` | Structured scout or build response. |
 | `review.json` | Structured review response. |
-| `report.md` | Detailed scout or build report extracted from JSON. |
+| `report.md` | Full report extracted from scout or build answers or rendered from arbiter, advisor `advise`, or review answers. |
 | `meta.json` | Verdict, reason, token accounting, environment, and environment changes. |
 | `reply.txt` | Short response to the dispatcher; worker writes it last. |
 
@@ -444,8 +444,14 @@ llm-bridge projects llm-bridge # runs for one project: agent, verdict, tokens, s
 llm-bridge projects --json       # same for a machine
 llm-bridge runs show <project> <runId> --json # the sealed final record of one attempt
 llm-bridge read <run>             # progress of one run from its events
-llm-bridge report export <run> <path> # copy a successful arbiter report into its repository, even after transport pruning
+llm-bridge report export <run> <path> # copy an attested report into its repository, even after transport pruning
 ```
+
+Export accepts an OK `codex-arbiter`, `codex-scout`, `codex-advisor` (`advise`) or `codex-review`
+run with a verified report hash. The destination must be a Markdown path inside the recorded
+repository and outside the run folder. Export keeps an identical existing file and immediately
+refuses different bytes, including a partial copy. Creating a new copy requires hard-link support
+on the destination volume.
 
 The “live now” column is computed by the same module used by the response guard and worktree lock—
 the package's single answer to whether a run is currently active. A directory with unreadable

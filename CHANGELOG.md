@@ -116,6 +116,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `llm-bridge report export` accepts attested reports from OK `codex-arbiter`, `codex-scout`,
+  `codex-advisor` (`advise`) and `codex-review` runs. It publishes the verified bytes with a
+  non-replacing hard link and removes the two-second wait for partial destination files (OW-142b).
+
 - Windows launches reuse a matching healthy Codex sandbox check, so they skip both sandbox startup
   processes while still checking for a busy worktree and registering the run. The reply names the
   original check and points to `llm-bridge doctor` for a fresh one (OW-134b3c2).

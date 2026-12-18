@@ -21,6 +21,11 @@ verdict when the file can be verified. Advisor `scope` produces only its structu
 Builds, unsuccessful scouts and accepted operator stops retain best-effort `report_markdown`
 extraction without a verdict hash.
 
+`llm-bridge report export <run> <path>` verifies the raw report bytes against the verdict hash
+before creating any project directories. It publishes the verified bytes by linking a flushed
+temporary file beside the requested Markdown path. An identical destination succeeds unchanged.
+A different destination, including a partial copy, is refused immediately.
+
 ## `status.json`
 
 ### Startup fields

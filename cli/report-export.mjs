@@ -1,18 +1,17 @@
-/** Copies an OK arbiter run's report.md byte for byte to a Markdown path inside its recorded repository. */
+/** Copies an attested report byte for byte to a Markdown path inside its recorded repository. */
 // OW-097 D1: plan decisions cite a stable copy; transport pruning keeps report.md, so export works afterwards.
 import fs from 'node:fs';
 import path from 'node:path';
-import { performance } from 'node:perf_hooks';
-import { setTimeout as delay } from 'node:timers/promises';
 import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
 import { readJsonFileSync } from '../src/home/lib/json-file.mjs';
-import { arbiterReportMismatch } from '../src/home/lib/meta/arbiter-report-hash.mjs';
+import { hasReadOnlyReport, isReportSha256, matchesReportSha256, REPORT_FILE } from '../src/home/lib/meta/report-publication.mjs';
+import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../src/home/lib/publish-once.mjs';
 import { resolveRunFolder } from './run-lookup.mjs';
 
 const COMMAND = `${CLI_NAMES[0]} report export`;
 const USAGE = `${COMMAND} <run> <path>`;
 export const REPORT_EXPORT_HELP = {
-  summary: 'Export a successful arbiter report into its repository',
+  summary: 'Export an attested report from codex-arbiter, codex-scout, codex-advisor (advise), or codex-review',
   usage: [USAGE],
 };
 
@@ -64,35 +63,49 @@ function existingFile(file, repo, runDir) {
   return physical;
 }
 
-async function compareExisting(file, repo, runDir, report) {
-  const deadline = performance.now() + 2_000;
-  for (;;) {
-    const existing = existingFile(file, repo, runDir);
-    if (!existing) throw new Error('Destination disappeared during export.');
-    const bytes = fs.readFileSync(existing);
-    if (bytes.equals(report)) return;
-    // D1's idempotency also covers an exporter that has claimed the name but is still writing.
-    if (bytes.length >= report.length || !report.subarray(0, bytes.length).equals(bytes)
-      || performance.now() >= deadline) {
-      throw new Error('Destination already exists with different bytes.');
-    }
-    await delay(20);
+function readAttestedReport(runDir, meta) {
+  const { agent, phase, status } = meta ?? {};
+  if (agent === 'codex-advisor' && phase === 'scope') {
+    throw new Error('A codex-advisor scope pass has no attested report.');
   }
+  if (agent !== 'codex-arbiter' && !hasReadOnlyReport(agent, phase)) {
+    throw new Error(`The recorded role (${agent ?? 'missing'}) has no attested report.`);
+  }
+  if (status !== 'OK') {
+    throw new Error(`Run must have an OK verdict in meta.json (recorded: ${status ?? 'missing'}).`);
+  }
+  if (meta.report_unavailable) {
+    const { stage, reason } = meta.report_unavailable;
+    throw new Error(`Recorded report unavailable (${stage}): ${reason}`);
+  }
+
+  const name = REPORT_FILE;
+  const { report_sha256: sha256 } = meta;
+  if (sha256 === undefined) throw new Error('Run predates report attestation: meta.json has no report_sha256.');
+  if (!isReportSha256(sha256)) throw new Error('meta.json has an invalid report_sha256.');
+
+  const source = path.join(runDir, name);
+  const sourceEntry = entryAt(source);
+  if (!sourceEntry) throw new Error(`${name} is missing.`);
+  if (!sourceEntry.isFile()) throw new Error(`Run must contain ${name} as a regular file.`);
+  const bytes = fs.readFileSync(source);
+  if (!matchesReportSha256(bytes, sha256)) {
+    throw new Error(`${name} no longer matches meta.json#report_sha256.`);
+  }
+  return { name, bytes };
+}
+
+function oneLine(message) {
+  return message.replace(/[\r\n\u2028\u2029]+/g, ' ');
 }
 
 export async function reportExport({ run, destination, cwd = process.cwd(), runsRootPath }) {
   try {
     const lookup = resolveRunFolder({ command: 'report export', run, cwd, runsRootPath });
-    if (lookup.error) return { exitCode: 1, output: lookup.error.replace(/[\r\n]+/g, ' ') };
+    if (lookup.error) return { exitCode: 1, output: oneLine(lookup.error) };
     const { runDir } = lookup;
     const meta = readJsonFileSync(path.join(runDir, 'meta.json'));
-    if (meta?.agent !== 'codex-arbiter') throw new Error('Run must be recorded as codex-arbiter.');
-    if (meta.status !== 'OK') throw new Error('Run must have an OK verdict in meta.json.');
-    const source = path.join(runDir, 'report.md');
-    if (!entryAt(source)?.isFile()) throw new Error('Run must contain report.md as a regular file.');
-    const report = fs.readFileSync(source);
-    const mismatch = arbiterReportMismatch({ runDir, meta, reportBytes: report });
-    if (mismatch) throw new Error(mismatch);
+    const report = readAttestedReport(runDir, meta);
 
     const { repo } = readJsonFileSync(path.join(runDir, 'status.json')) ?? {};
     if (typeof repo !== 'string' || !path.isAbsolute(repo)) {
@@ -113,19 +126,27 @@ export async function reportExport({ run, destination, cwd = process.cwd(), runs
     checkLocation(file, physicalRepo, physicalRun);
 
     const relativePath = relative.split(path.sep).join('/');
-    const description = `report.md from ${JSON.stringify(path.basename(runDir))} to ${JSON.stringify(relativePath)}`;
-    if (!entryAt(file)) {
-      try {
-        fs.writeFileSync(file, report, { flag: 'wx' });
-        return { exitCode: 0, output: `Exported ${description}.` };
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-      }
-    }
-    await compareExisting(file, physicalRepo, physicalRun, report);
-    return { exitCode: 0, output: `Already exported ${description}.` };
+    const description = `${report.name} from ${JSON.stringify(path.basename(runDir))} to ${JSON.stringify(relativePath)}`;
+    const { outcome } = publishRunBytesOnce(file, report.bytes, {
+      checkDestination(candidate) {
+        // OW-142 D2 stages beside the checked parent and rechecks it before installing the link.
+        const physicalParent = fs.realpathSync.native(parent);
+        checkLocation(physicalParent, physicalRepo, physicalRun);
+        if (physicalParent !== parent) throw new Error('Destination parent changed during export.');
+        return existingFile(candidate, physicalRepo, physicalRun);
+      },
+      mapLinkError(error) {
+        const reason = error.code ?? error.message;
+        return new Error(`Cannot publish report with a non-replacing hard link on the destination volume (${reason}).`, { cause: error });
+      },
+    });
+    const action = outcome === 'published' ? 'Exported' : 'Already exported';
+    return { exitCode: 0, output: `${action} ${description}.` };
   } catch (error) {
-    return { exitCode: 1, output: `${COMMAND}: ${error.message.replace(/[\r\n]+/g, ' ')}` };
+    const message = error.code === PUBLISH_CONFLICT
+      ? error.cause?.message ?? 'Destination already exists with different bytes.'
+      : error.message;
+    return { exitCode: 1, output: `${COMMAND}: ${oneLine(message)}` };
   }
 }
 

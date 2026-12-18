@@ -13,6 +13,14 @@ export function isReportSha256(value) {
   return typeof value === 'string' && value.length === 64 && !/[^0-9a-f]/.test(value);
 }
 
+function reportSha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export function matchesReportSha256(bytes, expected) {
+  return reportSha256(bytes) === expected;
+}
+
 function failure(stage, error) {
   const reason = String(error?.message ?? error).replace(/[\r\n\u2028\u2029]+/g, ' ');
   return { ok: false, stage, reason: boundedReportReason(reason) };
@@ -42,7 +50,7 @@ export function publishReport({ runDir, name, render }) {
   try {
     const readBack = fs.readFileSync(file);
     if (bytes.equals(readBack)) {
-      return { ok: true, name, sha256: createHash('sha256').update(readBack).digest('hex') };
+      return { ok: true, name, sha256: reportSha256(readBack) };
     }
   } catch (error) {
     return failure('verification', error);

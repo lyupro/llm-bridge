@@ -14,19 +14,11 @@ import { buildResult, COMPLETED_COMMAND, makeRun } from './meta/test-fixtures.mj
 const profile = { model: '<model>', effort: 'medium', effort_source: 'request' };
 const successfulEvents = [{ type: 'thread.started', thread_id: 'fixture' }, COMPLETED_COMMAND];
 
-async function expectedExample(agent, runDir, { archived = false } = {}) {
+async function expectedExample(agent, runDir) {
   const { meta, reply: collectedReply } = await collect(runDir, agent, 0);
   assert.equal(meta.status, 'OK', `${agent} fixture must represent a successful run\n${collectedReply}`);
-  const replyMeta = { ...meta, profile };
-  if (archived) {
-    // OW-142 D2 keeps the shipped advisor and review examples valid for archived replies.
-    // New replies in those roles link the verified Markdown.
-    assert.match(replyMeta.report_sha256, /^[a-f0-9]{64}$/);
-    assert.ok(collectedReply.includes(`Report: ${path.join(runDir, 'report.md')} · Log: `));
-    delete replyMeta.report_sha256;
-  }
   const exampleDir = REPLY_EXAMPLES[agent].runDir;
-  const reply = renderReply(runDir, agent, replyMeta)
+  const reply = renderReply(runDir, agent, { ...meta, profile })
     .replaceAll(runDir + path.sep, () => `${exampleDir}\\`)
     .replaceAll(runDir, () => exampleDir);
   return `${renderAttachExample(agent)}\n${reply}`;
@@ -90,7 +82,7 @@ test('codex-advisor Correct block matches runner output', async () => {
     paths: ['src/entry.mjs'],
     scope: { ...scope, predicted_risks: [{ ...scope.predicted_risks[0], risk }] },
   }), 'utf8');
-  const expected = await expectedExample('codex-advisor', runDir, { archived: true });
+  const expected = await expectedExample('codex-advisor', runDir);
   assertExample(file, installedExample(file), expected);
 });
 
@@ -154,7 +146,7 @@ test('codex-review Correct block matches runner output', async () => {
     next_steps: [],
   };
   const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
-  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir, { archived: true }));
+  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir));
 });
 
 test('codex-scout Correct block matches runner output', async () => {
