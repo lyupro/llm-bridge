@@ -19,7 +19,7 @@ A started run records its lifecycle and output in its run folder:
 - `task.md`: the task the runner assembled for the executor, not a byte copy of the orchestrator's task file.
 - `result.json`: structured scout, build or advisor result; build includes `summary`, `changes`, `verify_command`, `verify_passed`, `leftovers` and `report_markdown`.
 - `review.json`: the review agent's structured result instead of `result.json`. {{review-required-fields}}.
-- `report.md`: the full report; the runner expands a build result's `report_markdown` into this file.
+- `report.md` holds the full report. The runner extracts a scout or build result's `report_markdown` and renders the arbiter, advisor `advise` and review reports from their structured answers. An OK arbiter, scout, advisor `advise` or review records the verified file's SHA-256 in `meta.json#report_sha256`. Advisor `scope` only produces the structured answer. An OK scout, advisor `advise` or review with `meta.json#report_unavailable` has a complete structured answer and no attested Markdown to export.
 - `encoding.json`: build encoding evidence; tier A proves an existing line was replaced with its mojibake image and causes `FAIL`, keeping the edits in the tree. Read the named locations and the Action row before repair or acceptance. Tier B is suspicion only: the successful build reply's separate `Encoding:` row asks you to check before accepting and never changes status. Missing or unusable evidence is ignored.
 - `events.jsonl` and `stderr.log`: transport evidence for progress, deadline or startup failures.
 - `raw.log`: transport evidence when present; retention may remove it.

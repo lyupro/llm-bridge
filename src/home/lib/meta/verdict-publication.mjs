@@ -16,6 +16,8 @@ import { readExecutionFact } from './execution-fact.mjs';
 import { withLaunchRows } from './launch-rows.mjs';
 import { changedPaths, readJson, readText, size } from './paths.mjs';
 import { AGENTS, capacityReply, failReply, limitReply, unavailableReply, withProfileRow } from './reply.mjs';
+import { hasReadOnlyReport, publishReadOnlyReport } from './report-publication.mjs';
+import { withReportEvidence } from './report-reply.mjs';
 import { writeStatus } from './run-state.mjs';
 import { assessStop } from './stop-assessment.mjs';
 import { resolveStatus } from './verdict.mjs';
@@ -159,7 +161,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   });
 }
 
-export function composeVerdict(prepared, reportSha256) {
+export function composeVerdict(prepared, reportMeta) {
   const { runDir, exit, leadingMeta, trailingMeta, status, reason, rule } = prepared;
   const meta = {
     ...leadingMeta,
@@ -168,7 +170,7 @@ export function composeVerdict(prepared, reportSha256) {
     status,
     reason,
     reason_rule: rule,
-    ...(reportSha256 === undefined ? {} : { report_sha256: reportSha256 }),
+    ...reportMeta,
     ...trailingMeta,
   };
 
@@ -192,20 +194,25 @@ export function publishVerdict(prepared, { gate } = {}) {
   if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
 
   let { status, reason, rule } = prepared;
-  let reportSha256;
+  let reportMeta;
   // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
   if (agent === 'codex-arbiter' && status === RECORDED_STATUS.OK) {
     const publication = publishArbiterReport({ runDir, result });
     if (publication.ok) {
-      reportSha256 = publication.sha256;
+      reportMeta = { report_sha256: publication.sha256 };
     } else {
       status = RECORDED_STATUS.FAIL;
       reason = publication.reason;
       rule = null;
     }
+  } else if (status === RECORDED_STATUS.OK && hasReadOnlyReport(agent, prepared.leadingMeta.phase)) {
+    const publication = publishReadOnlyReport({ runDir, agent, result });
+    // OW-142 D2 keeps the structured answer authoritative when its companion report fails.
+    reportMeta = publication.ok ? { report_sha256: publication.sha256 }
+      : { report_unavailable: { stage: publication.stage, reason: publication.reason } };
   }
 
-  const meta = composeVerdict({ ...prepared, status, reason, rule }, reportSha256);
+  const meta = composeVerdict({ ...prepared, status, reason, rule }, reportMeta);
   // OW-067 / Plan_81 D2: publish the whole verdict before closing status.json.
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   writeStatus(runDir, { state: 'finished', status, finished_at: meta.finished_at });
@@ -245,5 +252,5 @@ export function renderReply(runDir, agent, meta) {
       meta,
     );
 
-  return reply.join('\n');
+  return withReportEvidence(reply.join('\n'), runDir, agent, meta);
 }

@@ -155,8 +155,7 @@ async function runPass(runDir, cfg, credential, allowRecovery, deps) {
 
 function writeReport(runDir, agent) {
   // The home-write audit inventories this run-folder write in worker.mjs.
-  // Human-readable report is carried inside the schema: a read-only scout cannot write
-  // files itself, so the runner unpacks it.
+  // OW-142 D2 keeps this extraction for builds, non-OK scouts and accepted operator stops.
   const resultPath = path.join(runDir, AGENTS[agent].result);
   if (agent !== 'codex-review') {
     try {

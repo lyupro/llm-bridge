@@ -85,7 +85,8 @@ test('OK review reply snapshot', async () => {
     'OK — verdict approve\n'
     + 'Findings: critical 0 · high 0 · medium 0 · low 0\n'
     + 'Top: no critical or high findings\n'
-    + 'Report: <run>/review.json · Log: llm-bridge read <run>');
+    + 'Report: <run>/review.json · Log: llm-bridge read <run>\n'
+    + 'Report unavailable: the answer is complete. The report file could not be attested and cannot be exported (render: Expected report text to be a string.).');
 });
 
 test('OK advisor scope reply snapshot', async () => {
@@ -108,7 +109,8 @@ test('OK advisor advise reply snapshot', async () => {
     + 'Rejected: B (Recomputing evidence can change its meaning.)\n'
     + 'Counter: Stored evidence may be incomplete.\n'
     + 'Risks: 0 confirmed · 0 refuted · open questions 0 · confidence high\n'
-    + 'Report: <run>/result.json · Log: llm-bridge read <run>');
+    + 'Report: <run>/result.json · Log: llm-bridge read <run>\n'
+    + 'Report unavailable: the answer is complete. The report file could not be attested and cannot be exported (render: Expected a report list to be an array.).');
 });
 
 test('LIMIT reply snapshot', async () => {

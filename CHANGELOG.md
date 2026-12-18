@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Successful scout, advisor `advise` and review runs publish `report.md` with a verified SHA-256 in
+  their verdict record. If publication fails, the verdict and structured answer stand and the reply
+  explains why the report cannot be exported (OW-142a).
+
 - `llm-bridge runs show <project> <runId> --json` prints one attempt's stored `settlement.json`
   byte for byte (OW-098 D34).
 

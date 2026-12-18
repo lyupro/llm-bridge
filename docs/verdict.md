@@ -3,6 +3,12 @@
 `write-meta.mjs` reads the artifacts and passes them to `resolveStatus()`. Checks run sequentially;
 the first matching branch determines the status. The order is therefore part of the contract.
 
+An OK scout, review or advisor `advise` verdict is based on the structured answer. Before recording
+that verdict, the runner renders, atomically writes and reads back the companion `report.md`. If
+any of those steps fails, the answer and verdict stand. The reply links to the structured answer
+and explains why the Markdown cannot be exported. The answer is complete, so this adds no retry
+action. The arbiter requires verified report bytes for OK and records FAIL if report publication fails.
+
 ## `resolveStatus()` order
 
 1. **The run was abandoned at startup.** `events.jsonl` exists but contains no events, and the adjacent

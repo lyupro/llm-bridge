@@ -79,7 +79,7 @@ function scoutReply(ctx) {
     ...(coverage ? [`Coverage: ${coverage}`] : []),
     `Key finding: ${top ? `${line(top.fact, 130)} (${line(top.where, 60)})` : 'no findings listed'}`,
     `Unresolved: ${unknowns.length ? line(unknowns.join('; '), 160) : 'none'}`,
-    `Report: ${ctx.file('report.md')} · Log: ${readCommand(ctx.runDir)}`,
+    `Report: ${ctx.resultPath} · Log: ${readCommand(ctx.runDir)}`,
   ];
 }
 

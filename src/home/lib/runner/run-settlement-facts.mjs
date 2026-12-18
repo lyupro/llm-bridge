@@ -5,13 +5,13 @@ import path from 'node:path';
 import { AGENTS } from '../agents.mjs';
 import { readRecordFact } from '../meta/record-fact.mjs';
 import { LIFECYCLE, OUTCOME_REASON } from '../meta/run-classification.mjs';
+import { hasReadOnlyReport, isReportSha256, REPORT_FILE } from '../meta/report-publication.mjs';
 import { END_CAUSE, GAP_REASON } from '../meta/run-settlement.mjs';
 import { SETTLEMENT_VERSION_V2 } from '../meta/run-settlement-v2.mjs';
 import { collectDeliveryFacts } from './delivery-facts.mjs';
-import { isRecordedStatus } from './recorded-statuses.mjs';
+import { isRecordedStatus, RECORDED_STATUS } from './recorded-statuses.mjs';
 
-function outcomeFacts(runDir, statusFact) {
-  const metaFact = readRecordFact(path.join(runDir, 'meta.json'));
+function outcomeFacts(metaFact, statusFact) {
   if (metaFact.kind !== 'present') return { outcome: null, outcomeReason: metaFact.kind };
 
   const outcome = metaFact.value.status;
@@ -34,11 +34,24 @@ function artifactFact(runDir, file) {
   return { path: file, sha256: createHash('sha256').update(bytes).digest('hex'), reason: null };
 }
 
+function reportFact(runDir, agent, meta, outcome) {
+  if (agent === 'codex-review') return artifactFact(runDir, AGENTS[agent].result);
+  if (outcome === RECORDED_STATUS.OK && meta.agent === agent &&
+      (agent === 'codex-arbiter' || hasReadOnlyReport(agent, meta.phase))) {
+    // OW-142 D2 uses the verdict's read-back evidence so settlement does not re-read the report.
+    if (meta.report_unavailable) return { path: REPORT_FILE, sha256: null, reason: GAP_REASON.not_proven };
+    if (isReportSha256(meta.report_sha256)) return { path: REPORT_FILE, sha256: meta.report_sha256, reason: null };
+  }
+  return artifactFact(runDir, REPORT_FILE);
+}
+
 export function collectRunSettlementFacts(runDir, { registration, finishedAt, endCause, recoveryDecision }) {
   const {
     runId, orderId, phase, agent, repositoryIdentity, registeredAt, requestedModel, requestedModelSource,
   } = registration;
   const statusFact = readRecordFact(path.join(runDir, 'status.json'));
+  const metaFact = readRecordFact(path.join(runDir, 'meta.json'));
+  const outcome = outcomeFacts(metaFact, statusFact);
   const { delivery, rejected, threadUnreadable } = collectDeliveryFacts(runDir, {
     registration,
     continuation: typeof statusFact.value?.resumed_from === 'string' && statusFact.value.resumed_from.trim() !== '',
@@ -55,13 +68,13 @@ export function collectRunSettlementFacts(runDir, { registration, finishedAt, en
     registeredAt,
     finishedAt,
     lifecycle: LIFECYCLE.TERMINAL,
-    ...outcomeFacts(runDir, statusFact),
+    ...outcome,
     endCause,
     endCauseReason: endCause === null ? GAP_REASON.not_proven : null,
     recoveryDecision,
     artifacts: {
       task: artifactFact(runDir, 'task.md'),
-      report: artifactFact(runDir, agent === 'codex-review' ? AGENTS[agent].result : 'report.md'),
+      report: reportFact(runDir, agent, metaFact.value, outcome.outcome),
     },
     delivery,
     model: {

@@ -1,30 +1,6 @@
 /** Renders the validated OW-097 arbitration and its receipts as deterministic Markdown. */
 import { isGitCommitId } from '../git-commit-id.mjs';
-
-function lf(text) {
-  if (typeof text !== 'string') throw new TypeError('Expected report text to be a string.');
-  return text.replace(/\r\n?/g, '\n');
-}
-
-// OW-097 D1 leaves the report structure to the runner, so every line of supplied prose stays quoted.
-function quote(text, indent = '') {
-  return lf(text).split('\n').map((line) => `${indent}> ${line}`).join('\n');
-}
-
-function field(label, value) {
-  return `${label}\n\n${quote(value)}`;
-}
-
-function codeSpan(value) {
-  if (typeof value !== 'string' || /[\r\n\u2028\u2029]/.test(value)) {
-    throw new TypeError('Expected a single-line report identifier.');
-  }
-  let length = 1;
-  for (const match of value.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
-  const delimiter = '`'.repeat(length);
-  const padding = value.startsWith('`') || value.endsWith('`') ? ' ' : '';
-  return `${delimiter}${padding}${value}${padding}${delimiter}`;
-}
+import { codeSpan, field, integer, lf, quote } from './report-markdown.mjs';
 
 function fenced(text) {
   const content = lf(text);
@@ -38,11 +14,6 @@ function fenced(text) {
 function yesNo(value) {
   if (typeof value !== 'boolean') throw new TypeError('Expected a report flag to be a boolean.');
   return value ? 'yes' : 'no';
-}
-
-function integer(value) {
-  if (!Number.isInteger(value)) throw new TypeError('Expected a report count or index to be an integer.');
-  return value;
 }
 
 function isRecord(value) {

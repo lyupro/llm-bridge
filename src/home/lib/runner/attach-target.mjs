@@ -5,6 +5,7 @@ import { readJsonFileSync } from '../json-file.mjs';
 import { finishedCapacitySilence } from '../meta/capacity-silence.mjs';
 import { automaticChildMarker, startedRuns } from '../meta/pre-start.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
+import { reportUnavailableRow } from '../meta/report-reply.mjs';
 import { workerMayBeAlive } from '../meta/run-liveness.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { chainRuns } from '../write-meta.mjs';
@@ -87,8 +88,9 @@ export function inspectAttachTarget({
       state = 'live';
       break;
     }
-    // OW-074 D2: the frozen verdict can still answer if the worker died before publishing its reply.
-    if (finishedCapacitySilence(dir, readJsonFile(path.join(dir, 'meta.json')))) {
+    // OW-074 D2 and OW-142 D2 preserve the recorded answer when the worker dies before saving its reply.
+    const meta = readJsonFile(path.join(dir, 'meta.json'));
+    if (finishedCapacitySilence(dir, meta) || reportUnavailableRow(meta)) {
       candidate = { ...entry, metadataOnly: true };
       state = 'metadata-only';
       break;

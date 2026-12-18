@@ -16,6 +16,11 @@ never deleted or written in place, and failure cleanup removes only the writer's
 `status.json` shows the lifecycle; `meta.json` records the final verdict and accounting. On normal completion,
 `meta.json` is written before the final update to `status.json`.
 
+The runner publishes attested `report.md` before an OK arbiter, scout, review or advisor `advise`
+verdict when the file can be verified. Advisor `scope` produces only its structured answer.
+Builds, unsuccessful scouts and accepted operator stops retain best-effort `report_markdown`
+extraction without a verdict hash.
+
 ## `status.json`
 
 ### Startup fields
@@ -126,6 +131,8 @@ this record or reads additional evidence for it, so collecting again preserves t
 | `finished_at` | Time when meta was computed, in ISO 8601. |
 | `exit` | Numeric Codex code; `null` if none exists. |
 | `status` | `OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`. |
+| `report_sha256` | Present on an OK arbiter, scout, review or advisor `advise` verdict when the runner verified `report.md`. This is the lowercase hexadecimal SHA-256 of the raw bytes read back after atomic publication. |
+| `report_unavailable` | Present when an otherwise OK scout, review or advisor `advise` could not attest its report. Contains `stage` (`render`, `write` or `verification`) and a one-line `reason` of at most 200 characters. The same record carries no `report_sha256`. |
 | `reason` | Reason for `FAIL`/`LIMIT`/`UNAVAILABLE`/`CAPACITY`; `null` for a normal `OK`. |
 | `reason_rule` | Answer-rule key supplied by the verdict for a rule-specific `FAIL` (for example `scout-web-reference`, `build-encoding-corrupted` or `build-scope-write-refused`). Otherwise `null`, including a resume-chain provenance gap. Always present in a normal collect and may be absent in older records. |
 | `write_refusal` | Build only. `{ paths, evidence }` from OW-092's detector, or `null` when it found no usable evidence. Each path has `{ path, inScope, failedChange }`: normalized repository-relative paths inside the repository and absolute paths outside it. `inScope` reflects the order's scope, and `failedChange` records a matching failed `file_change` event. `evidence` stores the stderr refusal lines for those paths. The field records the evidence regardless of the winning verdict and may be absent in older records. `measurement` is present only when the winning rule is `build-scope-write-refused`. It contains `{ raw, classification }` from OW-092 B3a and B3b. `raw` is `measured` with the root and folders or `not-measured` with a reason. `classification` gives the per-folder and overall levels. Older records and all other outcomes omit `measurement`. |
@@ -675,7 +682,7 @@ See [Repairing an interrupted settlement](run-lifecycle.md#repairing-an-interrup
 | `lifecycle` | `terminal`. |
 | `outcome` | Recorded `meta.json#status` (`OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`) when usable and consistent with any readable `status.json#status`. Otherwise `null`. |
 | `outcomeReason` | `null` when the outcome is established. The collector uses `absent`, `unreadable`, `invalid`, `unrecognized`, or `conflict` otherwise. Both versions also recognize `not_terminal` and `closure_unproven` as outcome gaps. |
-| `artifacts` | Object with `task` for `task.md` and `report` for `report.md` (`review.json` for `codex-review`). Each has `path` (bare attempt-relative file name or `null`), `sha256` (64 lowercase hex digits over the raw bytes or `null`), and `reason` (`null` with a hash, otherwise `not_captured`, `not_attempted`, `not_reported`, `absent`, `unreadable`, or `not_proven`). The collector reports `absent` or `unreadable` when it cannot read the file. |
+| `artifacts` | Object with `task` for `task.md` and `report` for `report.md` (`review.json` for `codex-review`). Each has `path` (bare attempt-relative file name or `null`), `sha256` (64 lowercase hex digits over the raw bytes or `null`), and `reason` (`null` with a hash, otherwise `not_captured`, `not_attempted`, `not_reported`, `absent`, `unreadable`, or `not_proven`). For `report.md`, the collector reuses the recorded verdict attestation or records `not_proven` after a recorded attestation failure. When reading a file directly, it reports `absent` or `unreadable` if it cannot read it. |
 | `delivery` | In v1, `stdinSha256`, `taskBodySha256`, `bodyIncludedAndWriteCompleted`, and `resumedFromRunId` are all `null`, and `reason` is `not_captured` or `not_attempted`. The v2 fields are listed below. |
 | `model` | `requested` and `requestedSource` come from registration when a model was pinned. Both are `null` when unpinned. The writer records `served` and `servedSource` as `null` with `servedReason: "not_reported"` because no known event identifies the model that served the final turn. Both versions also accept `not_captured` with a null served model and source. The v2 schema also accepts non-empty `served` and `servedSource` strings together with a null `servedReason`. |
 

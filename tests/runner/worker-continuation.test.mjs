@@ -10,6 +10,7 @@ import { setWorkerDir, getRun } from '../../src/home/lib/runner/run-context.mjs'
 import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
 import { AGENTS, exitCodeFor, renderReply } from '../../src/home/lib/write-meta.mjs';
 import { runRegistrationBytes, RUN_REGISTRATION_FILE } from '../../src/home/lib/meta/run-registration-record.mjs';
+import { publishReadOnlyReport } from '../../src/home/lib/meta/report-publication.mjs';
 import { SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import { SETTLEMENT_FILE, SETTLEMENT_SEAL_FILE } from '../../src/home/lib/meta/run-settlement.mjs';
 import { writeStatus } from '../../src/home/lib/meta/run-state.mjs';
@@ -19,8 +20,7 @@ import { orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs
 
 const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
 const json = (dir, name) => JSON.parse(read(dir, name));
-const writeJson = (dir, name, value) =>
-  fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`);
+const writeJson = (dir, name, value) => fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 const snapshot = (dir) => Object.fromEntries(fs.readdirSync(dir).map((name) =>
   [name, fs.readFileSync(path.join(dir, name))]));
 const PARENT_ID = '12345678-9abc-4def-8abc-123456789abc';
@@ -103,7 +103,7 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
           stopped_at: child ? '2026-10-17T00:02:30.000Z' : '2026-10-17T00:00:30.000Z' },
         elapsedMs: 17, stdioDrained: true };
     },
-    collect(runDir, agent, exit) {
+    collect(runDir, agent, exit, { writeUnattestedScoutReport }) {
       calls.push(`collect:${path.basename(runDir)}`);
       assert.equal(agent, cfg.agent);
       assert.equal(exit, 1);
@@ -120,7 +120,8 @@ function fixture({ allowed = false, parentStatus = 'LIMIT', childStatus = 'OK',
         continuation_eligibility: { automatic: { allowed: child ? false : allowed,
           reasons: child ? ['recovery-attempt-spent'] : [] } },
       };
-      // Match collect's durable ordering: recorded verdict first, closed status second.
+      if (meta.status === 'OK') publishReadOnlyReport({ runDir, agent, result: json(runDir, AGENTS[agent].result) });
+      else writeUnattestedScoutReport(runDir, agent); // OW-142 D2 preserves failed scout extraction.
       writeJson(runDir, 'meta.json', meta);
       writeStatus(runDir, { state: 'finished', status: meta.status, finished_at: meta.finished_at });
       metas.set(runDir, meta);
@@ -302,13 +303,11 @@ test('a worker refused by a busy order claim records the run-in-progress action'
 test('stop after the parent reply keeps its recorded verdict and all files (pre-mortem 4)', async () => {
   let checked = false;
   const f = fixture({ allowed: true, async beforeChildAdmission({ parentDir }) {
-    const snapshot = () => Object.fromEntries(fs.readdirSync(parentDir).map((name) =>
-      [name, read(parentDir, name)]));
-    const before = snapshot();
+    const before = snapshot(parentDir);
     const result = await stop({ run: parentDir });
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /already has a verdict \(LIMIT\); no changes made/);
-    assert.deepEqual(snapshot(), before);
+    assert.deepEqual(snapshot(parentDir), before);
     checked = true;
   } });
   await f.execute();

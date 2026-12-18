@@ -14,11 +14,19 @@ import { buildResult, COMPLETED_COMMAND, makeRun } from './meta/test-fixtures.mj
 const profile = { model: '<model>', effort: 'medium', effort_source: 'request' };
 const successfulEvents = [{ type: 'thread.started', thread_id: 'fixture' }, COMPLETED_COMMAND];
 
-async function expectedExample(agent, runDir) {
+async function expectedExample(agent, runDir, { archived = false } = {}) {
   const { meta, reply: collectedReply } = await collect(runDir, agent, 0);
   assert.equal(meta.status, 'OK', `${agent} fixture must represent a successful run\n${collectedReply}`);
+  const replyMeta = { ...meta, profile };
+  if (archived) {
+    // OW-142 D2 keeps the shipped advisor and review examples valid for archived replies.
+    // New replies in those roles link the verified Markdown.
+    assert.match(replyMeta.report_sha256, /^[a-f0-9]{64}$/);
+    assert.ok(collectedReply.includes(`Report: ${path.join(runDir, 'report.md')} · Log: `));
+    delete replyMeta.report_sha256;
+  }
   const exampleDir = REPLY_EXAMPLES[agent].runDir;
-  const reply = renderReply(runDir, agent, { ...meta, profile })
+  const reply = renderReply(runDir, agent, replyMeta)
     .replaceAll(runDir + path.sep, () => `${exampleDir}\\`)
     .replaceAll(runDir, () => exampleDir);
   return `${renderAttachExample(agent)}\n${reply}`;
@@ -82,7 +90,7 @@ test('codex-advisor Correct block matches runner output', async () => {
     paths: ['src/entry.mjs'],
     scope: { ...scope, predicted_risks: [{ ...scope.predicted_risks[0], risk }] },
   }), 'utf8');
-  const expected = await expectedExample('codex-advisor', runDir);
+  const expected = await expectedExample('codex-advisor', runDir, { archived: true });
   assertExample(file, installedExample(file), expected);
 });
 
@@ -135,24 +143,18 @@ test('codex-arbiter Correct block matches runner output', async () => {
 
 test('codex-review Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-review.md';
+  const details = {
+    file: 'src/api/auth.ts', line_start: 88, line_end: 89, title: 'The promise is not awaited, and the error is lost',
+    body: 'The handler returns before the promise settles.', confidence: 'high', recommendation: 'Await the promise.',
+  };
   const result = {
     verdict: 'needs-attention',
-    findings: [
-      {
-        severity: 'high',
-        file: 'src/api/auth.ts',
-        line_start: 88,
-        title: 'The promise is not awaited, and the error is lost',
-      },
-      { severity: 'medium' },
-      { severity: 'medium' },
-      { severity: 'low' },
-      { severity: 'low' },
-      { severity: 'low' },
-    ],
+    summary: 'The authentication handler needs attention.',
+    findings: ['high', 'medium', 'medium', 'low', 'low', 'low'].map((severity) => ({ ...details, severity })),
+    next_steps: [],
   };
   const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
-  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir));
+  assertExample(file, installedExample(file), await expectedExample('codex-review', runDir, { archived: true }));
 });
 
 test('codex-scout Correct block matches runner output', async () => {
@@ -166,6 +168,7 @@ test('codex-scout Correct block matches runner output', async () => {
     ].join('\n\n'),
     findings: [{ fact: 'duplicate loader', where: 'src/home/hooks/loader.ts:42' }],
     unknowns: ['why the second load is needed'],
+    report_markdown: '# Duplicate hook registration\n\nThe startup trace records two loads.',
   };
   const runDir = makeRun({ result, events: successfulEvents });
   assertExample(file, installedExample(file), await expectedExample('codex-scout', runDir));

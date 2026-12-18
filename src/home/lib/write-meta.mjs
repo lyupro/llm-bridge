@@ -66,8 +66,12 @@ export const projectFolder = (repoRoot) => path.basename(repoRoot).replace(/^\.+
  * exact text a dispatcher is allowed to return. Async because a refused build awaits the
  * folder-rights measurement before meta.json is published (OW-092 D4).
  */
-export async function collect(runDir, agent, exitCode, { measureWriteRefusal: measureFn = measureWriteRefusal } = {}) {
-  return publishVerdict(await prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal: measureFn }));
+export async function collect(runDir, agent, exitCode, {
+  measureWriteRefusal: measureFn = measureWriteRefusal, writeUnattestedScoutReport,
+} = {}) {
+  const prepared = await prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal: measureFn });
+  if (agent === 'codex-scout' && prepared.status !== RECORDED_STATUS.OK) writeUnattestedScoutReport?.(runDir, agent);
+  return publishVerdict(prepared);
 }
 
 export async function prepareVerdict(runDir, agent, exitCode, options) {

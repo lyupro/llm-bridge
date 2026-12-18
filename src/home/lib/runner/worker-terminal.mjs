@@ -6,6 +6,7 @@ import { END_CAUSE, RECOVERY_DISPOSITION } from '../meta/run-settlement.mjs';
 import { composeVerdict } from '../meta/verdict-publication.mjs';
 import { renderReply } from '../write-meta.mjs';
 import { writeBuildAfter } from './build-evidence.mjs';
+import { RECORDED_STATUS } from './recorded-statuses.mjs';
 import { buildStopRecord } from './stop-record.mjs';
 import { buildAcceptedStopIntent } from './worker-accepted-stop.mjs';
 
@@ -81,12 +82,15 @@ export async function finishWorkerPass({ runDir, cfg, run, credential, allowReco
       verdict = { meta: intent.verdict };
     } else {
       if (marked) writeStatus(runDir, stopFields);
-      writeReport(runDir, agent);
+      // OW-142 D2 gives the OK scout's report to gated verdict publication.
+      if (agent === 'codex-build' || (marked && agent === 'codex-scout' && prepared.status !== RECORDED_STATUS.OK)) {
+        writeReport(runDir, agent);
+      }
 
       // Both collectors publish the verdict and final status before the reply can be seen.
       verdict = marked
         ? await deps.publishVerdict(prepared, gateInput)
-        : await deps.collect(runDir, agent, run.exit);
+        : await deps.collect(runDir, agent, run.exit, { writeUnattestedScoutReport: writeReport });
       let { meta, reply } = verdict;
       let recoveryDecision = NO_RECOVERY;
       if (allowRecovery && meta.continuation_eligibility?.automatic?.allowed === true) {
