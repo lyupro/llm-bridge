@@ -1,6 +1,9 @@
 /** Plan_79 D4: owns diagnostics for the host's Codex CLI readiness and availability. */
 import { DIAGNOSTICS as INTERNAL_DIAGNOSTICS } from './internal.mjs';
 
+const sandboxSetupRetry = (retryAt, seconds) =>
+  `A new sandbox check can start at ${retryAt} (${seconds} ${seconds === 1 ? 'second' : 'seconds'} left).`;
+
 export const DIAGNOSTICS = Object.freeze({
   'dispatcher-not-loaded': Object.freeze({
     data: Object.freeze(['agentType', 'observedAt', 'records']),
@@ -86,6 +89,36 @@ export const DIAGNOSTICS = Object.freeze({
     data: Object.freeze([]),
     category: 'host-state',
     message: () => 'Repair the host sandbox; do not rewrite or retry the order.',
+  }),
+  'sandbox-setup-check-deferred': Object.freeze({
+    data: Object.freeze(['retryAt', 'seconds']),
+    category: 'host-state',
+    message: ({ retryAt, seconds }) =>
+      `An earlier sandbox check did not finish cleanly.\n\n${sandboxSetupRetry(retryAt, seconds)}`,
+  }),
+  'sandbox-setup-check-interrupted': Object.freeze({
+    data: Object.freeze(['retryAt', 'seconds']),
+    category: 'host-state',
+    message: ({ reason, retryAt, seconds }) => [
+      'This sandbox check did not finish cleanly.', reason, sandboxSetupRetry(retryAt, seconds),
+    ].filter(Boolean).join('\n\n'),
+  }),
+  'sandbox-setup-check-contended': Object.freeze({
+    data: Object.freeze(['seconds']),
+    category: 'host-state',
+    message: ({ seconds }) =>
+      `Another launch or doctor held the sandbox setup lock beyond the ${seconds}-second wait budget.`,
+  }),
+  'sandbox-setup-storage-failed': Object.freeze({
+    data: Object.freeze(['detail']),
+    category: 'host-state',
+    message: ({ detail }) => `The shared sandbox setup record could not be read or written: ${detail}`,
+  }),
+  'sandbox-setup-publication-failed': Object.freeze({
+    data: Object.freeze(['detail']),
+    category: 'host-state',
+    message: ({ detail }) =>
+      `The run was admitted, but the shared sandbox setup record could not be finalized: ${detail}`,
   }),
   // Ubuntu 23.10+ forbids unprivileged user namespaces unless an AppArmor profile allows bwrap; that
   // is the ordinary state of a fresh server, not an accident like the corrupted Windows state file.

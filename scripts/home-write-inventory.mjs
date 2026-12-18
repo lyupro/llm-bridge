@@ -35,15 +35,6 @@ export const OCCUPANCY_REPAIR_HOME_WRITES = Object.freeze({
   sinks: Object.freeze({ 'writer.mkdirSync': 1 }),
 });
 
-export const SANDBOX_OBSERVATION_HOME_WRITES = Object.freeze({
-  module: 'src/home/lib/runner/sandbox-observation.mjs',
-  artifact: 'sandbox-observation',
-  sinks: Object.freeze({
-    writeHomeJsonAtomic: 1, // Publishes only through the registered atomic temporary.
-    'writer.unlinkSync': 1, // Revokes the setup's registered record.
-  }),
-});
-
 export const SANDBOX_SETUP_TRANSACTION_HOME_WRITES = Object.freeze({
   module: 'src/home/lib/runner/sandbox-setup-transaction.mjs',
   artifact: 'sandbox-setup',

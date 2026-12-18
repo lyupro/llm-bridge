@@ -158,7 +158,8 @@ test('doctor subcommand diagnoses only the explicit temporary host', async (t) =
   assert.equal(result.status, 1);
   assert.match(result.stdout, /installation: not installed/);
   assert.match(result.stdout, new RegExp(host.replaceAll('\\', '\\\\')));
-  await fake.assertSandboxChecks(result.stdout);
+  if (process.platform === 'win32') await fake.assertNoSandboxChecks(result.stdout);
+  else await fake.assertSandboxChecks(result.stdout);
 });
 
 // Plan_83 D3: the public route must select CODEX_HOME before touching run records or host options.

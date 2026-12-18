@@ -112,6 +112,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Windows launchers that share a Codex home now wait up to five seconds for the sandbox setup lock.
+  An unfinished check pauses fresh checks for two minutes. Deferred launches and setup record
+  failures refuse before retention or run registration, with no quota spent (OW-134).
+
 - Run retention has one owner: the home's `retention.days`. New installs seed 90 days, and the fallback for a
   missing config matches the seed. Broad gentle `prune` without `--older-than` now uses the same value instead of
   its own 30 days, and refuses before walking any folder when retention is disabled or the value is unusable;
@@ -184,6 +188,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
 
 ### Fixed
+
+- `codex-build` receives the `## Verify` command on its own line between fences. It used to stand inside a sentence, and
+  a command ending in a path prefix was run with the sentence's dot, so finished work failed (OW-141).
 
 - File paths with a space, `&` or any other character Git allows no longer fail correct answers (OW-137). Advisor and
   arbiter citations are read as whole paths instead of by a list of allowed characters, which also stops an invented

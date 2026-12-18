@@ -50,10 +50,20 @@ if (args.length === 1 && args[0] === '--version') {
   if (process.platform === 'win32') {
     await fs.writeFile(path.join(root, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`, 'utf8');
   }
+  const readCalls = async () =>
+    (await fs.readFile(log, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
   return {
     path: [root, process.env.PATH].join(path.delimiter),
+    // OW-134 D5: without an installed transaction module, Windows doctor must not start a sandbox at all.
+    async assertNoSandboxChecks(output) {
+      assert.deepEqual(await readCalls(), [['--version']]);
+      for (const mode of ['read-only', 'workspace-write']) {
+        assert.ok(output.includes(`[warn] sandbox:${mode}: not probed: `), output);
+      }
+      assert.ok(output.includes('shared sandbox record was not touched: '), output);
+    },
     async assertSandboxChecks(output) {
-      const calls = (await fs.readFile(log, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
+      const calls = await readCalls();
       assert.deepEqual(calls[0], ['--version']);
       const modes = ['read-only', 'workspace-write'];
       if (process.platform === 'win32' || process.platform === 'linux') {

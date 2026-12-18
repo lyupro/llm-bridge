@@ -199,7 +199,18 @@ ${questions.some((question) => question?.kind === QUESTION_KIND.STARTUP_CONTEXT)
   “How it works” (required: prose analysis ${questions.length ? 'for each sub-question' : 'of the mechanism'},
   grounded in the code${questions.some((question) => question?.kind === QUESTION_KIND.WEB_RESEARCH)
     ? ', or for web-research sub-questions in the cited pages' : ''}), “Findings” (fact / location / confidence table), “Missing information”.`,
-  'codex-build': (opts) => `Definition of done: exactly as stated in the task above.
+  'codex-build': (opts) => {
+    // OW-141: Keep the command on its own line. A command ending in a path prefix was run
+    // with the sentence's dot attached, and the finished work was marked FAIL.
+    const verificationInstruction = opts.verify
+      ? `- After making changes, run the verification command below. The line between the fences is the whole command: run it
+  exactly as written, adding and removing nothing.
+  ~~~text
+  ${opts.verify}
+  ~~~`
+      : '- After making changes, run verification: determine the command from the project.';
+
+    return `Definition of done: exactly as stated in the task above.
 
 Working rules:
 - Change only what the task requires. Do not refactor adjacent code or reformat files.
@@ -221,7 +232,7 @@ Working rules:
   in leftovers instead of running a command. A changed HEAD fails the run.
 - Do not leave stubs, TODOs, \`test.skip\`/\`.only\`, or unimplemented branches. If something
   cannot be done, do not pretend it is done; list it in leftovers.
-- After making changes, run verification: ${opts.verify || 'determine the command from the project'}.
+${verificationInstruction}
   Put the command actually run in verify_command and whether it passed in verify_passed.
 - Declare the outcome in outcome: "done" if the work the task asked for was carried out,
   "fail" if it was not — for any reason at all, including an impossible order, a file that
@@ -243,7 +254,8 @@ Working rules:
   or finishing. Put the obstacle in leftovers instead of changing them.
 - report_markdown is a full markdown report with sections: “What was done”, “Changes”
   (file / what changed / why table), “Verification” (command and its actual output),
-  “Remaining work / risks”.`,
+  “Remaining work / risks”.`;
+  },
   'codex-review': (opts, scope) => {
     const hasSubmodules = scope.unmeasuredSubmodules?.length > 0;
     const incomplete = scope.submoduleCoverage === 'incomplete';

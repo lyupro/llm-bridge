@@ -49,6 +49,7 @@ import { resolveProjectRunsDir } from './project-dir.mjs';
 import { cleanupRetention } from '../retention.mjs';
 import { validateNewScope, validateScope } from './scope-check.mjs';
 import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
+import { admitThroughSandboxSetup } from './sandbox-admission.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
 import {
   codexAvailabilityRefusal, preflightRefusal, resolveRunPhase, taskPreflight,
@@ -132,87 +133,98 @@ export async function launcher(argv = process.argv.slice(2)) {
     if (homeRootRefusal) die(homeRootRefusal.text, { action: 'codex-home-root', exit: EXIT.FAIL });
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
-    const sandboxProbe = await probeSandbox({ agent: opts.agent, repo: repoRoot, codex });
-    if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' });
-    // Everything that can refuse without touching the tree is asked here, after the probe so the
-    // busy check sees writers that registered while it waited, and before makeRunDir below: on
-    // 2026-09-19 a busy refusal left its folder inside ~/.claude and the live run's witness spent
-    // every tool call demanding the orchestrator revert a directory the tool itself had created.
-    // Exit 1, not the usage code 2: the order was correct, the host or the tree was not.
-    const preflightError = preflightRefusal({ agent: opts.agent, projectRunsRoot, repoRoot });
-    if (preflightError) die(preflightError, { action: 'run-in-progress', exit: EXIT.FAIL });
+    // OW-134: take the order claim first, then the setup lock, so admission has one lock order.
+    const { refusal, value } = await admitThroughSandboxSetup({
+      agent: opts.agent, codex,
+      check: () => probeSandbox({ agent: opts.agent, repo: repoRoot, codex }),
+      async admit(sandboxProbe) {
+        if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' });
+        // Everything that can refuse without touching the tree is asked here, after the probe so the
+        // busy check sees writers that registered while it waited, and before makeRunDir below: on
+        // 2026-09-19 a busy refusal left its folder inside ~/.claude and the live run's witness spent
+        // every tool call demanding the orchestrator revert a directory the tool itself had created.
+        // Exit 1, not the usage code 2: the order was correct, the host or the tree was not.
+        const preflightError = preflightRefusal({ agent: opts.agent, projectRunsRoot, repoRoot });
+        if (preflightError) die(preflightError, { action: 'run-in-progress', exit: EXIT.FAIL });
 
-    let retention = null;
-    try {
-      retention = cleanupRetention(projectRunsRoot, RUN_ENV?.retention);
-    } catch {
-      // Plan_17 step 4 makes retention advisory housekeeping: one broken filesystem call must never
-      // block a new run.
-      retention = null;
-    }
-    // D25 applies the current marking switch after admission, with RUN_ENV still frozen for execution.
-    const runEnv = structuredClone(RUN_ENV);
-    const profile = resumedFrom ? resumeInputs.profile : runProfile({ ...opts, models: opts.models || runEnv.models });
-    let marking;
-    try {
-      marking = readSettlementMarking();
-    } catch (error) {
-      console.log(withActionRow(`FAIL — ${error.message}\n${orderDiagnosticMessage('run-not-created')}`, 'runner-fault'));
-      return EXIT.FAIL;
-    }
-    if (claim.unsupported) {
-      const text = unclaimedRaceRefusal({
-        projectRunsRoot, repoRoot, agent: opts.agent, slug: opts.slug, taskHash, orderId: opts.orderId,
-        grantRun: header.grant?.run, chainBefore: chain,
-      });
-      if (text) die(text, { action: 'run-in-progress', exit: EXIT.FAIL });
-    }
-    const runDir = makeRunDir(markRunDirPath(runDirPath(projectRunsRoot, opts.slug)));
-    setRun(runDir, opts.agent);
-    // Written before the worker can start. From here on a killed runner leaves a folder that
-    // says what it was and whose pid to check, instead of a folder that says nothing — the run
-    // itself takes 20-25 minutes, far longer than the caller's default timeout, so being killed
-    // mid-run is the normal way for this to end, not the exotic one.
-    //
-    // `pid` is the launcher's only until the worker exists, and the worker's from then on:
-    // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
-    // death means this unmarked run is abandoned", and after the spawn that process is the worker.
-    const { runId } = await registerAttempt({
-      marking, runDir, repoRoot, status: {
-        state: 'running',
-        pid: process.pid,
-        launcher_pid: process.pid,
-        process_started_at: performance.timeOrigin,
-        agent: opts.agent,
-        slug: opts.slug,
-        order_id: opts.orderId,
-        phase: opts.phase,
-        ...(taskGate.advice === undefined ? {} : { advice: taskGate.advice }),
-        // Fingerprint of the order, so a later run of the same task finds this one whatever it
-        // calls itself. Written here, before Codex starts, like everything the chain reads.
-        task_hash: taskHash,
-        task_hash_scheme: TASK_HASH_SCHEME,
-        repo: repoRoot,
-        ...arbiterStatusFields({ arbiterInput, resumeInputs }),
-        started_at: new Date().toISOString(),
-        // Which run of this task started the chain — the base every later pass is measured
-        // against. Absent means this is the first pass.
-        ...(startedChain.length ? { continues: startedChain[0] } : {}),
-        // `continued_from` is the exact run the orchestrator named; `continues` above remains the chain base.
-        ...(continuationGrant ? { continued_from: continuationGrant.run } : {}),
-        // Plan_75: the repeated failed run; pass accounting skips runs carrying it.
-        ...(retryOf ? { retry_of: retryOf } : {}),
-        ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
-        ...(retention ? { retention } : {}),
-        sandbox_probe: sandboxProbe,
+        let retention = null;
+        try {
+          retention = cleanupRetention(projectRunsRoot, RUN_ENV?.retention);
+        } catch {
+          // Plan_17 step 4 makes retention advisory housekeeping: one broken filesystem call must never
+          // block a new run.
+          retention = null;
+        }
+        // D25 applies the current marking switch after admission, with RUN_ENV still frozen for execution.
+        const runEnv = structuredClone(RUN_ENV);
+        const profile = resumedFrom ? resumeInputs.profile : runProfile({ ...opts, models: opts.models || runEnv.models });
+        let marking;
+        try {
+          marking = readSettlementMarking();
+        } catch (error) {
+          console.log(withActionRow(`FAIL — ${error.message}\n${orderDiagnosticMessage('run-not-created')}`, 'runner-fault'));
+          return EXIT.FAIL;
+        }
+        if (claim.unsupported) {
+          const text = unclaimedRaceRefusal({
+            projectRunsRoot, repoRoot, agent: opts.agent, slug: opts.slug, taskHash, orderId: opts.orderId,
+            grantRun: header.grant?.run, chainBefore: chain,
+          });
+          if (text) die(text, { action: 'run-in-progress', exit: EXIT.FAIL });
+        }
+        const runDir = makeRunDir(markRunDirPath(runDirPath(projectRunsRoot, opts.slug)));
+        setRun(runDir, opts.agent);
+        // Written before the worker can start. From here on a killed runner leaves a folder that
+        // says what it was and whose pid to check, instead of a folder that says nothing — the run
+        // itself takes 20-25 minutes, far longer than the caller's default timeout, so being killed
+        // mid-run is the normal way for this to end, not the exotic one.
+        //
+        // `pid` is the launcher's only until the worker exists, and the worker's from then on:
+        // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
+        // death means this unmarked run is abandoned", and after the spawn that process is the worker.
+        const { runId } = await registerAttempt({
+          marking, runDir, repoRoot, status: {
+            state: 'running',
+            pid: process.pid,
+            launcher_pid: process.pid,
+            process_started_at: performance.timeOrigin,
+            agent: opts.agent,
+            slug: opts.slug,
+            order_id: opts.orderId,
+            phase: opts.phase,
+            ...(taskGate.advice === undefined ? {} : { advice: taskGate.advice }),
+            // Fingerprint of the order, so a later run of the same task finds this one whatever it
+            // calls itself. Written here, before Codex starts, like everything the chain reads.
+            task_hash: taskHash,
+            task_hash_scheme: TASK_HASH_SCHEME,
+            repo: repoRoot,
+            ...arbiterStatusFields({ arbiterInput, resumeInputs }),
+            started_at: new Date().toISOString(),
+            // Which run of this task started the chain — the base every later pass is measured
+            // against. Absent means this is the first pass.
+            ...(startedChain.length ? { continues: startedChain[0] } : {}),
+            // `continued_from` is the exact run the orchestrator named; `continues` above remains the chain base.
+            ...(continuationGrant ? { continued_from: continuationGrant.run } : {}),
+            // Plan_75: the repeated failed run; pass accounting skips runs carrying it.
+            ...(retryOf ? { retry_of: retryOf } : {}),
+            ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
+            ...(retention ? { retention } : {}),
+            sandbox_probe: sandboxProbe,
+          },
+          registration: {
+            orderId: opts.orderId, phase: opts.phase, agent: opts.agent,
+            requestedModel: profile.model || null, requestedModelSource: profile.model_source,
+          },
+          owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
+        });
+        ownAttempt(runDir);
+        return { runDir, runId, runEnv };
       },
-      registration: {
-        orderId: opts.orderId, phase: opts.phase, agent: opts.agent,
-        requestedModel: profile.model || null, requestedModelSource: profile.model_source,
-      },
-      owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
     });
-    ownAttempt(runDir);
+    if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
+    if (value === EXIT.FAIL) return value;
+    // The setup warning stays unused until launch publishes observations and has a row for it.
+    const { runDir, runId, runEnv } = value;
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.

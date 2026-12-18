@@ -42,6 +42,11 @@ const variants = [
   ['runs-root-retired', 'nothing was started and no quota was spent; the runs root setting points at a retired location: show this to the operator to fix LLM_BRIDGE_RUNS_ROOT, then repeat the same order'],
   ['repository-detached', 'nothing was started and no quota was spent; the repository is not on the branch an abandoned run expects: show this to the operator and repair the branch only with their approval, then repeat the same order'],
   ['sandbox-dead', 'nothing was started and no quota was spent; the Codex sandbox cannot start on this host: show this output to the operator, do not change the order, and hand it to the next executor if it cannot wait'],
+  ['sandbox-setup-deferred', 'nothing was started and no quota was spent. '
+    + 'Wait until the time named above, or a few seconds if another check holds the lock, then repeat the same order unchanged once. '
+    + 'If you get the same refusal again, show the output to the operator and hand the order to the next executor.'],
+  ['sandbox-setup-record', 'nothing was started and no quota was spent. Repeating the order will not help. '
+    + 'Show the output to the operator, who can run llm-bridge doctor. Hand the order to the next executor if it cannot wait.'],
   ['codex-home-root', 'nothing was started and no quota was spent. The repository is the Codex home, where the Codex Windows sandbox refuses writes on this release. '
     + 'Use a separate working copy outside the Codex home or make the edit by hand. Follow llm-bridge guidance troubleshooting, case T07.'],
   ['advisor-scope-result', 'nothing was started and no quota was spent; the scope run named in continue: has no usable result: repeat that scope with retry: or under a new order id, then call advise again'],

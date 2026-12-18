@@ -66,7 +66,7 @@ for (const [outcome, status, expected] of [
         assert.ok(row.value.startsWith(expected), row.value);
         assert.ok(row.value.includes(`${cwd} (current folder)`));
       }
-      assert.deepEqual(rows[2], check('sandboxCache', 'warn', 'not touched: sandbox observations are Windows-only (darwin)'));
+      assert.deepEqual(rows[2], check('sandboxCache', 'warn', 'not touched: the shared sandbox record is Windows-only (darwin)'));
     });
   });
 }

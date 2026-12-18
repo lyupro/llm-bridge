@@ -148,6 +148,13 @@ const REFUSALS = [
     why: 'Plan_23: a folder here sent the next identical order to the continuation gate',
   },
   {
+    name: 'a sandbox setup admission refusal',
+    side: 'before',
+    entry: 'await admitThroughSandboxSetup(',
+    marker: 'if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit })',
+    why: 'OW-134: a deferred check or inaccessible record prevents entry to the registration callback and spends no quota',
+  },
+  {
     name: 'a dead host sandbox',
     side: 'before',
     marker: "die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' })",
@@ -210,7 +217,7 @@ test('task gates precede the paid sandbox probe and read the one parsed task', (
   // text comes from the settled task header; a second order reader would drift from it (Plan_63 D8).
   const taskGate = LAUNCHER.indexOf("if (taskGate.refusal) die(taskGate.refusal, { action: 'usage', exit: EXIT.FAIL })");
   assert.ok(taskGate > LAUNCHER.indexOf('= parseArgs(argv)'));
-  assert.ok(taskGate >= 0 && taskGate < LAUNCHER.indexOf('await probeSandbox('));
+  assert.ok(taskGate >= 0 && taskGate < LAUNCHER.indexOf('check: () => probeSandbox('));
   assert.equal(LAUNCHER.includes('preflightAdvisorInput'), false);
 });
 
@@ -218,17 +225,18 @@ test('Codex availability is checked after the repeat refusal and before the paid
   const availability = LAUNCHER.indexOf("if (!availability.available) die(availability.text, { action: availability.action, exit: EXIT.FAIL })");
   assert.notEqual(passGateIndex, -1);
   assert.ok(availability > passGateIndex);
-  assert.ok(availability < LAUNCHER.indexOf('await probeSandbox('));
+  assert.ok(availability < LAUNCHER.indexOf('check: () => probeSandbox('));
 });
 
-for (const { name, side, marker, why, file } of REFUSALS) {
+for (const { name, side, marker, why, file, entry } of REFUSALS) {
   test(`${name} refuses ${side} registration: ${why}`, () => {
     const source = file === 'pass-gate.mjs' ? PASS_GATE : LAUNCHER;
     const markerIndex = source.indexOf(marker);
     assert.notEqual(markerIndex, -1, `refusal marker no longer present: ${marker}`);
     assert.equal(source.indexOf(marker, markerIndex + 1), -1, `refusal marker is not unique: ${marker}`);
-    const at = file === 'pass-gate.mjs' ? passGateIndex : markerIndex;
-    assert.notEqual(at, -1, 'pass gate call no longer present in the launcher');
+    // The setup refusal returns from the transaction without invoking its admission callback.
+    const at = entry ? LAUNCHER.indexOf(entry) : file === 'pass-gate.mjs' ? passGateIndex : markerIndex;
+    assert.notEqual(at, -1, 'refusal entry no longer present in the launcher');
     if (side === 'before') assert.ok(at < registrationIndex, `${name} now refuses after registration`);
     else assert.ok(at > registrationIndex, `${name} now refuses before registration`);
   });

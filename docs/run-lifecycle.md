@@ -115,9 +115,10 @@ complete job before detaching from the launcher.
    A waiter waits up to 60 seconds; if the claim stays busy, startup refuses with exit 1, naming the
    holder's answer (or saying it did not answer), with no run folder, no Codex launch and no quota spent.
    The answer diagnoses contention; it does not authorize a launch. Repeat the same command later.
-   The claim is held through the pass gate, availability check, sandbox probe, preflight, retention,
-   `makeRunDir()`, both `status.json` writes and the worker spawn. It is released in the launcher's
-   `finally`, including on refusals; `attach.mjs` releases it through `beforeWait` before a live reply wait.
+   The order claim is taken before the Windows sandbox setup lock and held through the pass gate,
+   availability check, sandbox admission, launch snapshot, both `status.json` writes and worker spawn.
+   The launcher releases the order claim in `finally`, including on refusals. `attach.mjs` releases
+   it through `beforeWait` before a live reply wait.
    On platforms without a kernel lock, `unclaimedRaceRefusal()` re-reads the chain just before
    registration, after retention. If another launch of this exact order appeared during preparation,
    it refuses with exit 1, no run folder and no quota spent; this narrows the race but is not a lock.
@@ -175,11 +176,26 @@ complete job before detaching from the launcher.
    sandbox refuses the run right here with the probe's stderr and the operator's check command — on
    Linux also the official AppArmor repair, because there a dead sandbox is the ordinary state of a fresh
    Ubuntu 23.10+ server rather than an accident: no directory is created, retention does not run, no
-   quota is spent. Every other outcome lets the run continue, including `inconclusive` — a timeout, a
-   spawn error, rejected arguments, or flags this Codex version no longer accepts — and the whole result
-   is written to `status.json#sandbox_probe` in step 11. Why this exists: on 2026-09-16 an unclean
+   quota is spent. An `inconclusive` probe whose attempts all closed normally still lets the run start,
+   for example when this Codex version rejects arguments or no longer accepts the sandbox flags.
+   On Linux, an interrupted check also remains inconclusive and lets the run continue. Step 11 writes the
+   whole admitted result to `status.json#sandbox_probe`. On 2026-09-16 an unclean
    Windows shutdown corrupted the sandbox helper's state file, and every run started on a dead sandbox,
    spent quota and executed no command.
+
+   On Windows, launches that share the same effective Codex home use an account-wide setup record
+   under the OS account's `.lyupro/.llm-bridge/state/sandbox-setup/` directory. Under its lock,
+   the launcher records the check as pending before starting the sandbox. An interrupted check
+   starts a two-minute pause. A pending record left
+   by a launcher that died starts the same pause when the next launcher finds it. During the
+   pause, launches refuse without starting the sandbox. A launcher waits up to five seconds
+   for the setup lock. An interrupted check, an active pause or an exhausted lock wait ends
+   with the `sandbox-setup-deferred` Action. A record read or write failure that prevents the check
+   ends with the `sandbox-setup-record` Action. Both refusals exit 1 before retention or run-folder
+   creation, with no quota spent. After a completed check, the launcher clears the pending state
+   even if admission refuses the run, provided the record can be finalized. The setup lock is
+   released after admission and before the launch snapshot, worker order and worker spawn.
+
    Each attempt has a 30-second deadline and runs through `spawnCaptured()` (`runner/codex-cmd.mjs`), not
    `spawnSync`: on Windows the spawned process is `cmd.exe`, and a synchronous timeout killed only that
    shell while Codex kept running as its orphan — the 2026-07-31 class `stopCodex()` exists for. On the

@@ -193,14 +193,26 @@ here. Nothing was reworded on the way out.
   `probeSandbox()` runs once the tree is free and before retention or the run folder, asks the
   sandbox to echo a marker with exactly the flags the role will get, and calls it dead only on
   double evidence (role flags and a flagless control, no argument error, `--version` still
-  answering). Every other outcome starts the run and travels into `status.json#sandbox_probe` and
-  the reply, because a Codex release that stops accepting the flags must not turn the check off
-  silently. `stderr` is quoted for the operator and never parsed. The only capture is
+  answering). Every other outcome whose attempts all closed normally starts the run and travels into
+  `status.json#sandbox_probe` and the reply, because a Codex release that stops accepting the flags
+  must not turn the check off silently. On Windows an interrupted check refuses instead: see the next
+  item. `stderr` is quoted for the operator and never parsed. The only capture is
   `spawnCaptured()` in `src/home/lib/runner/codex-cmd.mjs`: asynchronous, a required timeout rather
   than a default, and on the deadline it stops the whole tree through `stopCodex()` — a `spawnSync`
   timeout killed only the `cmd.exe` shim and left Codex as its orphan, the 2026-07-31 class. Its
   limit is `spawnSync`'s 1 MiB and an overflow settles with `ENOBUFS`, which the probe reads as
   inconclusive: a marker lost to a small buffer once refused a live sandbox.
+- **On Windows the probe and the admission are one transaction under the shared setup record**
+  (OW-134 D4, D5). `admitThroughSandboxSetup()` in `src/home/lib/runner/sandbox-admission.mjs` is the
+  launcher's only way to the probe, and `sandbox-setup-transaction.mjs` is the only owner of the lock
+  and the record under the OS account's `state/sandbox-setup/`, for `doctor` too. The record says
+  `pending` before the first Codex process; an interrupted or abandoned check pauses new checks for two
+  minutes, with a free refusal and no run folder. The admission callback ends at `ownAttempt()`:
+  nothing that can exit the process may run inside it, because `process.exit()` skips the closing
+  write and turns an ordinary refusal into a two-minute pause for everyone; `die()` throws and is
+  safe. The order is the order claim first, then the setup lock. The lock address is made from the
+  record root and the setup key, so accounts with separate records never wait for each other. Why: on
+  2026-12-11 unfinished sandbox setups raised administrator prompts again and again.
 - **Every Codex process of one launch runs the one file the availability check found** (OW-134b3
   D3). `probeCodexAvailability()` resolves `codex` on PATH once and returns `codex: { executable,
   versionLine }`; the launcher hands it to the home-root guard, the sandbox probe and the UTF-8
@@ -213,7 +225,7 @@ here. Nothing was reworded on the way out.
   path: there is no fallback to a lookup. `llm-bridge doctor` resolves and pins its own copy the same
   way. Why: a bare `codex` inside `cmd.exe` is looked up in the current directory first, so a shadow
   `codex.cmd` in the repository, or a shim retargeted between the probe and the run, would bill a
-  Codex nobody checked — and a cached sandbox observation would describe the wrong file.
+  Codex nobody checked — and a remembered sandbox check would describe the wrong file.
 - **One instrument answers "what changed in this worktree", and hooks never ask git directly.**
   `worktreeSnapshot()` in `src/home/lib/runner/git-state.mjs` is it: the run-folder prefix removed,
   gitignored paths absent by construction, `--no-renames` so every row is a real path rather than the
