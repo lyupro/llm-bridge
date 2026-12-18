@@ -11,8 +11,11 @@ import { fileURLToPath } from 'node:url';
 
 const EXCEPTIONS = [];
 
-// Computed import() in cli/hook.mjs and cli/run-launcher.mjs adds no static edge.
-// This proves CLI structural reachability, not the runtime closure.
+function relativeTarget(file, specifier) {
+  return path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
+}
+
+// OW-139 D1 adds literal import() edges. Computed installed-home paths add no repository edges.
 export function assertCliReachability({ graph, roots, cliFiles, exceptions, packageVersion }) {
   const exceptionFiles = exceptions.map((entry) => entry.module);
   assert.equal(new Set(exceptionFiles).size, exceptionFiles.length, 'Duplicate CLI reachability exception');
@@ -40,7 +43,7 @@ export function assertCliReachability({ graph, roots, cliFiles, exceptions, pack
     for (const specifier of graph[file]) {
       assert.equal(typeof specifier, 'string', `Module specifier must be a string: ${file}`);
       if (!specifier.startsWith('.')) continue;
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
+      const target = relativeTarget(file, specifier);
       assert.ok(Object.hasOwn(graph, target), `Missing relative module target: ${file} -> ${specifier}`);
       queue.push(target);
     }
@@ -62,7 +65,9 @@ const cliFiles = fs.readdirSync(path.join(root, 'cli'), { withFileTypes: true })
   .map((entry) => `cli/${entry.name}`);
 const sources = {
   'comment-string.mjs': `// import './x.mjs'
-const s = "import './y.mjs'";`,
+const s = "import './y.mjs'";
+// import('./x.mjs');
+const d = "import('./y.mjs')";`,
   'static-requests.mjs': `import './imported.mjs';
 export { value } from './reexported.mjs';
 export * from './star.mjs';
@@ -70,26 +75,52 @@ const target = './computed.mjs';
 await import(target);
 await import('./dynamic.mjs');`,
 };
-const child = spawnSync(process.execPath,
-  ['--experimental-vm-modules', '--no-warnings', path.join(root, 'tests/module-requests.mjs')], {
-    windowsHide: true,
-    encoding: 'utf8',
-    input: JSON.stringify({ root, files: [...new Set([...roots, ...cliFiles])], sources }),
-  });
-assert.ifError(child.error);
-assert.equal(child.status, 0, `Static module parser failed: ${child.stderr || child.signal}`);
-let parsed;
-try {
-  parsed = JSON.parse(child.stdout);
-} catch (error) {
-  assert.fail(`Static module parser returned invalid JSON: ${error.message}`);
+
+function parseModuleRequests(files, sources) {
+  const child = spawnSync(process.execPath,
+    ['--experimental-vm-modules', '--no-warnings', path.join(root, 'tests/module-requests.mjs')], {
+      windowsHide: true,
+      encoding: 'utf8',
+      input: JSON.stringify({ root, files, sources }),
+    });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, `Module parser failed: ${child.stderr || child.signal}`);
+  let parsed;
+  try {
+    parsed = JSON.parse(child.stdout);
+  } catch (error) {
+    assert.fail(`Module parser returned invalid JSON: ${error.message}`);
+  }
+  for (const key of ['graph', 'dynamicGraph', 'probes', 'dynamicProbes']) {
+    assert.ok(parsed[key] && typeof parsed[key] === 'object', `Parser output is missing ${key}`);
+  }
+  return parsed;
 }
-assert.ok(parsed && typeof parsed.graph === 'object' && parsed.graph !== null, 'Parser graph is missing');
-assert.ok(parsed.probes && typeof parsed.probes === 'object', 'Parser source probes are missing');
+
+const parsed = parseModuleRequests([...new Set([...roots, ...cliFiles])], sources);
+
+function followLiteralImports(firstBatch) {
+  const graph = {};
+  let batch = firstBatch;
+  for (;;) {
+    const dynamicTargets = new Set();
+    for (const [file, statics] of Object.entries(batch.graph)) {
+      const dynamics = batch.dynamicGraph[file];
+      graph[file] = [...statics, ...dynamics];
+      for (const specifier of dynamics) {
+        if (specifier.startsWith('.')) dynamicTargets.add(relativeTarget(file, specifier));
+      }
+    }
+    // The parser enqueues static targets. Feed back literal dynamic targets to follow their imports too.
+    const pending = [...dynamicTargets].filter((target) => !Object.hasOwn(graph, target));
+    if (pending.length === 0) return graph;
+    batch = parseModuleRequests(pending, {});
+  }
+}
 
 test('every CLI module is structurally reachable from a package binary', () => {
   const reached = assertCliReachability({
-    graph: parsed.graph, roots, cliFiles, exceptions: EXCEPTIONS, packageVersion: packageJson.version,
+    graph: followLiteralImports(parsed), roots, cliFiles, exceptions: EXCEPTIONS, packageVersion: packageJson.version,
   });
   assert.equal(roots.length, new Set(Object.values(packageJson.bin)).size);
   assert.ok([...reached].some((file) => file.startsWith('src/home/')), 'Follow CLI edges through home modules');
@@ -133,17 +164,33 @@ test('cycles count only when reached from a package root', () => {
   assert.ok(reached.has('cli/second.mjs'));
 });
 
-test('the parser ignores comments, strings and dynamic imports but retains static reexports', () => {
+test('the parser ignores comments and strings and retains static reexports and literal dynamic imports', () => {
   assert.deepEqual(parsed.probes['comment-string.mjs'], []);
+  assert.deepEqual(parsed.dynamicProbes['comment-string.mjs'], []);
   assert.deepEqual(parsed.probes['static-requests.mjs'],
     ['./imported.mjs', './reexported.mjs', './star.mjs']);
+  assert.deepEqual(parsed.dynamicProbes['static-requests.mjs'], ['./dynamic.mjs']);
   const planted = fixtureGraph();
-  planted.graph['cli/entry.mjs'] = parsed.probes['comment-string.mjs'];
+  planted.graph['cli/entry.mjs'] = [...parsed.probes['comment-string.mjs'], ...parsed.dynamicProbes['comment-string.mjs']];
   for (const name of ['x', 'y']) {
     planted.graph[`cli/${name}.mjs`] = [];
     planted.cliFiles.push(`cli/${name}.mjs`);
   }
   assert.throws(() => assertCliReachability(planted), /Unreachable CLI modules/);
+});
+
+test('a literal dynamic import makes its target reachable and a computed import leaves its target unreachable', () => {
+  const planted = fixtureGraph();
+  for (const specifier of [...parsed.probes['static-requests.mjs'], ...parsed.dynamicProbes['static-requests.mjs']]) {
+    const target = relativeTarget('cli/entry.mjs', specifier);
+    planted.graph['cli/entry.mjs'].push(specifier);
+    planted.graph[target] = [];
+    planted.cliFiles.push(target);
+  }
+  assert.ok(assertCliReachability(planted).has('cli/dynamic.mjs'));
+  planted.graph['cli/computed.mjs'] = [];
+  planted.cliFiles.push('cli/computed.mjs');
+  assert.throws(() => assertCliReachability(planted), /Unreachable CLI modules.*cli\/computed\.mjs/);
 });
 
 test('relative edges through home modules are followed and missing targets fail loudly', () => {
