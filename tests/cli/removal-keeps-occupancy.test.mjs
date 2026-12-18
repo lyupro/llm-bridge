@@ -35,6 +35,8 @@ async function fixture(t, { override = false, recordState = 'valid' } = {}) {
   const root = makeTempTree('removal-keeps-occupancy-');
   t.after(() => removeTempTree(root));
   const profile = path.join(root, 'profile');
+  // Every account folder the plan resolves must come from the fixture, as it does when a purge executes it.
+  t.mock.method(os, 'userInfo', () => ({ homedir: profile }));
   const defaultHome = resolveBrandHome({ homedir: profile, env: {} }).root;
   const brandRoot = override ? `${defaultHome}-override` : defaultHome;
   const occupancyRoot = resolveOccupancyRoot({ userHomedir: profile });
@@ -62,7 +64,7 @@ async function fixture(t, { override = false, recordState = 'valid' } = {}) {
   } else if (recordState === 'corrupt') {
     await write(brandRoot, '.installed.json', '{');
   }
-  return { host, profile, packageRoot, occupancyRoot, occupancyFiles };
+  return { host, packageRoot, occupancyRoot, occupancyFiles };
 }
 
 function planInput({ host, packageRoot }, command) {
@@ -81,13 +83,12 @@ function assertProtection(plan, host) {
   assert.ok(planLines(plan, { host }).includes('Would leave brand/state/occupancy (working-tree occupancy)'));
 }
 
-async function execute(t, f, plan) {
-  const { host, packageRoot, profile } = f;
+async function execute(f, plan) {
+  const { host, packageRoot } = f;
   const options = { detached: true, imageMembers: plan.imageMembers };
   if (plan.command === 'uninstall') return executeHomePlan(host, plan, options);
 
-  // Purge authorizes the exact plan its preflight builds. Point its default resolver at the fixture.
-  t.mock.method(os, 'userInfo', () => ({ homedir: profile }));
+  // Purge authorizes the exact plan its preflight builds.
   return withLifecycle(host, 'purge', async (ticket) => {
     const preflight = await runPurgePreflight({
       host, packageRoot, ticket, liveRunCheck: async () => ({ verdict: 'clear' }),
@@ -108,7 +109,7 @@ for (const command of ['uninstall', 'purge']) {
     assert.equal(plan.record.operation, 'delete');
     assertProtection(plan, host);
 
-    const { outcomes } = await execute(t, f, plan);
+    const { outcomes } = await execute(f, plan);
     assert.ok(outcomeLines(outcomes, { host }).includes('Left brand/state/occupancy (working-tree occupancy)'));
     for (const [relative, content] of occupancyFiles) {
       assert.equal(await fs.readFile(path.join(host.brandRoot, relative), 'utf8'), content);
@@ -124,7 +125,6 @@ for (const command of ['uninstall', 'purge']) {
 
   test(`${command} leaves a disjoint brand home's removal plan unchanged`, async (t) => {
     const f = await fixture(t, { override: true });
-    t.mock.method(os, 'userInfo', () => ({ homedir: f.profile }));
     const input = planInput(f, command);
     const withDefault = await buildHomeRemovalPlan(input);
     assert.deepEqual(await buildHomeRemovalPlan({ ...input, occupancyRoot: f.occupancyRoot }), withDefault);
@@ -139,9 +139,17 @@ for (const command of ['uninstall', 'purge']) {
     assert.equal(plan.record.operation, 'none');
     assert.equal(plan.blocked, false);
     assertProtection(plan, f.host);
-    const { outcomes } = await execute(t, f, plan);
+    const { outcomes } = await execute(f, plan);
     assert.equal(outcomes.find((entry) => entry.relative === marker).result, 'kept');
     assert.equal(outcomes.find((entry) => entry.relative === image).result, 'removed');
+  });
+
+  test(`${command} leaves no occupancy row or kept directory when the store was never created`, async (t) => {
+    const f = await fixture(t);
+    const absent = path.join(f.host.brandRoot, 'state', 'occupancy-never-created');
+    const plan = await buildHomeRemovalPlan({ ...planInput(f, command), occupancyRoot: absent });
+    assert.equal(plan.rows.some((row) => row.relative === 'state/occupancy-never-created'), false);
+    assert.equal(plan.directories.find((entry) => entry.relative === '').action, 'remove-if-empty');
   });
 
   test(`${command} protects occupancy without clearing a corrupt-record refusal`, async (t) => {

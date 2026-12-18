@@ -49,6 +49,12 @@ export function resolveSandboxSetupRoot(options) {
   return resolveAccountStateDir('sandbox-setup', options);
 }
 
+// Account data belongs to the home being purged only at its matching state path (OW-134 D5).
+export function accountStateDirInHome(brandRoot, leaf, accountRoot) {
+  const inside = path.resolve(brandStateDir(brandRoot), leaf);
+  return path.relative(accountRoot, inside) === '' ? inside : null;
+}
+
 /**
  * Resolved once per process, deliberately: a run reads its configuration in the launcher and must
  * not see the answer change underneath it. Code that needs the answer for another home — a test, an

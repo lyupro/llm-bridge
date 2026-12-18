@@ -94,6 +94,7 @@ export async function reserveRecoveryChild({
   const reservedAt = now().toISOString();
   const copied = {};
   // OW-097 D4: recovery replays the parent's evidence against its original revision.
+  // OW-134: copying sandbox_probe whole keeps its original source, time and observing run.
   for (const key of ['agent', 'slug', 'order_id', 'phase', 'task_hash', 'task_hash_scheme', 'repo',
     'advice', 'continues', 'continued_from', 'sandbox_probe', 'source_revision']) {
     if (Object.hasOwn(status, key)) copied[key] = status[key];

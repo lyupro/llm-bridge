@@ -50,6 +50,7 @@ import { cleanupRetention } from '../retention.mjs';
 import { validateNewScope, validateScope } from './scope-check.mjs';
 import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
 import { admitThroughSandboxSetup } from './sandbox-admission.mjs';
+import { sandboxProbeForStatus } from './sandbox-probe-source.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
 import {
   codexAvailabilityRefusal, preflightRefusal, resolveRunPhase, taskPreflight,
@@ -134,11 +135,11 @@ export async function launcher(argv = process.argv.slice(2)) {
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     // OW-134: take the order claim first, then the setup lock, so admission has one lock order.
-    const { refusal, value } = await admitThroughSandboxSetup({
+    const { refusal, value, warning } = await admitThroughSandboxSetup({
       agent: opts.agent, codex,
       check: () => probeSandbox({ agent: opts.agent, repo: repoRoot, codex }),
-      async admit(sandboxProbe) {
-        if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' });
+      async admit(sandboxProbe, source) {
+        if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead', exit: EXIT.USAGE });
         // Everything that can refuse without touching the tree is asked here, after the probe so the
         // busy check sees writers that registered while it waited, and before makeRunDir below: on
         // 2026-09-19 a busy refusal left its folder inside ~/.claude and the live run's witness spent
@@ -163,7 +164,7 @@ export async function launcher(argv = process.argv.slice(2)) {
           marking = readSettlementMarking();
         } catch (error) {
           console.log(withActionRow(`FAIL — ${error.message}\n${orderDiagnosticMessage('run-not-created')}`, 'runner-fault'));
-          return EXIT.FAIL;
+          return { value: EXIT.FAIL };
         }
         if (claim.unsupported) {
           const text = unclaimedRaceRefusal({
@@ -209,7 +210,7 @@ export async function launcher(argv = process.argv.slice(2)) {
             ...(retryOf ? { retry_of: retryOf } : {}),
             ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
             ...(retention ? { retention } : {}),
-            sandbox_probe: sandboxProbe,
+            sandbox_probe: sandboxProbeForStatus(sandboxProbe, source),
           },
           registration: {
             orderId: opts.orderId, phase: opts.phase, agent: opts.agent,
@@ -218,17 +219,19 @@ export async function launcher(argv = process.argv.slice(2)) {
           owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
         });
         ownAttempt(runDir);
-        return { runDir, runId, runEnv };
+        return { runFolder: path.basename(runDir), value: { runDir, runId, runEnv } };
       },
     });
     if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
     if (value === EXIT.FAIL) return value;
-    // The setup warning stays unused until launch publishes observations and has a row for it.
     const { runDir, runId, runEnv } = value;
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
     console.log(runLine(runDir, opts.orderId, runId));
+
+    // Finalization follows registration, so persist its warning before a worker can write the reply.
+    if (warning) writeStatus(runDir, { sandbox_setup_warning: warning });
 
     const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
     const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;

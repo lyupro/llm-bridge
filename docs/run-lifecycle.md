@@ -179,13 +179,22 @@ complete job before detaching from the launcher.
    quota is spent. An `inconclusive` probe whose attempts all closed normally still lets the run start,
    for example when this Codex version rejects arguments or no longer accepts the sandbox flags.
    On Linux, an interrupted check also remains inconclusive and lets the run continue. Step 11 writes the
-   whole admitted result to `status.json#sandbox_probe`. On 2026-09-16 an unclean
+   live result with its source to `status.json#sandbox_probe`. On 2026-09-16 an unclean
    Windows shutdown corrupted the sandbox helper's state file, and every run started on a dead sandbox,
    spent quota and executed no command.
 
    On Windows, launches that share the same effective Codex home use an account-wide setup record
    under the OS account's `.lyupro/.llm-bridge/state/sandbox-setup/` directory. Under its lock,
-   the launcher records the check as pending before starting the sandbox. An interrupted check
+   the launcher reuses a complete healthy observation for the same Codex executable and version,
+   sandbox backend and role mode, probe policy, and setup file metadata. An observation can be
+   reused regardless of age. A hit skips the live probe and UTF-8 witness process and keeps the
+   record byte-identical. It still runs the busy-tree check, retention, and run registration
+   under the same lock. The reply identifies the original observation and points to
+   `llm-bridge doctor` for a fresh check. Other platforms keep their live-check path without a
+   shared record.
+
+   When a live check is needed, the launcher records it as pending before starting the sandbox.
+   An interrupted check
    starts a two-minute pause. A pending record left
    by a launcher that died starts the same pause when the next launcher finds it. During the
    pause, launches refuse without starting the sandbox. A launcher waits up to five seconds
@@ -193,8 +202,10 @@ complete job before detaching from the launcher.
    with the `sandbox-setup-deferred` Action. A record read or write failure that prevents the check
    ends with the `sandbox-setup-record` Action. Both refusals exit 1 before retention or run-folder
    creation, with no quota spent. After a completed check, the launcher clears the pending state
-   even if admission refuses the run, provided the record can be finalized. The setup lock is
-   released after admission and before the launch snapshot, worker order and worker spawn.
+   if it can finalize the record. Only a reusable check with a registered run folder and unchanged
+   setup metadata publishes an observation. A finalization failure after a healthy check allows
+   the admitted run to proceed and appears as a warning in the reply. The setup lock is released
+   after admission and before the launch snapshot, worker order and worker spawn.
 
    Each attempt has a 30-second deadline and runs through `spawnCaptured()` (`runner/codex-cmd.mjs`), not
    `spawnSync`: on Windows the spawned process is `cmd.exe`, and a synchronous timeout killed only that
@@ -206,7 +217,7 @@ complete job before detaching from the launcher.
    same repository. The order matters: the probe takes
    seconds, and between the busy check and this run registering itself in step 11 nothing slow may run,
    or a second writer can enter the same tree unseen (review of 2026-09-17). A busy build therefore
-   waits for the probe before it is refused. The refusal leaves the worktree untouched and exits 1 —
+   reaches this refusal after the live check or the record lookup. The refusal leaves the worktree untouched and exits 1 —
    the order was correct, the host or the tree was not — because on 2026-09-19 a busy refusal created
    its folder first, and inside `~/.claude`, where run folders live in the worktree, the live writer's
    witness spent every tool call demanding the orchestrator revert a directory the tool itself had

@@ -1227,7 +1227,8 @@ checks write nothing and create no directories.
 `sandbox:read-only` and `sandbox:workspace-write`, and names the probed repository or current
 folder. A live sandbox is `ok`, a dead one is `fail`, and an inconclusive or unsupported probe
 is `warn`; an inconclusive read-only probe prevents the writing probe from racing a setup that
-may still be running.
+may still be running. When Windows launch replies report a reused check, run
+`llm-bridge doctor` to check the sandbox live.
 
 The `sessionLog` row checks this host's newest Codex session log with the same reader used by
 stall recovery. Plan_80 E11 requires this live format check because synthetic fixtures can stay
@@ -1353,8 +1354,10 @@ purge of operator data. No, EOF or a non-TTY leaves the record unchanged and exi
 130. A valid `--dry-run` prints without asking or writing and exits 0; yes and an already-complete
 record without `legacy` also exit 0.
 
-`llm-bridge uninstall --purge` additionally deletes that operator data, preserving run records
-and their containing home. It runs one preflight before it touches anything, in this order:
+`llm-bridge uninstall --purge` additionally deletes that operator data and idle shared sandbox
+setup records listed at consent when the account's setup folder is inside the home being purged.
+It preserves run records and their containing home. It runs one preflight before it touches anything,
+in this order:
 
 1. no recorded Codex run may still be executing — a live run is named with its `stop` command, and
    a run folder that cannot be read refuses as well, because it cannot be proven idle;

@@ -16,6 +16,7 @@ import {
   homeArtifact,
   isRecipientRulesDirectory,
 } from '../src/home/lib/home-registry.mjs';
+import { classifySandboxSetupFile } from './sandbox-setup-removal.mjs';
 
 function knownDirectories(imageMembers) {
   const directories = new Set(HOME_DIRECTORIES);
@@ -45,6 +46,7 @@ const byRelative = (left, right) => (
 
 export function inspectHome(brandRoot, {
   imageMembers = [],
+  sandboxSetupRoot = null,
   lstat = fs.lstatSync,
   readdir = fs.readdirSync,
 } = {}) {
@@ -76,6 +78,7 @@ export function inspectHome(brandRoot, {
   };
   const walk = (relative) => {
     const absolute = relative ? path.join(brandRoot, ...relative.split('/')) : brandRoot;
+    const inSandboxSetup = sandboxSetupRoot !== null && path.relative(sandboxSetupRoot, absolute) === '';
     let names;
     try {
       names = readdir(absolute);
@@ -84,11 +87,16 @@ export function inspectHome(brandRoot, {
       return error.code !== 'ENOENT';
     }
     for (const name of names) {
-      const child = relative ? `${relative}/${name}` : name;
+      const target = path.join(absolute, name);
+      let child = relative ? `${relative}/${name}` : name;
+      const isSandboxSetup = sandboxSetupRoot !== null && path.relative(sandboxSetupRoot, target) === '';
+      // Keep the registry's spelling when Windows returns a differently cased directory name.
+      if (isSandboxSetup) child = path.relative(brandRoot, sandboxSetupRoot).split(path.sep).join('/');
+      else if (sandboxSetupRoot !== null && path.relative(path.dirname(sandboxSetupRoot), target) === '') child = 'state';
       const inRecipient = child === RECIPIENT_HOMES_DIR || child.startsWith(`${RECIPIENT_HOMES_DIR}/`);
       let stats;
       try {
-        stats = lstat(path.join(absolute, name));
+        stats = lstat(target);
       } catch (error) {
         recordError(child, error);
         continue;
@@ -97,7 +105,8 @@ export function inspectHome(brandRoot, {
         result.links.push({ relative: child });
       } else if (stats.isFile()) {
         // D14 reserves the recipient homes for Codex apart from the registered rules artifact.
-        const match = classifyHomePath(child, { imageMembers: inRecipient ? [] : imageMembers });
+        const match = inSandboxSetup ? classifySandboxSetupFile(name)
+          : isSandboxSetup ? null : classifyHomePath(child, { imageMembers: inRecipient ? [] : imageMembers });
         if (match) {
           result.files.push({ relative: child, ...match, removal: homeArtifact(match.id).removal });
         } else {
@@ -106,7 +115,7 @@ export function inspectHome(brandRoot, {
       } else if (stats.isDirectory()) {
         // An undeclared folder is unknown as a whole: its contents cannot be ours, and an
         // operator's large folder (a backup, a checkout) must not be walked to say so.
-        if (inRecipient ? isRecipientRulesDirectory(child) : known.has(child)) {
+        if (isSandboxSetup || (!inSandboxSetup && (inRecipient ? isRecipientRulesDirectory(child) : known.has(child)))) {
           if (walk(child)) result.directories.push({ relative: child });
         } else {
           result.unknown.push({ relative: child, kind: 'directory' });

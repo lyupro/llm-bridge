@@ -6,6 +6,7 @@
  * from a newer package must still be found. D12 item 4 keeps corrupt records distinct from
  * missing records so an unreadable installation record blocks removal.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { asFormat2, imageMembers, readInstallRecordFile } from './install-record.mjs';
 import { validateFormat2 } from './install-owners.mjs';
@@ -13,7 +14,18 @@ import { imagePackageIndex, judgeImageFile } from './image-evidence.mjs';
 import { inspectHome } from './home-inspection.mjs';
 import { planHomeRemoval } from './removal-plan.mjs';
 import { resolveOccupancyRoot } from '../src/home/lib/brand-home.mjs';
+import { sandboxSetupRootForHome } from './sandbox-setup-removal.mjs';
 import { normalizeRepoPath } from '../src/home/lib/runner/project-dir.mjs';
+
+// Protecting a store nobody created would leave an empty home behind a purge. Any doubt keeps the protection.
+function occupancyAbsent(occupancyRoot) {
+  try {
+    fs.lstatSync(occupancyRoot);
+    return false;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+}
 
 const within = (target, root) => target === root || target.startsWith(`${root}/`);
 
@@ -21,6 +33,7 @@ function occupancyProtection(brandRoot, occupancyRoot) {
   const home = normalizeRepoPath(brandRoot);
   const root = normalizeRepoPath(occupancyRoot);
   if (!within(root, home) && !within(home, root)) return undefined;
+  if (occupancyAbsent(occupancyRoot)) return undefined;
 
   const absolute = (relative) => normalizeRepoPath(path.join(brandRoot, relative));
   return {
@@ -58,7 +71,8 @@ export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePo
     ? imageMembers(format2, host).filter((entry) => entry.root === 'brand').map((entry) => entry.path)
     : [];
   const members = [...new Set([...recordedMembers, ...packageIndex.keys()])].sort();
-  const inspection = inspectHome(host.brandRoot, { imageMembers: members });
+  const sandboxSetupRoot = sandboxSetupRootForHome(host.brandRoot);
+  const inspection = inspectHome(host.brandRoot, { imageMembers: members, sandboxSetupRoot });
   const fingerprints = recordState === 'valid'
     ? { brand: format2.image.fingerprints?.brand }
     : undefined;
@@ -81,5 +95,6 @@ export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePo
     homeRoot: inspection.root,
     format2,
     imageMembers: members,
+    sandboxSetupRoot,
   };
 }

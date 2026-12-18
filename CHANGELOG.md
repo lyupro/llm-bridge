@@ -112,6 +112,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Windows launches reuse a matching healthy Codex sandbox check, so they skip both sandbox startup
+  processes while still checking for a busy worktree and registering the run. The reply names the
+  original check and points to `llm-bridge doctor` for a fresh one (OW-134b3c2).
+
 - Windows launchers that share a Codex home now wait up to five seconds for the sandbox setup lock.
   An unfinished check pauses fresh checks for two minutes. Deferred launches and setup record
   failures refuse before retention or run registration, with no quota spent (OW-134).
@@ -188,6 +192,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Retention and gentle prune remove both file names. Older run folders are not rewritten (OW-098 D7).
 
 ### Fixed
+
+- `uninstall --purge` can now remove the account's shared sandbox setup records when their folder
+  is inside the home being purged. Busy records stay with a retry message (OW-134 D5).
 
 - `codex-build` receives the `## Verify` command on its own line between fences. It used to stand inside a sentence, and
   a command ending in a path prefix was run with the sentence's dot, so finished work failed (OW-141).

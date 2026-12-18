@@ -19,7 +19,15 @@ export const SANDBOX_SETUP_PROTOCOL = 1;
 const ARTIFACT = 'sandbox-setup';
 const KEY = /^[0-9a-f]{64}$/;
 
-function readRecord(file, setupKey) {
+export function sandboxSetupLockAddress(recordRoot, setupKey, platform = process.platform) {
+  // Separate account profiles can share a setup key, so the lock must also identify the record root.
+  const resolved = path.resolve(recordRoot);
+  const rootKey = platform === 'win32' ? resolved.toLowerCase() : resolved;
+  const digest = createHash('sha256').update(JSON.stringify([rootKey, setupKey])).digest('hex');
+  return kernelLockAddress('sandbox-setup', digest, platform);
+}
+
+export function readSandboxSetupRecord(file, setupKey) {
   let descriptor;
   try {
     descriptor = fs.openSync(file, 'r');
@@ -76,18 +84,15 @@ async function transact({
   if (!Number.isFinite(waitMs) || waitMs < 0) throw new TypeError('waitMs must be nonnegative and finite');
 
   const recordRoot = path.resolve(root === undefined ? resolveSandboxSetupRoot() : root);
-  // Separate account profiles can share a setup key, so the lock must also identify the record root.
-  const rootKey = platform === 'win32' ? recordRoot.toLowerCase() : recordRoot;
-  const digest = createHash('sha256').update(JSON.stringify([rootKey, setupKey])).digest('hex');
-  const address = kernelLockAddress('sandbox-setup', digest, platform);
   const lock = await acquireKernelLock({
-    address, holder: { pid: process.pid }, waitMs, retryMs: 25, maxRetryMs: 500,
+    address: sandboxSetupLockAddress(recordRoot, setupKey, platform),
+    holder: { pid: process.pid }, waitMs, retryMs: 25, maxRetryMs: 500,
     queryHolder: false, label: 'sandbox setup lock',
   });
   if (!lock.held) return { state: 'contended' };
   try {
     const file = path.join(recordRoot, `${setupKey}.json`);
-    const read = () => readRecord(file, setupKey);
+    const read = () => readSandboxSetupRecord(file, setupKey);
     const write = (record) => {
       // The record builder bounds compact JSON. The atomic writer adds indentation on disk.
       if (Buffer.byteLength(`${JSON.stringify(record, null, 2)}\n`) > SANDBOX_SETUP_MAX_BYTES) {

@@ -114,6 +114,12 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'host-state',
     message: ({ detail }) => `The shared sandbox setup record could not be read or written: ${detail}`,
   }),
+  'sandbox-setup-check-reused': Object.freeze({
+    data: Object.freeze(['observedAt', 'observedRun']),
+    category: 'host-state',
+    message: ({ observedAt, observedRun }) =>
+      `Sandbox check reused from ${observedAt} by run ${observedRun}. Run llm-bridge doctor for a fresh check.`,
+  }),
   'sandbox-setup-publication-failed': Object.freeze({
     data: Object.freeze(['detail']),
     category: 'host-state',

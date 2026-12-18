@@ -14,6 +14,9 @@ import { installRecordPath, removeInstallOwner } from './install-record.mjs';
 import { removeEmptyHome } from './remove-layout.mjs';
 import { consumePurgeAuthorization } from './purge-preflight.mjs';
 import { retireDeletedRulesRecord } from './rules-owners.mjs';
+import {
+  SANDBOX_SETUP_ARTIFACT, removeSandboxSetupDirectory, removeSandboxSetupFiles,
+} from './sandbox-setup-removal.mjs';
 
 function findingReason(finding, root) {
   if (finding.kind === 'link') {
@@ -27,12 +30,17 @@ function findingReason(finding, root) {
 const failure = (error) => error.code ?? error.message;
 
 async function executeFiles(host, plan, writer, add) {
+  const setupRows = [];
   for (const row of plan.rows) {
     if (row.action === 'keep' || row.action === 'blocked' || row.action === 'missing') {
       add(row.relative, row.action === 'keep' ? 'kept' : row.action, row.reason, row.id);
       continue;
     }
     if (row.action !== 'remove') throw new TypeError(`Invalid home file action: ${row.action}`);
+    if (row.id === SANDBOX_SETUP_ARTIFACT) {
+      setupRows.push(row);
+      continue;
+    }
     const target = path.join(host.brandRoot, row.relative);
     const finding = inspectSegments(target, host.brandRoot);
     if (finding.kind !== 'clear') {
@@ -48,6 +56,9 @@ async function executeFiles(host, plan, writer, add) {
       add(row.relative, error.code === 'ENOENT' ? 'missing' : 'failed', failure(error), row.id);
     }
   }
+  if (setupRows.length) await removeSandboxSetupFiles({
+    brandRoot: host.brandRoot, root: plan.sandboxSetupRoot, rows: setupRows, add,
+  });
 }
 
 // After the files, even when one failed: the record is the inventory a repeat run needs, and
@@ -90,13 +101,19 @@ async function executeRecord(host, record, writer, detached, add) {
   }
 }
 
-async function executeDirectories(host, directories, writer, imageMembers, add) {
-  for (const directory of directories) {
+async function executeDirectories(host, plan, writer, imageMembers, add) {
+  for (const directory of plan.directories) {
     if (directory.action === 'keep') continue;
     if (directory.action !== 'remove-if-empty') {
       throw new TypeError(`Invalid home directory action: ${directory.action}`);
     }
     const target = path.join(host.brandRoot, directory.relative);
+    if (plan.sandboxSetupRoot && path.relative(plan.sandboxSetupRoot, target) === '') {
+      await removeSandboxSetupDirectory({
+        brandRoot: host.brandRoot, root: plan.sandboxSetupRoot, relative: directory.relative, add,
+      });
+      continue;
+    }
     if (directory.relative !== '') {
       const finding = inspectSegments(target, host.brandRoot);
       if (finding.kind === 'missing') continue;
@@ -140,6 +157,6 @@ export async function executeHomePlan(host, plan, { detached, imageMembers, auth
     outcomes.push({ lane: 'home', kind, id, relative, result, reason }));
   await executeFiles(host, plan, writer, adder('file', null));
   await executeRecord(host, plan.record, writer, detached, adder('record', 'install-record'));
-  await executeDirectories(host, plan.directories, writer, imageMembers, adder('directory', null));
+  await executeDirectories(host, plan, writer, imageMembers, adder('directory', null));
   return { outcomes };
 }
