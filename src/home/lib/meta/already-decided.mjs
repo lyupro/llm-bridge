@@ -1,10 +1,14 @@
+export function hasAlreadyDecidedShape(answer) {
+  return answer !== null && typeof answer === 'object' && !Array.isArray(answer) &&
+    ['found', 'not-found', 'not-checked'].includes(answer.status) &&
+    Object.hasOwn(answer, 'address') &&
+    (answer.address === null || typeof answer.address === 'string') &&
+    Object.keys(answer).every((key) => ['status', 'address'].includes(key));
+}
+
 /** OW-083 R1: a recorded decision is evidence only in the declared, readable ledger. */
 export function alreadyDecidedProblem({ answer, task, repoRoot, entryInRepo, lineCount }) {
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer) ||
-    !['found', 'not-found', 'not-checked'].includes(answer.status) ||
-    !Object.hasOwn(answer, 'address') ||
-    (answer.address !== null && typeof answer.address !== 'string') ||
-    Object.keys(answer).some((key) => !['status', 'address'].includes(key))) {
+  if (!hasAlreadyDecidedShape(answer)) {
     return { key: 'advisor-already-decided-shape', values: {} };
   }
   const ledger = typeof task.decisions === 'string' ? task.decisions : null;

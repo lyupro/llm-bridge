@@ -63,6 +63,10 @@ test('status.json and meta.json are published only through writeRunJsonAtomic', 
   const root = fileURLToPath(new URL('../../', import.meta.url));
   assert.equal(allowed.has('src/home/lib/meta/run-state.mjs'), false);
   assert.equal(allowed.has('src/home/lib/write-meta.mjs'), false);
+  // OW-142 D3 shares the destination publisher while keeping both run records read-only in the CLI.
+  for (const module of ['cli/report-export.mjs', 'cli/report-reconstruct.mjs', 'cli/report-destination.mjs']) {
+    assert.equal(allowed.has(module), false, module);
+  }
   assert.deepEqual(checkWriters(moduleSources(root), allowed), []);
 });
 

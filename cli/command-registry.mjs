@@ -24,7 +24,7 @@ import { inventoryConfirm } from './inventory-confirm.mjs';
 import { model } from './model.mjs';
 import { projects } from './projects.mjs';
 import { read } from './read.mjs';
-import { handleReport, REPORT_EXPORT_HELP } from './report-export.mjs';
+import { handleReport, REPORT_HELP } from './report-command.mjs';
 import { runCodex, runHelp } from './run-launcher.mjs';
 import { runsMove } from './runs-move.mjs';
 import { removeOldStore } from './runs-move-remove.mjs';
@@ -361,9 +361,8 @@ ${SETTINGS_SUMMARY}`);
   },
   {
     name: 'report',
-    ...REPORT_EXPORT_HELP,
+    ...REPORT_HELP,
     section: 'public',
-    actions: { export: REPORT_EXPORT_HELP },
     handler: handleReport,
   },
   {

@@ -138,6 +138,7 @@ for (const agent of [scout, advisor, review]) {
       const bytes = read(run.report);
       assert.equal(meta.status, 'OK');
       assert.equal(meta.report_sha256, digest(bytes));
+      assert.equal(meta.answer_sha256, digest(read(run.answer)));
       assert.equal(Object.hasOwn(meta, 'report_unavailable'), false);
       assert.ok(run.read('reply.txt').includes(`Report: ${run.report} · Log: `));
       if (agent === scout) assert.deepEqual(bytes, Buffer.from(reportMarkdown + '\n', 'utf8'));
@@ -168,6 +169,7 @@ for (const [agent, phase, result, exit, expectedStatus] of [
     assert.equal(code, expectedStatus === 'OK' ? 0 : 1);
     const meta = run.json('meta.json');
     assert.equal(meta.status, expectedStatus);
+    assert.equal(Object.hasOwn(meta, 'answer_sha256'), false);
     if (phase === 'unknown') assert.match(meta.reason, /missing a valid advisor phase/);
     assertUnattested(meta);
     assert.equal(Object.hasOwn(meta, 'report_unavailable'), false);
@@ -242,6 +244,7 @@ for (const [agent, renderField] of [[scout, 'report_markdown'], [advisor, 'why']
       assert.equal(meta.reason, prepared.reason);
       assert.equal(meta.reason_rule, prepared.rule);
       assertUnattested(meta);
+      assert.equal(meta.answer_sha256, digest(originalAnswer));
       assert.equal(meta.report_unavailable.stage, stage);
       assert.match(meta.report_unavailable.reason, new RegExp(`^injected ${stage} failure Ω+\\.\\.\\.$`));
       assert.equal(meta.report_unavailable.reason.length, 200);

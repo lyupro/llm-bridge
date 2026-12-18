@@ -201,6 +201,7 @@ for (const [label, fixture, agent, exit, expectedStatus, blockReport] of [
       const bytes = fs.readFileSync(report);
       assert.deepEqual(bytes, fs.readFileSync(path.join(collectedDir, 'report.md')));
       assert.equal(meta.report_sha256, createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(Object.hasOwn(meta, 'answer_sha256'), false);
     }
   });
 }

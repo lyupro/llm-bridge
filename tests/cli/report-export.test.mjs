@@ -210,6 +210,18 @@ test('export refuses edited report bytes even if the source is restored after re
   assert.deepEqual(fs.readdirSync(repo), []);
 });
 
+test('lack of an attested report points to reconstruction only for supported roles', async (t) => {
+  for (const [agent, phase] of [['codex-scout', 'default'], ['codex-review', 'default'], ['codex-advisor', 'advise']]) {
+    for (const unavailable of [undefined, { stage: 'write', reason: 'Write failed.' }]) {
+      const { exportTo, repo } = fixture(t, { agent, phase, unavailable, sha256: null, report: null });
+      refusal(await exportTo('plans/decision.md'), /report reconstruct <absolute run folder> <path>/);
+      assert.deepEqual(fs.readdirSync(repo), []);
+    }
+  }
+  const { exportTo } = fixture(t, { agent: 'codex-arbiter', sha256: null, report: null });
+  assert.doesNotMatch((await exportTo('decision.md')).output, /report reconstruct/);
+});
+
 test('export refuses a report path that is a directory', async (t) => {
   const { exportTo, run, repo } = fixture(t, { report: null });
   fs.mkdirSync(path.join(run, 'report.md'));

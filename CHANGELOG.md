@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- OK scout, advisor `advise` and review verdicts record `answer_sha256`. Use `llm-bridge report reconstruct <absolute run folder> <path>` to render an unattested report from an eligible answer without an attested report, checking the answer digest when recorded (OW-142c).
+
 - Successful scout, advisor `advise` and review runs publish `report.md` with a verified SHA-256 in
   their verdict record. If publication fails, the verdict and structured answer stand and the reply
   explains why the report cannot be exported (OW-142a).

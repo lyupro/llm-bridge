@@ -13,12 +13,12 @@ export function isReportSha256(value) {
   return typeof value === 'string' && value.length === 64 && !/[^0-9a-f]/.test(value);
 }
 
-function reportSha256(bytes) {
+export function sha256Of(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
 export function matchesReportSha256(bytes, expected) {
-  return reportSha256(bytes) === expected;
+  return sha256Of(bytes) === expected;
 }
 
 function failure(stage, error) {
@@ -50,7 +50,7 @@ export function publishReport({ runDir, name, render }) {
   try {
     const readBack = fs.readFileSync(file);
     if (bytes.equals(readBack)) {
-      return { ok: true, name, sha256: reportSha256(readBack) };
+      return { ok: true, name, sha256: sha256Of(readBack) };
     }
   } catch (error) {
     return failure('verification', error);
@@ -62,20 +62,21 @@ export function hasReadOnlyReport(agent, phase) {
   return agent === 'codex-scout' || agent === 'codex-review' || (agent === 'codex-advisor' && phase === 'advise');
 }
 
+export function renderReadOnlyReport({ run, agent, result, allowMissingAlreadyDecided }) {
+  if (agent === 'codex-advisor') return renderAdvisorReport({ run, result, allowMissingAlreadyDecided });
+  if (agent === 'codex-review') return renderReviewReport({ run, result });
+  if (agent !== 'codex-scout') throw new TypeError(`Unknown report role: ${agent}`);
+  // OW-142 D2 preserves the scout's original extraction bytes, including existing line breaks.
+  if (typeof result?.report_markdown !== 'string' || result.report_markdown.length === 0) {
+    throw new TypeError('report_markdown is empty or missing');
+  }
+  return `${result.report_markdown}\n`;
+}
+
 export function publishReadOnlyReport({ runDir, agent, result }) {
   return publishReport({
     runDir,
     name: REPORT_FILE,
-    render() {
-      const run = path.basename(runDir);
-      if (agent === 'codex-advisor') return renderAdvisorReport({ run, result });
-      if (agent === 'codex-review') return renderReviewReport({ run, result });
-      if (agent !== 'codex-scout') throw new TypeError(`Unknown report role: ${agent}`);
-      // OW-142 D2 preserves the scout's original extraction bytes, including existing line breaks.
-      if (typeof result?.report_markdown !== 'string' || result.report_markdown.length === 0) {
-        throw new TypeError('report_markdown is empty or missing');
-      }
-      return `${result.report_markdown}\n`;
-    },
+    render: () => renderReadOnlyReport({ run: path.basename(runDir), agent, result }),
   });
 }

@@ -162,6 +162,7 @@ Known failures are documented with stable case ids. Agents read the guide with `
 | `unlock [<project>\|--all]`<br>`unlock --lifecycle [--clear]`<br>`unlock --rules [--clear]` | Close records whose runner is gone, or show who holds the lock that serializes install, update and uninstall of this home; `--rules` inspects or clears the shared rules-directory lock under `CODEX_HOME` (default `~/.codex`); `--clear` removes that lock only when it is a file left by a holder proven dead (macOS; Windows and Linux locks are released by the kernel). |
 | `read <run>` | Render a run's structured event stream. |
 | `report export <run> <path>` | Export an attested Markdown report from an OK `codex-arbiter`, `codex-scout`, `codex-advisor` (`advise`) or `codex-review` run into its repository. An identical existing file succeeds unchanged. Different bytes cause an immediate refusal. |
+| `report reconstruct <absolute run folder> <path>` | Render an unattested Markdown report from an OK scout, advisor `advise` or review run without `report_sha256`. The command checks the raw answer bytes against the verdict's `answer_sha256` when recorded and publishes inside the run's repository. |
 | `stop <run>` | Stop a run and record a `FAIL` verdict. |
 
 The command is `llm-bridge`. Run `llm-bridge --help` for exact forms, or `-h` after

@@ -2,9 +2,10 @@
  * Prepares a run's verdict without writing anything and later publishes it in the order the verdict contract requires.
  * OW-098 D24 shares write-free verdict composition with accepted operator stops.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
-import { readJsonFileSync } from '../json-file.mjs';
+import { parseJsonBytes, readJsonFileSync } from '../json-file.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { requireHeldAttemptGate } from '../runner/attempt-gate.mjs';
 import { RECORDED_STATUS, isRecordedStatus, recordedStatus, statusDispatch } from '../runner/recorded-statuses.mjs';
@@ -16,7 +17,7 @@ import { readExecutionFact } from './execution-fact.mjs';
 import { withLaunchRows } from './launch-rows.mjs';
 import { changedPaths, readJson, readText, size } from './paths.mjs';
 import { AGENTS, capacityReply, failReply, limitReply, unavailableReply, withProfileRow } from './reply.mjs';
-import { hasReadOnlyReport, publishReadOnlyReport } from './report-publication.mjs';
+import { hasReadOnlyReport, publishReadOnlyReport, sha256Of } from './report-publication.mjs';
 import { withReportEvidence } from './report-reply.mjs';
 import { writeStatus } from './run-state.mjs';
 import { assessStop } from './stop-assessment.mjs';
@@ -43,6 +44,15 @@ function readRunnerVersion() {
 
 export const RUNNER_VERSION = readRunnerVersion();
 
+function readAnswer(file) {
+  try {
+    const bytes = fs.readFileSync(file);
+    return { bytes, result: parseJsonBytes(file, bytes) };
+  } catch {
+    return { result: null };
+  }
+}
+
 export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal, stopFields }) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
@@ -52,7 +62,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   const resultPath = path.join(runDir, cfg.result);
   const eventsBytes = size(eventsPath);
   const stderrBytes = size(stderrPath);
-  const result = readJson(resultPath);
+  const { bytes, result } = readAnswer(resultPath);
   const resultOk = Boolean(result) && cfg.filled(result);
   const exit = exitCode === undefined || exitCode === null ? null : Number(exitCode);
   const { events, passOutput } = readEventsWithPassOutput(runDir);
@@ -152,8 +162,12 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
     },
   };
 
+  // OW-142 D3 binds an OK verdict to the input it judged, even if the answer changes before publication.
+  const answerSha256 = verdict.status === RECORDED_STATUS.OK && hasReadOnlyReport(agent, leadingMeta.phase)
+    ? sha256Of(bytes) : undefined;
   return Object.freeze({
     runDir, agent, result, exit, leadingMeta, trailingMeta,
+    answerSha256,
     status: verdict.status, reason: verdict.reason, rule: verdict.rule,
     agentWrites: cfg.writes,
     turnFailed: events.turn_failed === true,
@@ -210,6 +224,7 @@ export function publishVerdict(prepared, { gate } = {}) {
     // OW-142 D2 keeps the structured answer authoritative when its companion report fails.
     reportMeta = publication.ok ? { report_sha256: publication.sha256 }
       : { report_unavailable: { stage: publication.stage, reason: publication.reason } };
+    reportMeta.answer_sha256 = prepared.answerSha256;
   }
 
   const meta = composeVerdict({ ...prepared, status, reason, rule }, reportMeta);
@@ -217,7 +232,7 @@ export function publishVerdict(prepared, { gate } = {}) {
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   writeStatus(runDir, { state: 'finished', status, finished_at: meta.finished_at });
 
-  return { meta, reply: renderReply(runDir, agent, meta) };
+  return { meta, reply: renderReplyFromAnswer(runDir, agent, meta, result) };
 }
 
 /**
@@ -227,8 +242,12 @@ export function publishVerdict(prepared, { gate } = {}) {
 export function renderReply(runDir, agent, meta) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
+  return renderReplyFromAnswer(runDir, agent, meta, readJson(path.join(runDir, cfg.result)));
+}
+
+function renderReplyFromAnswer(runDir, agent, meta, result) {
+  const cfg = AGENTS[agent];
   const resultPath = path.join(runDir, cfg.result);
-  const result = readJson(resultPath);
   const status = meta.status;
   // OW-075 A5: a new status must never silently inherit FAIL's reply or next action.
   if (!isRecordedStatus(status)) {

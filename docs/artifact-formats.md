@@ -26,6 +26,12 @@ before creating any project directories. It publishes the verified bytes by link
 temporary file beside the requested Markdown path. An identical destination succeeds unchanged.
 A different destination, including a partial copy, is refused immediately.
 
+`llm-bridge report reconstruct <absolute run folder> <path>` renders a fresh Markdown report for
+an OK scout, advisor `advise` or review run with no `report_sha256`. It reads the named run's
+`meta.json`, `status.json` and saved answer, checks `answer_sha256` when recorded, and uses the
+same destination rules as export. The Markdown identifies itself as unattested and states
+whether the answer matched a verdict digest. Older answers without a digest are marked unverified.
+
 ## `status.json`
 
 ### Startup fields
@@ -138,6 +144,7 @@ this record or reads additional evidence for it, so collecting again preserves t
 | `status` | `OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`. |
 | `report_sha256` | Present on an OK arbiter, scout, review or advisor `advise` verdict when the runner verified `report.md`. This is the lowercase hexadecimal SHA-256 of the raw bytes read back after atomic publication. |
 | `report_unavailable` | Present when an otherwise OK scout, review or advisor `advise` could not attest its report. Contains `stage` (`render`, `write` or `verification`) and a one-line `reason` of at most 200 characters. The same record carries no `report_sha256`. |
+| `answer_sha256` | Lowercase hexadecimal SHA-256 of the exact `result.json` or `review.json` bytes parsed to decide a new OK scout, advisor `advise` or review verdict. This includes any BOM, whitespace and final newline. The field is recorded with either `report_sha256` or `report_unavailable`. |
 | `reason` | Reason for `FAIL`/`LIMIT`/`UNAVAILABLE`/`CAPACITY`; `null` for a normal `OK`. |
 | `reason_rule` | Answer-rule key supplied by the verdict for a rule-specific `FAIL` (for example `scout-web-reference`, `build-encoding-corrupted` or `build-scope-write-refused`). Otherwise `null`, including a resume-chain provenance gap. Always present in a normal collect and may be absent in older records. |
 | `write_refusal` | Build only. `{ paths, evidence }` from OW-092's detector, or `null` when it found no usable evidence. Each path has `{ path, inScope, failedChange }`: normalized repository-relative paths inside the repository and absolute paths outside it. `inScope` reflects the order's scope, and `failedChange` records a matching failed `file_change` event. `evidence` stores the stderr refusal lines for those paths. The field records the evidence regardless of the winning verdict and may be absent in older records. `measurement` is present only when the winning rule is `build-scope-write-refused`. It contains `{ raw, classification }` from OW-092 B3a and B3b. `raw` is `measured` with the root and folders or `not-measured` with a reason. `classification` gives the per-folder and overall levels. Older records and all other outcomes omit `measurement`. |

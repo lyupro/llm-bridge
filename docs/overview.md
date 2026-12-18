@@ -445,7 +445,13 @@ llm-bridge projects --json       # same for a machine
 llm-bridge runs show <project> <runId> --json # the sealed final record of one attempt
 llm-bridge read <run>             # progress of one run from its events
 llm-bridge report export <run> <path> # copy an attested report into its repository, even after transport pruning
+llm-bridge report reconstruct <absolute run folder> <path> # render an unattested copy from the saved answer
 ```
+
+Reconstruction serves OK scout, advisor `advise` and review runs without a recorded report hash.
+It works after transport pruning and uses the same destination rules as export. New verdicts for
+these runs record `answer_sha256`, the digest of the bytes used to decide the verdict. The reconstructed
+report states whether its source matched that digest or came from a run that did not record one.
 
 Export accepts an OK `codex-arbiter`, `codex-scout`, `codex-advisor` (`advise`) or `codex-review`
 run with a verified report hash. The destination must be a Markdown path inside the recorded

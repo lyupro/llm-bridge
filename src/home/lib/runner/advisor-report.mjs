@@ -6,8 +6,17 @@ function evidenceList(label, locations) {
     `- Lines ${integer(start)}–${integer(end)}\n\n${quote(file, '  ')}`)];
 }
 
-export function renderAdvisorReport({ run, result }) {
-  const { recommendation, already_decided: alreadyDecided } = result;
+function decisionSection(result, allowMissingAlreadyDecided) {
+  // OW-142 D3 describes an old answer's missing field without filling in a decision for it.
+  if (allowMissingAlreadyDecided && !Object.hasOwn(result, 'already_decided')) {
+    return ['Not recorded in this answer.'];
+  }
+  const { already_decided: decision } = result;
+  return [field('Status', decision.status), decision.address === null ? 'Address: none.' : field('Address', decision.address)];
+}
+
+export function renderAdvisorReport({ run, result, allowMissingAlreadyDecided }) {
+  const { recommendation } = result;
   return [
     '# Advisor report',
     reportHeader(run, 'codex-advisor'),
@@ -50,7 +59,6 @@ export function renderAdvisorReport({ run, result }) {
       `### Check ${index + 1}`, quote(check), ...evidenceList('Evidence', evidence),
     ].join('\n\n')),
     '## Already decided',
-    field('Status', alreadyDecided.status),
-    alreadyDecided.address === null ? 'Address: none.' : field('Address', alreadyDecided.address),
+    ...decisionSection(result, allowMissingAlreadyDecided),
   ].join('\n\n') + '\n';
 }
