@@ -1,3 +1,4 @@
+/** Guards the labels, value boundaries and help rendered by the order schema. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -8,7 +9,7 @@ import { parseTaskHeader } from '../src/home/lib/task-header.mjs';
 
 const expectedLabels = {
   'codex-scout': ['order id', 'continue', 'retry', 'resume', 'repository', 'slug', 'effort'],
-  'codex-build': ['order id', 'scope', 'continue', 'retry', 'repository', 'scope new', 'slug', 'effort'],
+  'codex-build': ['order id', 'scope', 'continue', 'retry', 'repository', 'scope new', 'slug', 'effort', 'mcp'],
   'codex-review': ['order id', 'continue', 'retry', 'resume', 'repository', 'slug', 'effort', 'changeset'],
   'codex-advisor': ['order id', 'continue', 'retry', 'resume', 'phase', 'repository', 'slug', 'effort', 'decisions'],
   // OW-097 D1: one arbitration pass, so no continue and no phase.
@@ -19,6 +20,7 @@ const expectedOptionalAgents = {
   'scope new': ['codex-build'],
   slug: ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor', 'codex-arbiter'],
   effort: ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor', 'codex-arbiter'],
+  mcp: ['codex-build'],
   changeset: ['codex-review'],
   decisions: ['codex-advisor'],
 };
@@ -46,7 +48,7 @@ test('order schemas own the immutable registry without call labels or runner fie
     }
   }
   assert.deepEqual(ALL_ORDER_LABELS, [
-    'changeset', 'continue', 'decisions', 'effort', 'order id', 'phase', 'repository', 'resume', 'retry', 'scope', 'scope new', 'slug',
+    'changeset', 'continue', 'decisions', 'effort', 'mcp', 'order id', 'phase', 'repository', 'resume', 'retry', 'scope', 'scope new', 'slug',
   ]);
   assert.equal(ALL_ORDER_LABELS.includes('task file'), false);
   assert.ok(Object.isFrozen(ALL_ORDER_LABELS));

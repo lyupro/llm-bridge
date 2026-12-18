@@ -1,4 +1,4 @@
-/** Guards requested tier forwarding and provenance; applied tiers are not observable (Plan_56). */
+/** Guards each role's argument contract and records requested tier provenance (Plan_56). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -166,6 +166,18 @@ test('fresh and resume argv reject malformed recipientPins arrays', () => {
     for (const recipientPins of [null, '-c', [1], [''], Array(1)]) {
       assert.throws(() => argv({ recipientPins }), TypeError);
     }
+  }
+});
+
+test('an empty MCP override preserves build argv byte for byte and only builds use a supplied override', () => {
+  assert.deepEqual(argvShapes.build({ mcpArgs: [] }), expectedArgv.build);
+  const mcpArgs = ['-c', "mcp_servers={'ui.tools'={enabled=false}}"];
+  const index = expectedArgv.build.indexOf('agents.enabled=false') + 1;
+  assert.deepEqual(argvShapes.build({ mcpArgs }), [
+    ...expectedArgv.build.slice(0, index), ...mcpArgs, ...expectedArgv.build.slice(index),
+  ]);
+  for (const shape of ['scout', 'review', 'resume']) {
+    assert.deepEqual(argvShapes[shape]({ mcpArgs }), expectedArgv[shape]);
   }
 });
 

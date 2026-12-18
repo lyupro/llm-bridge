@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Builds turn off personal MCP servers by default to save memory. Use the build order's `mcp:` label to keep the servers you need, such as a browser server. When the personal server list is unavailable, the build starts with the existing settings and reports it in the reply (OW-140 D1).
+
 - Each `llm-bridge` command loads only its own code. A Claude Code hook call loads 16 package files instead of 330,
   which cut a small guard from about 300 ms to under 110 ms on Windows. Help, output and exit codes are unchanged. If the
   hook launcher itself cannot load, for example while npm replaces the package, the hook exits 1 and the host command

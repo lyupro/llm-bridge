@@ -68,6 +68,8 @@ export function launchRows(runDir) {
   }
   const warning = status?.sandbox_setup_warning;
   if (typeof warning === 'string' && warning.trim()) rows.push(line(warning, Infinity));
+  const mcpWarning = status?.mcp_warning;
+  if (typeof mcpWarning === 'string' && mcpWarning) rows.push(mcpWarning);
   const attempt = attemptReply(runDir);
   if (attempt) rows.push(attempt);
   const witness = sandboxWitnessRow(runDir);

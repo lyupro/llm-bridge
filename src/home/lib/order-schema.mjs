@@ -3,7 +3,7 @@
  * Plan_63 D9: the call carries only task file, so order entries belong here without runner flags.
  * The D1/D3 `continue: none` regression still requires one schema for all header readers.
  */
-import { isInputPlaceholder } from './order-values.mjs';
+import { isInputPlaceholder, parseMcpNames } from './order-values.mjs';
 import { firstShellUnsafeSequence } from './shell-unsafe.mjs';
 import { orderRuleMessage, orderProblemLine, orderHeaderHelp } from './order-rules.mjs';
 import { orderDiagnosticMessage } from './order-diagnostics.mjs';
@@ -136,6 +136,12 @@ const OPTIONAL_ORDER_INPUTS = freezeEntries([
     example: 'high',
   },
   {
+    label: 'mcp',
+    agents: Object.freeze(['codex-build']),
+    explanation: 'Personal MCP servers are off by default. Name the servers this build needs, such as a browser server, to turn them on for the build.',
+    example: 'browser',
+  },
+  {
     label: 'changeset',
     agents: Object.freeze(['codex-review']),
     explanation: 'The changes to review: uncommitted, base:<branch>, or commit:<sha>. Name only the ordered changeset.',
@@ -205,6 +211,13 @@ export function orderFromHeader(agentType, parsed) {
     // Grant values are validated by parseTaskHeader; re-reporting them would duplicate its problem.
     if (label === 'continue' || label === 'retry' || label === 'resume') continue;
     order.set(label, value);
+    if (label === 'mcp') {
+      // OW-140 D1: validate the original value before header whitespace trimming can hide a control
+      // character. Exact server names can resemble placeholders or contain shell punctuation.
+      const { reason } = parseMcpNames(entry ? entry.line.slice('mcp:'.length) : value);
+      if (reason) problems.push({ ...location, reason });
+      continue;
+    }
     if (isInputPlaceholder(value, label)) {
       problems.push({ ...location, reason: orderRuleMessage('order-value-placeholder', { label }) });
     }

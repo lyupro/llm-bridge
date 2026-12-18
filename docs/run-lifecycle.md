@@ -378,7 +378,7 @@ The gate always parses the task-file header for authorization: a `continue:` gra
 next pass, and a `retry:` grant repeats a failed pass. The dispatcher never adds anything to the
 command. The header consists of consecutive lowercase `label: value` lines in any order at the very
 start of the task. The registry in `src/home/lib/order-schema.mjs` requires `order id:` for all agents,
-`scope:` for build only and `phase:` for advisor only. Optional `scope new:` is build-only;
+`scope:` for build only and `phase:` for advisor only. Optional `scope new:` and `mcp:` are build-only;
 `changeset:` is review-only; `slug:`, `effort:` and `repository:` apply to all agents. Build also
 requires `advice:`. Either grant is conditional for all agents. One initial BOM is ignored;
 no blank line may precede the header. The first blank or other line ends it; separate the header

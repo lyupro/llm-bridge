@@ -291,7 +291,8 @@ with no leading blank line; one initial BOM is ignored. The registry is `src/hom
 only; `phase:` is required for advisor only. `continue:` and `retry:` are conditional grants for all
 agents; `resume:` is accepted by read-only `codex-scout`, `codex-review` and `codex-advisor`.
 Optional `slug:`, `effort:` and `repository:` apply to all agents; `changeset:` is review-only.
-`advice:` is build-only. Labels may appear in any order, followed by a blank line and the body.
+`advice:` and optional `mcp:` are build-only. Name personal MCP servers in `mcp:` to keep them available for that build.
+Labels may appear in any order, followed by a blank line and the body.
 The first blank or other line ends the header. Values must be non-empty and
 single-line. A duplicate label or both grants together is refused before any run folder or quota.
 A build task requires `advice:` in this header: `mechanical`, `revert`, `docs-only`, `test-only`, or

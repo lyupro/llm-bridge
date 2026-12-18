@@ -17,6 +17,14 @@ export function isAbsoluteTaskFilePath(value) {
   return path.posix.isAbsolute(cleaned) || path.win32.isAbsolute(cleaned);
 }
 
+export function parseMcpNames(value) {
+  const names = value.split(',').map((name) => name.trim());
+  if (/[\x00-\x1f\x7f-\x9f]/.test(value) || names.includes('') || new Set(names).size !== names.length) {
+    return { reason: orderRuleMessage('mcp-names') };
+  }
+  return { names };
+}
+
 export function decisionsPathRefusal(value) {
   if (typeof value !== 'string' || !value) {
     return orderRuleMessage('decisions-path', { violation: 'shape', value });
