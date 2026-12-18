@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   hook launcher itself cannot load, for example while npm replaces the package, the hook exits 1 and the host command
   proceeds (OW-139 D1).
 
+- The two worktree hooks load heavy code only when they need it. `worktree-lock` skips the run lookup for a command that
+  writes nothing, which cut its script from about 160 ms to about 50 ms on Windows; `worktree-witness` loads the
+  comparison code only while a build is live. Their refusals and messages are unchanged (OW-139 D1).
+
 ## [0.9.0] - 2026-12-18
 
 ### Added

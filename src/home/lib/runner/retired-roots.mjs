@@ -10,7 +10,7 @@ import path from 'node:path';
 import { writeHomeJsonAtomic } from '../atomic-json.mjs';
 import { stateDirWriter } from '../home-write.mjs';
 import { parseJsonText } from '../json-file.mjs';
-import { normalizeRepoPath } from './project-dir.mjs';
+import { normalizeRepoPath } from './repo-path.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 

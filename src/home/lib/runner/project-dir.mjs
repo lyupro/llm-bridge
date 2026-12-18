@@ -3,16 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonFileSync } from '../json-file.mjs';
 import { projectFolder } from '../write-meta.mjs';
+import { normalizeRepoPath } from './repo-path.mjs';
+
+export { normalizeRepoPath } from './repo-path.mjs';
 
 export const PROJECT_MARKER = '.project.json';
 
 const MAX_CANDIDATES = 100;
-
-export function normalizeRepoPath(repoPath) {
-  let normalized = path.resolve(repoPath).replaceAll('\\', '/').replace(/\/$/, '');
-  if (process.platform === 'win32') normalized = normalized.toLowerCase();
-  return normalized;
-}
 
 function readMarker(dir) {
   const markerPath = path.join(dir, PROJECT_MARKER);
