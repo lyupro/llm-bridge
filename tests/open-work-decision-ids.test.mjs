@@ -107,7 +107,7 @@ test('reports one violation per repeated ID with all locations', async () => {
   });
 });
 
-test('only top-level Plan_*.md files are checked and IDs are local to each file', async () => {
+test('top-level plan files are independent and unrelated entries are ignored', async () => {
   const unique = `${heading}\n- **E25 — Decision.**\n`;
   const duplicate = `${unique}- **E25 — Duplicate.**\n`;
   await fixture({
@@ -126,6 +126,91 @@ test('IDs outside the fixed grammar and lines without the decision prefix are ig
   const lines = entries.flatMap((id) => [`- **${id} — Text`, `- **${id} — Text`]);
   lines.push('  - **E25 — Indented', '* **E25 — Other bullet', '- E25 — Plain', '- **E25 (journal)');
   await fixture({ [plan]: `${heading}\n${lines.join('\n')}\n- **E25 — Decision\n` }, (directory) => {
+    assert.deepEqual(checkDecisionIds(directory), []);
+  });
+});
+
+const folder = 'docs/plans/Plan_85-x';
+const decision = '- **D5 — Decision.**\n';
+
+test('reports a repeated ID across two item files in path order and through validateOpenWork', async () => {
+  const first = `${folder}/01-a.md`;
+  const second = `${folder}/02-b.md`;
+  await fixture({
+    [second]: '\n'.repeat(8) + decision,
+    [first]: '\n'.repeat(3) + decision,
+  }, (directory) => {
+    const violation = `${first}:4: decision id D5 repeats at ${first}:4, ${second}:9`;
+    assert.deepEqual(checkDecisionIds(directory), [violation]);
+    for (const strict of [false, true]) {
+      const result = validateOpenWork(directory, { strict });
+      assert.ok(result.violations.includes(violation));
+      assert.ok(!result.notices.includes(violation));
+    }
+  });
+});
+
+test('reports a repeated ID across an item file, its history file, and deeper history', async () => {
+  const item = `${folder}/01-a.md`;
+  const history = `${folder}/history/01-a.md`;
+  const deeper = `${folder}/history/01/archive.md`;
+  await fixture({ [deeper]: decision, [history]: decision, [item]: decision }, (directory) => {
+    assert.deepEqual(checkDecisionIds(directory), [
+      `${item}:1: decision id D5 repeats at ${item}:1, ${history}:1, ${deeper}:1`,
+    ]);
+  });
+});
+
+test('treats a migrating plan as one plan and reports its legacy file first', async () => {
+  const legacy = `${folder}.md`;
+  const item = `${folder}/01-a.md`;
+  const readme = `${folder}/README.md`;
+  await fixture({ [item]: decision, [legacy]: '\n' + decision, [readme]: decision }, (directory) => {
+    assert.deepEqual(checkDecisionIds(directory), [
+      `${legacy}:2: decision id D5 repeats at ${legacy}:2, ${item}:1, ${readme}:1`,
+    ]);
+  });
+});
+
+test('allows the same ID in two different plan folders', async () => {
+  await fixture({
+    [`${folder}/01-a.md`]: decision,
+    'docs/plans/Plan_86-y/01-a.md': decision,
+  }, (directory) => {
+    assert.deepEqual(checkDecisionIds(directory), []);
+  });
+});
+
+test('reports full locations for repeats within one folder file and orders plans by code unit', async () => {
+  const first = 'docs/plans/Plan_85-Z/01-a.md';
+  const second = `${folder}/01-a.md`;
+  const duplicate = decision + '\n' + decision;
+  await fixture({ [second]: duplicate, [first]: duplicate }, (directory) => {
+    assert.deepEqual(checkDecisionIds(directory), [
+      `${first}:1: decision id D5 repeats at ${first}:1, ${first}:3`,
+      `${second}:1: decision id D5 repeats at ${second}:1, ${second}:3`,
+    ]);
+  });
+});
+
+test('ignores non-Markdown files and folders outside the Plan_ naming rule', async () => {
+  await fixture({
+    [`${folder}/01-a.md`]: decision,
+    [`${folder}/history/01-a.txt`]: decision,
+    'docs/plans/Other/history/01-a.md': decision.repeat(2),
+  }, (directory) => {
+    assert.deepEqual(checkDecisionIds(directory), []);
+  });
+});
+
+test('does not follow linked plan folders or linked subfolders', async () => {
+  await fixture({
+    [`${folder}/01-a.md`]: decision,
+    'outside/01-a.md': decision.repeat(2),
+  }, (directory) => {
+    const target = path.join(directory, 'outside');
+    fs.symlinkSync(target, path.join(directory, 'docs/plans/Plan_86-link'), 'junction');
+    fs.symlinkSync(target, path.join(directory, folder, 'history'), 'junction');
     assert.deepEqual(checkDecisionIds(directory), []);
   });
 });
