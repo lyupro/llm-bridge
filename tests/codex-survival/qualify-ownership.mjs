@@ -1,12 +1,12 @@
 /** OW-098 D57: Qualify Windows ownership with free writers and independent process observations. */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { removeTempTree } from '../temp-tree.mjs';
 import { launchOwnedJob, launchProcessObserver } from './owned-job.mjs';
+import { createQualificationRoot } from './qualification-root.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url);
 const FIXTURE = fileURLToPath(new URL('./ownership-fixture.mjs', import.meta.url));
@@ -118,8 +118,8 @@ async function active(run, roles, writers, until) {
   return second;
 }
 
-function newRun(row, root, observer, deadline, roles) {
-  const dir = mkdtempSync(join(root, `${row.name}-`));
+function newRun(row, makeTree, observer, deadline, roles) {
+  const dir = makeTree(`${row.name}-`);
   Object.assign(row, { directory: dir, startedAt: Date.now(), observations: [] });
   return { row, dir, observer, deadline, roles, refs: {}, compilerStarts: 0 };
 }
@@ -308,7 +308,7 @@ async function main() {
   console.log('This qualification starts no Codex and spends no quota.');
   const start = Date.now();
   const deadline = start + LIMIT_MS - 1_000;
-  const root = mkdtempSync(join(tmpdir(), 'd57-ownership-'));
+  const { root, makeTree } = createQualificationRoot('d57-ownership-');
   const recordPath = join(root, 'qualification.json');
   const record = { startedAt: start, limits: { milliseconds: LIMIT_MS, starts: LIMIT_STARTS },
     compilerAccounting: 'One CodeDOM compiler per successful Windows PowerShell 5.1 Add-Type; failed attempts reserved.',
@@ -328,11 +328,11 @@ async function main() {
   try {
     // At most eight starts per trial, two for the sampler and one for the control.
     if (CASES.length * 8 + 3 > LIMIT_STARTS) throw new Error('Process budget cannot cover the planned cases');
-    samplerDir = mkdtempSync(join(root, 'sampler-'));
+    samplerDir = makeTree('sampler-');
     observer = launchProcessObserver({ deadline, cwd: samplerDir, timeoutMs: 6_000 });
     record.observerStarts = observer.child.pid ? 1 : 0;
     record.observerStarts += (await observer.ready).compilerStarts;
-    control = newRun(record.cases.at(-1), root, observer, deadline, ['control']);
+    control = newRun(record.cases.at(-1), makeTree, observer, deadline, ['control']);
     controlChild = spawn(process.execPath, fixtureArgs(control, 'control', 'single', deadline - 650),
       { cwd: control.dir, stdio: 'ignore', windowsHide: true });
     controlChild.on('error', (error) => describeError(control, error));
@@ -344,7 +344,7 @@ async function main() {
       const subjects = ['helper', ...(row.name.startsWith('observer-death') ? ['observer'] : []),
         ...(['arguments', 'observer-death-suspended'].includes(row.name) ? ['worker'] : TREE),
         ...(row.name === 'close' ? ['late'] : [])];
-      await trial(newRun(row, root, observer, deadline, subjects));
+      await trial(newRun(row, makeTree, observer, deadline, subjects));
       if (row.survivors) throw new Error(`Cleanup could not be verified for ${row.name}`);
     }
     const after = await poll(control, 'control after every trial', ['control'], () => true, Date.now());

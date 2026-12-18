@@ -23,7 +23,7 @@ function findMjsFiles(dir) {
 function destructuredCreationNames(source) {
   const names = [];
   const imports = source.matchAll(
-    /import\s*{([\s\S]*?)}\s*from\s*['"]node:fs(?:\/promises)?['"]/g,
+    /import\s*{([^{}]*)}\s*from\s*['"]node:fs(?:\/promises)?['"]/g,
   );
   for (const [, specifiers] of imports) {
     for (const specifier of specifiers.split(',')) {
@@ -43,6 +43,19 @@ function callsDirectCreation(source) {
     return new RegExp(`\\b${escaped}\\s*\\(`).test(source);
   });
 }
+
+test('named temp creation imports are checked after an unrelated braced import', () => {
+  for (const [module, specifier, call, expected] of [
+    ['node:fs', 'mkdtempSync', 'mkdtempSync', true],
+    ['node:fs', 'mkdtempSync as create', 'create', true],
+    ['node:fs/promises', 'mkdtemp', 'mkdtemp', true],
+    ['node:fs', 'mkdtempSync', null, false],
+  ]) {
+    const source = `import { join } from 'node:path';\nimport { ${specifier} } from '${module}';\n` +
+      (call ? `${call}('fixture-');` : '');
+    assert.equal(callsDirectCreation(source), expected, source);
+  }
+});
 
 test('temporary trees are created through the shared helper', () => {
   const callers = findMjsFiles(testsRoot)

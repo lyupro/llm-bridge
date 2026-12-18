@@ -45,7 +45,7 @@ function findMjsFiles(dir) {
 function destructuredRemovalNames(source) {
   const names = [];
   const imports = source.matchAll(
-    /import\s*{([\s\S]*?)}\s*from\s*['"]node:fs(?:\/promises)?['"]/g,
+    /import\s*{([^{}]*)}\s*from\s*['"]node:fs(?:\/promises)?['"]/g,
   );
   for (const [, specifiers] of imports) {
     for (const specifier of specifiers.split(',')) {
@@ -66,6 +66,19 @@ function callsDirectRemoval(source) {
     return new RegExp(`\\b${escaped}\\s*\\(`).test(source);
   });
 }
+
+test('named temp removal imports are checked after an unrelated braced import', () => {
+  for (const [module, specifier, call, expected] of [
+    ['node:fs', 'rmSync', 'rmSync', true],
+    ['node:fs', 'rmSync as remove', 'remove', true],
+    ['node:fs/promises', 'rm', 'rm', true],
+    ['node:fs', 'rmSync', null, false],
+  ]) {
+    const source = `import { join } from 'node:path';\nimport { ${specifier} } from '${module}';\n` +
+      (call ? `${call}('fixture');` : '');
+    assert.equal(callsDirectRemoval(source), expected, source);
+  }
+});
 
 test('temporary trees are removed through the shared helper', () => {
   const callers = findMjsFiles(testsRoot)
