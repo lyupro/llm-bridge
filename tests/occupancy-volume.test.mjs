@@ -286,13 +286,13 @@ test('Windows inspection returns the chain and raw facts after binding them in o
       return { ok: true, facts: rawFacts };
     },
     judgeWindowsStorage: (received, options) => {
-      calls.push('judge');
+      calls.push(['judge', options]);
       assert.equal(received, rawFacts);
-      assert.deepEqual(options, { requestedPath: WINDOWS_DIRECTORY });
       return { ok: true, evidence: WINDOWS_JUDGE_EVIDENCE };
     },
   }));
-  assert.deepEqual(calls, [...WINDOWS_CHAIN, 'probe', 'judge', ...WINDOWS_CHAIN]);
+  assert.deepEqual(calls, [...WINDOWS_CHAIN, 'probe',
+    ['judge', { requestedPath: WINDOWS_DIRECTORY, chain }], ...WINDOWS_CHAIN]);
   assert.equal(facts, rawFacts);
   assert.deepEqual(chain, WINDOWS_CHAIN.map((path) => ({ path, dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE) })));
   assert.deepEqual(result, {

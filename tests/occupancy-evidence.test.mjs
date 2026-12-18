@@ -47,7 +47,26 @@ test('builds a frozen snapshot of the raw facts and re-judges them on each use',
   assert.equal(result.facts, record.facts);
   assert.deepEqual(checkOccupancyEvidence(record, { ...live, judge }), result);
   assert.equal(judge.mock.callCount(), 2);
-  assert.deepEqual(judge.mock.calls[0].arguments, [record.facts, { requestedPath: live.root }]);
+  assert.deepEqual(judge.mock.calls[0].arguments, [record.facts, { requestedPath: live.root, chain: live.chain }]);
+});
+
+test('requires ACL facts for the store row even when every ancestor is present', () => {
+  const { input, record, live } = fixture();
+  const facts = { ...input.facts, components: input.facts.components.slice(1) };
+  const incomplete = buildOccupancyEvidence({ ...input, facts });
+  assert.deepEqual(checkOccupancyEvidence(incomplete, live), { state: 'miss', detail: 'judge-refused' });
+  assert.deepEqual(checkOccupancyEvidence(record, live), { state: 'usable', facts: record.facts });
+});
+
+test('refuses ancestor-only evidence while preserving identity-change precedence', () => {
+  const { input, record, live } = fixture();
+  const chain = live.chain.slice(1);
+  const facts = { ...input.facts, components: input.facts.components.slice(1) };
+  const ancestorRecord = buildOccupancyEvidence({ ...input, chain, facts });
+  assert.deepEqual(checkOccupancyEvidence(ancestorRecord, { ...live, chain }), {
+    state: 'miss', detail: 'chain-root-mismatch',
+  });
+  assert.deepEqual(checkOccupancyEvidence(record, { ...live, chain }), { state: 'identity-changed' });
 });
 
 for (const [label, change, detail] of [

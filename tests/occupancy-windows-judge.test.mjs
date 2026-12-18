@@ -10,6 +10,7 @@ const USERS = 'C:\\Users';
 const PROFILE = 'C:\\Users\\account';
 const STATE = PROFILE + '\\.lyupro';
 const STORE = STATE + '\\occupancy';
+const CHAIN = [STORE, STATE, PROFILE, USERS, ROOT].map((path, index) => ({ path, dev: '1', ino: String(index) }));
 const STORE_ACL = `O:${USER}G:BUD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${USER})(A;;0x1200a9;;;AU)`;
 const PARENT_ACL = 'O:SYG:SYD:AI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)';
 const ROOT_ACL = `O:${TRUSTED_INSTALLER}G:SYD:AI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;FA;;;CO)`
@@ -33,12 +34,12 @@ function fixture() {
   };
 }
 
-function judge(facts) {
-  return judgeWindowsStorage(facts, { requestedPath: STORE });
+function judge(facts, chain = CHAIN) {
+  return judgeWindowsStorage(facts, { requestedPath: STORE, chain });
 }
 
-function assertRefusal(facts, reason, rule, componentPath = null) {
-  const result = judge(facts);
+function assertRefusal(facts, reason, rule, componentPath = null, chain = CHAIN) {
+  const result = judge(facts, chain);
   assert.equal(OCCUPANCY_STORAGE_REASONS.includes(reason), true);
   assert.equal(result.ok, false);
   assert.equal(result.reason, reason);
@@ -63,6 +64,12 @@ test('accepts ReFS, a case-different path echo, and normalized path separators',
   facts.requested = 'c:/USERS//Account/.LYUPRO/OCCUPANCY/';
   facts.components[1].path = 'c:/Users/account/.LYUPRO/';
   facts.disk.fileSystem = 'ReFS';
+  assert.equal(judge(facts).ok, true);
+});
+
+test('accepts an exact chain with differently cased component paths', () => {
+  const facts = fixture();
+  for (const component of facts.components) component.path = component.path.toUpperCase();
   assert.equal(judge(facts).ok, true);
 });
 
@@ -145,16 +152,45 @@ test('refuses a fixed NTFS drive with missing serial evidence', () => {
 
 test('refuses a skipped, duplicated, unrelated, or incomplete component chain', () => {
   for (const [change, path] of [
+    [(facts) => facts.components.splice(0, 4), ROOT],
+    [(facts) => facts.components.shift(), STATE],
     [(facts) => facts.components.splice(1, 1), PROFILE],
     [(facts) => facts.components.splice(1, 0, facts.components[0]), STORE],
     [(facts) => { facts.components[0].path = STORE + '-backup'; }, STORE + '-backup'],
-    [(facts) => facts.components.pop(), 'c:\\'],
+    [(facts) => facts.components.pop(), ROOT],
     [(facts) => facts.components.push(facts.components.at(-1)), ROOT],
+    [(facts) => facts.components.reverse(), ROOT],
   ]) {
     const facts = fixture();
     change(facts);
     assertRefusal(facts, 'storage-unverified', 'component-chain', path);
   }
+});
+
+test('requires a nonempty live chain with valid path entries', () => {
+  for (const chain of [undefined, [], {}, [null], ['C:\\'], Array(CHAIN.length)]) {
+    const options = chain === undefined ? { requestedPath: STORE } : { requestedPath: STORE, chain };
+    const result = judgeWindowsStorage(fixture(), options);
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'storage-unverified');
+    assert.equal(result.evidence.rule, 'component-chain');
+    assert.equal(result.evidence.componentPath, STORE);
+  }
+});
+
+test('refuses invalid ancestry even when both sets of paths agree', () => {
+  for (const [indexes, path] of [
+    [[0, 2, 3, 4], PROFILE], [[0, 2, 1, 3, 4], PROFILE], [[0, 1, 2, 3], 'c:\\'],
+  ]) {
+    const facts = fixture();
+    facts.components = indexes.map((index) => facts.components[index]);
+    assertRefusal(facts, 'storage-unverified', 'component-chain', path, indexes.map((index) => CHAIN[index]));
+  }
+
+  const facts = fixture();
+  facts.components[0].path = STORE + '-backup';
+  const chain = [{ ...CHAIN[0], path: facts.components[0].path }, ...CHAIN.slice(1)];
+  assertRefusal(facts, 'storage-unverified', 'component-chain', chain[0].path, chain);
 });
 
 test('a reparse ancestor wins over sync attributes or registrations', () => {
@@ -216,11 +252,12 @@ for (const profile of [{ roaming: true, status: 0 }, { roaming: false, status: 1
 
 test('applies ancestor rights to the nearest existing component when the store is absent', () => {
   const facts = fixture();
+  const chain = CHAIN.slice(1);
   facts.components.shift();
   facts.components[0].sddl += '(A;;GW;;;AU)';
-  assert.equal(judge(facts).ok, true);
+  assert.equal(judge(facts, chain).ok, true);
   facts.components[0].sddl += '(A;;DT;;;AU)';
-  assertRefusal(facts, 'storage-not-private', 'forbidden-grant', STATE);
+  assertRefusal(facts, 'storage-not-private', 'forbidden-grant', STATE, chain);
 });
 
 test('allows store ownership by the user, SYSTEM, or Administrators', () => {

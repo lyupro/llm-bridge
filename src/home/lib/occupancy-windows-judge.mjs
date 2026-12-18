@@ -71,17 +71,33 @@ function containsPath(root, path) {
   return path === root || path.startsWith(root.endsWith('\\') ? root : root + '\\');
 }
 
-function checkComponentChain(components, requested) {
-  let expected;
-  for (const component of components) {
-    const path = normalizeWindowsPath(component.path);
-    if (!path || (expected === undefined ? !containsPath(path, requested) : path !== expected)) {
-      return { rule: 'component-chain', path: component.path };
-    }
-    const parent = win32.dirname(path);
-    expected = parent === path ? null : parent;
+function checkComponentChain(components, requested, chain) {
+  if (!Array.isArray(chain) || chain.length === 0) return components[0].path;
+
+  // The 2026-12-17 arbiter review found that facts without the store row were accepted.
+  // Start at the live leaf, which can be an ancestor when inspecting an absent store for creation.
+  const leafPath = chain[0]?.path;
+  const leaf = normalizeWindowsPath(leafPath);
+  if (!leaf) return typeof leafPath === 'string' ? leafPath : components[0].path;
+  let expected = requested;
+  while (expected !== leaf) {
+    const parent = win32.dirname(expected);
+    if (parent === expected) return leafPath;
+    expected = parent;
   }
-  return expected === null ? null : { rule: 'component-chain', path: expected };
+
+  for (let index = 0; index < chain.length; index += 1) {
+    const entry = chain[index];
+    const component = components[index];
+    const entryPath = isRecord(entry) ? entry.path : null;
+    if (expected === null || normalizeWindowsPath(entryPath) !== expected) {
+      return typeof entryPath === 'string' ? entryPath : component?.path ?? expected ?? requested;
+    }
+    if (!component || normalizeWindowsPath(component.path) !== expected) return component?.path ?? entryPath;
+    const parent = win32.dirname(expected);
+    expected = parent === expected ? null : parent;
+  }
+  return components[chain.length]?.path ?? expected;
 }
 
 function daclRefusal(sddl, store, allowed) {
@@ -126,8 +142,8 @@ export function judgeWindowsStorage(facts, options) {
   if (!LOCAL_FILE_SYSTEMS.has(disk.fileSystem.toUpperCase())) return refuse('storage-unsupported', 'file-system');
   if (evidence.volumeSerial === null) return refuse('storage-unverified', 'volume-serial');
 
-  const chainFailure = checkComponentChain(components, requested);
-  if (chainFailure) return refuse('storage-unverified', chainFailure.rule, chainFailure.path);
+  const chainFailure = checkComponentChain(components, requested, options.chain);
+  if (chainFailure !== null) return refuse('storage-unverified', 'component-chain', chainFailure);
   const reparse = components.find((component) => (component.attributes & REPARSE_POINT) !== 0);
   if (reparse) return refuse('storage-redirected', 'reparse-point', reparse.path);
   const synced = components.find((component) => (component.attributes & SYNC_ATTRIBUTES) !== 0);

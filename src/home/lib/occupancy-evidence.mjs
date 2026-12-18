@@ -94,6 +94,8 @@ export function checkOccupancyEvidence(value, {
     if (!sameOccupancyChain(chain, value.chain, { platform }) || value.root.toLowerCase() !== root.toLowerCase()) {
       return { state: 'identity-changed' };
     }
+    // An ancestor snapshot can qualify creation, while reusable evidence requires the store itself.
+    if (chain[0].path.toLowerCase() !== root.toLowerCase()) return miss('chain-root-mismatch');
     if (value.account.username !== account.username || value.account.homedir !== account.homedir) {
       return miss('account-mismatch');
     }
@@ -107,7 +109,7 @@ export function checkOccupancyEvidence(value, {
     if (age > MAX_AGE_MS) return miss('expired');
 
     const { facts } = value;
-    if (judge(facts, { requestedPath: root })?.ok !== true) return miss('judge-refused');
+    if (judge(facts, { requestedPath: root, chain })?.ok !== true) return miss('judge-refused');
     const serial = facts.disk?.volumeSerial;
     if (typeof serial !== 'string' || !/^[0-9a-f]{1,8}$/i.test(serial)
       || String(Number.parseInt(serial, 16)) !== chain[0].dev) {

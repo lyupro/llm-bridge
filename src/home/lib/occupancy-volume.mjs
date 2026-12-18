@@ -157,7 +157,7 @@ async function windowsStorageRefusal(directory, probes, signal, inspection, dead
     return probe.reason;
   }
 
-  const verdict = probes.judgeWindowsStorage(probe.facts, { requestedPath });
+  const verdict = probes.judgeWindowsStorage(probe.facts, { requestedPath, chain: before.chain });
   Object.assign(evidence, { filesystem: verdict.evidence?.fileSystem ?? null }, verdict.evidence);
   if (!verdict.ok) return verdict.reason;
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acquireOccupancyStorageCore } from '../src/home/lib/occupancy-acquisition-core.mjs';
+import { acquireOccupancyStorageCore, qualifyOccupancyCreationSite } from '../src/home/lib/occupancy-acquisition-core.mjs';
 import {
   checkOccupancyQualificationAge,
   claimOccupancyQualification,
@@ -8,6 +8,8 @@ import {
   OCCUPANCY_QUALIFICATION_MAX_AGE_MS,
 } from '../src/home/lib/occupancy-qualification.mjs';
 import { inspectOccupancyStorageWithChain } from '../src/home/lib/occupancy-volume.mjs';
+import { judgeWindowsStorage } from '../src/home/lib/occupancy-windows-judge.mjs';
+import { windowsFacts } from './occupancy-acquisition-fixtures.mjs';
 
 const DIRECTORY = '/home/account/state/occupancy';
 const DEVICE = 2049; // Linux 8:1.
@@ -179,4 +181,49 @@ test('inspection returns no Windows chain when the second snapshot disagrees', a
   assert.equal(result.reason, 'storage-identity-changed');
   assert.equal(chain, null);
   assert.equal(facts, null);
+});
+
+const WINDOWS_ANCESTORS = ['C:\\Users\\account', 'C:\\Users', 'C:\\'];
+
+function ancestorProbeOptions() {
+  const options = windowsOptions();
+  const chain = WINDOWS_ANCESTORS.map((path) => ({ path, dev: String(WINDOWS_DEVICE), ino: String(WINDOWS_INODE) }));
+  options.probes.judgeWindowsStorage = judgeWindowsStorage;
+  options.probes.probeWindowsStorage = async (requested) => {
+    assert.equal(requested, WINDOWS_DIRECTORY);
+    return { ok: true, facts: { ...windowsFacts(chain), requested } };
+  };
+  return options;
+}
+
+test('Windows inspection refuses ancestor facts when the store exists in the live chain', async () => {
+  const { result, chain, facts } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, ancestorProbeOptions());
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'storage-unverified');
+  assert.equal(result.evidence.rule, 'component-chain');
+  assert.equal(result.evidence.componentPath, WINDOWS_ANCESTORS[0]);
+  assert.equal(chain, null);
+  assert.equal(facts, null);
+});
+
+test('Windows inspection and creation-site qualification accept facts for the nearest existing ancestor', async () => {
+  const options = ancestorProbeOptions();
+  const directoryLstat = options.probes.lstat;
+  const lstat = async (entry) => {
+    if (entry === WINDOWS_DIRECTORY) throw Object.assign(new Error('missing store'), { code: 'ENOENT' });
+    return directoryLstat(entry);
+  };
+  options.probes.lstat = lstat;
+
+  const { result, chain, facts } = await inspectOccupancyStorageWithChain(WINDOWS_DIRECTORY, options);
+  assert.equal(result.ok, true);
+  assert.deepEqual(chain.map(({ path }) => path), WINDOWS_ANCESTORS);
+  assert.deepEqual(facts.components.map(({ path }) => path), WINDOWS_ANCESTORS);
+
+  const site = await qualifyOccupancyCreationSite({
+    ...options, lstat, root: WINDOWS_DIRECTORY, windowsAdmissionOpen: true,
+  });
+  assert.equal(site.ok, true);
+  assert.equal(site.qualification.root, WINDOWS_DIRECTORY);
+  assert.deepEqual(site.qualification.chain, chain);
 });
