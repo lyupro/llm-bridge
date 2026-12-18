@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Each `llm-bridge` command loads only its own code. A Claude Code hook call loads 16 package files instead of 330,
+  which cut a small guard from about 300 ms to under 110 ms on Windows. Help, output and exit codes are unchanged. If the
+  hook launcher itself cannot load, for example while npm replaces the package, the hook exits 1 and the host command
+  proceeds (OW-139 D1).
+
 ## [0.9.0] - 2026-12-18
 
 ### Added
