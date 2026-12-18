@@ -90,7 +90,31 @@ defect Plan_46 was written about.
   inside another plan; handoff items name the id. `npm run check:open-work` validates the register,
   the references to it and the live-step thresholds of the checklist index.
 - `docs/plans/` records why the code is shaped this way, what was rejected and at what cost. Read
-  the relevant plan before redesigning a mechanism.
+  the relevant plan item before redesigning a mechanism.
+- **One plan, one folder; one plan item, one file (operator rule, 2026-12-18).** A plan is made of
+  items, an item is made of steps. The folder is `docs/plans/Plan_N-<slug>/`:
+  - `README.md` is the index and nothing else: the goal, the next item, and one line per item (status,
+    file, ids of its decisions). Keep it under 150 lines.
+  - `NN-<item>.md` holds one item: its steps, open questions and the decisions in force. Keep it under
+    400 lines; an item that outgrows this is two items.
+  - `history/NN-<item>.md` holds what closed steps went through: runs, measurements, rejected drafts.
+    Open it only to answer a question about the past.
+
+  New plans start this way. A plan that is still one file gets no new items in that file: a new item
+  goes into the folder, and the old text moves by items, whole and in order, as a separate step. Before
+  the first move, teach `scripts/open-work/` and its tests to read plan folders. `Plan_85-codex-host.md`
+  had grown to 615 KB when this rule was written.
+- **Read by need, not by file (operator rule, 2026-12-18).** Everything read stays in the context and is
+  paid for again with every later request.
+  - Plans: the index, then the one item in work. Find a decision by its id and read that entry alone.
+  - Facts for an order that come from more than three source files are a `codex-scout` order returning
+    conclusions with `path:line`, not a reading session of the orchestrator.
+  - Acceptance: `git diff --stat` first, then in full only the risky places (deletion, secrets, files
+    owned by others, path boundaries, verdicts). Tests and mutation probes cover the rest.
+  - Run reports: the verdict, the recommendation, the rejected options and the strongest
+    counterargument. Never print a whole `result.json`.
+  - Long output goes to a file in the scratchpad; only its summary lines come into the chat.
+  - A handoff names the exact files of the next step, never "read the whole plan".
 - Tests mirror source layout (`tests/meta/`, `tests/runner/`, `tests/cli/`); shared fixtures live in
   `tests/meta/test-fixtures.mjs`.
 
