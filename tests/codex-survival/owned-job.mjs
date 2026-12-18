@@ -250,7 +250,7 @@ export class JobProtocol {
   }
 }
 
-function launch({ deadline, cwd, mode, timeoutMs }) {
+function launch({ deadline, cwd, mode, timeoutMs, preserveTemp = false }) {
   if (process.platform !== 'win32') throw new Error('Windows Job Objects require Windows');
   if (!Number.isSafeInteger(deadline) || deadline <= Date.now()) throw new Error('future absolute deadline required');
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('positive helper timeout required');
@@ -263,7 +263,7 @@ function launch({ deadline, cwd, mode, timeoutMs }) {
     '-File', HELPER, '-Deadline', String(deadline), '-Mode', mode,
   ], {
     cwd,
-    env: { ...process.env, TEMP: cwd, TMP: cwd },
+    env: preserveTemp ? process.env : { ...process.env, TEMP: cwd, TMP: cwd },
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: false,
     windowsHide: true,
@@ -272,8 +272,8 @@ function launch({ deadline, cwd, mode, timeoutMs }) {
   return { child, ready: protocol.ready, protocol };
 }
 
-export function launchOwnedJob({ deadline, cwd, timeoutMs = REQUEST_TIMEOUT_MS }) {
-  const { child, ready, protocol } = launch({ deadline, cwd, timeoutMs, mode: 'owner' });
+export function launchOwnedJob({ deadline, cwd, timeoutMs = REQUEST_TIMEOUT_MS, preserveTemp }) {
+  const { child, ready, protocol } = launch({ deadline, cwd, timeoutMs, preserveTemp, mode: 'owner' });
   return {
     child,
     ready,

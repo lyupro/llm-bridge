@@ -16,8 +16,8 @@ const LIMIT_MS = 60_000;
 const LIMIT_STARTS = 40;
 const DRAIN_MS = 500;
 const isChain = (name) => name === 'chain' || name === 'worker-death';
-const millis = (time) => Number(BigInt(time) / 10_000n - 11_644_473_600_000n);
-const childEnded = (child) => child.exitCode !== null || child.signalCode !== null || child.pid === undefined;
+export const millis = (time) => Number(BigInt(time) / 10_000n - 11_644_473_600_000n);
+export const childEnded = (child) => child.exitCode !== null || child.signalCode !== null || child.pid === undefined;
 
 function read(dir, name, json = true) {
   try {
@@ -36,7 +36,7 @@ function counter(dir) {
   return lines.every((line, i) => line === String(i + 1)) ? lines.length : null;
 }
 
-async function poll(until, test) {
+export async function poll(until, test) {
   do {
     const value = await test();
     if (value) return value;
