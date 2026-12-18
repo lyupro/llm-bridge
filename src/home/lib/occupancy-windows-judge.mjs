@@ -2,7 +2,8 @@
 import { win32 } from 'node:path';
 import { isWindowsSid, parseWindowsSddl } from './windows-sddl.mjs';
 
-const LOCAL_FILE_SYSTEMS = new Set(['NTFS', 'REFS']);
+// D53: The probe is unproven on ReFS. Accepting ReFS requires a separate release after a suitable host test.
+const LOCAL_FILE_SYSTEMS = new Set(['NTFS']);
 const UNSUPPORTED_DRIVE_TYPES = new Set([2, 5, 6]);
 const REPARSE_POINT = 0x400;
 const SYNC_ATTRIBUTES = 0x1000 | 0x80000 | 0x100000 | 0x40000 | 0x400000;

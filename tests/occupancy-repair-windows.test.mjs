@@ -69,6 +69,22 @@ test('Windows repair initializes an existing empty store with one inspection', W
     assert.deepEqual((await readOccupancyStore({ root })).marker, marker);
   }));
 
+test('D53 Windows repair propagates a restricted-language refusal without publishing', WINDOWS_ONLY, (t) =>
+  withWindowsStore(t, async ({ root, options, counts }) => {
+    const probe = t.mock.fn(async () => ({
+      ok: false, reason: 'storage-unverified', detail: 'restricted-language-mode',
+    }));
+    const result = await repairOccupancyAccount({
+      ...options, maintenance, probes: { probeWindowsStorage: probe },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'storage-unverified');
+    assert.equal(result.evidence.detail, 'restricted-language-mode');
+    assert.equal(probe.mock.callCount(), 1);
+    assert.equal(counts.publications, 0);
+    assert.deepEqual(await fs.readdir(root), []);
+  }));
+
 test('Windows repair with usable evidence preserves every store file and avoids inspection and locks', WINDOWS_ONLY, (t) =>
   withWindowsStore(t, async ({ root, chain, options, counts, evidencePath }) => {
     const markerPath = path.join(root, OCCUPANCY_MARKER_FILE);

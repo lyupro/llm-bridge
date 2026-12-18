@@ -7,10 +7,14 @@ import { spawnCaptured } from './runner/codex-cmd.mjs';
 
 const PATH_ENV = 'LLM_BRIDGE_OCCUPANCY_PATH';
 const MAX_STDOUT_BYTES = 256 * 1024;
+const RESTRICTED_LANGUAGE_STATUS = 78;
 
-// D45 R3/R4: gather facts in CLM and use the fully qualified Windows identity tool.
+// D53: Avoid method calls and type literals so the guard can run in Constrained Language Mode.
+// Accept facts only from FullLanguage because collection in restricted modes was never proven complete.
+// D45 R4: Use the fully qualified Windows identity tool.
 const SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+if ("$($ExecutionContext.SessionState.LanguageMode)" -ne 'FullLanguage') { exit ${RESTRICTED_LANGUAGE_STATUS} }
 $requested = $env:LLM_BRIDGE_OCCUPANCY_PATH
 $drive = '{0}:' -f $requested[0]
 $root = "$drive\"
@@ -70,7 +74,7 @@ $json = @{
   profile = @{ roaming = $profile.RoamingConfigured; status = $profile.Status }
 } | ConvertTo-Json -Depth 6 -Compress
 
-# Encode non-ASCII UTF-16 units as JSON escapes to preserve paths across console code pages in CLM.
+# Encode non-ASCII UTF-16 units as JSON escapes to preserve paths across console code pages.
 $ascii = foreach ($part in ($json -csplit '([^\x00-\x7f])')) {
   if ($part.Length -eq 1 -and ($part[0] -band 65535) -gt 127) {
     '\u{0:x4}' -f ($part[0] -band 65535)
@@ -110,6 +114,7 @@ export async function probeWindowsStorage(requestedPath, {
   }
   if (result?.error) return captureFailure(result.error);
   if (!Number.isInteger(result?.status)) return unverified('spawn-error');
+  if (result.status === RESTRICTED_LANGUAGE_STATUS) return unverified('restricted-language-mode');
   if (result.status !== 0) return unverified(`exit-${result.status}`);
   if (typeof result.stdout !== 'string') return unverified('malformed-output');
   if (Buffer.byteLength(result.stdout, 'utf8') > MAX_STDOUT_BYTES) return unverified('stdout-too-large');

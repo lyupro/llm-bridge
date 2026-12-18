@@ -104,10 +104,26 @@ for (const [label, change, detail] of [
 }
 
 for (const [age, detail] of [[-1, 'issued-in-future'], [0, null], [DAY_MS, null], [DAY_MS + 1, 'expired']]) {
-  test('checks the age boundary at ' + age + ' ms', () => {
+  test('checks the age boundary after ' + age + ' ms of elapsed time without a clock change', () => {
     const { record, live } = fixture();
     const result = checkOccupancyEvidence(record, { ...live, nowMs: record.issuedAtMs + age });
     assert.deepEqual(result, detail ? { state: 'miss', detail } : { state: 'usable', facts: record.facts });
+  });
+}
+
+for (const rollbackSeconds of [20, 30, 31]) {
+  test(`D54 checks evidence after 24 hours and ${rollbackSeconds} seconds of elapsed time with a ${rollbackSeconds}-second rollback`, () => {
+    const { record, live } = fixture();
+    const rollbackMs = rollbackSeconds * 1_000;
+    const elapsedMs = DAY_MS + rollbackMs;
+    const result = checkOccupancyEvidence(record, {
+      ...live,
+      nowMs: record.issuedAtMs + elapsedMs - rollbackMs,
+      bootTimeMs: record.bootTimeMs - rollbackMs,
+    });
+    assert.deepEqual(result, rollbackSeconds === 31
+      ? { state: 'miss', detail: 'boot-time-mismatch' }
+      : { state: 'usable', facts: record.facts });
   });
 }
 

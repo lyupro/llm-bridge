@@ -59,12 +59,19 @@ test('accepts the default-host chain and reports only the known disk evidence', 
   assert.deepEqual(facts, original);
 });
 
-test('accepts ReFS, a case-different path echo, and normalized path separators', () => {
+test('accepts a case-different path echo and normalized path separators on NTFS', () => {
   const facts = fixture();
   facts.requested = 'c:/USERS//Account/.LYUPRO/OCCUPANCY/';
   facts.components[1].path = 'c:/Users/account/.LYUPRO/';
-  facts.disk.fileSystem = 'ReFS';
   assert.equal(judge(facts).ok, true);
+});
+
+test('D53 refuses ReFS regardless of letter case', () => {
+  for (const fileSystem of ['ReFS', 'REFS', 'refs']) {
+    const facts = fixture();
+    facts.disk.fileSystem = fileSystem;
+    assert.equal(assertRefusal(facts, 'storage-unsupported', 'file-system').fileSystem, fileSystem);
+  }
 });
 
 test('accepts an exact chain with differently cased component paths', () => {

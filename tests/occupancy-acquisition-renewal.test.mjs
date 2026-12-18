@@ -35,6 +35,20 @@ test('D51 cold renewal publishes once and returns a fresh, single-use mutation q
     assert.deepEqual(await mutate(), { ok: false, reason: 'storage-unverified', detail: 'qualification-claimed' });
   }));
 
+test('D53 cold Windows acquisition propagates a restricted-language refusal without publishing', WINDOWS_ONLY, (t) =>
+  withWindowsStore(t, async ({ root, options, counts }) => {
+    const probe = t.mock.fn(async () => ({
+      ok: false, reason: 'storage-unverified', detail: 'restricted-language-mode',
+    }));
+    const result = await acquire({ ...options, probes: { probeWindowsStorage: probe } });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'storage-unverified');
+    assert.equal(result.evidence.detail, 'restricted-language-mode');
+    assert.equal(probe.mock.callCount(), 1);
+    assert.equal(counts.publications, 0);
+    assert.deepEqual(await fsp.readdir(root), []);
+  }));
+
 test('D51 warm Windows acquisition uses evidence without probing, locking or publishing', WINDOWS_ONLY, (t) =>
   withWindowsStore(t, async ({ chain, counts, options, evidencePath }) => {
     await fsp.writeFile(evidencePath, JSON.stringify(windowsRecord(chain)), 'utf8');

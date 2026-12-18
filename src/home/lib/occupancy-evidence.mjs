@@ -5,7 +5,8 @@ import { judgeWindowsStorage } from './occupancy-windows-judge.mjs';
 const FORMAT = 'llm-bridge-occupancy-evidence';
 const VERSION = 1;
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
-// D48 Windows acceptance will confirm or change the allowed boot-time drift.
+// D54: A wall-clock rollback can extend the 24-hour lifetime by at most this tolerance.
+// The resulting ceiling is 24 hours and 30 seconds. Windows acceptance G may change the tolerance.
 const BOOT_TOLERANCE_MS = 30_000;
 
 const RECORD_KEYS = [
