@@ -121,7 +121,7 @@ const entries = [
   {
     id: 'sandbox-setup',
     rootKind: 'sandbox-setup', // OW-134 D5: paths are relative to the OS-profile sandbox setup root.
-    removal: 'preserved',
+    removal: 'purge-only',
     consequence: 'Losing the record costs one live sandbox check.',
     primary: { dir: '', pattern: /^[0-9a-f]{64}\.json$/ },
     sides: ['atomic-temporary'],

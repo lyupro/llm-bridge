@@ -156,7 +156,7 @@ test('shared sandbox setup spellings belong only to the account root', () => {
   const [primary] = samples(artifact);
   const side = sidePath(primary, 'atomic-temporary');
   const options = { rootKind: 'sandbox-setup', imageMembers: ['image.mjs'] };
-  assert.equal(artifact.removal, 'preserved');
+  assert.equal(artifact.removal, 'purge-only');
   assert.deepEqual(artifact.sides, ['atomic-temporary']);
   assert.equal(classifyHomePath(primary), null);
   assert.equal(classifyHomePath(side), null);
@@ -225,7 +225,7 @@ test('registry metadata is complete and no declared paths overlap', () => {
   ]);
   assert.equal(Object.isFrozen(HOME_ARTIFACTS), true);
   assert.equal(Object.isFrozen(HOME_DIRECTORIES), true);
-  const removalClasses = new Set(['install-owned', 'purge-only', 'protected', 'preserved']);
+  const removalClasses = new Set(['install-owned', 'purge-only', 'protected']);
   const claims = new Map();
 
   for (const entry of HOME_ARTIFACTS) {

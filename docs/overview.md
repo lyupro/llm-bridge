@@ -1353,8 +1353,10 @@ purge of operator data. No, EOF or a non-TTY leaves the record unchanged and exi
 130. A valid `--dry-run` prints without asking or writing and exits 0; yes and an already-complete
 record without `legacy` also exit 0.
 
-`llm-bridge uninstall --purge` additionally deletes that operator data, preserving run records
-and their containing home. It runs one preflight before it touches anything, in this order:
+`llm-bridge uninstall --purge` additionally deletes that operator data and idle shared sandbox
+setup records listed at consent when the account's setup folder is inside the home being purged.
+It preserves run records and their containing home. It runs one preflight before it touches anything,
+in this order:
 
 1. no recorded Codex run may still be executing — a live run is named with its `stop` command, and
    a run folder that cannot be read refuses as well, because it cannot be proven idle;

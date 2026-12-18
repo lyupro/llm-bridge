@@ -36,7 +36,9 @@ const ACCOUNTED = new Set(['kept', 'blocked', 'failed']);
  * swap of a folder between check and removal (D4 item 6); that limit is documented, not compensated.
  */
 export function appearedLines(host, plan, outcomes) {
-  const inspection = inspectHome(host.brandRoot, { imageMembers: plan.imageMembers });
+  const inspection = inspectHome(host.brandRoot, {
+    imageMembers: plan.imageMembers, sandboxSetupRoot: plan.sandboxSetupRoot,
+  });
   if (inspection.root === 'missing') return [];
   if (inspection.root === 'error') {
     return [`Could not re-check ${host.brandRoot} after purge (${inspection.rootCode}).`];

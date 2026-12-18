@@ -5,12 +5,14 @@
  * that edited image files disappeared, or confuse removing an owner with deleting its record.
  */
 import { runsRootResolution } from '../src/home/lib/runner/runs-root.mjs';
+import { SANDBOX_SETUP_ARTIFACT } from './sandbox-setup-removal.mjs';
 
 const unsafeReason = (reason) => reason.startsWith('link') || reason.startsWith('unreadable');
 // An image file kept by content evidence is named; one kept by policy (another owner, an incomplete
 // inventory) is not — that would print ~90 lines the caller explains in one sentence.
 const EVIDENCE_KEEP = new Set(['changed', 'link']);
 const namedKeep = (entry) => unsafeReason(entry.reason) || entry.id === null
+  || (entry.id === SANDBOX_SETUP_ARTIFACT && entry.result === 'blocked')
   || (entry.id === 'install-image' && EVIDENCE_KEEP.has(entry.reason));
 const artifactsLine = () => {
   const resolution = runsRootResolution();

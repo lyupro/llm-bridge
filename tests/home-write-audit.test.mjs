@@ -8,7 +8,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { auditWrites } from '../scripts/home-write-audit.mjs';
-import { HOME_WRITE_INVENTORY, SANDBOX_SETUP_TRANSACTION_HOME_WRITES } from '../scripts/home-write-inventory.mjs';
+import {
+  HOME_WRITE_INVENTORY, SANDBOX_SETUP_REMOVAL_HOME_WRITES, SANDBOX_SETUP_TRANSACTION_HOME_WRITES,
+} from '../scripts/home-write-inventory.mjs';
 import { withTempTree } from './temp-tree.mjs';
 
 const entry = (module, sink, count = 1) => ({
@@ -39,6 +41,16 @@ test('sandbox setup transaction writes are inventoried through registered home s
   assert.match(source, /fs\.openSync\(file, 'r'\)/);
   for (const [sink, count] of Object.entries(sinks)) {
     assert.equal(source.split(`${sink}(`).length - 1, count, sink);
+  }
+});
+
+test('sandbox setup purge sinks are inventoried through the account-root writer', () => {
+  const { module, artifact, sinks } = SANDBOX_SETUP_REMOVAL_HOME_WRITES;
+  assert.equal(artifact, 'sandbox-setup');
+  const source = fs.readFileSync(new URL(`../${module}`, import.meta.url), 'utf8');
+  assert.match(source, /const writer = createSandboxSetupRootWriter\(root\)/);
+  for (const [sink, count] of Object.entries(sinks)) {
+    assert.equal(source.split(`${sink}(artifact,`).length - 1, count, sink);
   }
 });
 

@@ -11,6 +11,7 @@ import { validateFormat2 } from './install-owners.mjs';
 import { imagePackageIndex, judgeImageFile } from './image-evidence.mjs';
 import { inspectHome } from './home-inspection.mjs';
 import { planHomeRemoval } from './removal-plan.mjs';
+import { sandboxSetupRootForHome } from './sandbox-setup-removal.mjs';
 import { normalizeRepoPath } from '../src/home/lib/runner/project-dir.mjs';
 
 export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePolicy }) {
@@ -35,7 +36,8 @@ export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePo
     ? imageMembers(format2, host).filter((entry) => entry.root === 'brand').map((entry) => entry.path)
     : [];
   const members = [...new Set([...recordedMembers, ...packageIndex.keys()])].sort();
-  const inspection = inspectHome(host.brandRoot, { imageMembers: members });
+  const sandboxSetupRoot = sandboxSetupRootForHome(host.brandRoot);
+  const inspection = inspectHome(host.brandRoot, { imageMembers: members, sandboxSetupRoot });
   const fingerprints = recordState === 'valid'
     ? { brand: format2.image.fingerprints?.brand }
     : undefined;
@@ -57,5 +59,6 @@ export async function buildHomeRemovalPlan({ command, host, packageRoot, imagePo
     homeRoot: inspection.root,
     format2,
     imageMembers: members,
+    sandboxSetupRoot,
   };
 }

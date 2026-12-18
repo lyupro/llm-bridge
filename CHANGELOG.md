@@ -189,6 +189,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `uninstall --purge` can now remove the account's shared sandbox setup records when their folder
+  is inside the home being purged. Busy records stay with a retry message (OW-134 D5).
+
 - `codex-build` receives the `## Verify` command on its own line between fences. It used to stand inside a sentence, and
   a command ending in a path prefix was run with the sentence's dot, so finished work failed (OW-141).
 

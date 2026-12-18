@@ -24,6 +24,15 @@ export const SANDBOX_SETUP_TRANSACTION_HOME_WRITES = Object.freeze({
   }),
 });
 
+export const SANDBOX_SETUP_REMOVAL_HOME_WRITES = Object.freeze({
+  module: 'cli/sandbox-setup-removal.mjs',
+  artifact: 'sandbox-setup',
+  sinks: Object.freeze({
+    'writer.unlink': 1, // Unlinks consented records and temporaries under their setup lock.
+    'writer.rmdir': 1, // Removes the account folder only if it is empty.
+  }),
+});
+
 export const HOME_WRITE_INVENTORY = Object.freeze([
   outside('cli/copy.mjs', 'mkdir', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
   outside('cli/copy.mjs', 'rename', 1, 'Raw route of the planned-file copier, taken only after writer.assertOutside proves the target is beyond the home (Claude host files, Codex rules).'),
