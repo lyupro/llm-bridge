@@ -23,7 +23,8 @@ try {
     # Keep compiler startup within the same absolute budget as the command loop.
     $compiler = [PowerShell]::Create()
     $null = $compiler.AddCommand('Add-Type')
-    $null = $compiler.AddParameter('Path', (Join-Path $PSScriptRoot 'owned-job-native.cs'))
+    $sources = @('owned-job-native.cs', 'owned-job-trace.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $null = $compiler.AddParameter('Path', [string[]]$sources)
     $null = $compiler.AddParameter('ErrorAction', 'Stop')
     $remaining = $Deadline - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     if ($remaining -le 0) { exit 124 }
@@ -71,6 +72,18 @@ try {
             'list' {
                 if ($state -cnotin @('created', 'running', 'killed')) { throw 'list out of order' }
                 $result = $job.Members()
+            }
+            'trace' {
+                if ($Mode -cne 'owner' -or $state -cnotin @('created', 'running', 'killed')) {
+                    throw 'trace out of order'
+                }
+                $result = $job.Trace()
+            }
+            'pipes' {
+                if ($Mode -cne 'owner' -or $state -cnotin @('created', 'running', 'killed')) {
+                    throw 'pipes out of order'
+                }
+                $result = $job.Pipes()
             }
             'kill' {
                 if ($state -cnotin @('created', 'running')) { throw 'kill out of order' }

@@ -84,7 +84,7 @@ namespace D57
         }
     }
 
-    public sealed class OwnedJob : IDisposable
+    public sealed partial class OwnedJob : IDisposable
     {
         private const uint KillOnClose = 0x2000;
         private const uint CreateNoWindow = 0x08000000;
@@ -212,6 +212,7 @@ namespace D57
                 Check(QueryInformationJobObject(job, ExtendedLimits, out actual, size, out used), "QueryInformationJobObject");
                 if (actual.Basic.Flags != KillOnClose)
                     throw new InvalidOperationException("Job limit flags differ from kill-on-close alone");
+                StartTrace();
             }
             catch
             {
@@ -376,8 +377,7 @@ namespace D57
 
         public void CloseJob()
         {
-            Check(CloseHandle(job), "Close Job Object");
-            job = IntPtr.Zero;
+            CloseTracedJob(true);
         }
 
         private static void Release(ref IntPtr handle)
@@ -389,7 +389,7 @@ namespace D57
 
         public void Dispose()
         {
-            Release(ref job);
+            CloseTracedJob(false);
             Release(ref worker.Thread);
             Release(ref worker.Process);
         }

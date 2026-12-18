@@ -13,6 +13,8 @@ const OWNER_STATES = {
   start: { from: ['new'], to: 'created' },
   resume: { from: ['created'], to: 'running' },
   list: { from: ['created', 'running', 'killed'] },
+  trace: { from: ['created', 'running', 'killed'] },
+  pipes: { from: ['created', 'running', 'killed'] },
   kill: { from: ['created', 'running'], to: 'killed' },
   close: { from: ['new', 'created', 'running', 'killed'], to: 'closed' },
 };
@@ -35,6 +37,57 @@ function isObservation(fact) {
     (['absent', 'unknown'].includes(fact.status)
       ? fact.created === null && Number.isInteger(fact.error)
       : hasIdentity(fact) && ['alive', 'exited'].includes(fact.status));
+}
+
+const isPid = (value) => Number.isInteger(value) && value > 0 && value <= 0x7fff_ffff;
+const isUint = (value) => Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
+const isTime = (value) => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) &&
+  BigInt(value) <= 0x7fff_ffff_ffff_ffffn;
+const uniquePids = (pids, limit) => Array.isArray(pids) && pids.length <= limit &&
+  pids.every(isPid) && new Set(pids).size === pids.length;
+const isSample = (value) => isObject(value) && isTime(value.sampledFrom) && isTime(value.sampledThrough);
+
+function isTraceEntry(fact) {
+  if (!isObject(fact) || !isPid(fact.pid) || !isTime(fact.seen)) return false;
+  if (fact.status === 'missed') {
+    return [fact.created, fact.parentPid, fact.image, fact.exited, fact.exitCode].every((field) => field === null);
+  }
+  if (!isTime(fact.created) || !(fact.parentPid === 0 || isPid(fact.parentPid)) ||
+      typeof fact.image !== 'string' || !win32.isAbsolute(fact.image) || fact.image.includes('\0') ||
+      fact.image.length > 1024) return false;
+  return fact.status === 'exited' ? isTime(fact.exited) && isUint(fact.exitCode) :
+    ['alive', 'unknown'].includes(fact.status) && fact.exited === null && fact.exitCode === null;
+}
+
+function isTrace(result) {
+  if (!isSample(result) || result.clock !== 'utc-filetime' || typeof result.uncertainty !== 'string' ||
+      !result.uncertainty.length || !['complete', 'overflow', 'portError'].every((key) => typeof result[key] === 'boolean') ||
+      ![result.totalProcesses, result.activeProcesses].every((count) => count === null || isUint(count)) ||
+      !(result.members === null || uniquePids(result.members, 64)) ||
+      !Array.isArray(result.entries) || result.entries.length > 64 || !result.entries.every(isTraceEntry)) return false;
+  if (!result.complete) return true;
+  const live = result.entries.filter((entry) => entry.status === 'alive').map((entry) => entry.pid);
+  return !result.overflow && !result.portError && result.totalProcesses === result.entries.length &&
+    uniquePids(result.entries.map((entry) => entry.pid), 64) &&
+    result.entries.every((entry) => ['alive', 'exited'].includes(entry.status)) &&
+    result.members !== null && result.activeProcesses === live.length &&
+    result.members.length === live.length && live.every((pid) => result.members.includes(pid));
+}
+
+function isPipes(result) {
+  if (!isSample(result) || typeof result.stable !== 'boolean' || !uniquePids(result.unknown, 128) ||
+      !Array.isArray(result.members) || !result.members.every((member) => isObject(member) && isTime(member.created)) ||
+      !Array.isArray(result.groups) || result.groups.length > 256) return false;
+  const known = result.members.map((member) => member.pid);
+  if (!uniquePids(known, 64) || known.some((pid) => result.unknown.includes(pid))) return false;
+  let handles = 0;
+  return result.groups.every((group) => Array.isArray(group) && group.length > 0 &&
+    group.every((holder) => {
+      if (!isObject(holder) || !known.includes(holder.pid) || !isUint(holder.handles) || holder.handles === 0 ||
+          typeof holder.stdout !== 'boolean' || typeof holder.stderr !== 'boolean') return false;
+      handles += holder.handles;
+      return handles <= 256;
+    }) && uniquePids(group.map((holder) => holder.pid), 64));
 }
 
 export class Frames {
@@ -82,6 +135,10 @@ function validateResult(request, result) {
       return hasIdentity(result) && result.status === 'alive';
     case 'list':
       return Array.isArray(result) && result.every((fact) => hasIdentity(fact) && isObservation(fact));
+    case 'trace':
+      return isTrace(result);
+    case 'pipes':
+      return isPipes(result);
     case 'observe':
       return Array.isArray(result) && result.length === request.pids.length &&
         result.every((fact, index) => isObservation(fact) && fact.pid === request.pids[index]);
@@ -230,6 +287,8 @@ export function launchOwnedJob({ deadline, cwd, timeoutMs = REQUEST_TIMEOUT_MS }
     },
     resume: () => protocol.request('resume'),
     list: () => protocol.request('list'),
+    trace: () => protocol.request('trace'),
+    pipes: () => protocol.request('pipes'),
     killWorker: () => protocol.request('kill'),
     close: () => protocol.request('close'),
   };
