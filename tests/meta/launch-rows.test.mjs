@@ -198,6 +198,33 @@ test('launchRows tolerates absent, broken and empty status.json', () => {
   }
 });
 
+test('a reused check and the original session witness each keep their own reply row', () => {
+  const dir = makeRun({ status: {
+    resumed_from: 'parent',
+    sandbox_probe: { outcome: 'alive', source: 'record', observed_at: '2026-12-01T12:00:00.000Z', observed_run: 'original' },
+    stop: { session: { sandbox_witness: { state: 'observed', policy: 'read-only', at: 'original session' } } },
+  } });
+  assert.deepEqual(launchRows(dir), [
+    'Sandbox check reused from 2026-12-01T12:00:00.000Z by run original. Run llm-bridge doctor for a fresh check.',
+    "Attempt: resume of parent — continues that pass's Codex thread",
+    'Sandbox witness: read-only — session log at original session',
+  ]);
+});
+
+test('the setup finalization warning reaches successful and failed replies exactly once', async () => {
+  const warning = 'The run was admitted, but the shared sandbox setup record could not be finalized: access denied';
+  const dir = makeRun({
+    args: ['exec', '--json'], events: started, result: buildResult([]),
+    status: { state: 'running', sandbox_probe: { outcome: 'alive', source: 'live' }, sandbox_setup_warning: warning },
+  });
+  const collected = await collect(dir, 'codex-build', 0);
+  const failure = writeFailure(dir, 'codex-build', 'runner stopped', { action: 'runner-fault' });
+  assert.equal(collected.meta.status, 'OK');
+  for (const { reply } of [collected, failure]) {
+    assert.deepEqual(reply.split('\n').filter((row) => row.includes('shared sandbox setup record')), [warning]);
+  }
+});
+
 test('only the exact inconclusive outcome emits a sandbox row', () => {
   for (const sandbox_probe of [null, {}, { reason: 'no outcome' }, { outcome: 'unknown' }, { outcome: 'INCONCLUSIVE' }]) {
     assert.deepEqual(launchRows(makeRun({ status: { sandbox_probe } })), []);

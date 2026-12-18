@@ -33,13 +33,13 @@ function fixture() {
   let time = START;
   const run = (overrides) => admitThroughSandboxSetup({
     agent: 'codex-build', codex, platform: 'win32', env, root, waitMs: 0, now: () => time,
-    check: () => clean, admit: () => 'admitted', ...overrides,
+    check: () => clean, admit: () => ({ value: 'admitted' }), ...overrides,
   });
   const record = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   return { codex, identity, setupKey, root, file, run, record, advance(ms) { time += ms; } };
 }
 
-test('check then admission hold the same lock, leave no observation, and probe again on the next launch', supported, async () => {
+test('check and admission share the setup lock on a miss, and every hit admits under that lock', supported, async () => {
   const { identity, run, record } = fixture();
   for (const relative of ['.sandbox/setup_marker.json', '.sandbox-secrets/sandbox_users.json']) {
     const file = path.join(identity.codexHome, relative);
@@ -47,9 +47,9 @@ test('check then admission hold the same lock, leave no observation, and probe a
     fs.writeFileSync(file, '{}', 'utf8');
   }
   const calls = [];
-  const value = { runFolder: 'test-value' };
-  const assertLockHeld = async () => {
-    assert.equal(record().state, 'pending');
+  const value = { fixture: 'registered' };
+  const assertLockHeld = async (state) => {
+    assert.equal(record().state, state);
     const blocked = await run({ check: unexpected, admit: unexpected });
     assert.equal(blocked.refusal.action, 'sandbox-setup-deferred');
     assert.match(blocked.refusal.text, /held the sandbox setup lock/);
@@ -57,24 +57,34 @@ test('check then admission hold the same lock, leave no observation, and probe a
   const callbacks = {
     async check() {
       calls.push('check');
-      await assertLockHeld();
+      await assertLockHeld('pending');
       return clean;
     },
-    async admit(result) {
-      calls.push('admit');
+    async admit(result, source) {
+      calls.push(source);
       assert.equal(result, clean);
-      await assertLockHeld();
-      return value;
+      await assertLockHeld('pending');
+      return { runFolder: 'live-run', value };
     },
   };
-  for (let launch = 0; launch < 2; launch += 1) {
-    const admitted = await run(callbacks);
+  assert.deepEqual(await run(callbacks), { value });
+  const ready = record();
+  const observedAt = new Date(START).toISOString();
+  for (let hit = 0; hit < 2; hit += 1) {
+    const admitted = await run({
+      check: unexpected,
+      async admit(observation, source) {
+        calls.push(source);
+        assert.deepEqual(observation, { outcome: 'alive', observedAt, runFolder: 'live-run', witness: clean.witness });
+        await assertLockHeld('ready');
+        return { runFolder: 'hit-run', value };
+      },
+    });
     assert.deepEqual(admitted, { value });
     assert.equal(admitted.value, value);
-    assert.equal(record().state, 'ready');
-    assert.equal(record().positives, null);
+    assert.deepEqual(record(), ready);
   }
-  assert.deepEqual(calls, ['check', 'admit', 'check', 'admit']);
+  assert.deepEqual(calls, ['check', 'live', 'record', 'record']);
 });
 
 test('an admission error reaches the caller unchanged and the next launch checks live', supported, async () => {
@@ -83,7 +93,7 @@ test('an admission error reaches the caller unchanged and the next launch checks
   await assert.rejects(run({ async admit() { throw failure; } }), (error) => error === failure);
   assert.equal(record().state, 'ready');
   assert.equal(record().positives, null);
-  const next = await run({ admit(result) { assert.equal(result, clean); return 'next'; } });
+  const next = await run({ admit(result) { assert.equal(result, clean); return { value: 'next' }; } });
   assert.deepEqual(next, { value: 'next' });
 });
 
@@ -119,7 +129,7 @@ test('a completed inconclusive result reaches admission', supported, async () =>
   };
   assert.deepEqual(await run({
     check: () => result,
-    admit(input) { assert.equal(input, result); return null; },
+    admit(input) { assert.equal(input, result); return { value: null }; },
   }), { value: null });
   assert.equal(record().state, 'ready');
   assert.equal(record().positives, null);
@@ -161,7 +171,7 @@ test('non-Windows launches skip setup identity, the transaction, and storage', a
     env: { get CODEX_HOME() { unexpected(); } },
     transaction: unexpected,
     async check() { calls.push('check'); return clean; },
-    async admit(result) { assert.equal(result, clean); calls.push('admit'); return undefined; },
+    async admit(result) { assert.equal(result, clean); calls.push('admit'); return { value: undefined }; },
   });
   assert.deepEqual(value, { value: undefined });
   assert.deepEqual(calls, ['check', 'admit']);
@@ -174,7 +184,7 @@ test('an unsupported transaction falls back to one live check and admission', as
   const value = await run({
     transaction() { calls.push('transaction'); return { state: 'unsupported' }; },
     async check() { calls.push('check'); return clean; },
-    async admit(result) { assert.equal(result, clean); calls.push('admit'); return 0; },
+    async admit(result) { assert.equal(result, clean); calls.push('admit'); return { value: 0 }; },
   });
   assert.deepEqual(value, { value: 0 });
   assert.deepEqual(calls, ['transaction', 'check', 'admit']);
@@ -218,12 +228,19 @@ test('failure to resolve the account identity is a storage refusal', async (t) =
   assert.match(refusal.text, /account identity unavailable/);
 });
 
-test('both a hit result and record-sourced admission fail without invoking either live callback', async () => {
+test('record-sourced admission returns its value without invoking the live check', async () => {
   const { run } = fixture();
-  for (const transaction of [
-    () => ({ state: 'hit' }),
-    (_options, callbacks) => callbacks.admit({ source: 'record', observation: {} }),
-  ]) {
-    await assert.rejects(run({ transaction, check: unexpected, admit: unexpected }), /requires a live probe/);
-  }
+  const observation = { outcome: 'alive', runFolder: 'live-run', witness: clean.witness };
+  const admit = (input, source) => {
+    assert.equal(input, observation);
+    assert.equal(source, 'record');
+    return { value: 'registered' };
+  };
+  assert.deepEqual(await run({
+    check: unexpected, admit,
+    async transaction(_options, callbacks) {
+      const { value } = await callbacks.admit({ source: 'record', observation });
+      return { state: 'hit', value, observation };
+    },
+  }), { value: 'registered' });
 });

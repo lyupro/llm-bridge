@@ -63,15 +63,21 @@ test('the installed refresh API exits before resolving identity on unsupported p
 });
 
 test('a publishable miss replaces the record twice and a hit does not write or check', supported, async (t) => {
-  const { run, record, file } = fixture();
+  const { run, record, file, marker, accounts, advance } = fixture();
   // Seed mode A so the measured miss for mode B reads an existing record both times.
   assert.deepEqual((await run()).publication, { state: 'published' });
   const read = fs.readSync;
+  const stat = fs.statSync;
   const rename = fs.renameSync;
+  const metadataReads = [];
   let reads = 0;
   let replacements = 0;
   let checks = 0;
   t.mock.method(fs, 'readSync', (...args) => { reads += 1; return read(...args); });
+  t.mock.method(fs, 'statSync', (target, ...args) => {
+    if (target === marker || target === accounts) metadataReads.push(target);
+    return stat(target, ...args);
+  });
   t.mock.method(fs, 'renameSync', (...args) => {
     const result = rename(...args);
     if (args[1] === file) replacements += 1;
@@ -99,6 +105,9 @@ test('a publishable miss replaces the record twice and a hit does not write or c
   reads = 0;
   replacements = 0;
   checks = 0;
+  metadataReads.length = 0;
+  // Matching setup metadata stays eligible even after a year.
+  advance(365 * 24 * 60 * 60 * 1000);
   const observation = onDisk.positives.modes[MODE_A];
   const hit = await run({
     check() { checks += 1; return clean; },
@@ -109,6 +118,7 @@ test('a publishable miss replaces the record twice and a hit does not write or c
   });
   assert.deepEqual(hit, { state: 'hit', value: 'hit-admitted', observation });
   assert.deepEqual({ reads, replacements, checks }, { reads: 1, replacements: 0, checks: 0 });
+  assert.deepEqual(metadataReads, [marker, accounts]);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 

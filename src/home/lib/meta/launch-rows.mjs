@@ -1,5 +1,6 @@
 /** Reply rows about how this run was launched and attempted. */
 import path from 'node:path';
+import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { line, readJson } from './paths.mjs';
 import { resumeOrigin, sandboxWitnessRow } from './sandbox-witness.mjs';
 
@@ -55,11 +56,18 @@ function attemptReply(runDir) {
 export function launchRows(runDir) {
   const retention = retentionReply(runDir);
   const rows = retention ? [retention] : [];
-  const probe = readJson(path.join(runDir, 'status.json'))?.sandbox_probe;
+  const status = readJson(path.join(runDir, 'status.json'));
+  const probe = status?.sandbox_probe;
   if (probe?.outcome === 'inconclusive') {
     const reason = line(probe.reason, 160) || 'no reason recorded';
     rows.push(`Sandbox probe: inconclusive — ${reason} The run started without a sandbox check.`);
+  } else if (probe?.outcome === 'alive' && probe.source === 'record') {
+    rows.push(orderDiagnosticMessage('sandbox-setup-check-reused', {
+      observedAt: line(probe.observed_at, 60), observedRun: line(probe.observed_run, 255),
+    }));
   }
+  const warning = status?.sandbox_setup_warning;
+  if (typeof warning === 'string' && warning.trim()) rows.push(line(warning, Infinity));
   const attempt = attemptReply(runDir);
   if (attempt) rows.push(attempt);
   const witness = sandboxWitnessRow(runDir);

@@ -112,6 +112,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Windows launches reuse a matching healthy Codex sandbox check, so they skip both sandbox startup
+  processes while still checking for a busy worktree and registering the run. The reply names the
+  original check and points to `llm-bridge doctor` for a fresh one (OW-134b3c2).
+
 - Windows launchers that share a Codex home now wait up to five seconds for the sandbox setup lock.
   An unfinished check pauses fresh checks for two minutes. Deferred launches and setup record
   failures refuse before retention or run registration, with no quota spent (OW-134).

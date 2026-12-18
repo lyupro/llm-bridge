@@ -37,7 +37,7 @@ function fixture(t, scenario) {
   return { root, repo, runsRoot, profile: makeAccountProfile() };
 }
 
-function installFakeCodex(root, scenario) {
+function installFakeCodex(root, profile, scenario) {
   const bin = path.join(root, 'bin');
   const script = path.join(root, 'fake-codex.mjs');
   fs.mkdirSync(bin);
@@ -65,12 +65,14 @@ if (args[0] === '--version') {
 }
 `);
   // Like deadline.test.mjs, a real cmd.exe resolves this shim and invokes only the fixture.
-  fs.writeFileSync(path.join(bin, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+  const nodeCommand = [process.execPath, ...isolatedNodeArgs(profile, [script])]
+    .map((arg) => '"' + arg.replaceAll('%', '%%') + '"').join(' ');
+  fs.writeFileSync(path.join(bin, 'codex.cmd'), `@echo off\r\n${nodeCommand} %*\r\n`, 'utf8');
   return bin;
 }
 
 function fakeEnv(tree, scenario) {
-  const bin = installFakeCodex(tree.root, scenario);
+  const bin = installFakeCodex(tree.root, tree.profile, scenario);
   // Windows env keys are case-insensitive: retain exactly one PATH so the shim wins resolution.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
   return { ...env, PATH: [bin, process.env.PATH].filter(Boolean).join(path.delimiter), LLM_BRIDGE_RUNS_ROOT: tree.runsRoot };
@@ -198,7 +200,8 @@ for (const [agent, sandbox] of [['codex-build', 'workspace-write'], ['codex-scou
     assert.equal(probe.outcome, 'alive');
     assert.equal(probe.reason, 'The Codex sandbox started a process.');
     assert.equal(probe.attempts.length, 1);
-    assert.deepEqual(Object.keys(probe).sort(), ['attempts', 'outcome', 'reason', 'witness']);
+    assert.deepEqual(Object.keys(probe).sort(), ['attempts', 'outcome', 'reason', 'source', 'witness']);
+    assert.equal(probe.source, 'live');
     assert.equal(Object.hasOwn(probe, 'witness'), true);
     assert.equal(probe.witness.status, 'malformed');
     const attempt = probe.attempts[0];
@@ -308,6 +311,6 @@ ${launcherProcessMocks({ worker: 'spawn', probe: 'forbidden' })}
   }, tree.repo);
 
   assert.equal(output.status, 0, `${output.stdout}\n${output.stderr}`);
-  assert.deepEqual(runStatus(output).sandbox_probe, { outcome: 'skipped' });
+  assert.deepEqual(runStatus(output).sandbox_probe, { outcome: 'skipped', source: 'live' });
   assertSilentProbe(output);
 });

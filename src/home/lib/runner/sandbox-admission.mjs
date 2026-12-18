@@ -1,4 +1,4 @@
-/** OW-134 B3: coordinates live sandbox checks and admission without publishing probe observations. */
+/** OW-134 B3: use live or recorded sandbox evidence to admit a run under the setup lock. */
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { sandboxModeFor } from './codex-args.mjs';
 import { EXIT } from './exit-codes.mjs';
@@ -23,10 +23,6 @@ function storageRefusal(error) {
   return { refusal: { text, action: 'sandbox-setup-record', exit: EXIT.FAIL } };
 }
 
-function rejectRecordHit() {
-  throw new Error('Sandbox admission requires a live probe');
-}
-
 export async function admitThroughSandboxSetup({
   agent, codex, check, admit, platform = process.platform, env, root,
   waitMs = 5000, now = Date.now, transaction = runSandboxSetupTransaction,
@@ -34,7 +30,10 @@ export async function admitThroughSandboxSetup({
   if (typeof codex?.executable !== 'string' || !codex.executable) {
     throw new TypeError('admitThroughSandboxSetup requires the Codex identity from the availability check');
   }
-  const admitLive = async () => ({ value: await admit(await check()) });
+  const admitLive = async () => {
+    const { value } = await admit(await check(), 'live');
+    return { value };
+  };
   if (platform !== 'win32') return admitLive();
 
   let identity;
@@ -56,10 +55,8 @@ export async function admitThroughSandboxSetup({
 
   const state = await transaction({ setupKey, modeKey, codexHome: identity.codexHome, root, waitMs, now }, {
     check,
-    async admit({ source, result }) {
-      if (source !== 'live') rejectRecordHit();
-      // The record goes ready without an observation until b3c can return the admitted run folder.
-      return { value: await admit(result) };
+    admit({ source, result, observation }) {
+      return admit(source === 'record' ? observation : result, source);
     },
   });
 
@@ -67,7 +64,7 @@ export async function admitThroughSandboxSetup({
     case 'unsupported': return admitLive();
     case 'checked': {
       const { value, publication } = state;
-      if (publication.state !== 'failed') return { value };
+      if (publication.state !== 'failed' || state.result.outcome !== 'alive') return { value };
       return { value, warning: orderDiagnosticMessage('sandbox-setup-publication-failed', {
         detail: errorDetail(publication.error),
       }) };
@@ -83,7 +80,7 @@ export async function admitThroughSandboxSetup({
     }
     case 'contended': return deferredRefusal('sandbox-setup-check-contended', { seconds: waitMs / 1000 });
     case 'storage-failed': return storageRefusal(state.error);
-    case 'hit': return rejectRecordHit();
+    case 'hit': return { value: state.value };
     default: throw new Error(`Unknown sandbox admission state: ${state.state}`);
   }
 }

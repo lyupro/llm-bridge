@@ -72,6 +72,7 @@ export const expectedData = {
   'sandbox-setup-check-interrupted': ['retryAt', 'seconds'],
   'sandbox-setup-check-contended': ['seconds'],
   'sandbox-setup-storage-failed': ['detail'],
+  'sandbox-setup-check-reused': ['observedAt', 'observedRun'],
   'sandbox-setup-publication-failed': ['detail'],
   'sandbox-linux-repair': [],
   'sandbox-operator-check': ['command'],

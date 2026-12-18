@@ -8,11 +8,32 @@ import { CONFIG_PATH, disableFlags } from '../../src/home/lib/run-config.mjs';
 import { writeResumeArtifacts } from '../../src/home/lib/runner/resume-launch.mjs';
 import { readResumeInputs } from '../../src/home/lib/runner/resume-inputs.mjs';
 import { reserveRecoveryChild } from '../../src/home/lib/runner/recovery-launch.mjs';
+import { launchRows } from '../../src/home/lib/meta/launch-rows.mjs';
 import { RUN_ID_FILE } from '../../src/home/lib/runner/run-id.mjs';
 import {
   THREAD, STOPPED_AT, RESERVED_AT, IDENTITY, json, put, patch, directories,
   parentRun, unchanged, runGit, initRepository,
 } from './recovery-fixtures.mjs';
+
+test('the recovery child attributes a reused sandbox check to the original observing run', async () => {
+  await withTempTree('recovery-sandbox-source-', async (root) => {
+    const options = parentRun(root);
+    const sandbox_probe = {
+      outcome: 'alive', source: 'record', observed_at: '2026-10-13T04:05:06.789Z',
+      observed_run: 'original-observer', witness: { status: 'observed', pythonutf8: '1', utf8_mode: 1 },
+    };
+    patch(options.parentDir, 'status.json', { sandbox_probe });
+    const result = await reserveRecoveryChild(options);
+    assert.equal(result.reserved, true);
+    const child = json(result.childDir, 'status.json');
+    assert.deepEqual(child.sandbox_probe, sandbox_probe);
+    assert.equal(child.started_at, RESERVED_AT);
+    assert.equal(child.resumed_from, 'parent');
+    assert.deepEqual(launchRows(result.childDir).filter((row) => row.startsWith('Sandbox check')), [
+      'Sandbox check reused from 2026-10-13T04:05:06.789Z by run original-observer. Run llm-bridge doctor for a fresh check.',
+    ]);
+  });
+});
 
 test('writes child status, run ID and fresh repository identity before inputs and order, parent link last', async () => {
   await withTempTree('recovery-launch-', async (tree) => {

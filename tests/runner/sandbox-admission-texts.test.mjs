@@ -59,10 +59,11 @@ test('publication warning names the storage error without adding a refusal or ac
   const value = Symbol('admitted');
   const result = await admitThroughSandboxSetup({
     agent: 'codex-build', codex: { executable: 'fixture-codex', versionLine: 'codex-cli 1.2.3' },
-    check: () => 'checked', admit: () => value, platform: 'win32', env: { CODEX_HOME: root }, root,
+    check: () => ({ outcome: 'alive' }), admit: () => ({ value }), platform: 'win32', env: { CODEX_HOME: root }, root,
     async transaction(_options, callbacks) {
-      const admitted = await callbacks.admit({ source: 'live', result: await callbacks.check() });
-      return { state: 'checked', ...admitted, publication: { state: 'failed', error: new Error('write denied') } };
+      const result = await callbacks.check();
+      const admitted = await callbacks.admit({ source: 'live', result });
+      return { state: 'checked', result, ...admitted, publication: { state: 'failed', error: new Error('write denied') } };
     },
   });
   const warning = 'The run was admitted, but the shared sandbox setup record could not be finalized: write denied';

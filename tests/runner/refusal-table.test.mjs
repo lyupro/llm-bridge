@@ -157,7 +157,7 @@ const REFUSALS = [
   {
     name: 'a dead host sandbox',
     side: 'before',
-    marker: "die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead' })",
+    marker: "die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead', exit: EXIT.USAGE })",
     why: 'Plan_57: the host is broken, the order is not; repair precedes any run',
   },
   {
