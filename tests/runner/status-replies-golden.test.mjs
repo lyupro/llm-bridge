@@ -30,7 +30,7 @@ const cases = [
       + 'Files: 0 changed · worktree untouched\n'
       + 'Verification: npm test — pass\n'
       + 'Flags: none\n'
-      + 'Report: <run>/report.md · Log: llm-bridge read <run>\n',
+      + 'Essence: llm-bridge report essence <run> · Report: <run>/report.md · Log: llm-bridge read <run>\n',
     grant: '',
   },
   {

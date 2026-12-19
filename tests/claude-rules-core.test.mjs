@@ -48,6 +48,11 @@ test('the rules core tells retry: from resume:', () => {
   assert.match(core, /`retry:`[^.]*fresh thread[^.]*`resume:`[^.]*own Codex thread/);
 });
 
+// OW-143 D2 makes the bounded answer the first follow-up read.
+test('the rules core sends unresolved replies to essence before the full report', () => {
+  assert.match(core, /^- If the reply leaves a point open, run its `Essence:` command first\. Open the full report only if it stays open\.$/m);
+});
+
 test('the rules core stays under its token ceiling', () => {
   assert.ok(core.length <= CORE_CHARACTER_CEILING,
     `core.md has ${core.length} characters; the ceiling is ${CORE_CHARACTER_CEILING} (~600 tokens)`);

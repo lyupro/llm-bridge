@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Use `llm-bridge report essence <absolute run folder>` to read a finished run's recorded verdict and key answer fields in at most 8 KB. The command verifies the answer digest when recorded and points to the detailed report.
+- Use `llm-bridge report essence <absolute run folder>` to read a finished run's recorded verdict and key answer fields in at most 8 KB. The command verifies the answer digest when recorded and points to the detailed report. New replies with a readable recorded answer put the `Essence:` command before their report and log links.
 
 - Read `llm-bridge guidance order-start` for a first order in any role and `llm-bridge guidance order-next` before
   repeating an order. The first topic also covers both advisor phases. The full `order` reference is still available.

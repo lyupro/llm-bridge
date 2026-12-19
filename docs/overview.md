@@ -148,10 +148,10 @@ For the deadlines in force on this host, run `llm-bridge guidance budget`.
 
 The scope reply reports `OK` with sufficient or insufficient scope and, for a sufficient scope,
 directs the next pass to use `phase: advise` with a `continue:` header grant. It includes `Missing:` when needed, `Predicted risks:`,
-and `Report: ... · Log: ...`. An insufficient scope is still an `OK` run with `sufficient: false`,
+and `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...`. An insufficient scope is still an `OK` run with `sufficient: false`,
 not a `LIMIT`. The advise reply contains `OK — recommend <option_id>: Already decided: <state> · <text>`, `Rejected:`,
 `Counter:`, `Risks: <confirmed> confirmed · <refuted> refuted · open questions <count> · confidence
-<level>`, and `Report: ... · Log: ...`.
+<level>`, and `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...`.
 `Already decided:` reports `found <address>`, `not-found (not found in the ledger)`, or
 `not-checked (no ledger supplied)`; archived replies may show `legacy result; field absent`
 or `unreadable schema; field not checked`. Read a found decision before asking the operator

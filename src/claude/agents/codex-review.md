@@ -120,7 +120,7 @@ OK — verdict needs-attention
 Findings: critical 0 · high 1 · medium 2 · low 3
 Top: high src/api/auth.ts:88 — The promise is not awaited, and the error is lost
 Model: <model> at medium effort (request)
-Report: <artifact root>\myproject\2026-07-30_1412_review-auth\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_review-auth
+Essence: llm-bridge report essence <artifact root>\myproject\2026-07-30_1412_review-auth · Report: <artifact root>\myproject\2026-07-30_1412_review-auth\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_review-auth
 ```
 
 Incorrect — "I analyzed the changes manually because Codex did not perform the review correctly,"

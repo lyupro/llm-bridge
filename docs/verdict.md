@@ -7,10 +7,12 @@ An OK scout, review or advisor `advise` verdict is based on the structured answe
 `answer_sha256` from the exact bytes it parsed. Before writing the verdict, it renders, atomically
 writes and reads back the companion `report.md`. The same verdict write records either `report_sha256`
 or `report_unavailable` alongside the answer digest. If report publication fails, the answer and verdict
-stand. The reply links to the structured answer and explains why the Markdown cannot be exported.
+stand. The reply's `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...` row
+still links to the structured answer, and a warning explains why the Markdown cannot be exported.
 The answer is complete, so this adds no retry action. `llm-bridge report reconstruct <absolute run folder> <path>`
 can render eligible answers without an attested report and checks the answer digest when recorded.
 The arbiter requires verified report bytes for OK and records FAIL if report publication fails.
+For a FAIL with a recorded answer, the log row starts with the same `Essence:` command.
 
 ## `resolveStatus()` order
 

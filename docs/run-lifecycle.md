@@ -657,7 +657,9 @@ pass occurred.”
 8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
    then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
    marked attempts. The marked close and the recovery reservation accept a held attempt gate
-   and refuse to write if a supplied gate fails validation.
+   and refuse to write if a supplied gate fails validation. A fresh reply with a readable recorded
+   answer uses `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...` on OK,
+   or prefixes the existing log row on FAIL. Cached delivery preserves the saved row format.
 9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
    only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
    An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,

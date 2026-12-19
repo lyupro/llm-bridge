@@ -102,7 +102,7 @@ Rejected: shared-kernel (every consumer now pays for cross-domain coupling)
 Counter: a shared contract could reduce duplicated validation
 Risks: 1 confirmed · 0 refuted · open questions 0 · confidence medium
 Model: <model> at medium effort (request)
-Report: <artifact root>\myproject\2026-09-22_1412_advisor\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_advisor
+Essence: llm-bridge report essence <artifact root>\myproject\2026-09-22_1412_advisor · Report: <artifact root>\myproject\2026-09-22_1412_advisor\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_advisor
 ```
 
 Incorrect — "Codex started in the background. Waiting for the advice to finish — I will notify

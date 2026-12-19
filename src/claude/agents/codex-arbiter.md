@@ -64,7 +64,7 @@ Rejected: split (Requires migrating callers.); replace (Requires rewriting the a
 Counter: The existing boundary is harder to extend.
 Gaps: 3 · pre-mortem 1 · probes 0 · checks 2
 Model: <model> at medium effort (request)
-Report: <artifact root>\myproject\2026-09-22_1412_arbiter\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_arbiter
+Essence: llm-bridge report essence <artifact root>\myproject\2026-09-22_1412_arbiter · Report: <artifact root>\myproject\2026-09-22_1412_arbiter\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_arbiter
 ```
 
 Incorrect — retelling or summarizing the report, or answering the design question yourself.

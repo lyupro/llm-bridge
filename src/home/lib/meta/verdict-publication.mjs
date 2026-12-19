@@ -12,6 +12,7 @@ import { RECORDED_STATUS, isRecordedStatus, recordedStatus, statusDispatch } fro
 import { publishArbiterReport } from './arbiter-publication.mjs';
 import { consecutiveEmptyResumes } from './empty-resumes.mjs';
 import { splitRunChanges } from './environment.mjs';
+import { withEssenceReference } from './essence-reference.mjs';
 import { readEventsWithPassOutput } from './events.mjs';
 import { readExecutionFact } from './execution-fact.mjs';
 import { withLaunchRows } from './launch-rows.mjs';
@@ -271,5 +272,5 @@ function renderReplyFromAnswer(runDir, agent, meta, result) {
       meta,
     );
 
-  return withReportEvidence(reply.join('\n'), runDir, agent, meta);
+  return withReportEvidence(withEssenceReference(reply, runDir, meta).join('\n'), runDir, agent, meta);
 }

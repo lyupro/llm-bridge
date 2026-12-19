@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AGENTS } from '../agents.mjs';
 import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
+import { essenceReferencePrefix } from './essence-reference.mjs';
 import { hasReadOnlyReport, isReportSha256, REPORT_FILE } from './report-publication.mjs';
 
 export function reportUnavailableRow(meta) {
@@ -32,8 +33,13 @@ export function withReportEvidence(reply, runDir, agent, meta) {
   const attested = !meta.report_unavailable && isReportSha256(meta.report_sha256) && isFile(reportPath);
   const before = attested ? answer : report;
   const after = attested ? report : answer;
-  const index = rows.findIndex((row) => row.startsWith(before));
-  if (index >= 0) rows[index] = after + rows[index].slice(before.length);
+  // Cached replies keep their original format while the report target follows current evidence.
+  const prefix = essenceReferencePrefix(runDir);
+  const index = rows.findIndex((row) => row.startsWith(before) || row.startsWith(prefix + before));
+  if (index >= 0) {
+    const keptPrefix = rows[index].startsWith(prefix) ? prefix : '';
+    rows[index] = keptPrefix + after + rows[index].slice(keptPrefix.length + before.length);
+  }
 
   const warning = reportUnavailableRow(meta);
   if (warning && !rows.includes(warning)) rows.push(warning);
