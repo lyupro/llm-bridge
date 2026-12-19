@@ -6,7 +6,7 @@
 
 {{fragment:header}}
 
-Use only your row and all required labels, plus advice for builds. Omit grants on new orders.
+Use only your row and all required labels, plus advice for builds. Omit grants for fresh tasks.
 
 {{order-header-labels}}
 
@@ -62,7 +62,7 @@ node --test tests/component.test.mjs
 
 ## codex-review
 
-Set `changeset:` to `uncommitted`, `base:<branch>` or `commit:<sha>`. Say what the review should check.
+`changeset:` defaults to `uncommitted`. To review a branch diff or commit, use `base:<branch>` or `commit:<sha>`. Say what to check.
 
 ```markdown
 order id: review-input
@@ -119,4 +119,4 @@ local: This limits the cost of changing callers.
 
 Read `llm-bridge guidance order-next` before any other continuation, retry, resume or repeat.
 
-A pre-start refusal costs no quota, creates no run folder and leaves the id reusable. The orchestrator follows its `Action:` row. For host refusals before the runner starts, see case T06 in `llm-bridge guidance troubleshooting`.
+A pre-start refusal costs no quota, creates no run folder and leaves the id reusable. Follow the runner’s `Action:` row. For host refusals before the runner starts, see case T06 in `llm-bridge guidance troubleshooting`.

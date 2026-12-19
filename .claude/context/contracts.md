@@ -118,6 +118,12 @@ here. Nothing was reworded on the way out.
   2026-10-04 `scope-new: src/` was silently dropped and, placed above `scope:`, became `--scope "new: src/"`, and a
   `Repository root:` prose line made the haiku dispatcher prepend `cd … &&` and leave without delegating — the loose
   reader accepted a label on any line.
+- **The compact order guidance is reviewed against the rules it restates** (OW-143 D4). `order-start`, `order-next` and
+  `src/home/lib/guidance-fragments.mjs` restate catalogue rules in shorter words. `tests/fixtures/order-guidance-review.json` holds the rule
+  texts and the digests of seven enforcing modules they were last read against; a change on either side fails
+  `tests/order-guidance-review.test.mjs`. An order that touches an order rule or a watched module carries the record,
+  the fragments and both topics in its scope. Refreshing only a digest is not a review: quote the clause and say why it is still
+  true. Why: the first review, on 2026-12-19, found about twenty inaccurate statements in guidance written the same day.
 - **The reply guard knows a dispatcher's run only by its receipt** (Plan_63 D10). The dispatcher gate's PostToolUse
   records the folder of the runner's first `RUN=`/`ATTACH=` stdout line in the dispatcher state, keyed by the host's
   `session_id` + `agent_id`, once (`bindReceipt` in `src/home/lib/dispatcher-order.mjs`); a different folder later is

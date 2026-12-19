@@ -1,0 +1,343 @@
+{
+  "fragments": {
+    "fragment:call": {
+      "task-file-path": "The call names the task file by an absolute path to a file the orchestrator wrote with its file tool.",
+      "dispatcher-call-shape": "The call contains one exact task file label with a non-empty absolute path safe inside shell double quotes.",
+      "dispatcher-task-file-help": "The orchestrator writes the task file verbatim with its file tool and supplies its absolute path.",
+      "dispatcher-call-refusal": "The Agent call text is only `task file: <absolute path>`; every order label goes in the task-file header and free text in the task file body."
+    },
+    "fragment:header": {
+      "order-header-label-shape": "Write header labels at column one with their exact spelling and a non-empty value.",
+      "unknown-header-label": "Use only known header labels; an unknown lowercase label after a header line is refused.",
+      "duplicate-order-label": "Write each header label at most once, even when the repeated values are identical.",
+      "order-value-placeholder": "Replace placeholder header values with the actual values assigned to this order.",
+      "task-body-required": "The task file carries a non-empty body after the header and the blank line."
+    },
+    "fragment:shell-safety": {
+      "header-shell-safety": "Keep header values short and free of forbidden shell sequences; put free text in the task file body."
+    },
+    "fragment:repository": {
+      "repository-path": "When repository is present, use an absolute path to an existing directory; no path segment other than . or .. may end in a dot or a space, which Windows strips.",
+      "repository-source": "The repository is the git worktree that owns the task file; a repository label must name that same worktree, and stdin or a task file outside git requires the label."
+    },
+    "fragment:scout": {
+      "scout-questions": "For codex-scout, include a non-empty Questions section in the task document. Whenever Questions is present, put each question on its own line as a Markdown list item using -, *, or a number followed by a dot.",
+      "question-kind-marker": "If a question uses a kind marker, use exactly one of [context-only], [web-research] at the start, followed by whitespace (such as a space) and non-empty question text. An unregistered leading bracket token containing only letters, spaces, hyphens or underscores is refused."
+    },
+    "fragment:build-boundary": {
+      "build-existing-scope-required": "For codex-build, declare at least one existing path pattern in scope; scope new does not replace it.",
+      "scope-pattern-shape": "Write scope and scope new as repository-relative file patterns with forward slashes, no line breaks, parent-directory segments or service directories; name a file or use a glob for a directory.",
+      "scope-pattern-match": "Each ordinary scope pattern must parse and match an existing repository path; start from the git repository root, use UTF-8 file names, and use scope new only for patterns with no existing file on disk.",
+      "scope-pattern-refusal": "Correct the refused scope pattern using its scope-check reason and action before starting a run."
+    },
+    "fragment:build-mcp": {
+      "mcp-names": "When mcp is present, list exact personal MCP server names separated by commas, without empty names, duplicates or control characters."
+    },
+    "fragment:build-advice": {
+      "advice-value-shape": "Give advice a non-empty single-line value in the task header.",
+      "build-advice-required": "Start a build order with advice naming an OK advisor advise run, or mechanical, revert, docs-only or test-only work without design choices."
+    },
+    "fragment:verify": {
+      "verify-line": "When a Verify section is present, put exactly one non-empty command line in it; blank lines are ignored. The section runs until the next heading of the same or a higher level, so any non-empty line after the command, including a paragraph or a second command, counts as another line. Put ## Verify last or follow it with another heading."
+    },
+    "fragment:options": {
+      "advisor-task-options": "For an advisor task, write a ## Options section with at least two distinct options as - option-id: description, using ids matching [a-z0-9][a-z0-9-]*; remove preference markers from every line in that section (Plan_59 D5)."
+    },
+    "fragment:paths": {
+      "advisor-task-paths": "For an advisor task, write a ## Paths section with at least one repository-relative path as a list item."
+    },
+    "fragment:advisor-phases": {
+      "advisor-advise-continuation": "Grant advise as the continuation of the scope run of the same order so it can settle the predicted risks.",
+      "advise-scope-run-required": "Name an OK codex-advisor scope run in the continue grant for advise."
+    },
+    "fragment:advisor-inputs": {
+      "advisor-task-arbiter-input": "Send briefs with Trigger, Position, Prior runs, or Operator doubt headings to codex-arbiter so codex-advisor remains blind."
+    },
+    "fragment:arbiter": {
+      "arbiter-task-shape": "For codex-arbiter, write ## Question, ## Options (at least two distinct - option-id: description items with ids matching [a-z0-9][a-z0-9-]*), ## Trigger (one line with disagreement, irreversible, or operator-request), ## Position (option-id: rationale), and ## Paths (repository-relative list items). At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. In ## Prior runs, list each bare run-folder name at most once. Include a non-empty ## Operator doubt only for operator-request.",
+      "arbiter-prior-run": "Name completed, OK codex-advisor advise runs from this project's runs root with intact advice results. At least one prior run is required for disagreement and operator-request. Prior runs are optional for irreversible. For disagreement, at least one must recommend a different option from Position."
+    },
+    "fragment:grant": {
+      "grant-value-shape": "Give continue, retry or resume a bare run folder other than . or .. and a non-placeholder reason, separated by an em dash, hyphen or colon.",
+      "grant-label-exclusive": "Keep exactly one grant label: continue, retry and resume cannot appear together, even with invalid values."
+    },
+    "fragment:order-identity": {
+      "order-id-owner": "Use a new order id for a new task; another pass of an owned order needs a continue or retry header grant.",
+      "repeat-task-grant-required": "Ask the orchestrator for a continue grant before repeating an existing task, even under a different slug.",
+      "order-launch-exclusive": "Launch one run per order id at a time; repeat the same command to attach to that run."
+    },
+    "fragment:grant-actions": {
+      "ready-grant-line": "Write a ready continue grant with the latest run and the orchestrator's reason, or a retry grant with that failed pass's recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the handoff instead of a grant; without a run there is no ready grant.",
+      "grant-last-run-hint": "Use the latest recorded run and its outcome when repairing a continue or retry header grant."
+    },
+    "fragment:continue": {
+      "continuation-grant-usable": "Grant continue to an existing last run of the task chain only when this order has not spent its one continuation and its previous pass has a finished verdict with no running worker; ask the orchestrator for the run and reason, and use a new order id for any further pass. After LIMIT or UNAVAILABLE no grant under that order continues it; once quota or access returns, a new order id may continue the last run with the identical task.",
+      "advisor-scope-continuation": "Never continue an advisor scope pass under its own order; repeat failed scope with retry, or start a new order id, which may continue the last run of a handed-off or spent order with the identical scope task."
+    },
+    "fragment:retry": {
+      "retry-grant-usable": "Grant retry to a bare existing last run of the task chain under its own recorded order id, only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass. After capacity-then-silence, retry requires proof that the next pass will use a different model.",
+      "retry-pass-identity": "Retry the named run with its own agent and phase."
+    },
+    "fragment:resume": {
+      "resume-grant-usable": "Grant resume only to the last run of the task chain under its own order id, after a finished non-OK verdict other than LIMIT or UNAVAILABLE with its worker stopped, when the run is eligible by its recorded stop facts and its Codex thread has not advanced since it stopped; resume continues that pass's thread, retry repeats it on a fresh thread, continue grants the next pass.",
+      "resume-pass-identity": "Resume the named run with its own agent and phase.",
+      "resume-task-body": "Under a resume grant, write the task body as a plain note: the resumed run reuses the frozen questions, options, paths and verification of the named run and never reads this body, so Questions, Options, Paths and Verify headings are refused."
+    }
+  },
+  "modules": {
+    "src/home/lib/order-schema.mjs": {
+      "sha256": "cfae930540026180f82721019fa84f3cb79d34a020d02803a3993e186eb62c5b",
+      "affects": [
+        "fragment:header",
+        "fragment:shell-safety",
+        "fragment:repository",
+        "fragment:build-boundary",
+        "fragment:build-mcp",
+        "fragment:advisor-phases",
+        "fragment:grant",
+        "fragment:order-identity",
+        "fragment:grant-actions",
+        "fragment:continue",
+        "fragment:retry",
+        "fragment:resume",
+        "topic:order-start",
+        "topic:order-next"
+      ],
+      "reviews": {
+        "fragment:header": {
+          "clause": "Use exact known labels once with real values.",
+          "reason": "The schema supplies the known label registry and checks ordinary values for placeholders."
+        },
+        "fragment:shell-safety": {
+          "clause": "The list applies to the call and headers except `mcp:`, `advice:` and grants.",
+          "reason": "The ordinary header path checks shell sequences after bypassing grant and MCP values. Advice is handled by the task header reader."
+        },
+        "fragment:repository": {
+          "clause": "`repository:` names an absolute existing directory",
+          "reason": "The schema accepts the repository label for every order agent and passes its value to repository resolution."
+        },
+        "fragment:build-boundary": {
+          "clause": "Give `scope:` at least one pattern.",
+          "reason": "The build schema requires scope and refuses a list with no non-blank pattern."
+        },
+        "fragment:build-mcp": {
+          "clause": "Builds disable personal MCP servers by default. To keep servers, give `mcp:` exact names",
+          "reason": "The schema exposes MCP only to builds and checks the raw value with the MCP name parser before any control characters can be trimmed away."
+        },
+        "fragment:advisor-phases": {
+          "clause": "For the continuation, use `phase: advise` with the same order id.",
+          "reason": "Advisor accepts the continuation label and requires a phase and order id in both phases."
+        },
+        "fragment:grant": {
+          "clause": "When granting a pass, use one label from the agent’s row.",
+          "reason": "The registry determines whether an agent accepts each of the three grant labels."
+        },
+        "fragment:order-identity": {
+          "clause": "Arbiter accepts only `retry:` or `resume:` to repair a failed pass.",
+          "reason": "The arbiter registry entry uses order-id identity and registers retry and resume without continue."
+        },
+        "fragment:grant-actions": {
+          "clause": "Use the ready grant line when offered.",
+          "reason": "Ready grant generation uses the schema to filter labels that the agent can accept."
+        },
+        "fragment:continue": {
+          "clause": "for roles that accept `continue:`.",
+          "reason": "The registry allows continue only for the task-chain agents."
+        },
+        "fragment:retry": {
+          "clause": "Keep the failed pass’s order id, agent and phase.",
+          "reason": "The schema requires an order id for every retry and requires an explicit phase for advisor."
+        },
+        "fragment:resume": {
+          "clause": "`resume:` is read-only and uses the named pass’s own Codex thread.",
+          "reason": "The schema offers resume to the read-only agents and excludes it from build."
+        },
+        "topic:order-start": {
+          "clause": "Use only your row and all required labels, plus advice for builds.",
+          "reason": "The row and its required labels come from the schema. Order validation rejects unregistered and missing required labels."
+        },
+        "topic:order-next": {
+          "clause": "On an advisor resume, omit `decisions:` to reuse the frozen ledger or give the same\npath.",
+          "reason": "The schema permits an optional decisions label on advisor orders. The pass gate compares an explicit ledger to the frozen value."
+        }
+      }
+    },
+    "src/home/lib/order-values.mjs": {
+      "sha256": "7de78a4aae0692bc2e44937114e573f98f98d00b9a6ef326aba0821dc87147c2",
+      "affects": [
+        "fragment:call",
+        "fragment:header",
+        "fragment:build-mcp",
+        "fragment:advisor-phases",
+        "fragment:grant",
+        "topic:order-start"
+      ],
+      "reviews": {
+        "fragment:call": {
+          "clause": "The only non-blank call line is `task file: <absolute path>`.",
+          "reason": "The dispatcher calls isAbsoluteTaskFilePath to reject paths that are neither POSIX nor Windows absolute."
+        },
+        "fragment:header": {
+          "clause": "real values.",
+          "reason": "Placeholder checking rejects empty values, angle-bracket examples and common template words, with explicit exceptions for real values."
+        },
+        "fragment:build-mcp": {
+          "clause": "comma-separated without empty names, duplicates or control characters.",
+          "reason": "The parser trims each comma-separated name and checks empty names, duplicates and control characters."
+        },
+        "fragment:advisor-phases": {
+          "clause": "Declare the plan’s ledger with `decisions:` in each phase that should check it.",
+          "reason": "The values module validates each supplied ledger as a single repository-relative file path. It does not import a prior phase's ledger."
+        },
+        "fragment:grant": {
+          "clause": "Give a non-placeholder reason. A spaced hyphen or a colon also works.",
+          "reason": "The grant parser accepts the spaced em dash, spaced hyphen and colon separators and rejects placeholder folder names or reasons."
+        },
+        "topic:order-start": {
+          "clause": "`effort: none` is valid.",
+          "reason": "Placeholder checking explicitly treats none as a real value for effort."
+        }
+      }
+    },
+    "src/home/lib/task-header.mjs": {
+      "sha256": "f3bf1185b52e2e8eb2c6f2eecccbf29cbde3f8139052675a492b83977f145095",
+      "affects": [
+        "fragment:header",
+        "fragment:shell-safety",
+        "fragment:build-advice",
+        "fragment:grant",
+        "fragment:resume",
+        "topic:order-start"
+      ],
+      "reviews": {
+        "fragment:header": {
+          "clause": "After a header line, an unknown lowercase label with a value is refused.",
+          "reason": "The header reader reports an unknown lowercase label with a non-empty value after it has consumed a known header line."
+        },
+        "fragment:shell-safety": {
+          "clause": "The list applies to the call and headers except `mcp:`, `advice:` and grants.",
+          "reason": "The task header validates advice and grant values with its own single-line and grant grammar checks."
+        },
+        "fragment:build-advice": {
+          "clause": "Give every build one non-empty, single-line `advice:` header.",
+          "reason": "The reader validates the advice value and rejects duplicate labels. Build preflight checks that the build has valid advice."
+        },
+        "fragment:grant": {
+          "clause": "using ASCII letters, digits, dots, underscores or hyphens, excluding `.` and `..`.",
+          "reason": "The header reader applies its bare-run pattern after splitting the grant and refuses conflicting grant labels."
+        },
+        "fragment:resume": {
+          "clause": "Write a non-empty plain body note for the record.",
+          "reason": "The header reader separates the resume grant from the body that the runner checks and saves as its note."
+        },
+        "topic:order-start": {
+          "clause": "Use only your row and all required labels, plus advice for builds.",
+          "reason": "The header reader recognizes advice in addition to the registered order labels and rejects misplaced advice-shaped metadata."
+        }
+      }
+    },
+    "src/home/lib/dispatcher-call.mjs": {
+      "sha256": "f1fe0a30024ebafc17bbf395530636592c72554f6cbfc023c5b764823fbcca66",
+      "affects": [
+        "fragment:call",
+        "fragment:shell-safety"
+      ],
+      "reviews": {
+        "fragment:call": {
+          "clause": "The path cannot contain double quotes, `$`, doubled backslashes or a final backslash.",
+          "reason": "The call reader refuses double quotes plus sequences the shell would rewrite inside its double-quoted argument."
+        },
+        "fragment:shell-safety": {
+          "clause": "The list applies to the call",
+          "reason": "The call reader delegates detection to firstShellUnsafeSequence in addition to its call-specific checks."
+        }
+      }
+    },
+    "src/home/lib/meta/arbiter-policy.mjs": {
+      "sha256": "8327403cae9a2abb8e51713b001a86180556a0a388805cc4827cc34c4d809532",
+      "affects": [
+        "fragment:advisor-inputs",
+        "fragment:arbiter"
+      ],
+      "reviews": {
+        "fragment:advisor-inputs": {
+          "clause": "Reserve the Trigger, Position, Prior runs and Operator doubt headings for arbiter orders.",
+          "reason": "The advisor heading guard uses the policy's required-section registry alongside the three fixed arbitration headings."
+        },
+        "fragment:arbiter": {
+          "clause": "`operator-request` requires at least one prior run (which may agree) and a non-empty `## Operator doubt`.",
+          "reason": "The operator-request policy enables prior runs and the extra section while leaving the different-option requirement off."
+        }
+      }
+    },
+    "src/home/lib/meta/arbiter-task.mjs": {
+      "sha256": "54440e89b9d9076b82ff258c04117f9d8e52dd7e38c89586b97c9a4c35a25bac",
+      "affects": [
+        "fragment:arbiter",
+        "fragment:options",
+        "fragment:paths",
+        "topic:order-start"
+      ],
+      "reviews": {
+        "fragment:arbiter": {
+          "clause": "`## Position` with `option-id: rationale` on its first non-empty line. Use a listed id and a non-empty rationale.",
+          "reason": "The parser requires the first non-empty Position line to match the option and rationale grammar and resolves the id against the parsed choices."
+        },
+        "fragment:options": {
+          "clause": "at least two options as `- option-id: description` with distinct ids",
+          "reason": "The arbiter uses the same dash-item grammar and refuses duplicate option ids or fewer than two choices."
+        },
+        "fragment:paths": {
+          "clause": "give at least one repository-relative path as a `- path` item",
+          "reason": "The arbiter parser requires a dash list with at least one path and rejects absolute and repository-escaping paths."
+        },
+        "topic:order-start": {
+          "clause": "add these sections to the question, options and paths above.",
+          "reason": "The arbiter parser requires Question, Options and Paths as well as Trigger and Position, the sections shown in the example."
+        }
+      }
+    },
+    "src/home/lib/runner/continuation.mjs": {
+      "sha256": "50283c68bbdbc20167c6a7c6cdaf9410317d10028915cafd9908d8c25129f88e",
+      "affects": [
+        "fragment:advisor-phases",
+        "fragment:order-identity",
+        "fragment:grant-actions",
+        "fragment:continue",
+        "fragment:retry",
+        "fragment:resume",
+        "topic:order-next"
+      ],
+      "reviews": {
+        "fragment:advisor-phases": {
+          "clause": "For the continuation, use `phase: advise` with the same order id.",
+          "reason": "The continuation gate checks the latest named run and ignores retries and resumes when counting the order's continuation. Advisor preflight checks that the source is OK scope."
+        },
+        "fragment:order-identity": {
+          "clause": "Retry and resume repair the named pass.",
+          "reason": "Retry and resume both check the named run against the last run and require the same order id."
+        },
+        "fragment:grant-actions": {
+          "clause": "For grant repair, use the latest recorded run and its outcome.",
+          "reason": "All three grant gates compare the submitted folder to the last run and continuation refusals include the last-run hints."
+        },
+        "fragment:continue": {
+          "clause": "An order gets one continuation. Use a new id for further passes.",
+          "reason": "The continuation gate counts started passes for the target order and excludes retries and resumes. It rejects the grant once two counted passes exist."
+        },
+        "fragment:retry": {
+          "clause": "A CAPACITY retry that also ends CAPACITY bars another retry.",
+          "reason": "Retry admission reads the preceding retry target's verdict and refuses if both it and the named retry ended CAPACITY."
+        },
+        "fragment:resume": {
+          "clause": "The recorded stop facts must allow resume, the thread must not have advanced",
+          "reason": "Resume admission reconstructs the stop blockers from recorded facts and checks thread freshness before allowing replay."
+        },
+        "topic:order-next": {
+          "clause": "Two consecutive resume passes with proven absent output block another resume. `unknown` and present output both break\nthe streak.",
+          "reason": "Resume admission passes the absence-only streak to the stop blocker check, which refuses at two."
+        }
+      }
+    }
+  }
+}
