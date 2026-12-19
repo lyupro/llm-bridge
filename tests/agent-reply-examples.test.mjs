@@ -180,6 +180,6 @@ test('the comparison detects a missing codex-build Model row', async () => {
   const expected = await expectedExample('codex-build', buildRun());
   assert.throws(() => assertExample(file, installedExample(file, source), expected), {
     name: 'AssertionError',
-    message: /codex-build\.md line \d+: expected "Model: <model> at medium effort \(request\)", got "Report:/,
+    message: /codex-build\.md line \d+: expected "Model: <model> at medium effort \(request\)", got "Essence:/,
   });
 });

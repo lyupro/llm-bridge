@@ -46,11 +46,18 @@ function readRunnerVersion() {
 export const RUNNER_VERSION = readRunnerVersion();
 
 function readAnswer(file) {
+  let answerIsFile = false;
+  try {
+    // OW-143 only links to regular files. Keep this check separate from judging the answer.
+    answerIsFile = fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    // A failed directory entry check must not change the result of reading the answer.
+  }
   try {
     const bytes = fs.readFileSync(file);
-    return { bytes, result: parseJsonBytes(file, bytes) };
+    return { bytes, result: parseJsonBytes(file, bytes), answerIsFile };
   } catch {
-    return { result: null };
+    return { result: null, answerIsFile: false };
   }
 }
 
@@ -63,7 +70,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   const resultPath = path.join(runDir, cfg.result);
   const eventsBytes = size(eventsPath);
   const stderrBytes = size(stderrPath);
-  const { bytes, result } = readAnswer(resultPath);
+  const { bytes, result, answerIsFile } = readAnswer(resultPath);
   const resultOk = Boolean(result) && cfg.filled(result);
   const exit = exitCode === undefined || exitCode === null ? null : Number(exitCode);
   const { events, passOutput } = readEventsWithPassOutput(runDir);
@@ -167,7 +174,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   const answerSha256 = verdict.status === RECORDED_STATUS.OK && hasReadOnlyReport(agent, leadingMeta.phase)
     ? sha256Of(bytes) : undefined;
   return Object.freeze({
-    runDir, agent, result, exit, leadingMeta, trailingMeta,
+    runDir, agent, result, answerIsFile, exit, leadingMeta, trailingMeta,
     answerSha256,
     status: verdict.status, reason: verdict.reason, rule: verdict.rule,
     agentWrites: cfg.writes,
@@ -204,7 +211,7 @@ export function composeVerdict(prepared, reportMeta) {
 }
 
 export function publishVerdict(prepared, { gate } = {}) {
-  const { runDir, agent, result } = prepared;
+  const { runDir, agent, result, answerIsFile } = prepared;
   // OW-098 D22 covers the report as well as both verdict records with one gate.
   if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
 
@@ -233,7 +240,8 @@ export function publishVerdict(prepared, { gate } = {}) {
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   writeStatus(runDir, { state: 'finished', status, finished_at: meta.finished_at });
 
-  return { meta, reply: renderReplyFromAnswer(runDir, agent, meta, result) };
+  // Use the judged answer. If the file changed, report essence checks the recorded digest.
+  return { meta, reply: renderReplyFromAnswer(runDir, agent, meta, result, answerIsFile) };
 }
 
 /**
@@ -243,10 +251,14 @@ export function publishVerdict(prepared, { gate } = {}) {
 export function renderReply(runDir, agent, meta) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
-  return renderReplyFromAnswer(runDir, agent, meta, readJson(path.join(runDir, cfg.result)));
+  const { bytes, result, answerIsFile } = readAnswer(path.join(runDir, cfg.result));
+  // Re-rendering checks the exact recorded bytes it parsed so the reference agrees with report essence.
+  const canReferenceAnswer = answerIsFile &&
+    (!Object.hasOwn(meta, 'answer_sha256') || sha256Of(bytes) === meta.answer_sha256);
+  return renderReplyFromAnswer(runDir, agent, meta, result, canReferenceAnswer);
 }
 
-function renderReplyFromAnswer(runDir, agent, meta, result) {
+function renderReplyFromAnswer(runDir, agent, meta, result, canReferenceAnswer) {
   const cfg = AGENTS[agent];
   const resultPath = path.join(runDir, cfg.result);
   const status = meta.status;
@@ -272,5 +284,6 @@ function renderReplyFromAnswer(runDir, agent, meta, result) {
       meta,
     );
 
-  return withReportEvidence(withEssenceReference(reply, runDir, meta).join('\n'), runDir, agent, meta);
+  const rows = withEssenceReference(reply, runDir, meta, canReferenceAnswer ? result : null);
+  return withReportEvidence(rows.join('\n'), runDir, agent, meta);
 }

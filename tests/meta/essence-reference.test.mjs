@@ -115,6 +115,30 @@ test('FAIL with a recorded answer puts essence before the existing log reference
   await checkCommand(row, dir, STATUS.FAIL, build, 'default');
 });
 
+test('OK with a recorded deadline stop still prints a usable essence command', async (t) => {
+  const stop = { trigger: 'deadline' };
+  const { dir } = setup(t, build, { result: buildResult([]), launch: { stop } });
+  const { meta, reply } = await collect(dir, build, 0);
+  assert.equal(meta.status, STATUS.OK, meta.reason);
+  assert.deepEqual(meta.stop, stop);
+  const row = reply.split('\n').at(-1);
+  assert.equal(row, prefix(dir) + report(dir, 'report.md'));
+  await checkCommand(row, dir, STATUS.OK, build, 'default');
+});
+
+test('FAIL with a deadline stop and a filled answer keeps the original log row', async (t) => {
+  const stop = { trigger: 'deadline' };
+  const { dir } = setup(t, build, {
+    result: buildResult([]), launch: { stop, stopped_on_deadline: true },
+  });
+  const { meta, reply } = await collect(dir, build, 1);
+  assert.equal(meta.status, STATUS.FAIL, meta.reason);
+  assert.equal(meta.result_ok, true);
+  assert.deepEqual(meta.stop, stop);
+  assert.equal(reply.split('\n').at(-1), log(dir));
+  assert.doesNotMatch(reply, /^Essence:/m);
+});
+
 for (const [label, expected, events] of [
   ['LIMIT', STATUS.LIMIT, [{ type: 'error', message: 'quota exhausted' }]],
   ['UNAVAILABLE', STATUS.UNAVAILABLE, [{ type: 'turn.failed', error: {
@@ -179,7 +203,42 @@ for (const includeEssence of [true, false]) {
   });
 }
 
-test('a changed answer digest suppresses the command even when the report remains', async (t) => {
+test('publication and re-rendering each read the answer once', async (t) => {
+  const { dir } = setup(t, review, { result: reviewAnswer });
+  const answer = path.join(dir, 'review.json');
+  fs.writeFileSync(answer, `\uFEFF  ${JSON.stringify(reviewAnswer)} \r\n`, 'utf8');
+  const read = fs.readFileSync;
+  let answerReads = 0;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === answer) answerReads += 1;
+    return read(file, ...args);
+  });
+
+  const { meta, reply } = await collect(dir, review, 0);
+  const row = prefix(dir) + report(dir, 'report.md');
+  assert.equal(meta.status, STATUS.OK, meta.reason);
+  assert.equal(reply.split('\n').at(-1), row);
+  assert.equal(answerReads, 1);
+
+  const rendered = renderReply(dir, review, meta);
+  assert.equal(rendered.split('\n').at(-1), row);
+  assert.equal(answerReads, 2);
+});
+
+test('fresh publication uses the judged answer and its essence command refuses edited bytes', async (t) => {
+  const { dir } = setup(t, review, { result: reviewAnswer });
+  const prepared = await prepareVerdict(dir, review, 0, {});
+  fs.appendFileSync(path.join(dir, 'review.json'), ' ', 'utf8');
+  const { meta, reply } = publishVerdict(prepared);
+  assert.equal(meta.status, STATUS.OK, meta.reason);
+  assert.equal(reply.split('\n').at(-1), prefix(dir) + report(dir, 'report.md'));
+  const output = [];
+  const io = { log: assert.fail, error: (message) => output.push(message) };
+  assert.equal(await main(['report', 'essence', dir], io), 1);
+  assert.match(output.join('\n'), /review\.json no longer matches meta\.json#answer_sha256/);
+});
+
+test('on re-render, a changed answer digest suppresses the command even when the report remains', async (t) => {
   const { dir } = setup(t, review, { result: reviewAnswer });
   const prepared = await prepareVerdict(dir, review, 0, {});
   const { meta } = publishVerdict(prepared);
