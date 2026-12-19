@@ -63,20 +63,25 @@ test('guidance lists the finite topics in order with summaries and usage', async
   const { env } = homeFixture(t);
   const result = await guidance([], { env });
   assert.equal(result.exitCode, 0);
-  const expectedTopics = ['order', 'workflow', 'advisor', 'arbiter', 'budget', 'records', 'concurrency', 'troubleshooting'];
+  const expectedTopics = [
+    'order', 'order-start', 'order-next', 'workflow', 'advisor', 'arbiter',
+    'budget', 'records', 'concurrency', 'troubleshooting',
+  ];
   assert.deepEqual(Object.keys(GUIDANCE_TOPICS), expectedTopics);
   assertTopics(result.output);
   assert.deepEqual(result.output.split('\n').slice(1, 1 + expectedTopics.length),
     Object.entries(GUIDANCE_TOPICS).map(([topic, summary]) => `  ${topic} — ${summary}`));
 });
 
-test('guidance prints each installed topic verbatim from the injected home', async (t) => {
+test('guidance prints each plain installed topic verbatim from the injected home', async (t) => {
   const { home, env } = homeFixture(t);
   installRenderer(home);
   fs.mkdirSync(path.join(home, 'guidance'));
   for (const topic of Object.keys(GUIDANCE_TOPICS)) {
+    // The compact order topics require indexed fragments. Their installed image test exercises both.
+    if (topic === 'order-start' || topic === 'order-next') continue;
     const text = `\uFEFF# ${topic}\r\n\r\nDetailed rules — naïve.  \r\n\n`;
-    fs.writeFileSync(path.join(home, 'guidance', `${topic}.md`), text);
+    fs.writeFileSync(path.join(home, 'guidance', `${topic}.md`), text, 'utf8');
     assert.deepEqual(await guidance([topic], { env }), { exitCode: 0, output: text });
   }
 });

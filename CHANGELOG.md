@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Read `llm-bridge guidance order-start` for a first order in any role and `llm-bridge guidance order-next` before
+  repeating an order. The first topic also covers both advisor phases. The full `order` reference is still available.
+
 ### Changed
 
 - Builds turn off personal MCP servers by default to save memory. Use the build order's `mcp:` label to keep the servers you need, such as a browser server. When the personal server list is unavailable, the build starts with the existing settings and reports it in the reply (OW-140 D1).

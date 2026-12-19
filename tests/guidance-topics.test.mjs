@@ -105,6 +105,19 @@ test('workflow guidance records advice and names who checks it', () => {
   assert.ok(source.length < readTopic('order').length / 2, 'workflow should stay brief');
 });
 
+test('workflow guidance routes the first order, context refresh and repeats', () => {
+  const text = readTopic('workflow').replace(/\s+/g, ' ');
+  for (const required of [
+    'Before the first task file, read `llm-bridge guidance order-start` and follow it.',
+    'Reuse it while it is in context.',
+    'Reread it after compaction or a package update.',
+    'Derive the file boundary anew for each assignment.',
+    'Read `llm-bridge guidance order-next` before any repeat.',
+    'Never copy order rules into your own rules files.',
+    'If guidance fails, stop and show its output to the operator.',
+  ]) assert.ok(text.includes(required), required);
+});
+
 test('budget guidance reflects the edited config in the installed home', async (t) => {
   const { home, renderGuidance } = await installedHome(t);
   const configPath = path.join(home, 'config.json');

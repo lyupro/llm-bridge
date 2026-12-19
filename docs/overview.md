@@ -807,10 +807,12 @@ Claude Code always loads this core because it has no `paths` frontmatter. It sta
 without loading all the detailed guidance. This is Claude Code's rules folder; the Codex
 execpolicy file `llm-bridge.rules` described above is a separate restriction on commands.
 
-Before writing an order, the core routes the orchestrator to `llm-bridge guidance [<topic>]`.
-Without a topic it lists `order` (header and scope), `advisor` (phases and grants), `budget`
-(deadline and slicing), `records` (finding and reading runs), and `concurrency` (parallel and
-writing runs). A topic prints the installed `<home>/guidance/<topic>.md`, copied from
+Before the first task file, the core routes the orchestrator to `llm-bridge guidance order-start`, including
+the normal advisor scope and advise sequence. Reuse it while it remains in context and reread it after
+compaction or a package update. Derive the file boundary for every assignment. Read
+`llm-bridge guidance order-next` before a repeat. The complete rules remain available under
+`llm-bridge guidance order`, and `llm-bridge guidance` lists all topics.
+A topic renders the installed `<home>/guidance/<topic>.md`, copied from
 `src/home/guidance/`, rather than the clone's copy. The 2026-08-26 seeded-config incident showed
 why a command must read the host's actual installation. Unknown topics or more than one argument
 exit 2; an unreadable topic file exits 1, names the file and asks for `llm-bridge update`.

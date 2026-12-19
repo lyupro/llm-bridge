@@ -20,9 +20,14 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const corePath = path.join(root, 'src', 'claude', 'rules', 'core.md');
 const core = fs.readFileSync(corePath, 'utf8');
 
-test('the rules core requires guidance order before every task file', () => {
-  assert.match(core, /Before every task file, run `llm-bridge guidance order`/);
-  assert.match(core, /File boundary for who chooses `scope`/);
+test('the rules core routes the first order, context refresh and repeats', () => {
+  assert.match(core, /Before the first task file, read `llm-bridge guidance order-start` and follow it/);
+  assert.match(core, /Reuse it while in context/);
+  assert.match(core, /Reread after compaction or a package update/);
+  assert.match(core, /Derive the file boundary anew for each assignment/);
+  assert.match(core, /Read `llm-bridge guidance order-next` before any repeat/);
+  assert.match(core, /Never copy order rules into your own rules files/);
+  assert.match(core, /If guidance fails, stop and show\s+its output to the operator/);
   assert.doesNotMatch(core, /operator vote|smallest complete set of paths/i);
 });
 

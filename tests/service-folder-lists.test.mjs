@@ -18,6 +18,7 @@ import { INSTRUCTIONS } from '../src/home/lib/runner/prompts.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const requiredBlocks = new Map([
   ['src/home/guidance/order.md', 1],
+  ['src/home/guidance/order-start.md', 1],
   ['docs/overview.md', 2],
   ['docs/run-lifecycle.md', 1],
 ]);
@@ -147,8 +148,12 @@ test('a slash-only inline token is an unknown folder rather than silently ignore
 });
 
 test('removing all markers or an overview block fails the required-presence contract', () => {
-  assert.equal(missingBlocks(new Map()).length, 3);
+  assert.equal(missingBlocks(new Map()).length, 4);
   const counts = new Map(requiredBlocks);
+  counts.delete('src/home/guidance/order-start.md');
+  assert.deepEqual(missingBlocks(counts),
+    ['src/home/guidance/order-start.md: expected exactly 1 service-folder blocks, found 0']);
+  counts.set('src/home/guidance/order-start.md', 1);
   counts.set('docs/overview.md', 1);
   assert.deepEqual(missingBlocks(counts), ['docs/overview.md: expected exactly 2 service-folder blocks, found 1']);
   counts.set('docs/overview.md', 3);

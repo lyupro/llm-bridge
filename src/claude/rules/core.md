@@ -2,18 +2,18 @@
 
 The `llm-bridge` package installs, updates and removes this file. Edit the package only.
 
-Dispatchers use a Codex CLI subscription: `codex-scout` (read-only research), `codex-build` (writes within `scope`),
-`codex-review` (second opinion on a diff), `codex-advisor` (pre-code design advice: `scope`, then `advise`),
-and `codex-arbiter` (read-only third opinion in one pass for `disagreement`, `irreversible`, or `operator-request`, `report.md`).
+Dispatchers use a Codex CLI subscription: `codex-scout` (read-only research), `codex-build` (scoped edits),
+`codex-review` (diff review), `codex-advisor` (design advice), and `codex-arbiter` (read-only third opinion).
 
 - Call with one line, `task file: <absolute path>`. Put labels in the header and free text in the body.
   Pre-start refusals spend no quota.
 - Before working with any bridge or polling the operator on a method, run `llm-bridge guidance workflow` and follow it.
-- Before every task file, run `llm-bridge guidance order` and follow it as the sole source of order rules.
-  See File boundary for who chooses `scope`. Never copy order rules into your own rules files.
-  Other topics via `llm-bridge guidance <topic>`: `advisor`, `arbiter`, `troubleshooting`, `budget`, `records`,
-  `concurrency`. `llm-bridge guidance` lists them. If it fails, stop and show its output to the operator — never guess
-  the contract.
+- Before the first task file, read `llm-bridge guidance order-start` and follow it. Reuse it while in context.
+  Reread after compaction or a package update. Derive the file boundary anew for each assignment.
+  Read `llm-bridge guidance order-next` before any repeat. Never copy order rules into your own rules files.
+  Other topics via `llm-bridge guidance <topic>` include `order`, `advisor`, `arbiter`, `troubleshooting`,
+  `budget`, `records` and `concurrency`. `llm-bridge guidance` lists them. If guidance fails, stop and show
+  its output to the operator — never guess the contract.
 - Every `codex-build` task file carries exactly one `advice:` line.
 - Writing runs have a hard deadline. Slice before launch. After a deadline `FAIL`, check `git status` before acting.
 - One writing run per working tree; read-only runs may overlap.
