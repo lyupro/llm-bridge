@@ -1,4 +1,4 @@
-/** Publishes report bytes once, at a checked Markdown path inside the recorded repository. */
+/** Publishes report files once at checked Markdown paths inside the recorded repository. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLISH_CONFLICT, publishRunBytesOnce } from '../src/home/lib/publish-once.mjs';
@@ -42,7 +42,7 @@ function existingFile(file, repo, runDir) {
   return physical;
 }
 
-export function publishReportDestination({ repo, runDir, destination, bytes, action }) {
+export function publishReportDestination({ repo, runDir, destination, bytes, action, companionBytes }) {
   if (typeof repo !== 'string' || !path.isAbsolute(repo)) {
     throw new Error('Run must record an absolute repository root in status.json.');
   }
@@ -60,7 +60,7 @@ export function publishReportDestination({ repo, runDir, destination, bytes, act
   const file = path.join(parent, name);
   checkLocation(file, physicalRepo, physicalRun);
 
-  const { outcome } = publishRunBytesOnce(file, bytes, {
+  const options = {
     checkDestination(candidate) {
       // OW-142 D2 stages beside the checked parent and rechecks it before installing the link.
       const physicalParent = fs.realpathSync.native(parent);
@@ -72,17 +72,47 @@ export function publishReportDestination({ repo, runDir, destination, bytes, act
       const reason = error.code ?? error.message;
       return new Error(`Cannot publish report with a non-replacing hard link on the destination volume (${reason}).`, { cause: error });
     },
-  });
-  return { outcome, relativePath: relative.split(path.sep).join('/') };
+  };
+  const relativePath = relative.split(path.sep).join('/');
+  if (companionBytes === undefined) {
+    const { outcome } = publishRunBytesOnce(file, bytes, options);
+    return { outcome, relativePath };
+  }
+
+  const companionPath = `${relativePath.slice(0, -3)}.probes.md`;
+  const companion = path.join(parent, `${name.slice(0, -3)}.probes.md`);
+  // OW-143 D2 checks both destinations before publishing either, then makes the report visible last.
+  for (const [target, label, expected] of [[file, relativePath, bytes], [companion, companionPath, companionBytes]]) {
+    try {
+      const existing = options.checkDestination(target);
+      if (existing && !fs.readFileSync(existing).equals(expected)) {
+        throw new Error('Destination already exists with different bytes.');
+      }
+    } catch (error) {
+      throw new Error(`${JSON.stringify(label)}: ${error.message}`, { cause: error });
+    }
+  }
+
+  const first = publishRunBytesOnce(companion, companionBytes, options);
+  try {
+    const second = publishRunBytesOnce(file, bytes, options);
+    const outcome = first.outcome === 'published' ? first.outcome : second.outcome;
+    return { outcome, relativePath, companionPath };
+  } catch (error) {
+    throw new Error(`${JSON.stringify(relativePath)}: ${failureMessage(error)} ${JSON.stringify(companionPath)} is already in place.`, { cause: error });
+  }
 }
 
 export function oneLine(message) {
   return message.replace(/[\r\n\u2028\u2029]+/g, ' ');
 }
 
-export function reportFailure(command, error) {
-  const message = error.code === PUBLISH_CONFLICT
+function failureMessage(error) {
+  return error.code === PUBLISH_CONFLICT
     ? error.cause?.message ?? 'Destination already exists with different bytes.'
     : error.message;
-  return { exitCode: 1, output: `${command}: ${oneLine(message)}` };
+}
+
+export function reportFailure(command, error) {
+  return { exitCode: 1, output: `${command}: ${oneLine(failureMessage(error))}` };
 }

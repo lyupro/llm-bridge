@@ -429,7 +429,8 @@ Main files:
 | `stderr.log` | What the CLI said outside the protocol: panics, rejection of an unknown flag, execpolicy refusals. It is not normally empty—a live probe on 2026-08-05 found 488 bytes there in a healthy run. |
 | `result.json` | Structured scout or build response. |
 | `review.json` | Structured review response. |
-| `report.md` | Full report extracted from scout or build answers or rendered from arbiter, advisor `advise`, or review answers. |
+| `report.md` | Report extracted from scout or build answers or rendered from arbiter, advisor `advise`, or review answers. An attested arbiter probe companion is cited by SHA-256 here. |
+| `probes.md` | Full probe blocks for an OK arbiter run with probes when companion publication succeeds. Transport cleanup retains it with `report.md`. |
 | `meta.json` | Verdict, reason, token accounting, environment, and environment changes. |
 | `reply.txt` | Short response to the dispatcher; worker writes it last. |
 
@@ -467,6 +468,9 @@ run with a verified report hash. The destination must be a Markdown path inside 
 repository and outside the run folder. Export keeps an identical existing file and immediately
 refuses different bytes, including a partial copy. Creating a new copy requires hard-link support
 on the destination volume.
+For arbiter runs with a probe digest, export verifies both files and checks both destinations
+before publishing `<path>.probes.md` first and `<path>.md` last. A retry can reuse an identical
+companion left by an interrupted export.
 
 The “live now” column is computed by the same module used by the response guard and worktree lock—
 the package's single answer to whether a run is currently active. A directory with unreadable

@@ -51,12 +51,14 @@ For `resume:`, send a plain note as the body to continue the failed run's own th
 
 The arbiter gives one recommendation or a reasoned mix, the rejected options and their costs,
 the residual gap of every option, the strongest counterargument, a pre-mortem, and probe
-receipts. The runner publishes `report.md` in the run folder before the verdict and records its
-SHA-256 in `meta.json#report_sha256`.
+receipts. On an OK run with probes, the runner publishes the full probe blocks in `probes.md`,
+then writes `report.md` with one line per probe and the companion's SHA-256. The verdict records
+`report_sha256` and `probes_sha256`. If the companion publication fails, the verdict stands,
+`report.md` keeps the full blocks inline, and `meta.json` records `probes_unavailable`.
 
-Use `llm-bridge report export <run> <path>` to copy the report into the repository after the
-hash is checked. If the report was edited after the verdict, export is refused and redelivery
-of its `OK` verdict returns `FAIL`.
+Use `llm-bridge report export <run> <path>.md` to copy the report and its attested companion
+(`<path>.probes.md`) into the repository. Export checks both recorded hashes when present.
+Editing `report.md` after the verdict also causes redelivery of its `OK` verdict to return `FAIL`.
 
 ## Model
 

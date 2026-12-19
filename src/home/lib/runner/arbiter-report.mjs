@@ -1,15 +1,7 @@
-/** Renders the validated OW-097 arbitration and its receipts as deterministic Markdown. */
+/** Renders the validated OW-097 arbitration as deterministic Markdown. */
 import { isGitCommitId } from '../git-commit-id.mjs';
+import { collectReportProbes, renderProbeSection } from './arbiter-probes-report.mjs';
 import { codeSpan, field, integer, lf, quote } from './report-markdown.mjs';
-
-function fenced(text) {
-  const content = lf(text);
-  let length = 3;
-  for (const match of content.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
-  const fence = '`'.repeat(length);
-  const separator = content && !content.endsWith('\n') ? '\n' : '';
-  return `${fence}\n${content}${separator}${fence}`;
-}
 
 function yesNo(value) {
   if (typeof value !== 'boolean') throw new TypeError('Expected a report flag to be a boolean.');
@@ -20,40 +12,7 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function renderProbes(probes, receipts) {
-  if (!Array.isArray(probes)) throw new TypeError('Expected result.probes to be an array.');
-  const remaining = new Map();
-  for (const receipt of receipts) {
-    const tag = receipt?.probe_tag;
-    if (typeof tag !== 'string') throw new TypeError('Expected a receipt with a probe_tag string.');
-    if (remaining.has(tag)) throw new TypeError(`Duplicate receipt for probe ${tag}.`);
-    remaining.set(tag, receipt);
-  }
-
-  // OW-097 D3 requires one receipt per probe so the interpretation stays beside its execution evidence.
-  const blocks = probes.map(({ probe_tag: tag, purpose, finding }) => {
-    const receipt = remaining.get(tag);
-    if (!remaining.delete(tag)) throw new TypeError(`Missing receipt for probe ${tag}.`);
-    const { status, output_truncated: truncated } = receipt;
-    if ((status !== 'completed' && status !== 'failed') || typeof truncated !== 'boolean') {
-      throw new TypeError('Expected a terminal receipt status and an output_truncated boolean.');
-    }
-    return [
-      `### Probe ${codeSpan(tag)}`,
-      field('Purpose:', purpose),
-      field('Finding:', finding),
-      `Receipt: item ${codeSpan(receipt.item_id)}, event ${integer(receipt.event_index)}, ` +
-        `status ${codeSpan(status)}, exit code ${integer(receipt.exit_code)}, succeeded: ${yesNo(receipt.succeeded)}.`,
-      `Command:\n\n${fenced(receipt.command)}`,
-      `Output excerpt (${integer(receipt.output_bytes)} bytes in full${truncated ? ', truncated' : ''}):` +
-        `\n\n${fenced(receipt.output_excerpt)}`,
-    ].join('\n\n');
-  });
-  if (remaining.size) throw new TypeError(`Receipt has no matching probe: ${remaining.keys().next().value}.`);
-  return blocks.length ? blocks : ['No probes were run.'];
-}
-
-export function renderArbiterReport({ run, revision, task, evidence, result, receipts }) {
+export function renderArbiterReport({ run, revision, task, evidence, result, receipts }, probeSection) {
   if (typeof run !== 'string' || !run.trim() || /[\r\n]/.test(run)) {
     throw new TypeError('Expected run to be a non-empty run folder name.');
   }
@@ -65,7 +24,7 @@ export function renderArbiterReport({ run, revision, task, evidence, result, rec
     throw new TypeError('Expected task and result objects and evidence and receipts arrays.');
   }
 
-  const probes = renderProbes(result.probes, receipts);
+  const probes = probeSection ?? renderProbeSection(collectReportProbes(result.probes, receipts));
   const snapshots = new Map(evidence.map(({ run: priorRun, result_sha256: sha }) =>
     [codeSpan(priorRun), codeSpan(sha)]));
   const { option_ids: optionIds, text, mix_rationale: mixRationale } = result.recommendation;

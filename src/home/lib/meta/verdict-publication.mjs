@@ -215,13 +215,25 @@ export function publishVerdict(prepared, { gate } = {}) {
   // OW-098 D22 covers the report as well as both verdict records with one gate.
   if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
 
+  if (agent === 'codex-arbiter') {
+    // OW-143 D2 preserves the original attestation on replay, including after transport cleanup.
+    const closed = readJson(path.join(runDir, 'status.json'));
+    if (closed?.state === 'finished') {
+      const meta = readJson(path.join(runDir, 'meta.json'));
+      if (meta?.agent === agent && isRecordedStatus(meta.status) && closed.status === meta.status &&
+          closed.finished_at === meta.finished_at) {
+        return { meta, reply: renderReply(runDir, agent, meta) };
+      }
+    }
+  }
+
   let { status, reason, rule } = prepared;
   let reportMeta;
   // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
   if (agent === 'codex-arbiter' && status === RECORDED_STATUS.OK) {
     const publication = publishArbiterReport({ runDir, result });
     if (publication.ok) {
-      reportMeta = { report_sha256: publication.sha256 };
+      reportMeta = publication.reportMeta;
     } else {
       status = RECORDED_STATUS.FAIL;
       reason = publication.reason;

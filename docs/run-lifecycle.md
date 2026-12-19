@@ -651,10 +651,13 @@ pass occurred.”
    For a marked attempt, the worker prepares the verdict with the stop fields in memory after any
    build snapshots, then takes terminal authority by acquiring the gate and re-checking the owner.
    A denial exits without writing terminal records. Under the gate, the worker writes the stop
-   fields, `report.md` when applicable, the verdict, final status, the recovery link or refusal,
+   fields, `probes.md` and `report.md` when applicable, the verdict, final status, the recovery link or refusal,
    and the attempt close. It releases the gate before autocommit and before starting recovery.
    An admitted marked child repeats the sequence under its own gate.
-8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
+8. For an OK arbiter with probes, verdict publication writes and verifies `probes.md` before
+   publishing `report.md` with its digest. On companion failure, the report keeps the probe blocks
+   inline and meta records `probes_unavailable`. Transport cleanup retains both evidence files,
+   and replay of a finished run preserves them. The runner writes the verdict to `meta.json`,
    then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
    marked attempts. The marked close and the recovery reservation accept a held attempt gate
    and refuse to write if a supplied gate fails validation. A fresh reply with a readable recorded

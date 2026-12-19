@@ -4,7 +4,7 @@ import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
 const prefix = `${CLI_NAMES[0]} report`;
 const actions = {
   export: {
-    summary: 'Export an attested report from codex-arbiter, codex-scout, codex-advisor (advise), or codex-review',
+    summary: 'Export an attested report from codex-arbiter, codex-scout, codex-advisor (advise), or codex-review, with attested arbiter probes when present',
     usage: [`${prefix} export <run> <path>`],
   },
   reconstruct: {

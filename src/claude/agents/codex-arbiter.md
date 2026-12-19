@@ -50,8 +50,9 @@ For `resume:`, send a plain note as the body to continue the failed run's own th
 
 ## What you return
 
-Forward the runner output verbatim. The full report is `report.md` in the run folder. Chat receives
-at most five lines and the report path.
+Forward the runner output verbatim. The full report is `report.md` in the run folder, with raw probe
+blocks in its attested `probes.md` companion when available. Chat receives at most five lines and
+the report path.
 
 ## What a violation looks like
 

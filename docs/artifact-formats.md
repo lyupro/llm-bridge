@@ -21,10 +21,17 @@ verdict when the file can be verified. Advisor `scope` produces only its structu
 Builds, unsuccessful scouts and accepted operator stops retain best-effort `report_markdown`
 extraction without a verdict hash.
 
+An OK arbiter with probes publishes `probes.md` before `report.md`. The probe file holds the full
+blocks, while the report cites its SHA-256 and summarizes each probe. If the companion fails,
+the full blocks stay inline and the verdict records the failure stage and reason.
+
 `llm-bridge report export <run> <path>` verifies the raw report bytes against the verdict hash
 before creating any project directories. It publishes the verified bytes by linking a flushed
 temporary file beside the requested Markdown path. An identical destination succeeds unchanged.
 A different destination, including a partial copy, is refused immediately.
+With `probes_sha256`, export also verifies `probes.md` and the report's citation of its digest.
+It checks both destinations before publishing `<path>.probes.md` beside `<path>.md`, with
+the report published last. Both artifacts survive transport cleanup.
 
 `llm-bridge report reconstruct <absolute run folder> <path>` renders a fresh Markdown report for
 an OK scout, advisor `advise` or review run with no `report_sha256`. It reads the named run's
@@ -144,6 +151,8 @@ this record or reads additional evidence for it, so collecting again preserves t
 | `exit` | Numeric Codex code; `null` if none exists. |
 | `status` | `OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`. |
 | `report_sha256` | Present on an OK arbiter, scout, review or advisor `advise` verdict when the runner verified `report.md`. This is the lowercase hexadecimal SHA-256 of the raw bytes read back after atomic publication. |
+| `probes_sha256` | Present on an OK arbiter verdict when `probes.md` was published and verified. This is the lowercase hexadecimal SHA-256 of the raw bytes read back. `report.md` cites the same digest. |
+| `probes_unavailable` | Present when an otherwise OK arbiter could not publish or verify its probe companion. Contains `stage` (`render`, `write` or `verification`) and a one-line `reason` of at most 200 characters. The report keeps the full probe blocks inline and the verdict carries no `probes_sha256`. |
 | `report_unavailable` | Present when an otherwise OK scout, review or advisor `advise` could not attest its report. Contains `stage` (`render`, `write` or `verification`) and a one-line `reason` of at most 200 characters. The same record carries no `report_sha256`. |
 | `answer_sha256` | Lowercase hexadecimal SHA-256 of the exact `result.json` or `review.json` bytes parsed to decide a new OK scout, advisor `advise` or review verdict. This includes any BOM, whitespace and final newline. The field is recorded with either `report_sha256` or `report_unavailable`. |
 | `reason` | Reason for `FAIL`/`LIMIT`/`UNAVAILABLE`/`CAPACITY`; `null` for a normal `OK`. |

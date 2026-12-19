@@ -3,6 +3,13 @@
 `write-meta.mjs` reads the artifacts and passes them to `resolveStatus()`. Checks run sequentially;
 the first matching branch determines the status. The order is therefore part of the contract.
 
+An OK arbiter verdict requires verified `report.md` bytes. When the arbiter ran probes, the runner
+first attempts to publish the full blocks in `probes.md`. The report gives one line per probe and
+cites the companion digest. The same verdict write records `report_sha256` and `probes_sha256`.
+On companion failure, the report preserves the full blocks inline and the OK verdict records
+`probes_unavailable` with the stage and reason. A receipt binding or report publication failure
+makes the verdict FAIL.
+
 An OK scout, review or advisor `advise` verdict is based on the structured answer. The runner records
 `answer_sha256` from the exact bytes it parsed. Before writing the verdict, it renders, atomically
 writes and reads back the companion `report.md`. The same verdict write records either `report_sha256`
