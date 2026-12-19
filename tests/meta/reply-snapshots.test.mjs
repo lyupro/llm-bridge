@@ -137,7 +137,7 @@ test('FAIL with a usable result reply snapshot', async () => {
   await snapshot('codex-build', { result: buildResult([], { verify_passed: false }) }, 0, 'FAIL',
     'FAIL — verification “npm test” failed; changes remain in the tree\n'
     + 'Artifacts: events.jsonl 252 B · stderr.log 0 B · result.json filled · exit=0\n'
-    + 'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant\n'
+    + 'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant (llm-bridge guidance order-next)\n'
     + 'Worktree: no new changes\n'
     + 'Log: llm-bridge read <run>');
 });
@@ -146,7 +146,7 @@ test('FAIL without a result reply snapshot', async () => {
   await snapshot('codex-build', { stderr: 'panic: failed before result\n' }, 1, 'FAIL',
     'FAIL — panic: failed before result\n'
     + 'Artifacts: events.jsonl 252 B · stderr.log 28 B · result.json empty or missing · exit=1\n'
-    + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself\n'
+    + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)\n'
     + 'Worktree: no new changes\n'
     + 'Situation: evidence-unknown · silence=unknown · threshold=unconfigured · command=unknown\n'
     + 'Continuation: automatic blocked (recovery-policy-missing, writer-role-not-approved, session-evidence-not-observed, command-evidence-unknown, threshold-unconfigured, process-tree-stop-unverified) · grant blocked (writer-role-not-approved, stop-record-missing, session-evidence-not-observed, process-tree-stop-unverified)\n'

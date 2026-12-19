@@ -366,6 +366,8 @@ next step. Its texts live only in the `next-action` diagnostic
 (`src/home/lib/order-diagnostics/next-action.mjs`): the producer chooses one variant per cause,
 not a variant derived from the exit code. The dispatcher returns the row verbatim with the rest;
 it is addressed to the orchestrator, never an instruction to the dispatcher.
+When the next step can require a grant or a replacement order, the row ends with
+`(llm-bridge guidance order-next)` and its action remains authoritative.
 
 A result-carrying `FAIL` with `reason_rule: build-encoding-corrupted` selects `fail-build-encoding`
 (OW-089 D1). The edits remain in the tree; do not repeat the order unchanged, since a repeat starts
@@ -435,7 +437,7 @@ older records with no situation assessment.
 ```text
 CAPACITY — selected model is at capacity; work not completed
 Signal: <transport reason>
-Action: <wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor>
+Action: <wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor> (llm-bridge guidance order-next)
 Worktree: <unfinished changes or unknown; builds only>
 Model: <recorded model profile>
 Log: <run log link>

@@ -171,7 +171,7 @@ test('only exhausted empty resumes offer the original order on a fresh thread wi
   const index = reply.findIndex((row) => row.startsWith('Situation:'));
   assert.deepEqual(reply.slice(index, index + rows.length), rows);
   assert.deepEqual(reply.filter((row) => row.startsWith('Action:')), [
-    'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself',
+    'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)',
   ]);
 });
 
@@ -248,7 +248,7 @@ test('an archived FAIL reply without assessments adds only its Action row', () =
   assert.equal(rows.join('\n'), [
     'FAIL — result is empty, exit=1',
     'Artifacts: events.jsonl 0 B · stderr.log 0 B · result.json empty or missing · exit=1',
-    'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself',
+    'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)',
     'Worktree: no new changes',
     `Log: llm-bridge read ${dir}`,
   ].join('\n'));
@@ -263,7 +263,7 @@ test('a usable-result FAIL does not access or render stop assessments', () => {
   assert.deepEqual(failReply({ runDir: dir, agent: 'codex-advisor', resultPath: path.join(dir, 'result.json') }, meta), [
     'FAIL — verification failed',
     'Artifacts: events.jsonl 0 B · stderr.log 0 B · result.json filled · exit=1',
-    'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant',
+    'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant (llm-bridge guidance order-next)',
     `Log: llm-bridge read ${dir}`,
   ]);
 });
@@ -280,7 +280,7 @@ for (const agent of ['codex-build', 'codex-advisor']) {
     assert.equal(reply, [
       'FAIL — panic: failed before result',
       'Artifacts: events.jsonl 0 B · stderr.log 28 B · result.json empty or missing · exit=1',
-      'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself',
+      'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)',
       ...(agent === 'codex-build' ? ['Worktree: no new changes'] : []),
       'Situation: evidence-unknown · silence=unknown · threshold=unconfigured · command=unknown',
       continuation,

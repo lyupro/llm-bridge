@@ -12,7 +12,7 @@ const fixture = fs.readFileSync(
   'utf8',
 );
 const firstRow = 'CAPACITY — selected model is at capacity; work not completed';
-const actionRow = "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor";
+const actionRow = "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor (llm-bridge guidance order-next)";
 
 function assertNoContinuation(rows) {
   assert.equal(rows.some((row) => /^(?:resume:|retry:|continue:|Continuation:|Situation:)/.test(row)), false);

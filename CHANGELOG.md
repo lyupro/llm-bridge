@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Read `llm-bridge guidance order-start` for a first order in any role and `llm-bridge guidance order-next` before
   repeating an order. The first topic also covers both advisor phases. The full `order` reference is still available.
+  The `Action:` row points to `order-next` when you may need to write a grant or a replacement order.
 
 ### Changed
 
