@@ -66,6 +66,20 @@ test('a failed lazy import reaches the standard CLI error handler', async () => 
   assert.equal(child.stderr, 'llm-bridge: injected command module load failure\n');
 });
 
+test('report essence stays within its read-only startup budget', async () => {
+  const { child, loaded } = await recordStartup(['report', 'essence', 'relative']);
+  assert.equal(child.status, 1, child.stderr);
+  assert.match(child.stderr, /Pass the full path to the run folder/);
+  assert.ok(loaded.has('cli/report-essence.mjs'));
+  for (const file of [
+    'cli/report-export.mjs', 'cli/report-reconstruct.mjs', 'cli/report-destination.mjs',
+    'cli/run-lookup.mjs', 'src/home/lib/meta/report-publication.mjs', 'src/home/lib/meta/verdict.mjs',
+  ]) {
+    assert.ok(!loaded.has(file), `Essence startup loaded ${file}`);
+  }
+  assertBudget(loaded, 22);
+});
+
 test('a hook launcher that fails to load exits 1, because exit 2 would refuse the host command', async () => {
   for (const name of ['--home', 'prune-guard']) {
     const { child } = await recordStartup(['hook', name], { failedURL: HOOK_MODULE, input: '{}' });

@@ -344,6 +344,8 @@ ${SETTINGS_SUMMARY}`);
   {
     name: 'report',
     ...REPORT_HELP,
+    // The existing destination forms stay at command level. Global help lists every action.
+    usage: [...REPORT_HELP.actions.export.usage, ...REPORT_HELP.actions.reconstruct.usage],
     section: 'public',
     async handler(argv, io) {
       const { handleReport } = await import('./report-command.mjs');

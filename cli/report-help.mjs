@@ -11,10 +11,14 @@ const actions = {
     summary: 'Reconstruct an unattested report from an OK scout, advisor (advise), or review answer',
     usage: [`${prefix} reconstruct <absolute run folder> <path>`],
   },
+  essence: {
+    summary: 'Read the decision and key evidence from one recorded run',
+    usage: [`${prefix} essence <absolute run folder>`],
+  },
 };
 
 export const REPORT_HELP = {
-  summary: 'Export or reconstruct a Markdown report in the recorded repository',
+  summary: 'Read a recorded decision or publish a Markdown report in the recorded repository',
   usage: Object.values(actions).flatMap(({ usage }) => usage),
   actions,
 };

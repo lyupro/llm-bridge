@@ -63,7 +63,7 @@ Run records in `~/.lyupro/.llm-bridge/runs/` (or `~/.claude/codex-runs/` before 
 - **Every run leaves an audit folder.** The verbatim task, scope, before/after git state, events, report, verdict, and reason remain together.
 - **Zero runtime dependencies and zero build steps.** The package is plain `.mjs` on the Node.js standard library.
 
-The current suite contains **11215 automated tests: 11203 passing and 12 skipped**.
+The current suite contains **11246 automated tests: 11234 passing and 12 skipped**.
 ## Verify
 
 ```bash
@@ -163,6 +163,7 @@ Known failures are documented with stable case ids. Agents read the guide with `
 | `read <run>` | Render a run's structured event stream. |
 | `report export <run> <path>` | Export an attested Markdown report from an OK `codex-arbiter`, `codex-scout`, `codex-advisor` (`advise`) or `codex-review` run into its repository. An identical existing file succeeds unchanged. Different bytes cause an immediate refusal. |
 | `report reconstruct <absolute run folder> <path>` | Render an unattested Markdown report from an OK scout, advisor `advise` or review run without `report_sha256`. The command checks the raw answer bytes against the verdict's `answer_sha256` when recorded and publishes inside the run's repository. |
+| `report essence <absolute run folder>` | Read a recorded verdict and the key fields of its structured answer in at most 8 KB. |
 | `stop <run>` | Stop a run and record a `FAIL` verdict. |
 
 The command is `llm-bridge`. Run `llm-bridge --help` for exact forms, or `-h` after

@@ -447,7 +447,15 @@ llm-bridge runs show <project> <runId> --json # the sealed final record of one a
 llm-bridge read <run>             # progress of one run from its events
 llm-bridge report export <run> <path> # copy an attested report into its repository, even after transport pruning
 llm-bridge report reconstruct <absolute run folder> <path> # render an unattested copy from the saved answer
+llm-bridge report essence <absolute run folder> # read the decision and key evidence in at most 8 KB
 ```
+
+Read the essence first and open the detailed report for unresolved points. Essence reads the named
+run's recorded verdict and structured answer, including recorded question order for scouts. It caps
+the complete output at 8192 UTF-8 bytes. A recorded answer digest must match. The output flags older
+records without a digest and reports omissions when fields exceed the budget. An unsuccessful verdict
+still shows its recorded reason. If the answer is missing, the command refuses and points to the
+detailed report when available.
 
 Reconstruction serves OK scout, advisor `advise` and review runs without a recorded report hash.
 It works after transport pruning and uses the same destination rules as export. New verdicts for

@@ -184,6 +184,8 @@ ${
     : `- Put one object in answers with question_id "Q1": analysis in answer, references in evidence.
 - The top-level answer is the same response summarized in 2-4 sentences.`
 }
+- On the first line of every answers[].answer, state the direct conclusion after "Conclusion:" or
+  state what is uncertain after "Uncertain:". Put the reasoning on the following lines.
 - Base the response on what you read; support every fact about the code with a \`path:line\` reference in where.
 ${questions.some((question) => question?.kind === QUESTION_KIND.STARTUP_CONTEXT)
     ? `- A sub-question marked ${questionMarker(QUESTION_KIND.STARTUP_CONTEXT)} asks about what this run was handed at startup

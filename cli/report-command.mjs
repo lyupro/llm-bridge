@@ -1,16 +1,18 @@
 /** Dispatches the report actions using their shared usage on errors. */
 import { REPORT_HELP } from './report-help.mjs';
-import { reportExport } from './report-export.mjs';
-import { reportReconstruct } from './report-reconstruct.mjs';
 
 export { REPORT_HELP };
 
-const dispatch = { export: reportExport, reconstruct: reportReconstruct };
+const dispatch = {
+  export: async (args) => (await import('./report-export.mjs')).reportExport(args),
+  reconstruct: async (args) => (await import('./report-reconstruct.mjs')).reportReconstruct(args),
+  essence: async (args) => (await import('./report-essence.mjs')).reportEssence(args),
+};
 
 export async function handleReport(argv, io) {
   const [action, run, destination] = argv;
   const known = Object.hasOwn(dispatch, action);
-  if (!known || argv.length !== 3) {
+  if (!known || argv.length !== (action === 'essence' ? 2 : 3)) {
     io.error(`Usage: ${(known ? REPORT_HELP.actions[action].usage : REPORT_HELP.usage).join('\n       ')}`);
     return 2;
   }
