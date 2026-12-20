@@ -34,8 +34,9 @@ function markedRun(root, variant, state = 'running') {
   const runDir = path.join(runsRoot, run);
   fs.mkdirSync(runDir, { recursive: true });
   write(runDir, 'status.json', JSON.stringify({
-    state, pid: 999999999, agent, retention: { bytes_freed: 123 }, settlement_generation: 1,
+    state, pid: 999999999, agent, repo: root, retention: { bytes_freed: 123 }, settlement_generation: 1,
   }));
+  write(runDir, 'state-before.txt', '');
   publishRunId(runDir, runId);
   write(runDir, RUN_REGISTRATION_FILE, runRegistrationBytes({
     version: 1, runId, settlementGeneration: 1, orderId: 'OW-098', phase: '7.4g7f6', agent,
@@ -44,7 +45,7 @@ function markedRun(root, variant, state = 'running') {
   }));
   write(runDir, 'task.md', 'fixture task\n');
   write(runDir, 'report.md', 'parent report\n');
-  return { runsRoot, run, runDir, runId };
+  return { runsRoot, repoRoot: root, run, runDir, runId };
 }
 
 const operatorStop = {
@@ -113,13 +114,15 @@ async function apply(t, { runDir }, intent, interruption) {
   }
 }
 
-async function sweep(t, { runsRoot }, gateOptions, writerProbes = []) {
+async function sweep(t, { runsRoot, repoRoot }, gateOptions, writerProbes = []) {
   const kill = t.mock.fn(() => { throw Object.assign(new Error('writer departed'), { code: 'ESRCH' }); });
   const probe = t.mock.fn(() => assert.fail('must not inspect the owner identity'));
   const now = t.mock.fn(() => assert.fail('must not generate a new settlement timestamp'));
-  const result = await sweepAbandonedRuns(runsRoot, '', { gateOptions, identityOptions: { kill, probe }, now });
+  // OW-144 D1 keeps recovery capture out of replay even when a baseline exists.
+  const supplier = t.mock.fn(() => '');
+  const result = await sweepAbandonedRuns(runsRoot, supplier, { repoRoot, gateOptions, identityOptions: { kill, probe }, now });
   assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), writerProbes);
-  for (const forbidden of [probe, now]) assert.equal(forbidden.mock.callCount(), 0);
+  for (const forbidden of [probe, now, supplier]) assert.equal(forbidden.mock.callCount(), 0);
   return result;
 }
 

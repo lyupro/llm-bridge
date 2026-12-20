@@ -84,6 +84,29 @@ test('a dead owner closes while the caller keeps the stop gate through delivery 
     await withStopGate(attempt, () => {});
   }));
 
+for (const value of ['Owner disappeared — inspect the run', ' ']) {
+  test(`held gate resolves and validates a ${value.trim() ? 'valid' : 'blank'} reason once after owner departure`, (t) =>
+    withAttempt((attempt) => withStopGate(attempt, async (gate) => {
+      const kill = t.mock.fn(options.identityOptions.kill);
+      const reason = t.mock.fn(() => {
+        // OW-144 D1 lets the supplier run only once, after departure and before terminal writes.
+        assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), [[launcher.pid, 0]]);
+        assert.equal(fs.existsSync(path.join(attempt.runDir, SETTLEMENT_INTENT_FILE)), false);
+        return value;
+      });
+      const settling = settleMarkedAttemptUnderGate(attempt.runDir, gate, { ...options, reason, identityOptions: { kill } });
+      if (value.trim()) {
+        const result = await settling;
+        assert.equal(result.outcome, 'closed');
+        assert.equal(result.intent.verdict.reason, value);
+      } else {
+        await assert.rejects(settling, { name: 'TypeError', message: 'External close requires a reason' });
+        assert.equal(fs.existsSync(path.join(attempt.runDir, SETTLEMENT_INTENT_FILE)), false);
+      }
+      assert.equal(reason.mock.callCount(), 1);
+    })));
+}
+
 test('a saved intent replays under the stop gate without replacing the recorded owner', (t) =>
   withAttempt((attempt) => withStopGate(attempt, async (gate) => {
     const { runDir } = attempt;

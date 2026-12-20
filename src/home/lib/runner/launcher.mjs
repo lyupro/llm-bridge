@@ -108,9 +108,9 @@ export async function launcher(argv = process.argv.slice(2)) {
     // produced four of them, and without this pass an abandoned folder is indistinguishable
     // from a run still working: neither has meta.json. OW-098 D22 leaves marked attempts
     // that the gated closer cannot close for attach to evaluate.
-    // The snapshot is passed in because meta/ makes no git calls of its own: it is the only way an
-    // abandoned run can be closed with the files it left behind rather than with a bare label.
-    await sweepAbandonedRuns(projectRunsRoot, isGitRepo ? worktreeSnapshot(repoRoot) : undefined);
+    // OW-144 D1 takes recovery evidence only when needed. A fresh build captures its own
+    // baseline after admission so edits made during launch enter that baseline.
+    await sweepAbandonedRuns(projectRunsRoot, isGitRepo ? () => worktreeSnapshot(repoRoot) : undefined, { repoRoot });
     if (isGitRepo) {
       const drift = abandonedBranchDrift(projectRunsRoot, repoRoot, branchName(repoRoot));
       if (drift) {

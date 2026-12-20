@@ -110,9 +110,11 @@ export async function settleMarkedAttemptUnderGate(runDir, gate, options) {
   if (identity !== IDENTITY_DEAD && identity !== IDENTITY_FOREIGN) return unresolved('identity-unverified');
 
   if (typeof agent !== 'string' || !agent.trim()) throw new TypeError('External close requires an agent');
-  if (typeof reason !== 'string' || !reason.trim()) throw new TypeError('External close requires a reason');
+  // OW-144 D1 spends recovery work only for a new verdict after the owner has departed.
+  const resolvedReason = typeof reason === 'function' ? reason() : reason;
+  if (typeof resolvedReason !== 'string' || !resolvedReason.trim()) throw new TypeError('External close requires a reason');
   const finishedAt = now().toISOString();
-  const verdict = { ...failureRecord(runDir, agent, reason), finished_at: finishedAt };
+  const verdict = { ...failureRecord(runDir, agent, resolvedReason), finished_at: finishedAt };
   const actionRow = orderDiagnosticMessage('next-action', { variant: action });
   const nextGeneration = ownerGeneration + 1;
   const intent = buildSettlementIntentV1({
