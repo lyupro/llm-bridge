@@ -6,11 +6,29 @@ import { closeMarkedAttemptExternally } from './external-close.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { detectSettlementRepair } from './settlement-repair.mjs';
 
-export async function sweepAbandonedRuns(runsRoot, currentTree, {
-  gateOptions, identityOptions, now, closer = closeMarkedAttemptExternally,
+export async function sweepAbandonedRuns(runsRoot, captureSnapshot, {
+  repoRoot, gateOptions, identityOptions, now, closer = closeMarkedAttemptExternally,
 } = {}) {
+  let currentTree = captureSnapshot;
+  if (typeof captureSnapshot === 'function') {
+    // OW-144 D1 shares one recovery capture across legacy and marked verdicts, including failure.
+    let attempted = false;
+    let snapshot;
+    currentTree = () => {
+      if (!attempted) {
+        attempted = true;
+        try {
+          snapshot = captureSnapshot();
+        } catch {
+          // A run can still close with the existing no-snapshot reason.
+        }
+      }
+      return snapshot;
+    };
+  }
   const candidates = [];
   const changed = markAbandoned(runsRoot, currentTree, {
+    repoRoot,
     skip(runDir) {
       const { marker, diagnostic } = decideAttemptMarker(runDir);
       if (marker === 'absent') return false;
@@ -39,7 +57,7 @@ export async function sweepAbandonedRuns(runsRoot, currentTree, {
       // D22 trusts the attempt owner under the gate, even when status records a dead pid.
       const result = await closer(runDir, {
         agent: status?.agent,
-        reason: abandonedReason(runDir, currentTree, status?.repo),
+        reason: () => abandonedReason(runDir, currentTree, status?.repo, repoRoot),
         action: 'fail-no-result',
         extraLines: [],
         gateOptions,

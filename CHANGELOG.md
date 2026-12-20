@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Capture a recovery worktree snapshot only when launch closes an abandoned run with a baseline in the same worktree (OW-144 D1).
+
 ## [0.10.0] - 2026-12-19
 
 ### Added

@@ -17,6 +17,7 @@ import { decodeSnapshot, encodeSnapshot } from './snapshot-format.mjs';
 import { readIgnoredScope } from '../runner/build-evidence.mjs';
 import { removeFlagBaselineCopies } from '../runner/flag-baseline.mjs';
 import { untrackedState } from '../runner/git-state.mjs';
+import { normalizeRepoPath } from '../runner/repo-path.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { RECORDED_STATUS } from '../runner/recorded-statuses.mjs';
 
@@ -52,20 +53,32 @@ function withIgnoredScope(currentTree, runDir, repo) {
 }
 
 // OW-098 D22 shares the abandonment reason with the gated external closer.
-export function abandonedReason(runDir, currentTree, repo) {
-  const hasCurrentTree = typeof currentTree === 'string';
+export function abandonedReason(runDir, currentTree, repo, repoRoot) {
+  const canCompare = (typeof currentTree === 'string' || typeof currentTree === 'function') &&
+    (repoRoot === undefined || (typeof repo === 'string' && repo.trim() &&
+      normalizeRepoPath(repo) === normalizeRepoPath(repoRoot)));
   const beforePath = path.join(runDir, 'state-before.txt');
-  const hasBeforeSnapshot = fs.existsSync(beforePath);
-  const files = hasCurrentTree && hasBeforeSnapshot
-    ? changedPaths(readText(beforePath), withIgnoredScope(currentTree, runDir, repo))
-    : [];
-  const treeReason = hasCurrentTree && hasBeforeSnapshot
-    ? files.length
-      ? `the current worktree differs from state-before.txt in: ${files.join(', ')}`
-      : 'the current worktree has no files differing from state-before.txt'
-    : hasCurrentTree
-      ? 'the run has no state-before.txt, so no file list is available'
-      : 'no current worktree snapshot was supplied, so no file list is available';
+  let treeReason = 'no current worktree snapshot was supplied, so no file list is available';
+  if (canCompare) {
+    // OW-144 D1 only measures the launcher's worktree when there is a baseline to compare.
+    if (!fs.existsSync(beforePath)) {
+      treeReason = 'the run has no state-before.txt, so no file list is available';
+    } else {
+      try {
+        const snapshot = typeof currentTree === 'function' ? currentTree() : currentTree;
+        if (typeof snapshot === 'string') {
+          const files = changedPaths(readText(beforePath), withIgnoredScope(snapshot, runDir, repoRoot ?? repo));
+          treeReason = files.length
+            ? `the current worktree differs from state-before.txt in: ${files.join(', ')}`
+            : 'the current worktree has no files differing from state-before.txt';
+        }
+      } catch (error) {
+        // OW-144 D1 closes the run even when its comparison evidence cannot be read.
+        // A caller such as stop that already captured its own tree keeps its error handling.
+        if (typeof currentTree === 'string' && repoRoot === undefined) throw error;
+      }
+    }
+  }
   return 'runner process is dead, meta.json was not recorded; ' +
     `${treeReason}. This comparison runs at the start of a later run, so its file list may ` +
     'include work made after the abandoned run and is not a definitive list of that run\'s work; ' +
@@ -93,13 +106,13 @@ export function abandonedReason(runDir, currentTree, repo) {
  * run, so a folder left by a killed dispatcher gets an explicit state instead of reading as
  * "something is missing here". A dead pid with meta.json present is not abandoned — the
  * verdict exists, only the final status write was lost, so the state is repaired to
- * finished. The caller supplies the current worktree snapshot because this module deliberately
+ * finished. The caller supplies the current worktree snapshot or a supplier because this module deliberately
  * has no git calls; that snapshot is compared with the run's own state-before.txt and described
  * as a later-run file list rather than exact authorship by the abandoned run. Returns what
  * changed, for callers that want to report it. The caller can exclude folders it closes
  * under a different authority.
  */
-export function markAbandoned(runsRoot, currentTree, { skip } = {}) {
+export function markAbandoned(runsRoot, currentTree, { skip, repoRoot } = {}) {
   let entries;
   try {
     entries = fs.readdirSync(runsRoot, { withFileTypes: true });
@@ -136,7 +149,7 @@ export function markAbandoned(runsRoot, currentTree, { skip } = {}) {
             abandoned_at: new Date().toISOString(),
       };
       if (!meta) {
-        const reason = abandonedReason(runDir, currentTree, status.repo);
+        const reason = abandonedReason(runDir, currentTree, status.repo, repoRoot);
         // OW-067 / Plan_81 D2: publish the full verdict before closing, never an intermediate failure.
         const failure = failureRecord(runDir, status.agent, reason);
         writeRunJsonAtomic(metaPath, { ...failure, reason });

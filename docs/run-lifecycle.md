@@ -125,11 +125,14 @@ complete job before detaching from the launcher.
    it refuses with exit 1, no run folder and no quota spent; this narrows the race but is not a lock.
 6. `markAbandoned()` closes earlier directories with `state=running` if their pid is already dead. Such
    a directory receives not only a marker but also a verdict: `meta.json` with status `FAIL` and a reason
-   listing the files by which the current tree differs from that run's `state-before.txt`. The tree
-   snapshot is passed as an argument — `meta/` intentionally makes no git calls. The list is honest but
-   does not prove authorship: the comparison happens at the start of a later run, so it may include
-   someone else's work, and the reason says so. The directory remains in `abandoned` state; otherwise
-   the detached HEAD protection would stop seeing it.
+   listing the files by which the current tree differs from that run's `state-before.txt` when the
+   comparison is available. The launcher takes the recovery snapshot on demand (OW-144 D1). It does
+   so when the sweep first needs a new verdict for a run with a baseline in the same worktree. A marked
+   run requests it under the attempt gate after the closer rules out repair and confirms owner departure.
+   The sweep shares the result, including a failed capture, across eligible runs. A fresh build captures its
+   own baseline after admission. The recovery file list may include someone else's work because the
+   comparison happens at the start of a later run. A legacy directory stays in `abandoned` state so
+   the detached HEAD protection can find it.
 7. `abandonedBranchDrift()` checks whether an abandoned run left the repository in detached HEAD. If it
    did, startup is rejected for all three modes, prints `git checkout <branch>`, and does not execute it.
    A branch-name difference is not a refusal: switching branches is normal operator work. The block
