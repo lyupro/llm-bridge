@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-20
+
+### Fixed
+
+- Never wait on stdin for a task. The runner read stdin to its end before it looked at `--task-file`, so an
+  inherited pipe that nobody closed hung the call before a run folder existed. The task now comes only from
+  `--task-file`; a call without it is refused at once and told to save the task to a file (OW-146 D1).
+
 ## [0.10.1] - 2026-12-20
 
 ### Changed
