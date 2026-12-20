@@ -235,7 +235,7 @@ test('pending advisor, signed-out and retired-path producers are forwarded uncha
 
 test('pass gates preserve scope and retry refusals, repeated names and successful empty chains', async () => {
   const root = makeTempTree('passes-gates-');
-  const input = { projectRunsRoot: root, repoRoot: root, taskText: 'task body', header: {},
+  const input = { projectRunsRoot: root, repoRoot: root, taskText: 'task body', header: {}, runEnv: { models: {} },
     opts: { agent: 'codex-build', phase: 'default', slug: 'task', orderId: 'o', continue: false } };
   const empty = await passGate(input);
   assert.deepEqual(empty.startedChain, []);

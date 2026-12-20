@@ -70,7 +70,7 @@ async function gate(tree, kind, name) {
   const previousHome = process.env.CODEX_HOME;
   process.env.CODEX_HOME = tree.codexHome;
   try {
-    return await passGate({ ...tree, taskText: TASK,
+    return await passGate({ ...tree, taskText: TASK, runEnv: { models: {} },
       header: { grant: { kind, run: name, reason: REASON } } });
   } finally {
     if (previousHome === undefined) delete process.env.CODEX_HOME;

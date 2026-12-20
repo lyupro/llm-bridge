@@ -40,7 +40,7 @@ function fixture(t) {
   function gate(kind, name, { orderId = 'old', taskText = task, ...opts } = {}) {
     return passGate({
       opts: { slug: 'new-slug', orderId, agent: 'codex-scout', phase: 'default', continue: true, ...opts },
-      taskText, header: { grant: grant(kind, name) }, projectRunsRoot: root, repoRoot,
+      taskText, header: { grant: grant(kind, name) }, projectRunsRoot: root, repoRoot, runEnv: { models: {} },
       beforeWait: () => assert.fail('a fresh order or saved replay must not wait'),
     });
   }
@@ -143,7 +143,7 @@ test('a second CAPACITY and a spent continuation still recommission under a new 
   const { root, run, gate, refuses } = fixture(t);
   run('A', 'CAPACITY');
   run('B', 'CAPACITY', { retry_of: 'A' });
-  assert.match(retryRefusal(root, ['A', 'B'], true, 'old', grant('retry', 'B'), () => false), /second CAPACITY/);
+  assert.match(retryRefusal(root, ['A', 'B'], true, 'old', grant('retry', 'B'), () => false), /both stopped by an overloaded model/u);
   assert.deepEqual((await gate('continue', 'B', { orderId: 'new' })).continuationGrant, grant('continue', 'B'));
 
   run('C', 'FAIL', { continued_from: 'B' });

@@ -41,7 +41,6 @@ import { assembleTaskPrompt } from './task-prompt.mjs';
 import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { markRunDirPath } from './run-id.mjs';
 import { readSettlementMarking, registerAttempt } from './run-registration.mjs';
-import { runProfile } from './codex-args.mjs';
 import { buildCodexMcpArgs } from './codex-mcp-args.mjs';
 import { readCodexMcpNames } from './codex-mcp-names.mjs';
 import { prepareLauncherHandoff, refuseLauncherHandoff } from './launcher-handoff.mjs';
@@ -119,10 +118,11 @@ export async function launcher(argv = process.argv.slice(2)) {
         }), { action: 'repository-detached' });
       }
     }
-    // The pass gate lives in pass-gate.mjs, Plan_75 P0.
-    const gate = await passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait: claim.release });
+    const runEnv = structuredClone(RUN_ENV);
+    const gate = await passGate({ opts, taskText, header, projectRunsRoot, repoRoot, runEnv, beforeWait: claim.release });
     if ('exitCode' in gate) return gate.exitCode;
     const { taskHash, chain, startedChain, continuationGrant, advisorTask, arbiterInput, retryOf, resumedFrom, resumeInputs } = gate;
+    const profile = resumedFrom ? resumeInputs.profile : gate.profile;
     // OW-102 D1: later passes carry the same `scope new:` list, already checked against disk
     // before the first pass could create any of the chain's own files.
     if (!continuationGrant && !retryOf && !resumedFrom) refuseScope(validateNewScope(repoRoot, opts.scopeNewPatterns));
@@ -158,9 +158,7 @@ export async function launcher(argv = process.argv.slice(2)) {
           // block a new run.
           retention = null;
         }
-        // D25 applies the current marking switch after admission, with RUN_ENV still frozen for execution.
-        const runEnv = structuredClone(RUN_ENV);
-        const profile = resumedFrom ? resumeInputs.profile : runProfile({ ...opts, models: opts.models || runEnv.models });
+        // D25 applies the current marking switch after admission.
         let marking;
         try {
           marking = readSettlementMarking();
@@ -221,12 +219,12 @@ export async function launcher(argv = process.argv.slice(2)) {
           owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
         });
         ownAttempt(runDir);
-        return { runFolder: path.basename(runDir), value: { runDir, runId, runEnv, profile } }; // OW-074 D3: keep argv tied to registration.
+        return { runFolder: path.basename(runDir), value: { runDir, runId } };
       },
     });
     if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
     if (value === EXIT.FAIL) return value;
-    const { runDir, runId, runEnv, profile } = value;
+    const { runDir, runId } = value;
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.

@@ -64,7 +64,9 @@ folder never feeds two hosts:
   (`dispatcher-protocol.mjs`, D8, one `checkedOrderText` call) may record text.
 - `runner/` is one concern per module: `run-context` holds the run in progress, `run-env` reads
   `run-config.json`, `args` refuses the command line, `pass-gate` decides before registration whether a
-  call attaches, continues or is a refused repeat (Plan_75), `schemas`/`prompts` are what each agent is
+  call attaches, continues or is a refused repeat (Plan_75) and resolves the one model profile that the
+  registration, argv and `worker.json` then share (OW-074 D3), `retry-admission` decides whether an overloaded
+  run may be retried (a different known model, never after two overloads in a row), `schemas`/`prompts` are what each agent is
   asked for, `git-state` snapshots the tree, `codex-args` decides what Codex is asked to run — model,
   reasoning depth and the flag set per agent, with `sandbox-flags` naming what the platform needs
   before a sandboxed process can start at all — while `codex-cmd` starts and stops that process and

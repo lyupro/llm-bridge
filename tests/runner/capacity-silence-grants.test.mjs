@@ -1,4 +1,4 @@
-/** Verifies that OW-074 D2 rechecks capacity-then-silence grants before starting a pass. */
+/** OW-074 D3 rechecks capacity-then-silence grants before starting a pass. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,7 +25,7 @@ const recordedMeta = {
   stop_fact: stopFact,
   reason: `${deadlineReason}. Last transport report: model at capacity, then silence.`,
 };
-const newOrder = 'Choose another model for this role (/llm-bridge:model) and submit a new order with a new id, ' +
+const resumeNextStep = 'Choose another model for this role (/llm-bridge:model) and grant retry on a fresh thread, ' +
   'or wait and submit a new order later.';
 const suffix = ' The run folder was not created; quota was not spent.';
 const action = '\nAction: nothing was started and no quota was spent; the grant does not fit the run it names: ' +
@@ -63,9 +63,9 @@ for (const [label, artifacts] of [
   ['legacy frozen incident', {}],
 ]) {
   for (const [kind, expected] of [
-    ['retry', `Retry is refused: run ${runName} ended with capacity-then-silence. Its model was at capacity, ` +
-      `and the bridge cannot yet prove that the next pass will use a different model. ${newOrder}`],
-    ['resume', `Resume is refused: run ${runName} cannot be resumed: capacity-then-silence. ${newOrder}`],
+    ['retry', `Retry is refused: run ${runName} ended with capacity-then-silence (failed model: unknown, next model: unknown). ` +
+      'Model-change proof is impossible. Wait and submit a new order later.'],
+    ['resume', `Resume is refused: run ${runName} cannot be resumed: capacity-then-silence. ${resumeNextStep}`],
   ]) {
     test(`${kind} rechecks the ${label} without changing any run files`, async (t) => {
       const { dir, projectRunsRoot, repoRoot } = setup(t, artifacts);
@@ -73,7 +73,7 @@ for (const [label, artifacts] of [
       await assert.rejects(passGate({
         opts: { agent, phase, slug: 'async-start', orderId, continue: true },
         header: { grant: grantFor(kind) }, taskText: 'Finish the previous pass.',
-        projectRunsRoot, repoRoot, beforeWait: () => assert.fail('must refuse before waiting'),
+        projectRunsRoot, repoRoot, runEnv: { models: {} }, beforeWait: () => assert.fail('must refuse before waiting'),
       }), (error) => {
         assert.equal(error.exitCode, EXIT.USAGE);
         assert.equal(error.message, expected + suffix + action);

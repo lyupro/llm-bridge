@@ -1,9 +1,9 @@
 /** Checks free launch refusals and assembles the prospective snapshot without registering a run (Plan_85 A2c0c). */
 import path from 'node:path';
+import { agentRole } from '../agents.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { orderLabelReason, orderRuleMessage } from '../order-rules.mjs';
 import { orderInputName } from '../order-schema.mjs';
-import { runProfile } from './codex-args.mjs';
 import { renderConventions } from './conventions.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { git } from './git-state.mjs';
@@ -84,7 +84,7 @@ export async function prepareLaunch({
   }
 
   const projectRunsRoot = resolveProjectRunsDir(resolution.root, repoRoot, { create: false }).dir;
-  const gate = await passDecision({ opts, taskText, header, projectRunsRoot, repoRoot, attachAt });
+  const gate = await passDecision({ opts, taskText, header, projectRunsRoot, repoRoot, runEnv, attachAt });
   if (gate.refusal) return freezeRefusal(gate);
   if ('exitCode' in gate) {
     // The pass gate uses the same slot for the CLI's exit code and the hook's refusal.
@@ -100,9 +100,8 @@ export async function prepareLaunch({
   const preflight = preflightRefusal({ agent: opts.agent, projectRunsRoot, repoRoot });
   if (preflight) return freezeRefusal({ refusal: { text: preflight, action: 'run-in-progress', exit: EXIT.FAIL } });
 
-  // OW-074 D3: use the same resolution for the family check and fresh snapshot.
-  const profile = runProfile({ ...opts, models: opts.models || runEnv.models });
-  if (profile.family) {
+  // The role's current configuration decides for a resume too, although that pass reuses its frozen profile.
+  if ((opts.models || runEnv.models)?.[agentRole(opts.agent)]?.family) {
     const text = 'Model-family roles cannot be launched through the Codex host until OW-094 B5 provides the shared resolver.';
     return freezeRefusal({ refusal: { text, action: 'usage', exit: EXIT.USAGE } });
   }
@@ -113,7 +112,7 @@ export async function prepareLaunch({
   const conventions = resumedFrom ? '' : renderConventions(repoRoot);
   const snapshot = buildLaunchSnapshot({
     opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-    isolationFlags, runEnv, recoveryBrake, platform, reviewScope, conventions, profile,
+    isolationFlags, runEnv, recoveryBrake, platform, reviewScope, conventions, profile: gate.profile,
   });
   return Object.freeze({ snapshot, runDir, header, ...gate });
 }

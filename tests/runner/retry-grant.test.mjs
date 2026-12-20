@@ -61,7 +61,7 @@ for (const mismatched of [true, false]) {
       const result = passGate({
         opts: { agent: identity.agent, phase: identity.phase, slug: identity.slug, orderId: 'o', continue: true },
         header: { grant: grant('retry', 'A') }, taskText: 'Repeat the failed pass.',
-        projectRunsRoot: root, repoRoot, beforeWait: () => assert.fail('must not wait'),
+        projectRunsRoot: root, repoRoot, runEnv: { models: {} }, beforeWait: () => assert.fail('must not wait'),
       });
       if (mismatched) {
         await assert.rejects(result, (error) => {

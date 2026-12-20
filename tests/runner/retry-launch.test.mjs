@@ -58,7 +58,7 @@ function taskInput(tree, grant, options) {
     grant, task: TASK,
   }));
   assert.deepEqual(header.problems, []);
-  return { header, taskText: header.body.trim(), opts: {
+  return { header, taskText: header.body.trim(), runEnv: { models: {} }, opts: {
     agent: opts.agent, phase: header.fields.phase, slug: header.fields.slug,
     orderId: header.fields['order id'], continue: Boolean(header.grant),
   } };

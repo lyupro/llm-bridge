@@ -82,8 +82,11 @@ export const GUIDANCE_FRAGMENTS = Object.freeze({
     + 'moves scope to advise.',
   retry: '`retry:` starts a fresh thread with the submitted body and current settings. Keep the failed pass’s '
     + 'order id, agent and phase. Use it for the last run in the chain after a finished FAIL or CAPACITY with '
-    + 'the worker stopped. A CAPACITY retry that also ends CAPACITY bars another retry. The current gate refuses '
-    + 'retry after capacity-then-silence. Wait and submit a new order later.\n\n'
+    + 'the worker stopped. Two consecutive overloads in the same order bar another retry. An overload is CAPACITY '
+    + 'or a FAIL with capacity-then-silence. The gate checks only the named run’s retry predecessor. If that '
+    + 'run is recorded but its verdict cannot be read, submit a new order. After capacity-then-silence, '
+    + 'pin a model for this role (/llm-bridge:model) that differs from the recorded model and present the same '
+    + 'retry grant again. If the failed model is unknown, wait and submit a new order later.\n\n'
     + 'Resend the original arbitration brief. For advisor, resend the original order with the same question, '
     + 'options, paths and `decisions:` (the rendered task is in `task-original.md`). Advise retains its '
     + 'original scope base. A changed question needs a new scope pass.',

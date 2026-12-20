@@ -331,12 +331,13 @@ once under that grant. The named run must be the last of its chain, have a finis
 worker proven dead, and match the order id, agent, and phase. The new run records `retry_of` and
 does not spend another continuation of the order; an `advise` retry carries the original `OK`
 scope. Its reply shows `Attempt: N of this pass — retry of <run>`. A saved non-OK reply returned by
-attach ends with ready grant lines; refusals that encounter a failed last run with an order id
-include a ready `retry:` line. For a CAPACITY last run, only capacity guidance is returned, with
-no ready `continue:` or `retry:` line. If the named CAPACITY run's own `retry_of` predecessor also
-ended CAPACITY, rule `retry-grant-usable` refuses for free as `capacity-repeated`; repeat later
-under a new order id. A capacity retry starts fresh with the role's current model: wait or change
-it with `/llm-bridge:model` first; a second CAPACITY of the same order goes to the next executor.
+attach ends with grant guidance. An ordinary failure with an order id can carry a ready `retry:`
+line. After a first CAPACITY, wait or change the role's model with `/llm-bridge:model` and grant
+retry. After a capacity-then-silence FAIL, the next pass must order a different known model
+from the one recorded for the failed pass. The gate checks the immediate retry predecessor for
+either overload outcome. Two consecutive overloads of the same order bar another retry.
+A recorded predecessor without a readable verdict also bars retry. Use a new order id after
+either refusal.
 Details and all refusals are in
 [run-lifecycle.md](run-lifecycle.md).
 

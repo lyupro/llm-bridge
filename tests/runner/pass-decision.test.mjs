@@ -52,7 +52,7 @@ function fixture(t, agent = 'codex-scout') {
     return dir;
   }
 
-  return { input: { opts, taskText: body, header: {}, projectRunsRoot, repoRoot }, run };
+  return { input: { opts, taskText: body, header: {}, projectRunsRoot, repoRoot, runEnv: { models: {} } }, run };
 }
 
 function refusalError(decision, action, exitCode) {
@@ -109,6 +109,21 @@ for (const [verdict, repair] of [
   });
 }
 
+test('OW-074 D3: arbitration offers retry repair only when its profile proves a model change', async (t) => {
+  const { input, run } = fixture(t, 'codex-arbiter');
+  run('FAIL', { meta: { profile: { model: 'recorded-model' }, stop_fact: { kind: 'capacity-then-silence', version: 1 } } });
+  for (const model of ['recorded-model', 'different-model']) {
+    let reads = 0;
+    const decision = await passDecision({
+      ...input, attachAt: () => null,
+      runEnv: { get models() { reads++; return { arbiter: { model } }; } },
+    });
+    refusalError(decision, 'grant-decision', EXIT.USAGE);
+    assert.equal(decision.refusal.text.includes('use `retry:` naming A'), model === 'different-model');
+    assert.equal(reads, 1);
+  }
+});
+
 test('a stopped arbitration with frozen inputs offers resume and accepts a plain note', async (t) => {
   const { input, run } = fixture(t, 'codex-arbiter');
   const startedAt = '2026-10-03T18:00:00.000Z';
@@ -151,8 +166,10 @@ test('a stopped arbitration with frozen inputs offers resume and accepts a plain
   const resumed = await passDecision({
     ...repeat, taskText: resumeNote, opts: { ...input.opts, continue: true },
     header: { grant: { kind: 'resume', run: 'A', reason: resumeNote } },
+    runEnv: { get models() { assert.fail('a resume uses the frozen profile'); } },
   });
   assert.equal(resumed.resumedFrom, 'A', resumed.refusal?.text);
+  assert.equal(Object.hasOwn(resumed, 'profile'), false);
   assert.equal(resumed.resumeInputs.files['task-original.md'], arbiterBrief);
 });
 

@@ -20,6 +20,7 @@ import { AGENTS } from '../agents.mjs';
 import { threadFreshnessGap } from './thread-freshness.mjs';
 import { automaticSuccessorOf, lastRunHints, sameRun } from './continuation-outcome.mjs';
 import { GRANT_POLICY, RECORDED_STATUS, grantPolicyOf, isRecordedStatus, statusDispatch } from './recorded-statuses.mjs';
+import { overloadRetryRefusal } from './retry-admission.mjs';
 export { lastRunHints, readyGrantLines } from './continuation-outcome.mjs';
 export { sameRun } from './continuation-outcome.mjs';
 
@@ -117,22 +118,14 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
 
 const retryAdmission = statusDispatch('retry admission', {
   OK: (refuse) => refuse('ended-ok', {}),
-  // OW-074 D2: the next pass has no proven model identity at grant presentation in C3a.
-  FAIL: (refuse, _runsRootPath, _status, runDir, meta) =>
-    finishedCapacitySilence(runDir, meta) ? refuse('capacity-then-silence', {}) : null,
+  FAIL: overloadRetryRefusal,
   // The public pass gate refuses handed-off orders earlier through handoffRefusal.
   LIMIT: () => null,
   UNAVAILABLE: () => null,
-  CAPACITY: (refuse, runsRootPath, status) => {
-    const previousDirectory = namedRunDirectory(runsRootPath, status?.retry_of);
-    if (previousDirectory && readJson(path.join(previousDirectory, 'meta.json'))?.status === RECORDED_STATUS.CAPACITY) {
-      return refuse('capacity-repeated', {});
-    }
-    return null;
-  },
+  CAPACITY: overloadRetryRefusal,
 });
 
-export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, liveness = workerMayBeAlive) {
+export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, liveness = workerMayBeAlive, nextProfile) {
   const refuse = (violation, values) => [orderRuleMessage('retry-grant-usable', {
     violation, run: grant?.run || 'none', ...values,
   }), orderDiagnosticMessage('run-not-created')].join(' ');
@@ -158,7 +151,7 @@ export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, li
   }
   // Characterized legacy path: a truthy unrecognized verdict has no retry refusal.
   if (!isRecordedStatus(meta.status)) return null;
-  return retryAdmission.get(meta.status)(refuse, runsRootPath, status, runDir, meta);
+  return retryAdmission.get(meta.status)(refuse, runsRootPath, status, runDir, meta, nextProfile);
 }
 
 export function resumeRefusal(runsRootPath, chain, orderId, grant, {

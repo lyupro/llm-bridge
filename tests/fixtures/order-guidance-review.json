@@ -67,7 +67,7 @@
       "order-launch-exclusive": "Launch one run per order id at a time; repeat the same command to attach to that run."
     },
     "fragment:grant-actions": {
-      "ready-grant-line": "Write a ready continue grant with the latest run and the orchestrator's reason, or a retry grant with that failed pass's recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the handoff instead of a grant; without a run there is no ready grant.",
+      "ready-grant-line": "Write a ready continue grant with the latest run and the orchestrator's reason, or a retry grant with that failed pass's recorded reason and order id; after an overload give retry guidance, after LIMIT or UNAVAILABLE name the handoff, and without a run offer no ready grant.",
       "grant-last-run-hint": "Use the latest recorded run and its outcome when repairing a continue or retry header grant."
     },
     "fragment:continue": {
@@ -75,7 +75,7 @@
       "advisor-scope-continuation": "Never continue an advisor scope pass under its own order; repeat failed scope with retry, or start a new order id, which may continue the last run of a handed-off or spent order with the identical scope task."
     },
     "fragment:retry": {
-      "retry-grant-usable": "Grant retry to a bare existing last run of the task chain under its own recorded order id, only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass. After capacity-then-silence, retry requires proof that the next pass will use a different model.",
+      "retry-grant-usable": "Grant retry to a bare existing last run of the task chain under its own recorded order id, only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker has stopped and not after a second consecutive overload (CAPACITY or capacity-then-silence in the same order); retry repeats that pass, while continue grants the next pass. An overload with a recorded retry predecessor needs a readable verdict for that predecessor. After capacity-then-silence, retry requires a known recorded model and a different known launch model.",
       "retry-pass-identity": "Retry the named run with its own agent and phase."
     },
     "fragment:resume": {
@@ -298,7 +298,7 @@
       }
     },
     "src/home/lib/runner/continuation.mjs": {
-      "sha256": "50283c68bbdbc20167c6a7c6cdaf9410317d10028915cafd9908d8c25129f88e",
+      "sha256": "2ac8524469323eebf5d9a8e465c1db249ad990aa9e3da23532235ea2d201bb0b",
       "affects": [
         "fragment:advisor-phases",
         "fragment:order-identity",
@@ -326,8 +326,8 @@
           "reason": "The continuation gate counts started passes for the target order and excludes retries and resumes. It rejects the grant once two counted passes exist."
         },
         "fragment:retry": {
-          "clause": "A CAPACITY retry that also ends CAPACITY bars another retry.",
-          "reason": "Retry admission reads the preceding retry target's verdict and refuses if both it and the named retry ended CAPACITY."
+          "clause": "Two consecutive overloads in the same order bar another retry.",
+          "reason": "After the folder, order and worker checks, continuation dispatches FAIL and CAPACITY to retry-admission, which owns the overload rule."
         },
         "fragment:resume": {
           "clause": "The recorded stop facts must allow resume, the thread must not have advanced",
@@ -336,6 +336,18 @@
         "topic:order-next": {
           "clause": "Two consecutive resume passes with proven absent output block another resume. `unknown` and present output both break\nthe streak.",
           "reason": "Resume admission passes the absence-only streak to the stop blocker check, which refuses at two."
+        }
+      }
+    },
+    "src/home/lib/runner/retry-admission.mjs": {
+      "sha256": "8400125240e6baeaf5dafb96d634e5f6874fbfaa0efdd9c5148a6a473fd324de",
+      "affects": [
+        "fragment:retry"
+      ],
+      "reviews": {
+        "fragment:retry": {
+          "clause": "The gate checks only the named run’s retry predecessor.",
+          "reason": "The policy reads one retry_of link, refuses two overloads of the same order or a predecessor without a readable verdict, and then, for a capacity-then-silence FAIL, admits only a known recorded model that differs from the gate's profile."
         }
       }
     }

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Admit a retry after capacity-then-silence only when the frozen launch profile orders a different
+  known model. Refuse a second consecutive overload in the same order across CAPACITY and
+  capacity-then-silence FAIL, and refuse unreadable retry predecessor evidence (OW-074 D3).
+
 - Capture a recovery worktree snapshot only when launch closes an abandoned run with a baseline in the same worktree (OW-144 D1).
 
 ## [0.10.0] - 2026-12-19

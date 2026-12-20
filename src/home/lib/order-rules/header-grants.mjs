@@ -1,6 +1,7 @@
 /** Plan_79 D4: owns rules for the grant labels of the task header: continue, retry and advice. */
-const capacitySilenceNewOrder = 'Choose another model for this role (/llm-bridge:model) and submit a new order ' +
-  'with a new id, or wait and submit a new order later.';
+const capacitySilenceRetry = 'Choose another model for this role (/llm-bridge:model) and present the same retry: grant again.';
+const capacitySilenceNextStep = 'Choose another model for this role (/llm-bridge:model) and grant retry on a fresh thread, ' +
+  'or wait and submit a new order later.';
 
 export const RULES = Object.freeze({
   'grant-label-exclusive': Object.freeze({
@@ -75,13 +76,17 @@ export const RULES = Object.freeze({
     },
   }),
   'retry-grant-usable': Object.freeze({
-    data: Object.freeze(['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor', 'status']),
+    data: Object.freeze(['violation', 'run', 'runsRoot', 'previousOrder', 'orderId', 'labelName', 'successor', 'status',
+      'failedModel', 'nextModel', 'predecessor']),
     topic: 'order',
     rule: 'Grant retry to a bare existing last run of the task chain under its own recorded order id, ' +
       'only after a finished FAIL or CAPACITY verdict (never after LIMIT or UNAVAILABLE) and after its worker ' +
-      'has stopped and not after a second consecutive CAPACITY; retry repeats that pass, while continue grants the next pass. ' +
-      'After capacity-then-silence, retry requires proof that the next pass will use a different model.',
-    message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, successor, status, hints }) => {
+      'has stopped and not after a second consecutive overload (CAPACITY or capacity-then-silence in the same order); ' +
+      'retry repeats that pass, while continue grants the next pass. ' +
+      'An overload with a recorded retry predecessor needs a readable verdict for that predecessor. ' +
+      'After capacity-then-silence, retry requires a known recorded model and a different known launch model.',
+    message: ({ violation, run, runsRoot, previousOrder, orderId, labelName, successor, status, hints,
+      failedModel, nextModel, predecessor }) => {
       if (violation === 'missing-folder') {
         return `Retry is refused: ${run} is not a bare existing run folder in ${runsRoot}.`;
       }
@@ -104,11 +109,20 @@ export const RULES = Object.freeze({
         return `Retry is refused: run ${run} ended OK. A retry repeats a failed pass; use continue: for the next pass.`;
       }
       if (violation === 'capacity-then-silence') {
-        return `Retry is refused: run ${run} ended with capacity-then-silence. Its model was at capacity, and the bridge ` +
-          `cannot yet prove that the next pass will use a different model. ${capacitySilenceNewOrder}`;
+        // OW-074 D3: retry-admission.mjs alone decides which model is known and hands over null for the rest.
+        const report = `Retry is refused: run ${run} ended with capacity-then-silence ` +
+          `(failed model: ${failedModel ?? 'unknown'}, next model: ${nextModel ?? 'unknown'}).`;
+        if (!failedModel) return `${report} Model-change proof is impossible. Wait and submit a new order later.`;
+        const reason = nextModel ? `The next pass would use ${nextModel} again.` : 'The role has no pinned model.';
+        return `${report} ${reason} ${capacitySilenceRetry}`;
+      }
+      if (violation === 'capacity-evidence-missing') {
+        return `Retry is refused: run ${run} lacks readable overload evidence for predecessor ${predecessor}. ` +
+          'Submit a new order.';
       }
       if (violation === 'capacity-repeated') {
-        return `Retry is refused: run ${run} is the second CAPACITY of this order in a row; ` +
+        return `Retry is refused: run ${run} and its preceding retry target were both stopped by an overloaded model ` +
+          'in this order; ' +
           'hand the order to the next executor, and to repeat it later use a new order id.';
       }
       if (violation === 'handoff') {
@@ -122,8 +136,8 @@ export const RULES = Object.freeze({
     data: Object.freeze(['variant', 'run', 'reason', 'orderId', 'agent', 'labels']),
     topic: 'order',
     rule: 'Write a ready continue grant with the latest run and the orchestrator\'s reason, or a retry grant ' +
-      'with that failed pass\'s recorded reason and order id; after LIMIT or UNAVAILABLE the ready line names the ' +
-      'handoff instead of a grant; without a run there is no ready grant.',
+      'with that failed pass\'s recorded reason and order id; after an overload give retry guidance, after LIMIT ' +
+      'or UNAVAILABLE name the handoff, and without a run offer no ready grant.',
     message: ({ variant, run, reason, orderId, agent, labels }) => {
       if (variant === 'none') {
         return labels
@@ -133,10 +147,10 @@ export const RULES = Object.freeze({
       }
       if (variant === 'capacity') {
         return "Ready grant line: none after CAPACITY: wait or change this role's model, " +
-          `then grant retry for ${run} once under order ${orderId}; a second CAPACITY goes to the next executor.`;
+          `then grant retry for ${run} once under order ${orderId}; a second consecutive overload goes to the next executor.`;
       }
       if (variant === 'capacity-then-silence') {
-        return 'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.';
+        return `Ready grant line: none after capacity-then-silence. ${capacitySilenceNextStep}`;
       }
       if (variant === 'handoff-limit') {
         return 'Ready grant line: none after LIMIT: hand this order to the next executor; ' +
@@ -220,7 +234,7 @@ export const RULES = Object.freeze({
       }
       if (violation === 'not-eligible') {
         const nextStep = blockers.includes('capacity-then-silence')
-          ? capacitySilenceNewOrder : 'A retry: grant repeats it on a fresh thread.';
+          ? capacitySilenceNextStep : 'A retry: grant repeats it on a fresh thread.';
         return `Resume is refused: run ${run} cannot be resumed: ${blockers.join(', ')}. ` +
           nextStep;
       }

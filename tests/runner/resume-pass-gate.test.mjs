@@ -85,7 +85,7 @@ async function gate(tree, kind, name, options = {}, taskText = TASK) {
   process.env.CODEX_HOME = tree.codexHome;
   try {
     return await passGate({
-      ...tree, opts: { ...tree.opts, ...options }, taskText,
+      ...tree, opts: { ...tree.opts, ...options }, taskText, runEnv: { models: {} },
       header: { grant: { kind, run: name, reason: REASON } },
     });
   } finally {

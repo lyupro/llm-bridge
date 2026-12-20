@@ -138,7 +138,7 @@ const deadEnds = [
   { name: 'spent continuation', first: 'OK', last: 'OK', provenance: { continued_from: FIRST },
     grants: ['continue'], action: 'grant-decision', reason: /already spent its allowed continuation/ },
   { name: 'second CAPACITY', first: 'CAPACITY', last: 'CAPACITY', provenance: { retry_of: FIRST },
-    grants: ['retry'], action: 'grant-decision', reason: /second CAPACITY/ },
+    grants: ['retry'], action: 'grant-decision', reason: /both stopped by an overloaded model/u },
   { name: 'LIMIT', last: 'LIMIT', grants: ['continue', 'retry'], action: 'limit',
     reason: /ended LIMIT.*was handed off/, checkChangedTask: true },
   { name: 'UNAVAILABLE', last: 'UNAVAILABLE', grants: ['continue', 'retry'], action: 'unavailable',

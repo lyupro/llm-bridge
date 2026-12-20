@@ -36,7 +36,8 @@ const repairMessages = [
   ['ready-grant-line', { variant: 'unrecognized', run: 'B' },
     'Ready grant line: none (run B has no recognized verdict).'],
   ['ready-grant-line', { variant: 'capacity-then-silence' },
-    'Ready grant line: none after capacity-then-silence. Same-model continuation is blocked, even after waiting.'],
+    'Ready grant line: none after capacity-then-silence. Choose another model for this role (/llm-bridge:model) ' +
+      'and grant retry on a fresh thread, or wait and submit a new order later.'],
   ['ready-grant-line', { variant: 'none', agent: 'codex-arbiter', labels: ['`continue:`'] },
     'Ready grant line: none (codex-arbiter does not accept `continue:` as a grant label). A new order id starts a new pass.'],
 ];
@@ -95,10 +96,16 @@ const retryMessages = [
   ['ended-ok', { run: 'B' },
     'Retry is refused: run B ended OK. A retry repeats a failed pass; use continue: for the next pass.'],
   ['capacity-then-silence', { run: 'B' },
-    'Retry is refused: run B ended with capacity-then-silence. Its model was at capacity, and the bridge ' +
-      'cannot yet prove that the next pass will use a different model. ' +
-      'Choose another model for this role (/llm-bridge:model) and submit a new order with a new id, ' +
-      'or wait and submit a new order later.'],
+    'Retry is refused: run B ended with capacity-then-silence (failed model: unknown, next model: unknown). ' +
+      'Model-change proof is impossible. Wait and submit a new order later.'],
+  ['capacity-then-silence', { run: 'B', failedModel: 'same', nextModel: 'same' },
+    'Retry is refused: run B ended with capacity-then-silence (failed model: same, next model: same). ' +
+      'The next pass would use same again. ' +
+      'Choose another model for this role (/llm-bridge:model) and present the same retry: grant again.'],
+  ['capacity-then-silence', { run: 'B', failedModel: 'same', nextModel: null },
+    'Retry is refused: run B ended with capacity-then-silence (failed model: same, next model: unknown). ' +
+      'The role has no pinned model. ' +
+      'Choose another model for this role (/llm-bridge:model) and present the same retry: grant again.'],
 ];
 const resumeMessages = [
   ['missing-folder', { run: 'missing', runsRoot: 'C:/runs' },
@@ -122,7 +129,7 @@ const resumeMessages = [
       'A retry: grant repeats it on a fresh thread.'],
   ['not-eligible', { run: 'B', blockers: ['capacity-then-silence', 'thread-unavailable'] },
     'Resume is refused: run B cannot be resumed: capacity-then-silence, thread-unavailable. ' +
-      'Choose another model for this role (/llm-bridge:model) and submit a new order with a new id, ' +
+      'Choose another model for this role (/llm-bridge:model) and grant retry on a fresh thread, ' +
       'or wait and submit a new order later.'],
   ['inputs-unusable', { run: 'B', reasons: ['artifact-missing:schema.json', 'profile-missing'] },
     'Resume is refused: run B cannot be replayed: artifact-missing:schema.json, profile-missing. ' +

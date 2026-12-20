@@ -446,12 +446,16 @@ older records with no situation assessment.
 ```text
 CAPACITY — selected model is at capacity; work not completed
 Signal: <transport reason>
-Action: <wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor> (llm-bridge guidance order-next)
+Action: <retry guidance for the overloaded role> (llm-bridge guidance order-next)
 Worktree: <unfinished changes or unknown; builds only>
 Model: <recorded model profile>
 Log: <run log link>
 ```
 
-`retry:` starts a fresh run using the role's current model; `resume:` reuses the old model and is
-refused for a CAPACITY run. A second consecutive capacity retry is refused as `capacity-repeated`;
-repeating later requires a new order id. Preserve the verdict and artifacts.
+`retry:` starts a fresh run using the role's current profile. A CAPACITY or capacity-then-silence
+run cannot be resumed. A first CAPACITY can be retried without model proof. After a
+capacity-then-silence FAIL, the failed run must have a known recorded model and the retry must
+order a different known model. Two consecutive overloads in the same order are refused as
+`capacity-repeated`, whether the verdicts were CAPACITY or capacity-then-silence FAIL. A missing
+or unreadable recorded retry predecessor is refused as `capacity-evidence-missing`. Both refusals
+require a new order id to repeat later. Preserve the verdict and artifacts.

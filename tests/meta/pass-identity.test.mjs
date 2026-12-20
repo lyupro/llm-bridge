@@ -62,7 +62,7 @@ split: Each caller needs its own decision.
   const decision = await passDecision({
     opts: { agent: arbiter, slug: CHAIN_SLUG, orderId: 'Arbitrate-1', continue: false },
     taskText, header: {}, projectRunsRoot, repoRoot,
-    attachAt,
+    attachAt, runEnv: { models: {} },
   });
   assert.equal(decision.refusal, undefined);
   assert.deepEqual(decision.chain, []);

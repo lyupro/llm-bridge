@@ -11,6 +11,7 @@ import { renderConventions } from '../../src/home/lib/runner/conventions.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { buildLaunchSnapshot } from '../../src/home/lib/runner/launch-snapshot.mjs';
+import { passDecision } from '../../src/home/lib/runner/pass-gate.mjs';
 import { prepareLaunch } from '../../src/home/lib/runner/prepare-launch.mjs';
 import { preflightRefusal, runPhaseDecision } from '../../src/home/lib/runner/preflight.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
@@ -185,6 +186,36 @@ test('refuses configured model families until OW-094 B5', () => withTempTree('pr
     action: 'usage', exit: EXIT.USAGE,
   });
   assert.equal(fs.existsSync(input.resolution.root), false);
+}));
+
+test('OW-074 D3: preparation returns the same model-proof refusal as the pass gate', () => withTempTree('prepare-retry-', async (dir) => {
+  const name = '2026-02-02_040506_prepare-launch';
+  const input = fixture(dir, { fields: [`retry: ${name} — switched models`] });
+  input.runEnv.models.scout = { model: 'recorded-model' };
+  const repoRoot = execFileSync('git', ['-C', input.cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  const projectRunsRoot = resolveProjectRunsDir(input.resolution.root, repoRoot, { create: false }).dir;
+  const runDir = path.join(projectRunsRoot, name);
+  fs.mkdirSync(runDir, { recursive: true });
+  const files = {
+    'status.json': JSON.stringify({
+      repo: repoRoot, slug: SLUG, agent: 'codex-scout', phase: 'default', order_id: SLUG, state: 'finished',
+    }),
+    'meta.json': JSON.stringify({
+      status: 'FAIL', stop_fact: { kind: 'capacity-then-silence', version: 1 }, profile: { model: 'recorded-model' },
+    }),
+  };
+  for (const [file, body] of Object.entries(files)) fs.writeFileSync(path.join(runDir, file), body, 'utf8');
+  const header = input.document.parsed;
+  const opts = { ...input.opts, 'task-file': path.join(input.cwd, input.opts['task-file']) };
+  const { task: taskText, settled } = settleTaskDocument({ opts, document: { ...input.document.taskDocument, header } });
+  const decision = await passDecision({
+    opts: { ...opts, ...settled, phase: 'default' }, taskText, header,
+    projectRunsRoot, repoRoot, runEnv: input.runEnv, attachAt: input.attachAt,
+  });
+  assert.match(decision.refusal?.text, /failed model: recorded-model, next model: recorded-model/u);
+  assertRefusal(await prepareLaunch(input), decision.refusal);
+  assert.deepEqual(fs.readdirSync(projectRunsRoot), [name]);
+  for (const [file, body] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(runDir, file), 'utf8'), body);
 }));
 
 test('keeps effectful launch operations out of preparation', () => {

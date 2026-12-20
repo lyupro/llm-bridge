@@ -9,6 +9,7 @@ export const WATCHED_MODULES = Object.freeze([
   'src/home/lib/meta/arbiter-policy.mjs',
   'src/home/lib/meta/arbiter-task.mjs',
   'src/home/lib/runner/continuation.mjs',
+  'src/home/lib/runner/retry-admission.mjs',
 ]);
 export const REVIEW_TOPICS = Object.freeze(['order-start', 'order-next']);
 

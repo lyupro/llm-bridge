@@ -476,16 +476,23 @@ phase. A missing verdict, a worker that may still be alive, or an `OK` outcome i
 An advisor `advise` retry carries the original `OK` scope, rather than treating the failed advise
 run as a scope result.
 
-If the named CAPACITY run's own `retry_of` predecessor also ended CAPACITY,
-rule `retry-grant-usable` refuses for free as `capacity-repeated`; repeating later requires
-a new order id. A capacity retry starts fresh with the role's current model: wait or change it
-with `/llm-bridge:model` first; a second CAPACITY of the same order goes to the next executor.
+A first CAPACITY can be retried with the role's current profile. After a capacity-then-silence
+FAIL, use `/llm-bridge:model` to choose a different known model for the same role and present
+the same retry grant again. The gate compares the model recorded in `meta.json` with the model
+in the frozen profile it will launch. A change to effort or speed leaves the model the same.
+If the failed model is unknown, wait and submit a new order later.
+
+For either overload outcome, the gate checks only the named run's recorded `retry_of`
+predecessor. If that predecessor is also an overload in the same order, admission refuses
+as `capacity-repeated`. An ordinary failure or a different order breaks the pair. If the
+predecessor cannot be identified as a different run folder with a readable verdict, admission
+refuses as `capacity-evidence-missing`. Repeating after either refusal requires a new order id.
 
 The new run records the named folder in `status.json#retry_of` and does not count as another
 continuation of the order. Appending it spends the grant; repeating the identical retry command
 attaches to that run instead of starting another one. Its reply includes
-`Attempt: N of this pass — retry of <run>`. Refusals that encounter a failed last run with an order id
-print a ready `retry:` line, and attach appends ready grant lines to a saved non-OK reply.
+`Attempt: N of this pass — retry of <run>`. Refusals that encounter an ordinary failed last run
+with an order id can print a ready `retry:` line. Attach appends grant guidance to a saved non-OK reply.
 For a CAPACITY last run, both return only capacity guidance, with no ready `continue:` or `retry:` line.
 
 ## Resume authorization

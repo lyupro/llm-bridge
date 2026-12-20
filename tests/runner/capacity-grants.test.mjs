@@ -63,7 +63,7 @@ test('capacity ready grants contain only the wait or model-change instruction', 
   const root = fixture(t);
   writeRun(root, 'A', 'CAPACITY', { order_id: ' o ' });
   const expected = "Ready grant line: none after CAPACITY: wait or change this role's model, " +
-    'then grant retry for A once under order o; a second CAPACITY goes to the next executor.';
+    'then grant retry for A once under order o; a second consecutive overload goes to the next executor.';
   assert.equal(orderRuleMessage('ready-grant-line', { variant: 'capacity', run: 'A', orderId: 'o' }), expected);
   for (const reason of [undefined, 'finish the pass', ' ']) {
     const ready = readyGrantLines(root, ['A'], identity.agent, reason);
@@ -92,12 +92,12 @@ test('a second consecutive capacity refuses retry before creating a run', (t) =>
   const root = fixture(t);
   writeRun(root, 'A', 'CAPACITY');
   writeRun(root, 'B', 'CAPACITY', { retry_of: 'A' });
-  const expected = 'Retry is refused: run B is the second CAPACITY of this order in a row; ' +
+  const expected = 'Retry is refused: run B and its preceding retry target were both stopped by an overloaded model in this order; ' +
     'hand the order to the next executor, and to repeat it later use a new order id.';
   assert.equal(orderRuleMessage('retry-grant-usable', { violation: 'capacity-repeated', run: 'B' }), expected);
   const refusal = retryRefusal(root, ['A', 'B'], true, 'o', grant('B'), () => false);
   assert.equal(refusal, expected + suffix);
-  assert.match(refusal, /second CAPACITY/);
+  assert.match(refusal, /both stopped by an overloaded model/u);
   assert.deepEqual(fs.readdirSync(root).sort(), ['A', 'B']);
 });
 

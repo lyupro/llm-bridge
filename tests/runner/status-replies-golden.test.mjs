@@ -81,7 +81,7 @@ const cases = [
       + 'Worktree: no new changes\n'
       + 'Log: llm-bridge read <run>\n',
     grant: "Ready grant line: none after CAPACITY: wait or change this role's model, "
-      + 'then grant retry for 2026-08-04_090000_async-start once under order order-1; a second CAPACITY goes to the next executor.\n',
+      + 'then grant retry for 2026-08-04_090000_async-start once under order order-1; a second consecutive overload goes to the next executor.\n',
   },
 ];
 

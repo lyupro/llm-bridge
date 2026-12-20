@@ -11,6 +11,7 @@ import path from 'node:path';
 import { chainRuns, startedRuns, taskFingerprint, readJson } from '../write-meta.mjs';
 import { die } from './args.mjs';
 import { EXIT } from './exit-codes.mjs';
+import { runProfile } from './codex-args.mjs';
 import { attach } from './attach.mjs';
 import { readResumeInputs } from './resume-inputs.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
@@ -29,7 +30,7 @@ import { GRANT_POLICY, RECORDED_STATUS, grantPolicyOf, isRecordedStatus } from '
 const phaseOf = (value) => String(value ?? '').trim() || 'default';
 const sameRetryPass = (status, opts) => status.agent === opts.agent && phaseOf(status.phase) === phaseOf(opts.phase);
 
-function arbitrationRepairLabels(runsRoot, startedChain, opts, run) {
+function arbitrationRepairLabels(runsRoot, startedChain, opts, run, profile) {
   const runDir = path.join(runsRoot, run);
   const verdict = readJson(path.join(runDir, 'meta.json'))?.status;
   if (!isRecordedStatus(verdict) || verdict === RECORDED_STATUS.OK || grantPolicyOf(verdict) === GRANT_POLICY.HANDOFF) {
@@ -41,7 +42,7 @@ function arbitrationRepairLabels(runsRoot, startedChain, opts, run) {
   const status = readJson(path.join(runDir, 'status.json'));
   if (!status) return repairs;
   if (labels.some(({ label }) => label === 'retry') && sameRetryPass(status, opts) &&
-      !retryRefusal(runsRoot, startedChain, true, opts.orderId, grant)) {
+      !retryRefusal(runsRoot, startedChain, true, opts.orderId, grant, undefined, profile)) {
     repairs.push(orderInputName('retry'));
   }
   // OW-114 S2b1: a resume reuses the named run's inputs and takes a separate note.
@@ -53,9 +54,16 @@ function arbitrationRepairLabels(runsRoot, startedChain, opts, run) {
   return repairs;
 }
 
-export async function passGate({ opts, taskText, header, projectRunsRoot, repoRoot, beforeWait }) {
+function freshProfile(opts, runEnv) {
+  const { models: requestedModels, ...profileOpts } = opts;
+  const models = requestedModels || runEnv?.models;
+  if (!models) throw new TypeError('The pass gate requires a model map for a fresh launch.');
+  return Object.freeze(runProfile({ ...profileOpts, models }));
+}
+
+export async function passGate({ opts, taskText, header, projectRunsRoot, repoRoot, runEnv, beforeWait }) {
   const decision = await passDecision({
-    opts, taskText, header, projectRunsRoot, repoRoot,
+    opts, taskText, header, projectRunsRoot, repoRoot, runEnv,
     attachAt: (target) => attach({ ...target, beforeWait }),
   });
   const { refusal } = decision;
@@ -63,7 +71,7 @@ export async function passGate({ opts, taskText, header, projectRunsRoot, repoRo
   return decision;
 }
 
-export async function passDecision({ opts, taskText, header, projectRunsRoot, repoRoot, attachAt }) {
+export async function passDecision({ opts, taskText, header, projectRunsRoot, repoRoot, runEnv, attachAt }) {
   // A second pass at the same task is a real need — after a timeout or a LIMIT the work has
   // to be finished — so it is allowed and made visible rather than forbidden. What is
   // forbidden is repeating by accident: the orchestrator saw the previous reply, the runner
@@ -91,6 +99,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
   const retryOf = grant?.kind === 'retry' ? grant.run : null;
   const resumedFrom = grant?.kind === 'resume' ? grant.run : null;
   let resumeInputs = null;
+  let profile;
   const chain = chainRuns(projectRunsRoot, repoRoot, opts.agent, opts.slug, taskHash, opts.orderId, grant?.run);
   const passIdentity = passIdentityFor(opts.agent);
   if (passIdentity === 'order-id' && grant?.kind !== 'resume') {
@@ -162,7 +171,9 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
     continuationGrant = String(namedStatus.continued_from ?? '').trim()
       ? { run: namedStatus.continued_from, reason: grant.reason } : null;
   } else if (grant?.kind === 'retry') {
-    const retryError = retryRefusal(projectRunsRoot, startedChain, opts.continue, opts.orderId, grant);
+    // OW-074 D3: order the exact profile that proves the retry can change models.
+    profile = freshProfile(opts, runEnv);
+    const retryError = retryRefusal(projectRunsRoot, startedChain, opts.continue, opts.orderId, grant, undefined, profile);
     if (retryError) return { refusal: { text: retryError, action: 'grant-decision', exit: EXIT.USAGE } };
     const namedStatus = readJson(path.join(projectRunsRoot, grant.run, 'status.json'));
     if (!sameRetryPass(namedStatus, opts)) {
@@ -212,7 +223,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
       // OW-114: VaultForge was told to add continue: to its arbiter order, whose schema refuses it.
       values = {
         violation: 'arbitration', orderId: opts.orderId, latest, run: last,
-        repairLabels: arbitrationRepairLabels(projectRunsRoot, startedChain, opts, last),
+        repairLabels: arbitrationRepairLabels(projectRunsRoot, startedChain, opts, last, profile ??= freshProfile(opts, runEnv)),
       };
     } else {
       const lastSlug = String(readJson(path.join(latest, 'status.json'))?.slug || '');
@@ -234,5 +245,7 @@ export async function passDecision({ opts, taskText, header, projectRunsRoot, re
     : { arbiterInput: null };
   if (arbiter.refusal) return arbiter;
   const { arbiterInput } = arbiter;
-  return { taskHash, chain, startedChain, continuationGrant, advisorTask, arbiterInput, retryOf, resumedFrom, resumeInputs };
+  if (!resumedFrom) profile ??= freshProfile(opts, runEnv);
+  return { taskHash, chain, startedChain, continuationGrant, advisorTask, arbiterInput, retryOf, resumedFrom, resumeInputs,
+    ...(resumedFrom ? {} : { profile }) };
 }
