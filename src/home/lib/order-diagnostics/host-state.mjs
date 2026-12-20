@@ -214,6 +214,20 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'host-state',
     message: ({ argument }) => `argument cannot be passed through cmd.exe (contains % or "): ${argument}`,
   }),
+  'personal-mcp-setup': Object.freeze({
+    data: Object.freeze(['unavailable', 'unknownNames', 'unpassableNames']),
+    category: 'host-state',
+    message: ({ unavailable, unknownNames, unpassableNames }) => {
+      if (unavailable) return 'MCP: personal server list unavailable. All personal servers stayed on.';
+      // A server name can itself contain a control character. Keep the reply on one line.
+      const names = (values) => values.map((value) => JSON.stringify(value).replace(/[\x7f-\x9f\u2028\u2029]/g,
+        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)).join(', ');
+      const notes = [];
+      if (unknownNames.length) notes.push(`Names from the order missing in configuration: ${names(unknownNames)}.`);
+      if (unpassableNames.length) notes.push(`Stayed on because their names cannot be passed: ${names(unpassableNames)}.`);
+      return `MCP: ${notes.join(' ')}`;
+    },
+  }),
   'run-worker-start-failure': Object.freeze({
     data: Object.freeze(['message']),
     category: 'host-state',

@@ -21,7 +21,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
   assert.ok(Object.isFrozen(ORDER_RULES));
   assert.ok(Object.isFrozen(ORDER_DIAGNOSTICS));
   assert.deepEqual(Object.keys(ORDER_RULES).sort(), [
-    'effort-value', 'question-kind-marker', 'repository-path', 'decisions-path', 'repository-source', 'run-slug', 'scout-questions', 'verify-line',
+    'effort-value', 'mcp-names', 'question-kind-marker', 'repository-path', 'decisions-path', 'repository-source', 'run-slug', 'scout-questions', 'verify-line',
     'task-body-required', 'task-file-path',
     'order-header-label-shape', 'unknown-header-label', 'duplicate-order-label', 'grant-label-exclusive',
     'advice-value-shape', 'grant-value-shape', 'header-metadata-placement',
@@ -56,7 +56,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
     'project-runs-folder-required',
     'runs-move-record-readable',
     'codex-readiness-unconfirmed', 'codex-unavailable',
-    'codex-availability-detail', 'codex-home-root-refusal',
+    'codex-availability-detail', 'codex-home-root-refusal', 'personal-mcp-setup',
     'codex-unavailable-handoff', 'delivery-origin-conflict', 'stale-runs-root-override', 'runs-move-record-invalid',
     'sandbox-probe-reason',
     'sandbox-refusal-repair',

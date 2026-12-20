@@ -3,6 +3,24 @@
 `write-meta.mjs` reads the artifacts and passes them to `resolveStatus()`. Checks run sequentially;
 the first matching branch determines the status. The order is therefore part of the contract.
 
+An OK arbiter verdict requires verified `report.md` bytes. When the arbiter ran probes, the runner
+first attempts to publish the full blocks in `probes.md`. The report gives one line per probe and
+cites the companion digest. The same verdict write records `report_sha256` and `probes_sha256`.
+On companion failure, the report preserves the full blocks inline and the OK verdict records
+`probes_unavailable` with the stage and reason. A receipt binding or report publication failure
+makes the verdict FAIL.
+
+An OK scout, review or advisor `advise` verdict is based on the structured answer. The runner records
+`answer_sha256` from the exact bytes it parsed. Before writing the verdict, it renders, atomically
+writes and reads back the companion `report.md`. The same verdict write records either `report_sha256`
+or `report_unavailable` alongside the answer digest. If report publication fails, the answer and verdict
+stand. The reply's `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...` row
+still links to the structured answer, and a warning explains why the Markdown cannot be exported.
+The answer is complete, so this adds no retry action. `llm-bridge report reconstruct <absolute run folder> <path>`
+can render eligible answers without an attested report and checks the answer digest when recorded.
+The arbiter requires verified report bytes for OK and records FAIL if report publication fails.
+For a FAIL with a recorded answer, the log row starts with the same `Essence:` command.
+
 ## `resolveStatus()` order
 
 1. **The run was abandoned at startup.** `events.jsonl` exists but contains no events, and the adjacent
@@ -357,6 +375,8 @@ next step. Its texts live only in the `next-action` diagnostic
 (`src/home/lib/order-diagnostics/next-action.mjs`): the producer chooses one variant per cause,
 not a variant derived from the exit code. The dispatcher returns the row verbatim with the rest;
 it is addressed to the orchestrator, never an instruction to the dispatcher.
+When the next step can require a grant or a replacement order, the row ends with
+`(llm-bridge guidance order-next)` and its action remains authoritative.
 
 A result-carrying `FAIL` with `reason_rule: build-encoding-corrupted` selects `fail-build-encoding`
 (OW-089 D1). The edits remain in the tree; do not repeat the order unchanged, since a repeat starts
@@ -426,7 +446,7 @@ older records with no situation assessment.
 ```text
 CAPACITY — selected model is at capacity; work not completed
 Signal: <transport reason>
-Action: <wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor>
+Action: <wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor> (llm-bridge guidance order-next)
 Worktree: <unfinished changes or unknown; builds only>
 Model: <recorded model profile>
 Log: <run log link>

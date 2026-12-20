@@ -1,52 +1,49 @@
-/** Publishes the arbiter report and returns its verified SHA-256 for collection. */
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
+/** Publishes the arbiter evidence files and returns their attestations for the verdict. */
 import path from 'node:path';
-import { writeRunBytesAtomic } from '../atomic-json.mjs';
+import { collectReportProbes, PROBES_FILE, renderArbiterProbesReport, renderProbeSection } from '../runner/arbiter-probes-report.mjs';
 import { renderArbiterReport } from '../runner/arbiter-report.mjs';
 import { bindArbiterProbes } from './arbiter-probe-binding.mjs';
-import { readJson, safeSlice } from './paths.mjs';
+import { readJson } from './paths.mjs';
+import { boundedReportReason, publishReport, REPORT_FILE } from './report-publication.mjs';
 import { streamCaptureFacts } from './stream-capture.mjs';
 
-function publicationFailure(stage, error) {
-  const detail = String(error?.message ?? error).replace(/[\r\n\u2028\u2029]+/g, ' ');
-  const message = `arbiter report ${stage} failed: ${detail}`;
-  return { ok: false, reason: message.length <= 200 ? message : `${safeSlice(message, 197)}...` };
-}
-
 export function publishArbiterReport({ runDir, result }) {
-  let file;
-  let bytes;
-  try {
-    file = path.join(runDir, 'report.md');
-    const status = readJson(path.join(runDir, 'status.json'));
-    const input = readJson(path.join(runDir, 'arbiter-input.json'));
-    if (!input) throw new TypeError('arbiter-input.json is missing or unreadable');
-    // OW-097 D4 binds the report to frozen inputs and the same capture rules as the verdict.
-    const { events, captureComplete } = streamCaptureFacts({ runDir, status });
-    const { receipts, problems } = bindArbiterProbes({ probes: result?.probes, events, captureComplete });
-    if (problems.length) throw new Error(`could not bind probe receipts (${problems[0].key})`);
-    bytes = Buffer.from(renderArbiterReport({
-      run: path.basename(runDir), revision: status.source_revision, task: input.task,
-      evidence: input.evidence, result, receipts,
-    }), 'utf8');
-  } catch (error) {
-    return publicationFailure('render', error);
-  }
-
-  try {
-    writeRunBytesAtomic(file, bytes);
-  } catch (error) {
-    return publicationFailure('write', error);
-  }
-
-  // OW-097 D4 allows an OK verdict to attest only to the bytes actually read back from disk.
-  try {
-    if (bytes.equals(fs.readFileSync(file))) {
-      return { ok: true, sha256: createHash('sha256').update(bytes).digest('hex') };
+  let probesPublication;
+  const publication = publishReport({
+    runDir,
+    name: REPORT_FILE,
+    render() {
+      const status = readJson(path.join(runDir, 'status.json'));
+      const input = readJson(path.join(runDir, 'arbiter-input.json'));
+      if (!input) throw new TypeError('arbiter-input.json is missing or unreadable');
+      // OW-097 D4 binds the report to frozen inputs and the same capture rules as the verdict.
+      const { events, captureComplete } = streamCaptureFacts({ runDir, status });
+      const { receipts, problems } = bindArbiterProbes({ probes: result?.probes, events, captureComplete });
+      if (problems.length) throw new Error(`could not bind probe receipts (${problems[0].key})`);
+      const run = path.basename(runDir);
+      const probes = collectReportProbes(result.probes, receipts);
+      // OW-143 D2 writes raw evidence first so the report can cite verified bytes or preserve them inline.
+      if (probes.length) {
+        probesPublication = publishReport({ runDir, name: PROBES_FILE, render: () => renderArbiterProbesReport(run, probes) });
+      }
+      return renderArbiterReport({
+        run, revision: status.source_revision, task: input.task,
+        evidence: input.evidence, result, receipts,
+      }, renderProbeSection(probes, probesPublication));
+    },
+  });
+  if (publication.ok) {
+    const reportMeta = { report_sha256: publication.sha256 };
+    if (probesPublication?.ok) {
+      reportMeta.probes_sha256 = probesPublication.sha256;
+    } else if (probesPublication) {
+      const { stage, reason } = probesPublication;
+      reportMeta.probes_unavailable = { stage, reason };
     }
-  } catch {
-    // An unreadable target cannot establish a byte match.
+    return { ok: true, reportMeta };
   }
-  return publicationFailure('verification', 'bytes differ');
+  const { stage, reason } = publication;
+  // OW-097 D4 used the same verdict reason for an unreadable target and a byte mismatch.
+  const detail = stage === 'verification' ? 'bytes differ' : reason;
+  return { ok: false, reason: boundedReportReason(`arbiter report ${stage} failed: ${detail}`) };
 }

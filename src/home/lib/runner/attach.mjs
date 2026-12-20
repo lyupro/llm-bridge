@@ -17,6 +17,7 @@ import { orderRuleMessage } from '../order-rules.mjs';
 import { normalizeRepoPath } from './project-dir.mjs';
 import { withActionRow } from './args.mjs';
 import { folderCheckRow, postRunActionVariant } from '../meta/reply.mjs';
+import { reportUnavailableRow, withReportEvidence } from '../meta/report-reply.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
 import { answerMarkedAttempt, hasPendingSettlementRepair, isMarkedAttempt } from './attach-marked.mjs';
@@ -252,7 +253,10 @@ export async function attach({
     const meta = readJsonFile(path.join(runDir, 'meta.json'));
     if (cached && reportRejected(runDir, meta)) return EXIT.FAIL;
     const updatedReply = renderCapacitySilenceReply(runDir, meta?.agent ?? entry.status.agent, meta);
-    console.log(updatedReply ?? (cached ? savedAdviseReply(reply, runDir, entry.status) : reply));
+    const deliveredReply = withReportEvidence(
+      cached ? savedAdviseReply(reply, runDir, entry.status) : reply, runDir, meta?.agent ?? entry.status.agent, meta,
+    );
+    console.log(updatedReply ?? deliveredReply);
     for (const line of runnerCrashNoteLines(runDir)) console.log(line);
     const code = exitCodeFor(meta?.status);
     if (followSuccessor) {
@@ -300,11 +304,13 @@ export async function attach({
     const variant = postRunActionVariant(meta);
     // OW-092 D4: the first published meta.json already contains the folder measurement.
     const folderCheck = folderCheckRow(meta.write_refusal?.measurement?.classification);
+    const reportWarning = reportUnavailableRow(meta);
     console.log(
       [
         `${meta.status} — ${meta.reason || 'verdict recorded, worker process response not saved'}`,
         ...(variant ? [orderDiagnosticMessage('next-action', { variant })] : []),
         ...(folderCheck !== null ? [folderCheck] : []),
+        ...(reportWarning !== null ? [reportWarning] : []),
         `Run: ${runDir}`,
       ].join('\n'),
     );

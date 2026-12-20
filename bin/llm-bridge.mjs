@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /** Dispatches llm-bridge CLI arguments through the command registry (Plan_71 D1). */
 import { isInvokedDirectly } from '../cli/invoked-directly.mjs';
-import { packageInfo } from '../cli/manifest.mjs';
 import { COMMANDS } from '../cli/command-registry.mjs';
 import { helpRequest, renderCommandHelp } from '../cli/command-help.mjs';
 import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
@@ -39,6 +38,7 @@ export async function main(argv, io = console) {
     return 0;
   }
   if (command === '--version' || command === '-v') {
+    const { packageInfo } = await import('../cli/manifest.mjs');
     io.log((await packageInfo()).version);
     return 0;
   }

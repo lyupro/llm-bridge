@@ -16,10 +16,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SHELL_TOOLS } from '../lib/hook-definitions.mjs';
 import { parseJsonText } from '../lib/json-file.mjs';
-import { splitRunChanges } from '../lib/meta/environment.mjs';
-import { compareSnapshots } from '../lib/meta/snapshot-format.mjs';
-import { outOfScope } from '../lib/meta/verdict.mjs';
-import { git, worktreeSnapshot } from '../lib/runner/git-state.mjs';
 import { runsRoot } from '../lib/runner/runs-root.mjs';
 import { allLiveRuns, normalizePath } from './live-runs.mjs';
 
@@ -64,6 +60,12 @@ const beforeText = readRequired(path.join(dir, 'state-before.txt'));
 const scopeText = readRequired(path.join(dir, 'scope.txt'));
 if (beforeText === null || scopeText === null) pass();
 
+// OW-139 D1: only a live owner's evidence calls for comparing the tree. Let the launcher
+// report a load failure before the advisory checks can turn an error into a silent pass.
+const { compareSnapshots } = await import('../lib/meta/snapshot-format.mjs');
+const { splitRunChanges } = await import('../lib/meta/environment.mjs');
+const { outOfScope } = await import('../lib/meta/verdict.mjs');
+const { git, worktreeSnapshot } = await import('../lib/runner/git-state.mjs');
 let outside;
 try {
   const patterns = scopeText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);

@@ -55,6 +55,16 @@ export async function renderGuidance(text, { topic, configPath, topics }) {
           '| Agent | Required labels | Conditional labels | Optional labels |',
           '| --- | --- | --- | --- |', ...rows,
         ].join('\n'));
+      } else if (name.startsWith('fragment:')) {
+        const { GUIDANCE_FRAGMENTS } = await import('./guidance-fragments.mjs');
+        const id = name.slice('fragment:'.length);
+        if (!Object.hasOwn(GUIDANCE_FRAGMENTS, id)) throw new Error(`unknown guidance fragment "${id}"`);
+        values.set(placeholder, GUIDANCE_FRAGMENTS[id]);
+      } else if (name.startsWith('order-rule:')) {
+        const { ORDER_RULES } = await import('./order-rules.mjs');
+        const key = name.slice('order-rule:'.length);
+        if (!Object.hasOwn(ORDER_RULES, key)) throw new Error(`unknown order rule "${key}"`);
+        values.set(placeholder, ORDER_RULES[key].rule);
       } else if (name.startsWith('order-rules:')) {
         const ruleTopic = name.slice('order-rules:'.length);
         if (ruleTopic !== 'all' && !Object.hasOwn(topics, ruleTopic)) {
@@ -89,11 +99,22 @@ export async function renderGuidance(text, { topic, configPath, topics }) {
       throw renderError(topic, placeholder, error.message);
     }
   }
-  const rendered = text.replace(/\{\{([^{}]*)\}\}/g, (placeholder) => values.get(placeholder));
+  const emitted = new Map();
+  const rendered = text.replace(/\{\{([^{}]*)\}\}/g, (placeholder, name) => {
+    const value = values.get(placeholder);
+    if (value.trim()) emitted.set(name, (emitted.get(name) ?? 0) + 1);
+    return value;
+  });
   const unresolved = rendered.indexOf('{{');
   if (unresolved !== -1) {
     const placeholder = rendered.slice(unresolved).split(/\r?\n/, 1)[0];
     throw renderError(topic, placeholder, 'unresolved placeholder');
+  }
+  if (topic === 'order-start' || topic === 'order-next') {
+    const { ORDER_RULES } = await import('./order-rules.mjs');
+    const { ORDER_RULE_VIEWS, indexOrderRuleViews, checkOrderRuleView } = await import('./order-rule-views.mjs');
+    // Count rendered occurrences so a removed or repeated placeholder cannot silently break a view.
+    checkOrderRuleView(indexOrderRuleViews(ORDER_RULES, ORDER_RULE_VIEWS), topic.slice('order-'.length), emitted);
   }
   return rendered;
 }

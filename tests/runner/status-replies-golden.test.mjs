@@ -30,14 +30,14 @@ const cases = [
       + 'Files: 0 changed · worktree untouched\n'
       + 'Verification: npm test — pass\n'
       + 'Flags: none\n'
-      + 'Report: <run>/report.md · Log: llm-bridge read <run>\n',
+      + 'Essence: llm-bridge report essence <run> · Report: <run>/report.md · Log: llm-bridge read <run>\n',
     grant: '',
   },
   {
     status: 'FAIL', workerExit: 1, exit: 1, stderr: 'panic: failed before result\n', situation: 'evidence-unknown',
     fresh: 'FAIL — panic: failed before result\n'
       + 'Artifacts: events.jsonl 252 B · stderr.log 28 B · result.json empty or missing · exit=1\n'
-      + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself\n'
+      + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)\n'
       + 'Worktree: no new changes\n'
       + 'Situation: evidence-unknown · silence=unknown · threshold=unconfigured · command=unknown\n'
       + 'Continuation: automatic blocked (recovery-policy-missing, writer-role-not-approved, session-evidence-not-observed, command-evidence-unknown, threshold-unconfigured, process-tree-stop-unverified) · grant blocked (writer-role-not-approved, stop-record-missing, session-evidence-not-observed, process-tree-stop-unverified)\n'
@@ -77,7 +77,7 @@ const cases = [
     events: [capacityFailure],
     fresh: 'CAPACITY — selected model is at capacity; work not completed\n'
       + 'Signal: Selected model is at capacity. Please try a different model.\n'
-      + "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor\n"
+      + "Action: wait or change this role's model (/llm-bridge:model), then repeat the same order once with a retry: grant; never resume: this run; a second CAPACITY for the same order goes to the next executor (llm-bridge guidance order-next)\n"
       + 'Worktree: no new changes\n'
       + 'Log: llm-bridge read <run>\n',
     grant: "Ready grant line: none after CAPACITY: wait or change this role's model, "
@@ -176,7 +176,7 @@ test('worker death without meta.json records and prints FAIL', async (t) => {
   assert.deepEqual(result, {
     code: 1,
     stdout: liveReceipt + 'FAIL — run worker process died without recording a verdict\n'
-      + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself\n'
+      + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)\n'
       + 'Log: llm-bridge read <run>\n'
       + 'Any Codex changes remain in the tree — check them with git status\n'
       + 'No recount: the runner cannot finish this verdict later. Inspect <run> and git status by hand before deciding.\n'

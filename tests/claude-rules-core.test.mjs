@@ -20,9 +20,14 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const corePath = path.join(root, 'src', 'claude', 'rules', 'core.md');
 const core = fs.readFileSync(corePath, 'utf8');
 
-test('the rules core requires guidance order before every task file', () => {
-  assert.match(core, /Before every task file, run `llm-bridge guidance order`/);
-  assert.match(core, /File boundary for who chooses `scope`/);
+test('the rules core routes the first order, context refresh and repeats', () => {
+  assert.match(core, /Before the first task file, read `llm-bridge guidance order-start` and follow it/);
+  assert.match(core, /Reuse it while in context/);
+  assert.match(core, /Reread after compaction or a package update/);
+  assert.match(core, /Derive the file boundary anew for each assignment/);
+  assert.match(core, /Read `llm-bridge guidance order-next` before any repeat/);
+  assert.match(core, /Never copy order rules into your own rules files/);
+  assert.match(core, /If guidance fails, stop and show\s+its output to the operator/);
   assert.doesNotMatch(core, /operator vote|smallest complete set of paths/i);
 });
 
@@ -41,6 +46,11 @@ test('the rules core follows the single Action row for every non-OK outcome', ()
 // Plan_80 E4: without this line every session reaches for retry: and rereads the whole task from zero.
 test('the rules core tells retry: from resume:', () => {
   assert.match(core, /`retry:`[^.]*fresh thread[^.]*`resume:`[^.]*own Codex thread/);
+});
+
+// OW-143 D2 makes the bounded answer the first follow-up read.
+test('the rules core sends unresolved replies to essence before the full report', () => {
+  assert.match(core, /^- If the reply leaves a point open, run its `Essence:` command first\. Open the full report only if it stays open\.$/m);
 });
 
 test('the rules core stays under its token ceiling', () => {

@@ -13,8 +13,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { formatSilence, heartbeatAge } from '../lib/heartbeat.mjs';
 import { SHELL_TOOLS, WRITE_TOOLS } from '../lib/hook-definitions.mjs';
-import { runsRoot } from '../lib/runner/runs-root.mjs';
-import { allLiveRuns, normalizePath } from './live-runs.mjs';
 import { shellWriteIntent } from './shell-write-intent.mjs';
 
 const WRITE_TOOL_NAMES = new Set(WRITE_TOOLS);
@@ -52,6 +50,9 @@ if (WRITE_TOOL_NAMES.has(input.tool_name)) {
   rawPaths = intent.paths;
 }
 
+// OW-139 D1: a read-only call needs no run lookup. Import failures belong to the launcher.
+const { runsRoot } = await import('../lib/runner/runs-root.mjs');
+const { allLiveRuns, normalizePath } = await import('./live-runs.mjs');
 let liveRuns;
 try {
   liveRuns = allLiveRuns(runsRoot());

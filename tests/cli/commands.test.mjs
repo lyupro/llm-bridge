@@ -348,7 +348,7 @@ test('global help usage lines are unique', () => {
   // These commands repeat each action's usage at the command level.
   const shared = COMMANDS.filter((entry) => ['settings', 'runs', 'report'].includes(entry.name))
     .flatMap((entry) => entry.usage.map((line) => `  ${line}`));
-  assert.equal(shared.length, 4);
+  assert.equal(shared.length, 5);
   for (const line of shared) {
     assert.equal(usage.filter((candidate) => candidate === line).length, 1, line);
   }

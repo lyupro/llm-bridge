@@ -136,7 +136,7 @@ for (const [classification, variant, folderRow] of [
       orderDiagnosticMessage('next-action', { variant }),
       'Worktree: has unfinished changes (1): src/partial.mjs',
       folderRow,
-      `Log: llm-bridge read ${dir}`,
+      `Essence: llm-bridge report essence ${dir} · Log: llm-bridge read ${dir}`,
     ].join('\n');
     assert.equal(reply, expected);
     assert.equal(renderReply(dir, 'codex-build', recorded), expected);
@@ -152,7 +152,7 @@ test('a legacy stored refusal without a measurement keeps its exact reply', asyn
     `Artifacts: events.jsonl ${recorded.events_bytes} B · stderr.log ${recorded.stderr_bytes} B · result.json filled · exit=9`,
     orderDiagnosticMessage('next-action', { variant: 'fail-build-write-refusal' }),
     'Worktree: has unfinished changes (1): src/partial.mjs',
-    `Log: llm-bridge read ${dir}`,
+    `Essence: llm-bridge report essence ${dir} · Log: llm-bridge read ${dir}`,
   ].join('\n');
 
   assert.equal(renderReply(dir, 'codex-build', { ...recorded, write_refusal: refused }), expected);

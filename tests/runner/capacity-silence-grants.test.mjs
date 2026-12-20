@@ -30,7 +30,7 @@ const newOrder = 'Choose another model for this role (/llm-bridge:model) and sub
 const suffix = ' The run folder was not created; quota was not spent.';
 const action = '\nAction: nothing was started and no quota was spent; the grant does not fit the run it names: ' +
   "read that run's outcome, then call again with the grant or new order id the refusal names; " +
-  'never change the task to get past it';
+  'never change the task to get past it (llm-bridge guidance order-next)';
 
 function setup(t, { meta = {}, status = {}, stream = events } = {}) {
   const projectRunsRoot = fixture(t);

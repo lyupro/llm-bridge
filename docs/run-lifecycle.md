@@ -39,6 +39,7 @@ and the header of that file must carry `order id:` (and full `scope:` for `codex
 `<label>`, and so on) is rejected here, before either the subagent or Codex starts and before quota is
 spent. A real label and scope allow the call to continue.
 A gate refusal ends with the same Action row as the runner's refusal for the same cause.
+An Action row that can lead to writing a grant or a replacement order ends with `(llm-bridge guidance order-next)`.
 
 This is a producer-side check: the agent prompt also receives this list from the same table during
 installation, but the gate protects the caller before control passes to the dispatcher. Only an `allow`
@@ -378,7 +379,7 @@ The gate always parses the task-file header for authorization: a `continue:` gra
 next pass, and a `retry:` grant repeats a failed pass. The dispatcher never adds anything to the
 command. The header consists of consecutive lowercase `label: value` lines in any order at the very
 start of the task. The registry in `src/home/lib/order-schema.mjs` requires `order id:` for all agents,
-`scope:` for build only and `phase:` for advisor only. Optional `scope new:` is build-only;
+`scope:` for build only and `phase:` for advisor only. Optional `scope new:` and `mcp:` are build-only;
 `changeset:` is review-only; `slug:`, `effort:` and `repository:` apply to all agents. Build also
 requires `advice:`. Either grant is conditional for all agents. One initial BOM is ignored;
 no blank line may precede the header. The first blank or other line ends it; separate the header
@@ -650,13 +651,18 @@ pass occurred.”
    For a marked attempt, the worker prepares the verdict with the stop fields in memory after any
    build snapshots, then takes terminal authority by acquiring the gate and re-checking the owner.
    A denial exits without writing terminal records. Under the gate, the worker writes the stop
-   fields, `report.md` when applicable, the verdict, final status, the recovery link or refusal,
+   fields, `probes.md` and `report.md` when applicable, the verdict, final status, the recovery link or refusal,
    and the attempt close. It releases the gate before autocommit and before starting recovery.
    An admitted marked child repeats the sequence under its own gate.
-8. Verdict publication writes the arbiter report when required, writes the verdict to `meta.json`,
+8. For an OK arbiter with probes, verdict publication writes and verifies `probes.md` before
+   publishing `report.md` with its digest. On companion failure, the report keeps the probe blocks
+   inline and meta records `probes_unavailable`. Transport cleanup retains both evidence files,
+   and replay of a finished run preserves them. The runner writes the verdict to `meta.json`,
    then closes `status.json` with `state=finished`. The direct `write-meta.mjs` collector refuses
    marked attempts. The marked close and the recovery reservation accept a held attempt gate
-   and refuse to write if a supplied gate fails validation.
+   and refuse to write if a supplied gate fails validation. A fresh reply with a readable recorded
+   answer uses `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...` on OK,
+   or prefixes the existing log row on FAIL. Cached delivery preserves the saved row format.
 9. A marked attempt's worker records its close, publishes `reply.txt` once, then seals and settles
    only after publication is proven. Proof is a new reply or an identical existing one (OW-098 D20).
    An unmarked attempt keeps the existing reply-only behavior. Close failures preserve the verdict,

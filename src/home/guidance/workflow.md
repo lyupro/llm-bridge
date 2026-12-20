@@ -33,4 +33,11 @@ Record one `advice:` line for each new decision in the owning plan. The runner c
 including `advice:` on build orders. The host alone checks polls, advice timing before a poll, and the
 `advice:` line in the plan.
 
-For mechanics, see `llm-bridge guidance order`, `llm-bridge guidance advisor` and `llm-bridge guidance arbiter`.
+## Writing orders
+
+Before the first task file, read `llm-bridge guidance order-start` and follow it. Reuse it while it is in context.
+Reread it after compaction or a package update. Derive the file boundary anew for each assignment.
+Read `llm-bridge guidance order-next` before any repeat. Never copy order rules into your own rules files.
+If guidance fails, stop and show its output to the operator.
+
+For reference, see `llm-bridge guidance order`, `llm-bridge guidance advisor` and `llm-bridge guidance arbiter`.

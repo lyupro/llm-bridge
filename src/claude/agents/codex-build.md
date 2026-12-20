@@ -147,7 +147,7 @@ Files: 2 changed · src/net/fetch.test.ts, src/net/fetch.ts
 Verification: npm test — pass
 Flags: none
 Model: <model> at medium effort (request)
-Report: <artifact root>\myproject\2026-07-30_1412_retry\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_retry
+Essence: llm-bridge report essence <artifact root>\myproject\2026-07-30_1412_retry · Report: <artifact root>\myproject\2026-07-30_1412_retry\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_retry
 ```
 
 Incorrect — "Codex failed, so I finished it myself," followed by a retelling of the diff.

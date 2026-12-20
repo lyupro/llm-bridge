@@ -117,7 +117,7 @@ const buildHelp = 'order id: plan-13-build-20260804\nscope: src/home/lib/runner/
   'continue: 2026-08-05_092913_plan14-build — LIMIT at step 3, tests unwritten\n' +
   'retry: 2026-10-03_172017_cc-d66-advisor — model at capacity, same pass again\n' +
   'repository: C:/work/llm-bridge\nscope new: src/home/lib/dispatcher-call.mjs,tests/dispatcher-call.test.mjs\n' +
-  'slug: plan-76-parser\neffort: high';
+  'slug: plan-76-parser\neffort: high\nmcp: browser';
 const reviewHelp = 'order id: plan-13-review-20260804\n' +
   'continue: 2026-08-05_092913_plan14-build — LIMIT at step 3, tests unwritten\n' +
   'retry: 2026-10-03_172017_cc-d66-advisor — model at capacity, same pass again\n' +

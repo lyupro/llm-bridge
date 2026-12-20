@@ -1,7 +1,8 @@
+/** Lists data parameters that each registered order message may render. */
 export const expectedData = {
   'task-file-path': ['value'], 'task-body-required': ['channel', 'taskFile'],
   'resume-task-body': ['heading'],
-  'effort-value': ['value'], 'run-slug': ['value'],
+  'effort-value': ['value'], 'mcp-names': [], 'run-slug': ['value'],
   'repository-path': ['violation', 'value', 'segment', 'context', 'label'],
   'decisions-path': ['violation', 'value', 'context', 'label'],
   'repository-source': ['violation', 'taskFile', 'taskFileRoot', 'labelRepo', 'error', 'context', 'label', 'run', 'runRepo',
@@ -88,6 +89,7 @@ export const expectedData = {
   'sandbox-known-failure-deny-read-state-corrupt': ['part', 'file'],
   'scope-pattern-refusal': ['pattern'],
   'cmd-argument-transport': ['argument'],
+  'personal-mcp-setup': ['unavailable', 'unknownNames', 'unpassableNames'],
   'run-worker-start-failure': ['message'],
   'repository-detached-after-abandoned-run': ['run', 'branch'],
   'codex-not-started': [],

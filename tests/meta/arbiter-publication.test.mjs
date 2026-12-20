@@ -10,6 +10,7 @@ import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 const tag = 'ARBITER_PROBE_0123456789abcdef';
 const command = `echo ${tag}`;
 const output = 'café\n';
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const task = {
   trigger: 'review', question: 'Which option?', paths: ['src'],
   options: [{ id: 'A', description: 'Use A' }, { id: 'B', description: 'Use B' }],
@@ -43,13 +44,21 @@ function fixture(t, { revision = 'a'.repeat(40), inputTask = task } = {}) {
     type: 'item.completed',
     item: { id: 'item_1', type: 'command_execution', command, status: 'completed', exit_code: 0, aggregated_output: output },
   })}\n`);
+  const [report, probes] = renderArbiterReport({
+    run: path.basename(runDir), revision, task, evidence, result, receipts,
+  }).split('## Probes\n\n');
+  const raw = Buffer.from(`# Arbiter probes for \`${path.basename(runDir)}\`\n\n${probes}`, 'utf8');
+  const probesSha = digest(raw);
   return {
     runDir,
     file: path.join(runDir, 'report.md'),
     publish: () => publishArbiterReport({ runDir, result }),
-    expected: () => Buffer.from(renderArbiterReport({
-      run: path.basename(runDir), revision, task, evidence, result, receipts,
-    }), 'utf8'),
+    rawFile: path.join(runDir, 'probes.md'),
+    raw,
+    probesSha,
+    expected: () => Buffer.from(`${report}## Probes\n\nRaw probes: \`probes.md\` in the run folder, SHA-256 ${probesSha}. ` +
+      'Export places it beside the report as `<report name>.probes.md`.\n\n' +
+      `- \`${tag}\` — \`Output captured.\`; status \`completed\`, exit code 0.\n`, 'utf8'),
   };
 }
 
@@ -60,8 +69,9 @@ function assertNoTemporary(runDir) {
 test('publishes rendered bytes with bound probe receipts and returns their SHA-256', (t) => {
   const run = fixture(t);
   const expected = run.expected();
-  assert.deepEqual(run.publish(), { ok: true, sha256: createHash('sha256').update(expected).digest('hex') });
+  assert.deepEqual(run.publish(), { ok: true, reportMeta: { report_sha256: digest(expected), probes_sha256: run.probesSha } });
   assert.deepEqual(fs.readFileSync(run.file), expected);
+  assert.deepEqual(fs.readFileSync(run.rawFile), run.raw);
   assertNoTemporary(run.runDir);
 });
 
@@ -108,13 +118,19 @@ test('the stale report remains visible until the complete replacement is renamed
   fs.writeFileSync(run.file, 'stale report', 'utf8');
   const rename = fs.renameSync;
   const replacement = t.mock.method(fs, 'renameSync', (temporary, target) => {
+    if (target === run.rawFile) {
+      assert.equal(fs.readFileSync(run.file, 'utf8'), 'stale report');
+      assert.deepEqual(fs.readFileSync(temporary), run.raw);
+      return rename(temporary, target);
+    }
     assert.equal(target, run.file);
     assert.equal(fs.readFileSync(target, 'utf8'), 'stale report');
+    assert.deepEqual(fs.readFileSync(run.rawFile), run.raw);
     assert.deepEqual(fs.readFileSync(temporary), run.expected());
     return rename(temporary, target);
   });
   assert.equal(run.publish().ok, true);
-  assert.equal(replacement.mock.callCount(), 1);
+  assert.equal(replacement.mock.callCount(), 2);
   assert.deepEqual(fs.readFileSync(run.file), run.expected());
   assertNoTemporary(run.runDir);
 });

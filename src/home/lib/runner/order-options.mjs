@@ -1,7 +1,7 @@
 /** Normalises one order's values into runner options, whatever channel carried them (Plan_63 D5). */
 import { orderRuleMessage } from '../order-rules.mjs';
 import path from 'node:path';
-import { decisionsPathRefusal } from '../order-values.mjs';
+import { decisionsPathRefusal, parseMcpNames } from '../order-values.mjs';
 
 export function orderOptions(agentType, order) {
   const options = { orderId: (order.get('order id') ?? '').trim() };
@@ -21,6 +21,11 @@ export function orderOptions(agentType, order) {
       problems.push({ label: 'effort',
         reason: orderRuleMessage('effort-value', { value: options.effort }) });
     }
+  }
+  if (order.has('mcp')) {
+    const { names, reason } = parseMcpNames(order.get('mcp'));
+    if (reason) problems.push({ label: 'mcp', reason });
+    else options.mcp = names;
   }
   // OW-073: only the task-file repository resolver may choose the target repository.
   options.slug = (order.get('slug') || options.orderId).replace(/[^A-Za-z0-9._-]+/g, '-');

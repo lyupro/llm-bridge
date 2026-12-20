@@ -2,41 +2,11 @@
  * Lists commands and how each is invoked (Plan_71 D1, advice A1: registry-dispatch).
  * model -h refused help and global help omitted its actions (2026-09-29) because
  * dispatch and usage had separate sources. One registry keeps invocation and help together.
+ * OW-139 D1 keeps command implementations behind handlers so help and frequent hooks start cheaply.
  */
 import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
-import { advice } from './advice.mjs';
-import { diagnose, renderDoctor } from './doctor.mjs';
-import { sandboxChecks } from './doctor-sandbox.mjs';
-import { sessionLogCheck } from './doctor-session-log.mjs';
-import { silenceCalibrationCheck } from './doctor-silence-calibration.mjs';
-import { silenceWatchdogShadowCheck } from './doctor-silence-watchdog-shadow.mjs';
-import { recoveryBudgetDriftCheck } from './doctor-recovery-budget-drift.mjs';
-import { recoveryEnablingGatesCheck } from './doctor-recovery-enabling-gates.mjs';
-import { adviseDeadlineCheck } from './doctor-advise-deadline.mjs';
-import { probeContract } from './probe-contract.mjs';
-import { resolveProbeTarget } from './probe-target.mjs';
-import { brandStateDir } from '../src/home/lib/brand-home.mjs';
-import { hook } from './hook.mjs';
-import { guidance } from './guidance.mjs';
-import { resolveHost } from './hosts.mjs';
-import { install } from './install.mjs';
-import { inventoryConfirm } from './inventory-confirm.mjs';
-import { model } from './model.mjs';
-import { projects } from './projects.mjs';
-import { read } from './read.mjs';
-import { handleReport, REPORT_EXPORT_HELP } from './report-export.mjs';
-import { runCodex, runHelp } from './run-launcher.mjs';
-import { runsMove } from './runs-move.mjs';
-import { removeOldStore } from './runs-move-remove.mjs';
-import { runsShow, RUNS_HELP } from './runs-show.mjs';
-import { permissions } from './permissions.mjs';
-import { settingsExport } from './settings-export.mjs';
-import { prune } from './prune.mjs';
-import { stop } from './stop.mjs';
-import { unlock } from './unlock.mjs';
-import { uninstall } from './uninstall.mjs';
-import { purge } from './uninstall-purge.mjs';
-import { update } from './update.mjs';
+import { REPORT_HELP } from './report-help.mjs';
+import { RUNS_HELP } from './runs-help.mjs';
 
 const CLI_NAME = CLI_NAMES[0];
 const SETTINGS_SUMMARY = 'Print the settings.json entries this package writes on this host';
@@ -78,6 +48,8 @@ export const COMMANDS = [
     section: 'public',
     async handler(argv, io) {
       const options = commandOptions('install', argv);
+      const { resolveHost } = await import('./hosts.mjs');
+      const { install } = await import('./install.mjs');
       const host = resolveHost(options);
       const result = await install({ host, dryRun: options.dryRun, force: options.force });
       io.log(result.output);
@@ -91,6 +63,8 @@ export const COMMANDS = [
     section: 'public',
     async handler(argv, io) {
       const options = commandOptions('update', argv);
+      const { resolveHost } = await import('./hosts.mjs');
+      const { update } = await import('./update.mjs');
       const host = resolveHost(options);
       const result = await update({ host, dryRun: options.dryRun, force: options.force });
       io.log(result.output);
@@ -123,6 +97,8 @@ export const COMMANDS = [
         throw new Error(`unknown permissions action "${action}"`);
       }
       const options = commandOptions('permissions', optionArgs);
+      const { resolveHost } = await import('./hosts.mjs');
+      const { permissions } = await import('./permissions.mjs');
       const host = resolveHost(options);
       const result = await permissions({ host, action });
       io.log(result.output);
@@ -156,6 +132,8 @@ ${SETTINGS_SUMMARY}`);
         io.error('The list depends on this host (home and launcher); run this command on the target host.');
         return 1;
       }
+      const { resolveHost } = await import('./hosts.mjs');
+      const { settingsExport } = await import('./settings-export.mjs');
       io.log(await settingsExport({ host: resolveHost(options) }));
       return 0;
     },
@@ -167,10 +145,12 @@ ${SETTINGS_SUMMARY}`);
     section: 'public',
     async handler(argv, io) {
       const options = commandOptions('uninstall', argv);
+      const { resolveHost } = await import('./hosts.mjs');
       const host = resolveHost(options);
-      const result = options.purge
-        ? await purge({ host, dryRun: options.dryRun })
-        : await uninstall({ host, dryRun: options.dryRun });
+      const remove = options.purge
+        ? (await import('./uninstall-purge.mjs')).purge
+        : (await import('./uninstall.mjs')).uninstall;
+      const result = await remove({ host, dryRun: options.dryRun });
       io.log(result.output);
       return result.exitCode;
     },
@@ -183,6 +163,8 @@ ${SETTINGS_SUMMARY}`);
     async handler(argv, io) {
       if (argv[0] !== 'confirm') throw new Error(`unknown inventory action "${argv[0] ?? ''}"`);
       const options = commandOptions('inventory', argv.slice(1));
+      const { resolveHost } = await import('./hosts.mjs');
+      const { inventoryConfirm } = await import('./inventory-confirm.mjs');
       const host = resolveHost(options);
       const result = await inventoryConfirm({ host, dryRun: options.dryRun });
       io.log(result.output);
@@ -194,12 +176,17 @@ ${SETTINGS_SUMMARY}`);
     ...RUNS_HELP,
     section: 'public',
     async handler(argv, io) {
-      if (argv[0] === 'show') return runsShow(argv.slice(1), io);
+      if (argv[0] === 'show') {
+        const { runsShow } = await import('./runs-show.mjs');
+        return runsShow(argv.slice(1), io);
+      }
       if (argv[0] !== 'move') throw new Error(`unknown runs action "${argv[0] ?? ''}"`);
       const options = commandOptions('runs', argv.slice(1));
+      const { runsMove } = await import('./runs-move.mjs');
       const result = runsMove({ dryRun: options.dryRun });
       io.log(result.output);
       if (result.exitCode === 0 && result.oldStore) {
+        const { removeOldStore } = await import('./runs-move-remove.mjs');
         const removal = await removeOldStore({ from: result.oldStore, to: result.homeRoot });
         io.log(removal.output);
         return removal.exitCode;
@@ -214,26 +201,8 @@ ${SETTINGS_SUMMARY}`);
     section: 'public',
     async handler(argv, io) {
       const options = commandOptions('doctor', argv);
-      if (options.probeExecutable && !options.probeContract) throw new Error('--probe-executable requires --probe-contract');
-      const host = resolveHost(options);
-      // The probe runs BEFORE the diagnosis so the `hostContract` line below carries the verdict just
-      // measured. Printing the diagnosis first and the measurement after would answer one question
-      // twice in one output, with the older answer on top (Plan_52 D25).
-      let probe = null;
-      if (options.probeContract) {
-        const target = resolveProbeTarget({ stateDir: brandStateDir(host.brandRoot), executable: options.probeExecutable });
-        if (!target.error) io.log(`probe: target ${target.version} at ${target.executable} (${target.source})`);
-        probe = await probeContract({ host, target });
-        io.log(`probe: ${probe.message}`);
-        for (const [name, verdict] of Object.entries(probe.dispatcher ?? {})) {
-          io.log(`probe: ${name} ${verdict.result} — ${verdict.detail}`);
-        }
-      }
-      const result = await diagnose({ host, reconcileCatalog: true, sandbox: sandboxChecks, sessionLog: sessionLogCheck, silenceCalibration: silenceCalibrationCheck, silenceWatchdogShadow: silenceWatchdogShadowCheck, recoveryBudgetDrift: recoveryBudgetDriftCheck, recoveryEnablingGates: recoveryEnablingGatesCheck, adviseDeadline: adviseDeadlineCheck });
-      io.log(renderDoctor(result));
-      // An inconclusive probe wrote nothing and measured nothing; exiting 0 would let a failed
-      // measurement pass silently in a script (Plan_52 D26).
-      return probe && probe.state === 'inconclusive' ? 2 : result.exitCode;
+      const { doctorCommand } = await import('./doctor-command.mjs');
+      return doctorCommand(options, io);
     },
   },
   {
@@ -241,8 +210,12 @@ ${SETTINGS_SUMMARY}`);
     summary: 'Start or attach to a delegated Codex run',
     usage: [`${CLI_NAME} run <runner options> --task-file <path>`],
     section: 'public',
-    help: runHelp,
-    async handler(argv, io) {
+    async help(io) {
+      const { runHelp } = await import('./run-launcher.mjs');
+      return runHelp(io);
+    },
+    async handler(argv) {
+      const { runCodex } = await import('./run-launcher.mjs');
       return runCodex(argv);
     },
   },
@@ -278,6 +251,7 @@ ${SETTINGS_SUMMARY}`);
       },
     },
     async handler(argv, io) {
+      const { model } = await import('./model.mjs');
       const result = await model(argv);
       io.log(result.output);
       return result.exitCode;
@@ -294,7 +268,10 @@ ${SETTINGS_SUMMARY}`);
         usage: [`${CLI_NAME} advice check <value> [--json]`],
       },
     },
-    handler: advice,
+    async handler(argv, io) {
+      const { advice } = await import('./advice.mjs');
+      return advice(argv, io);
+    },
   },
   {
     name: 'projects',
@@ -302,6 +279,7 @@ ${SETTINGS_SUMMARY}`);
     usage: [`${CLI_NAME} projects [<name>] [--json] [--order <id>]`],
     section: 'public',
     async handler(argv, io) {
+      const { projects } = await import('./projects.mjs');
       const result = await projects(argv);
       io.log(result.output);
       return result.exitCode;
@@ -316,6 +294,7 @@ ${SETTINGS_SUMMARY}`);
     ],
     section: 'public',
     async handler(argv, io) {
+      const { prune } = await import('./prune.mjs');
       const result = await prune(argv);
       io.log(result.output);
       return result.exitCode;
@@ -327,6 +306,7 @@ ${SETTINGS_SUMMARY}`);
     usage: [`${CLI_NAME} unlock [<project>|--all]`, `${CLI_NAME} unlock --lifecycle [--clear]`, `${CLI_NAME} unlock --rules [--clear]`],
     section: 'public',
     async handler(argv, io) {
+      const { unlock } = await import('./unlock.mjs');
       const result = await unlock(argv);
       io.log(result.output);
       return result.exitCode;
@@ -338,6 +318,7 @@ ${SETTINGS_SUMMARY}`);
     usage: [`${CLI_NAME} guidance [<topic>]`],
     section: 'public',
     async handler(argv, io) {
+      const { guidance } = await import('./guidance.mjs');
       const result = await guidance(argv);
       if (result.exitCode === 2) io.error(result.output);
       else io.log(result.output);
@@ -354,6 +335,7 @@ ${SETTINGS_SUMMARY}`);
         io.error(`${CLI_NAME} read requires exactly one run folder (full path or bare name).`);
         return 2;
       }
+      const { read } = await import('./read.mjs');
       const result = read({ run: argv[0] });
       io.log(result.output);
       return result.exitCode;
@@ -361,10 +343,14 @@ ${SETTINGS_SUMMARY}`);
   },
   {
     name: 'report',
-    ...REPORT_EXPORT_HELP,
+    ...REPORT_HELP,
+    // The existing destination forms stay at command level. Global help lists every action.
+    usage: [...REPORT_HELP.actions.export.usage, ...REPORT_HELP.actions.reconstruct.usage],
     section: 'public',
-    actions: { export: REPORT_EXPORT_HELP },
-    handler: handleReport,
+    async handler(argv, io) {
+      const { handleReport } = await import('./report-command.mjs');
+      return handleReport(argv, io);
+    },
   },
   {
     name: 'stop',
@@ -376,6 +362,7 @@ ${SETTINGS_SUMMARY}`);
         io.error(`${CLI_NAME} stop requires exactly one run folder (full path or bare name).`);
         return 2;
       }
+      const { stop } = await import('./stop.mjs');
       const result = await stop({ run: argv[0] });
       io.log(result.output);
       return result.exitCode;
@@ -387,6 +374,14 @@ ${SETTINGS_SUMMARY}`);
     usage: [`${CLI_NAME} hook <name>`],
     section: 'machine',
     async handler(argv, io) {
+      let hook;
+      try {
+        ({ hook } = await import('./hook.mjs'));
+      } catch (error) {
+        // Claude Code reads exit 2 as a guard's refusal. A package half-replaced by npm must not block every command.
+        io.error(`${CLI_NAME} hook: launcher did not load: ${error?.message ?? String(error)}. Run ${CLI_NAME} doctor.`);
+        return 1;
+      }
       return hook(argv, io);
     },
   },

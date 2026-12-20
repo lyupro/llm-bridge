@@ -14,7 +14,6 @@ const rawSinks = new Set([
   'copyFileSync', 'copyFile', 'openSync', 'open', 'createWriteStream',
 ]);
 const allowed = new Map([
-  ['cli/report-export.mjs', 'Creates the OW-097 report copy inside the repository; only reads run records.'],
   ['src/home/lib/run-codex.mjs', 'Appends crash diagnostics to stderr.log; only reads meta.json.'],
   ['src/home/lib/runner/project-dir.mjs', 'Writes the ownership marker .project.json; only reads status.json.'],
   ['src/home/lib/runner/recovery-launch.mjs', 'Copies frozen environment bytes to env.json; only reads run records.'],
@@ -64,6 +63,10 @@ test('status.json and meta.json are published only through writeRunJsonAtomic', 
   const root = fileURLToPath(new URL('../../', import.meta.url));
   assert.equal(allowed.has('src/home/lib/meta/run-state.mjs'), false);
   assert.equal(allowed.has('src/home/lib/write-meta.mjs'), false);
+  // OW-142 D3 shares the destination publisher while keeping both run records read-only in the CLI.
+  for (const module of ['cli/report-export.mjs', 'cli/report-reconstruct.mjs', 'cli/report-destination.mjs']) {
+    assert.equal(allowed.has(module), false, module);
+  }
   assert.deepEqual(checkWriters(moduleSources(root), allowed), []);
 });
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
+import { publishReadOnlyReport } from '../../src/home/lib/meta/report-publication.mjs';
 import { RUN_REGISTRATION_FILE, runRegistrationBytes } from '../../src/home/lib/meta/run-registration-record.mjs';
 import { SETTLEMENT_CLOSE_FILE } from '../../src/home/lib/meta/run-settlement-close.mjs';
 import { writeStatus } from '../../src/home/lib/meta/run-state.mjs';
@@ -70,9 +71,18 @@ function withWorkerFixture(work, { marked = true, childMarked = true, eligible =
       writeJson(dir, AGENTS[workerCfg.agent].result, { report_markdown: `${role(dir)} report` });
     }
 
+    const verdictOf = (dir) => dir === parentDir && eligible ? 'LIMIT' : 'OK';
+
     function publish(dir) {
-      const meta = { status: dir === parentDir && eligible ? 'LIMIT' : 'OK', finished_at: finishedAt,
+      const meta = { status: verdictOf(dir), finished_at: finishedAt,
         reason: 'fixture verdict', continuation_eligibility: { automatic: { allowed: eligible } } };
+      if (agent === 'codex-scout' && meta.status === 'OK') {
+        assert.equal(exists(dir, 'report.md'), false);
+        const publication = publishReadOnlyReport({ runDir: dir, agent, result: json(dir, AGENTS[agent].result) });
+        assert.equal(publication.ok, true);
+        meta.report_sha256 = publication.sha256;
+      }
+      assert.equal(read(dir, 'report.md'), `${role(dir)} report\n`);
       writeJson(dir, 'meta.json', meta);
       writeStatus(dir, { state: 'finished', status: meta.status, finished_at: finishedAt });
       return { meta, reply: `${role(dir)} reply` };
@@ -99,7 +109,7 @@ function withWorkerFixture(work, { marked = true, childMarked = true, eligible =
         assertUnpublished(dir);
         assertStopFields(stopFields);
         stopByDir.set(dir, stopFields);
-        return { dir };
+        return { dir, status: verdictOf(dir) };
       },
       async acquireTerminalAuthority({ runDir, credential }) {
         calls.push(`acquire:${role(runDir)}`);
@@ -124,17 +134,16 @@ function withWorkerFixture(work, { marked = true, childMarked = true, eligible =
         const status = json(dir, 'status.json');
         const written = Object.fromEntries(stopKeys.map((key) => [key, status[key]]));
         assert.deepEqual(written, JSON.parse(JSON.stringify(stopByDir.get(dir))));
-        assert.equal(read(dir, 'report.md'), `${role(dir)} report\n`);
         if (publishError) throw publishError;
         return publish(dir);
       },
-      collect(...args) {
-        const [dir] = args;
+      collect(dir, collectedAgent, exit, { writeUnattestedScoutReport }) {
         calls.push(`collect:${role(dir)}`);
-        assert.deepEqual(args, [dir, agent, 0]);
+        assert.equal(collectedAgent, agent);
+        assert.equal(exit, 0);
         assert.equal(held, null);
         assert.equal(json(dir, 'status.json').elapsed_ms, 17);
-        assert.equal(read(dir, 'report.md'), `${role(dir)} report\n`);
+        if (agent === 'codex-scout' && verdictOf(dir) !== 'OK') writeUnattestedScoutReport(dir, agent);
         return publish(dir);
       },
       reserveRecoveryChild({ parentDir: dir, meta, gate }) {
@@ -190,17 +199,18 @@ const parentPreparation = ['admit:parent', 'run:parent', 'prepare:parent', 'acqu
 
 test('a marked pass writes its stop fields, report and verdict under one gate before close and commit', (t) =>
   withWorkerFixture(async ({ parentDir, calls, exits, execute }) => {
-    const writeFile = fs.writeFileSync;
-    t.mock.method(fs, 'writeFileSync', (file, ...args) => {
-      if (file === path.join(parentDir, 'report.md')) {
-        assert.equal(calls.at(-1), 'acquire:parent');
+    const rename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (source, target) => {
+      if (target === path.join(parentDir, 'report.md')) {
+        assert.equal(calls.at(-1), 'publish:parent');
         assert.equal(json(parentDir, 'status.json').elapsed_ms, 17);
+        assert.equal(exists(parentDir, 'meta.json'), false);
         calls.push('report:parent');
       }
-      return writeFile(file, ...args);
+      return rename(source, target);
     });
     await execute();
-    assert.deepEqual(calls, [...parentPreparation, 'report:parent', 'publish:parent', 'close:parent',
+    assert.deepEqual(calls, [...parentPreparation, 'publish:parent', 'report:parent', 'close:parent',
       'release:parent', 'commit:parent', 'exit']);
     assert.deepEqual(exits, [EXIT.OK]);
   }));

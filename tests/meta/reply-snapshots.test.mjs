@@ -35,7 +35,7 @@ test('OK scout reply snapshot', async () => {
     'OK — The reply points the operator at the structured read command so the run can be inspected without guessing artifact paths. The command reads the retained...\n'
     + 'Key finding: no findings listed\n'
     + 'Unresolved: none\n'
-    + 'Report: <run>/report.md · Log: llm-bridge read <run>');
+    + 'Essence: llm-bridge report essence <run> · Report: <run>/report.md · Log: llm-bridge read <run>');
 });
 
 test('OK build reply snapshot', async () => {
@@ -44,7 +44,7 @@ test('OK build reply snapshot', async () => {
     + 'Files: 0 changed · worktree untouched\n'
     + 'Verification: npm test — pass\n'
     + 'Flags: none\n'
-    + 'Report: <run>/report.md · Log: llm-bridge read <run>');
+    + 'Essence: llm-bridge report essence <run> · Report: <run>/report.md · Log: llm-bridge read <run>');
 });
 
 test('a delivered letter appears on the Environment line, not among the run changed files', async () => {
@@ -85,7 +85,8 @@ test('OK review reply snapshot', async () => {
     'OK — verdict approve\n'
     + 'Findings: critical 0 · high 0 · medium 0 · low 0\n'
     + 'Top: no critical or high findings\n'
-    + 'Report: <run>/review.json · Log: llm-bridge read <run>');
+    + 'Essence: llm-bridge report essence <run> · Report: <run>/review.json · Log: llm-bridge read <run>\n'
+    + 'Report unavailable: the answer is complete. The report file could not be attested and cannot be exported (render: Expected report text to be a string.).');
 });
 
 test('OK advisor scope reply snapshot', async () => {
@@ -94,7 +95,7 @@ test('OK advisor scope reply snapshot', async () => {
   } }, 0, 'OK',
     'OK — scope: sufficient; continue this run with `phase:` advise\n'
     + 'Predicted risks: 0\n'
-    + 'Report: <run>/result.json · Log: llm-bridge read <run>');
+    + 'Essence: llm-bridge report essence <run> · Report: <run>/result.json · Log: llm-bridge read <run>');
 });
 
 test('OK advisor advise reply snapshot', async () => {
@@ -108,7 +109,8 @@ test('OK advisor advise reply snapshot', async () => {
     + 'Rejected: B (Recomputing evidence can change its meaning.)\n'
     + 'Counter: Stored evidence may be incomplete.\n'
     + 'Risks: 0 confirmed · 0 refuted · open questions 0 · confidence high\n'
-    + 'Report: <run>/result.json · Log: llm-bridge read <run>');
+    + 'Essence: llm-bridge report essence <run> · Report: <run>/result.json · Log: llm-bridge read <run>\n'
+    + 'Report unavailable: the answer is complete. The report file could not be attested and cannot be exported (render: Expected a report list to be an array.).');
 });
 
 test('LIMIT reply snapshot', async () => {
@@ -135,16 +137,16 @@ test('FAIL with a usable result reply snapshot', async () => {
   await snapshot('codex-build', { result: buildResult([], { verify_passed: false }) }, 0, 'FAIL',
     'FAIL — verification “npm test” failed; changes remain in the tree\n'
     + 'Artifacts: events.jsonl 252 B · stderr.log 0 B · result.json filled · exit=0\n'
-    + 'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant\n'
+    + 'Action: the run returned a result that did not pass; read the report and git status before deciding; a repeat of this pass needs your retry: grant, the next pass your continue: grant (llm-bridge guidance order-next)\n'
     + 'Worktree: no new changes\n'
-    + 'Log: llm-bridge read <run>');
+    + 'Essence: llm-bridge report essence <run> · Log: llm-bridge read <run>');
 });
 
 test('FAIL without a result reply snapshot', async () => {
   await snapshot('codex-build', { stderr: 'panic: failed before result\n' }, 1, 'FAIL',
     'FAIL — panic: failed before result\n'
     + 'Artifacts: events.jsonl 252 B · stderr.log 28 B · result.json empty or missing · exit=1\n'
-    + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself\n'
+    + 'Action: the run left no usable result; read the log and git status before deciding; repeat only through a grant this reply offers or the operator approves, never take over the task yourself (llm-bridge guidance order-next)\n'
     + 'Worktree: no new changes\n'
     + 'Situation: evidence-unknown · silence=unknown · threshold=unconfigured · command=unknown\n'
     + 'Continuation: automatic blocked (recovery-policy-missing, writer-role-not-approved, session-evidence-not-observed, command-evidence-unknown, threshold-unconfigured, process-tree-stop-unverified) · grant blocked (writer-role-not-approved, stop-record-missing, session-evidence-not-observed, process-tree-stop-unverified)\n'

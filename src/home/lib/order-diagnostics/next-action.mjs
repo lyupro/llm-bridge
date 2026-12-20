@@ -66,6 +66,30 @@ const NEXT_ACTION_TEXT = Object.freeze({
 
 export const NEXT_ACTION_VARIANTS = Object.freeze(Object.keys(NEXT_ACTION_TEXT));
 
+// OW-143 D3 puts the guidance where the orchestrator needs to write a grant or replacement order.
+const ORDER_NEXT_REFERENCE = ' (llm-bridge guidance order-next)';
+const ORDER_NEXT_VARIANTS = new Set([
+  'capacity',
+  'capacity-then-silence',
+  'fail-result',
+  'fail-scout-web-unmarked',
+  'fail-build-encoding',
+  'fail-build-write-refusal',
+  'fail-build-write-refusal-confirmed',
+  'fail-build-write-refusal-not-confirmed',
+  'fail-build-write-refusal-unmeasured',
+  'fail-output-limit',
+  'fail-no-result',
+  'grant-decision',
+  'advisor-scope-result',
+]);
+
+for (const variant of ORDER_NEXT_VARIANTS) {
+  if (!Object.hasOwn(NEXT_ACTION_TEXT, variant)) {
+    throw new Error(`unknown order-next reference variant: ${variant}`);
+  }
+}
+
 export const DIAGNOSTICS = Object.freeze({
   // Plan_86 D3 keeps the T07 refusal body and its action in the diagnostic registry.
   'codex-home-root-refusal': Object.freeze({
@@ -80,7 +104,8 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'next-action',
     message: ({ variant }) => {
       if (typeof variant === 'string' && Object.hasOwn(NEXT_ACTION_TEXT, variant)) {
-        return NEXT_ACTION_TEXT[variant];
+        const row = NEXT_ACTION_TEXT[variant];
+        return ORDER_NEXT_VARIANTS.has(variant) ? row + ORDER_NEXT_REFERENCE : row;
       }
       throw new Error(`unknown next-action variant: ${variant}`);
     },

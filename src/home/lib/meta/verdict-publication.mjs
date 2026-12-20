@@ -2,20 +2,24 @@
  * Prepares a run's verdict without writing anything and later publishes it in the order the verdict contract requires.
  * OW-098 D24 shares write-free verdict composition with accepted operator stops.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { writeRunJsonAtomic } from '../atomic-json.mjs';
-import { readJsonFileSync } from '../json-file.mjs';
+import { parseJsonBytes, readJsonFileSync } from '../json-file.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { requireHeldAttemptGate } from '../runner/attempt-gate.mjs';
 import { RECORDED_STATUS, isRecordedStatus, recordedStatus, statusDispatch } from '../runner/recorded-statuses.mjs';
 import { publishArbiterReport } from './arbiter-publication.mjs';
 import { consecutiveEmptyResumes } from './empty-resumes.mjs';
 import { splitRunChanges } from './environment.mjs';
+import { withEssenceReference } from './essence-reference.mjs';
 import { readEventsWithPassOutput } from './events.mjs';
 import { readExecutionFact } from './execution-fact.mjs';
 import { withLaunchRows } from './launch-rows.mjs';
 import { changedPaths, readJson, readText, size } from './paths.mjs';
 import { AGENTS, capacityReply, failReply, limitReply, unavailableReply, withProfileRow } from './reply.mjs';
+import { hasReadOnlyReport, publishReadOnlyReport, sha256Of } from './report-publication.mjs';
+import { withReportEvidence } from './report-reply.mjs';
 import { writeStatus } from './run-state.mjs';
 import { assessStop } from './stop-assessment.mjs';
 import { resolveStatus } from './verdict.mjs';
@@ -41,6 +45,22 @@ function readRunnerVersion() {
 
 export const RUNNER_VERSION = readRunnerVersion();
 
+function readAnswer(file) {
+  let answerIsFile = false;
+  try {
+    // OW-143 only links to regular files. Keep this check separate from judging the answer.
+    answerIsFile = fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    // A failed directory entry check must not change the result of reading the answer.
+  }
+  try {
+    const bytes = fs.readFileSync(file);
+    return { bytes, result: parseJsonBytes(file, bytes), answerIsFile };
+  } catch {
+    return { result: null, answerIsFile: false };
+  }
+}
+
 export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefusal, stopFields }) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
@@ -50,7 +70,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   const resultPath = path.join(runDir, cfg.result);
   const eventsBytes = size(eventsPath);
   const stderrBytes = size(stderrPath);
-  const result = readJson(resultPath);
+  const { bytes, result, answerIsFile } = readAnswer(resultPath);
   const resultOk = Boolean(result) && cfg.filled(result);
   const exit = exitCode === undefined || exitCode === null ? null : Number(exitCode);
   const { events, passOutput } = readEventsWithPassOutput(runDir);
@@ -150,8 +170,12 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
     },
   };
 
+  // OW-142 D3 binds an OK verdict to the input it judged, even if the answer changes before publication.
+  const answerSha256 = verdict.status === RECORDED_STATUS.OK && hasReadOnlyReport(agent, leadingMeta.phase)
+    ? sha256Of(bytes) : undefined;
   return Object.freeze({
-    runDir, agent, result, exit, leadingMeta, trailingMeta,
+    runDir, agent, result, answerIsFile, exit, leadingMeta, trailingMeta,
+    answerSha256,
     status: verdict.status, reason: verdict.reason, rule: verdict.rule,
     agentWrites: cfg.writes,
     turnFailed: events.turn_failed === true,
@@ -159,7 +183,7 @@ export async function prepareVerdict(runDir, agent, exitCode, { measureWriteRefu
   });
 }
 
-export function composeVerdict(prepared, reportSha256) {
+export function composeVerdict(prepared, reportMeta) {
   const { runDir, exit, leadingMeta, trailingMeta, status, reason, rule } = prepared;
   const meta = {
     ...leadingMeta,
@@ -168,7 +192,7 @@ export function composeVerdict(prepared, reportSha256) {
     status,
     reason,
     reason_rule: rule,
-    ...(reportSha256 === undefined ? {} : { report_sha256: reportSha256 }),
+    ...reportMeta,
     ...trailingMeta,
   };
 
@@ -187,30 +211,49 @@ export function composeVerdict(prepared, reportSha256) {
 }
 
 export function publishVerdict(prepared, { gate } = {}) {
-  const { runDir, agent, result } = prepared;
+  const { runDir, agent, result, answerIsFile } = prepared;
   // OW-098 D22 covers the report as well as both verdict records with one gate.
   if (gate !== undefined) requireHeldAttemptGate(runDir, gate);
 
+  if (agent === 'codex-arbiter') {
+    // OW-143 D2 preserves the original attestation on replay, including after transport cleanup.
+    const closed = readJson(path.join(runDir, 'status.json'));
+    if (closed?.state === 'finished') {
+      const meta = readJson(path.join(runDir, 'meta.json'));
+      if (meta?.agent === agent && isRecordedStatus(meta.status) && closed.status === meta.status &&
+          closed.finished_at === meta.finished_at) {
+        return { meta, reply: renderReply(runDir, agent, meta) };
+      }
+    }
+  }
+
   let { status, reason, rule } = prepared;
-  let reportSha256;
+  let reportMeta;
   // OW-097 D4 requires the verified report to exist before an OK meta can attest to its bytes.
   if (agent === 'codex-arbiter' && status === RECORDED_STATUS.OK) {
     const publication = publishArbiterReport({ runDir, result });
     if (publication.ok) {
-      reportSha256 = publication.sha256;
+      reportMeta = publication.reportMeta;
     } else {
       status = RECORDED_STATUS.FAIL;
       reason = publication.reason;
       rule = null;
     }
+  } else if (status === RECORDED_STATUS.OK && hasReadOnlyReport(agent, prepared.leadingMeta.phase)) {
+    const publication = publishReadOnlyReport({ runDir, agent, result });
+    // OW-142 D2 keeps the structured answer authoritative when its companion report fails.
+    reportMeta = publication.ok ? { report_sha256: publication.sha256 }
+      : { report_unavailable: { stage: publication.stage, reason: publication.reason } };
+    reportMeta.answer_sha256 = prepared.answerSha256;
   }
 
-  const meta = composeVerdict({ ...prepared, status, reason, rule }, reportSha256);
+  const meta = composeVerdict({ ...prepared, status, reason, rule }, reportMeta);
   // OW-067 / Plan_81 D2: publish the whole verdict before closing status.json.
   writeRunJsonAtomic(path.join(runDir, 'meta.json'), meta);
   writeStatus(runDir, { state: 'finished', status, finished_at: meta.finished_at });
 
-  return { meta, reply: renderReply(runDir, agent, meta) };
+  // Use the judged answer. If the file changed, report essence checks the recorded digest.
+  return { meta, reply: renderReplyFromAnswer(runDir, agent, meta, result, answerIsFile) };
 }
 
 /**
@@ -220,8 +263,16 @@ export function publishVerdict(prepared, { gate } = {}) {
 export function renderReply(runDir, agent, meta) {
   const cfg = AGENTS[agent];
   if (!cfg) throw new Error(`unknown agent: ${agent} (expected one of ${Object.keys(AGENTS).join(', ')})`);
+  const { bytes, result, answerIsFile } = readAnswer(path.join(runDir, cfg.result));
+  // Re-rendering checks the exact recorded bytes it parsed so the reference agrees with report essence.
+  const canReferenceAnswer = answerIsFile &&
+    (!Object.hasOwn(meta, 'answer_sha256') || sha256Of(bytes) === meta.answer_sha256);
+  return renderReplyFromAnswer(runDir, agent, meta, result, canReferenceAnswer);
+}
+
+function renderReplyFromAnswer(runDir, agent, meta, result, canReferenceAnswer) {
+  const cfg = AGENTS[agent];
   const resultPath = path.join(runDir, cfg.result);
-  const result = readJson(resultPath);
   const status = meta.status;
   // OW-075 A5: a new status must never silently inherit FAIL's reply or next action.
   if (!isRecordedStatus(status)) {
@@ -245,5 +296,6 @@ export function renderReply(runDir, agent, meta) {
       meta,
     );
 
-  return reply.join('\n');
+  const rows = withEssenceReference(reply, runDir, meta, canReferenceAnswer ? result : null);
+  return withReportEvidence(rows.join('\n'), runDir, agent, meta);
 }

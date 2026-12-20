@@ -55,15 +55,25 @@ for (const [name, questions, hasWeb] of orders) {
   });
 }
 
-// OW-084 W4: non-web orders must retain their pre-change prompt bytes. Normalize only
-// the configured answer language so this regression guard is independent of host settings.
+const essenceLead = '- On the first line of every answers[].answer, state the direct conclusion after "Conclusion:" or\n'
+  + '  state what is uncertain after "Uncertain:". Put the reasoning on the following lines.\n';
+
+test('scout instructions mark each answer lead for essence before the reasoning', () => {
+  for (const [, questions] of orders) {
+    const prompt = INSTRUCTIONS[AGENT]({}, undefined, questions);
+    assert.equal(prompt.split(essenceLead).length, 2);
+  }
+});
+
+// OW-084 W4: keep the pre-W4 witness byte for byte outside the intentional OW-143 D2 paragraph.
+// Normalize the configured language so the witness stays independent of host settings.
 for (const [kind, baseline] of [
   [QUESTION_KIND.CODE_REQUIRED, 'cdf817cc89c6476eb04ac2c679fa3a584c09173e5b3eede4b9235416bdefe6a1'],
   [QUESTION_KIND.STARTUP_CONTEXT, '389aaf2b7d533b41665d08c826b4f743d31a2c83c9895c08f4f15539fe2994a3'],
 ]) {
-  test(`${kind} scout prompt is byte-identical to the pre-W4 baseline`, () => {
+  test(`${kind} scout prompt matches the pre-W4 baseline outside the essence paragraph`, () => {
     const prompt = INSTRUCTIONS[AGENT]({}, undefined, [question(kind)]);
-    const normalized = prompt.replace(
+    const normalized = prompt.replace(essenceLead, '').replace(
       /(- Write the answer, report_markdown and every text field of result\.json in )[^\n]+(, whatever language the task is written in\.)/,
       '$1English$2',
     );

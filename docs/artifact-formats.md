@@ -16,6 +16,29 @@ never deleted or written in place, and failure cleanup removes only the writer's
 `status.json` shows the lifecycle; `meta.json` records the final verdict and accounting. On normal completion,
 `meta.json` is written before the final update to `status.json`.
 
+The runner publishes attested `report.md` before an OK arbiter, scout, review or advisor `advise`
+verdict when the file can be verified. Advisor `scope` produces only its structured answer.
+Builds, unsuccessful scouts and accepted operator stops retain best-effort `report_markdown`
+extraction without a verdict hash.
+
+An OK arbiter with probes publishes `probes.md` before `report.md`. The probe file holds the full
+blocks, while the report cites its SHA-256 and summarizes each probe. If the companion fails,
+the full blocks stay inline and the verdict records the failure stage and reason.
+
+`llm-bridge report export <run> <path>` verifies the raw report bytes against the verdict hash
+before creating any project directories. It publishes the verified bytes by linking a flushed
+temporary file beside the requested Markdown path. An identical destination succeeds unchanged.
+A different destination, including a partial copy, is refused immediately.
+With `probes_sha256`, export also verifies `probes.md` and the report's citation of its digest.
+It checks both destinations before publishing `<path>.probes.md` beside `<path>.md`, with
+the report published last. Both artifacts survive transport cleanup.
+
+`llm-bridge report reconstruct <absolute run folder> <path>` renders a fresh Markdown report for
+an OK scout, advisor `advise` or review run with no `report_sha256`. It reads the named run's
+`meta.json`, `status.json` and saved answer, checks `answer_sha256` when recorded, and uses the
+same destination rules as export. The Markdown identifies itself as unattested and states
+whether the answer matched a verdict digest. Older answers without a digest are marked unverified.
+
 ## `status.json`
 
 ### Startup fields
@@ -41,6 +64,7 @@ never deleted or written in place, and failure cleanup removes only the writer's
 | `continues` | Optional name of the first directory in the chain if the run was started with continuation. |
 | `sandbox_probe` | Sandbox evidence used at launch. A live result has `source: "live"` and records `outcome` (`alive`, `inconclusive` or `skipped`), `reason`, and `attempts` — one entry per probe form with `form` (`flagged`, `control`, `version`), `status`, `marker`, `completion`, `ms` and `stderrTail` (at most 300 characters, evidence only, never judged). `completion` is `timeout` when the deadline fired, otherwise `overflow` when stdout exceeded its limit, `failed` on a spawn or pipe error, `drained` on forced pipe cleanup after exit, or `closed` on normal close. Since 0.8.2, only `alive` adds `witness`: the UTF-8 policy observed by Python inside the sandbox, with `status` (`observed`, `mismatch`, `no-python`, `timeout`, `malformed`, `skipped`), `exit` (child exit status), `completion` (same values as for attempts), `pythonutf8` (the environment string), `utf8_mode` (integer), `interpreter` (executable path), `ms` (elapsed milliseconds) and `stderrTail` (at most 300 characters). Unavailable values are null. Windows is observed; other platforms return `skipped` with null `exit` and `completion`. A throwing injected witness carries only `status`. `observed` requires `pythonutf8` equal to `1` and `utf8_mode` equal to 1; parsed disagreement is `mismatch`, the explicit missing-Python marker is `no-python`, and incomplete or unparseable output is `malformed`. The witness records evidence without affecting liveness or the run verdict. Records written before OW-134b3b1 lack attempt and witness `completion` and witness `exit`. Runs before 0.8.2 lack `witness`. `dead` never appears here: a dead sandbox refuses before the folder exists. An admitted launch stores this field. An absent field means a run from before 0.6.3. Status files that lack `source` render as before. `inconclusive` adds the row `Sandbox probe: inconclusive — <reason> The run started without a sandbox check.` to the run's reply, whatever the verdict, including a runner failure closed by `writeFailure()`. On a Windows record hit, the field has `outcome: "alive"`, `source: "record"`, the original `witness`, the original ISO 8601 `observed_at`, and the observing run's folder name in `observed_run`. A hit has no `reason` or `attempts`. Its reply row names the observation time and run and points to `llm-bridge doctor` for a fresh check. An automatic recovery child copies the parent's sandbox evidence with its provenance intact. |
 | `sandbox_setup_warning` | Optional warning text written before worker start when a healthy live check admitted the run but finalization of the shared setup record failed. The reply carries the warning on one row. |
+| `mcp_warning` | Optional reply row for a fresh build when the personal MCP list was unavailable, a requested server was absent, or a server name could not be passed in a disable override. It can include server names. |
 | `continued_from` | Optional name of the run named by the `continue:` grant in the task header. Unlike `continues`, this is not the start of the chain, but the run after which the orchestrator instructed execution to continue. Grant enforcement is handled by the “named run is the last in the chain” rule; this field is the key by which a repeated identical continuation command attaches to the run it already started. For an advisor `advise` phase, the target must also be an `OK` advisor `scope` run. |
 | `retry_of` | Optional name of the failed run named by the `retry:` grant in the task header. The retry repeats that pass with the same order id, agent, and phase; it does not count as another continuation. This field lets a repeated identical retry command attach to the run it already started. An advisor `advise` retry carries the original `OK` scope. |
 | `resumed_from` | Optional name of the failed run named by the `resume:` grant. The new run continues that pass's Codex thread. When this is a non-empty bare folder name, its reply includes `Attempt: resume of <resumed_from> — continues that pass's Codex thread`; empty or non-bare values add no resume row. Retry rows retain their existing format. |
@@ -126,6 +150,11 @@ this record or reads additional evidence for it, so collecting again preserves t
 | `finished_at` | Time when meta was computed, in ISO 8601. |
 | `exit` | Numeric Codex code; `null` if none exists. |
 | `status` | `OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`. |
+| `report_sha256` | Present on an OK arbiter, scout, review or advisor `advise` verdict when the runner verified `report.md`. This is the lowercase hexadecimal SHA-256 of the raw bytes read back after atomic publication. |
+| `probes_sha256` | Present on an OK arbiter verdict when `probes.md` was published and verified. This is the lowercase hexadecimal SHA-256 of the raw bytes read back. `report.md` cites the same digest. |
+| `probes_unavailable` | Present when an otherwise OK arbiter could not publish or verify its probe companion. Contains `stage` (`render`, `write` or `verification`) and a one-line `reason` of at most 200 characters. The report keeps the full probe blocks inline and the verdict carries no `probes_sha256`. |
+| `report_unavailable` | Present when an otherwise OK scout, review or advisor `advise` could not attest its report. Contains `stage` (`render`, `write` or `verification`) and a one-line `reason` of at most 200 characters. The same record carries no `report_sha256`. |
+| `answer_sha256` | Lowercase hexadecimal SHA-256 of the exact `result.json` or `review.json` bytes parsed to decide a new OK scout, advisor `advise` or review verdict. This includes any BOM, whitespace and final newline. The field is recorded with either `report_sha256` or `report_unavailable`. |
 | `reason` | Reason for `FAIL`/`LIMIT`/`UNAVAILABLE`/`CAPACITY`; `null` for a normal `OK`. |
 | `reason_rule` | Answer-rule key supplied by the verdict for a rule-specific `FAIL` (for example `scout-web-reference`, `build-encoding-corrupted` or `build-scope-write-refused`). Otherwise `null`, including a resume-chain provenance gap. Always present in a normal collect and may be absent in older records. |
 | `write_refusal` | Build only. `{ paths, evidence }` from OW-092's detector, or `null` when it found no usable evidence. Each path has `{ path, inScope, failedChange }`: normalized repository-relative paths inside the repository and absolute paths outside it. `inScope` reflects the order's scope, and `failedChange` records a matching failed `file_change` event. `evidence` stores the stderr refusal lines for those paths. The field records the evidence regardless of the winning verdict and may be absent in older records. `measurement` is present only when the winning rule is `build-scope-write-refused`. It contains `{ raw, classification }` from OW-092 B3a and B3b. `raw` is `measured` with the root and folders or `not-measured` with a reason. `classification` gives the per-folder and overall levels. Older records and all other outcomes omit `measurement`. |
@@ -675,7 +704,7 @@ See [Repairing an interrupted settlement](run-lifecycle.md#repairing-an-interrup
 | `lifecycle` | `terminal`. |
 | `outcome` | Recorded `meta.json#status` (`OK`, `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY`) when usable and consistent with any readable `status.json#status`. Otherwise `null`. |
 | `outcomeReason` | `null` when the outcome is established. The collector uses `absent`, `unreadable`, `invalid`, `unrecognized`, or `conflict` otherwise. Both versions also recognize `not_terminal` and `closure_unproven` as outcome gaps. |
-| `artifacts` | Object with `task` for `task.md` and `report` for `report.md` (`review.json` for `codex-review`). Each has `path` (bare attempt-relative file name or `null`), `sha256` (64 lowercase hex digits over the raw bytes or `null`), and `reason` (`null` with a hash, otherwise `not_captured`, `not_attempted`, `not_reported`, `absent`, `unreadable`, or `not_proven`). The collector reports `absent` or `unreadable` when it cannot read the file. |
+| `artifacts` | Object with `task` for `task.md` and `report` for `report.md` (`review.json` for `codex-review`). Each has `path` (bare attempt-relative file name or `null`), `sha256` (64 lowercase hex digits over the raw bytes or `null`), and `reason` (`null` with a hash, otherwise `not_captured`, `not_attempted`, `not_reported`, `absent`, `unreadable`, or `not_proven`). For `report.md`, the collector reuses the recorded verdict attestation or records `not_proven` after a recorded attestation failure. When reading a file directly, it reports `absent` or `unreadable` if it cannot read it. |
 | `delivery` | In v1, `stdinSha256`, `taskBodySha256`, `bodyIncludedAndWriteCompleted`, and `resumedFromRunId` are all `null`, and `reason` is `not_captured` or `not_attempted`. The v2 fields are listed below. |
 | `model` | `requested` and `requestedSource` come from registration when a model was pinned. Both are `null` when unpinned. The writer records `served` and `servedSource` as `null` with `servedReason: "not_reported"` because no known event identifies the model that served the final turn. Both versions also accept `not_captured` with a null served model and source. The v2 schema also accepts non-empty `served` and `servedSource` strings together with a null `servedReason`. |
 

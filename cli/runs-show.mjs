@@ -3,25 +3,12 @@ import { CLI_NAMES } from '../src/home/lib/cli-names.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
 import { loadHomeModule } from './home-module.mjs';
 import { projectDirectory } from './runs-inventory.mjs';
+import { RUNS_HELP } from './runs-help.mjs';
+
+export { RUNS_HELP };
 
 const CLI_NAME = CLI_NAMES[0];
-const SHOW_USAGE = `${CLI_NAME} runs show <project> <runId> --json`;
-const MOVE_USAGE = `${CLI_NAME} runs move [--dry-run]`;
-
-export const RUNS_HELP = {
-  summary: "Show one attempt's final record or move stored runs",
-  usage: [SHOW_USAGE, MOVE_USAGE],
-  actions: {
-    show: {
-      summary: 'Print the sealed JSON record for one run attempt',
-      usage: [SHOW_USAGE],
-    },
-    move: {
-      summary: 'Move run records into the package home (Plan_77)',
-      usage: [MOVE_USAGE],
-    },
-  },
-};
+const SHOW_USAGE = RUNS_HELP.actions.show.usage[0];
 
 function parseArgs(argv) {
   const positional = [];

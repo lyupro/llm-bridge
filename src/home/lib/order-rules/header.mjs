@@ -47,6 +47,12 @@ export const RULES = Object.freeze({
     message: ({ value }) =>
       `must be a non-empty single word with no whitespace; got ${JSON.stringify(value)}`,
   }),
+  'mcp-names': Object.freeze({
+    data: Object.freeze([]),
+    topic: 'order',
+    rule: 'When mcp is present, list exact personal MCP server names separated by commas, without empty names, duplicates or control characters.',
+    message: () => 'mcp must list comma-separated server names without empty names, duplicates or control characters.',
+  }),
   'run-slug': Object.freeze({
     data: Object.freeze(['value']),
     topic: 'order',

@@ -20,10 +20,14 @@ function existingPublication(file, bytes) {
   });
 }
 
-export function publishRunBytesOnce(file, bytes) {
+export function publishRunBytesOnce(file, bytes, { checkDestination, mapLinkError } = {}) {
   if (!Buffer.isBuffer(bytes)) throw new TypeError('Publication bytes must be a Buffer');
   const directory = path.dirname(file);
   fs.statSync(directory);
+
+  // OW-142 D2 lets an identical export succeed even when its parent cannot accept a new staging file.
+  const existing = checkDestination?.(file);
+  if (existing) return existingPublication(existing, bytes);
 
   let temporary;
   let descriptor;
@@ -46,11 +50,16 @@ export function publishRunBytesOnce(file, bytes) {
     descriptor = undefined;
     descriptorOperations.close(owned);
 
+    // Project paths can contain links, so OW-142 D2 checks again after staging and after a collision.
+    const contender = checkDestination?.(file);
+    if (contender) return existingPublication(contender, bytes);
     try {
       fs.linkSync(temporary, file);
     } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-      return existingPublication(file, bytes);
+      if (error?.code !== 'EEXIST') throw mapLinkError ? mapLinkError(error) : error;
+      const winner = checkDestination ? checkDestination(file) : file;
+      if (!winner) throw new Error('Destination disappeared during publication.');
+      return existingPublication(winner, bytes);
     }
   } finally {
     if (descriptor !== undefined) ignoreFailure(() => descriptorOperations.close(descriptor));

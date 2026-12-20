@@ -42,6 +42,8 @@ import { makeRunDir, runDirPath } from './run-dir.mjs';
 import { markRunDirPath } from './run-id.mjs';
 import { readSettlementMarking, registerAttempt } from './run-registration.mjs';
 import { runProfile } from './codex-args.mjs';
+import { buildCodexMcpArgs } from './codex-mcp-args.mjs';
+import { readCodexMcpNames } from './codex-mcp-names.mjs';
 import { prepareLauncherHandoff, refuseLauncherHandoff } from './launcher-handoff.mjs';
 import { recordDeliveryOrigin } from './delivery-origin.mjs';
 import { runsRootResolution, staleOverrideRefusal } from './runs-root.mjs';
@@ -232,6 +234,19 @@ export async function launcher(argv = process.argv.slice(2)) {
 
     // Finalization follows registration, so persist its warning before a worker can write the reply.
     if (warning) writeStatus(runDir, { sandbox_setup_warning: warning });
+
+    if (!resumedFrom && opts.agent === 'codex-build') {
+      // OW-140 D1: resolve after admission so the worker uses the same argv even if the personal file changes.
+      const names = readCodexMcpNames();
+      const { args, unknownNames, unpassableNames } = buildCodexMcpArgs(names, opts.mcp ?? []);
+      opts.mcpArgs = args;
+      const unavailable = names === 'unavailable';
+      if (unavailable || unknownNames.length || unpassableNames.length) {
+        writeStatus(runDir, { mcp_warning: orderDiagnosticMessage('personal-mcp-setup', {
+          unavailable, unknownNames, unpassableNames,
+        }) });
+      }
+    }
 
     const situationKind = resumedFrom ? resumeSituationKind(path.join(projectRunsRoot, resumedFrom)) : undefined;
     const reviewScope = !resumedFrom && opts.agent === 'codex-review' ? readReviewScope(repoRoot, opts.changeset) : null;

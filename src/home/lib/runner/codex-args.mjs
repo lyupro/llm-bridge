@@ -189,6 +189,7 @@ export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts), i
       ...speedArgs,
       ...NO_SUBAGENTS,
       ...pins,
+      ...(opts.mcpArgs ?? []),
       ...runSandboxArgs(),
       ...modelArgs,
       '--sandbox',

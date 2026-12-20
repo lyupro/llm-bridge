@@ -148,10 +148,10 @@ For the deadlines in force on this host, run `llm-bridge guidance budget`.
 
 The scope reply reports `OK` with sufficient or insufficient scope and, for a sufficient scope,
 directs the next pass to use `phase: advise` with a `continue:` header grant. It includes `Missing:` when needed, `Predicted risks:`,
-and `Report: ... · Log: ...`. An insufficient scope is still an `OK` run with `sufficient: false`,
+and `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...`. An insufficient scope is still an `OK` run with `sufficient: false`,
 not a `LIMIT`. The advise reply contains `OK — recommend <option_id>: Already decided: <state> · <text>`, `Rejected:`,
 `Counter:`, `Risks: <confirmed> confirmed · <refuted> refuted · open questions <count> · confidence
-<level>`, and `Report: ... · Log: ...`.
+<level>`, and `Essence: llm-bridge report essence <run folder> · Report: ... · Log: ...`.
 `Already decided:` reports `found <address>`, `not-found (not found in the ledger)`, or
 `not-checked (no ledger supplied)`; archived replies may show `legacy result; field absent`
 or `unreadable schema; field not checked`. Read a found decision before asking the operator
@@ -291,7 +291,8 @@ with no leading blank line; one initial BOM is ignored. The registry is `src/hom
 only; `phase:` is required for advisor only. `continue:` and `retry:` are conditional grants for all
 agents; `resume:` is accepted by read-only `codex-scout`, `codex-review` and `codex-advisor`.
 Optional `slug:`, `effort:` and `repository:` apply to all agents; `changeset:` is review-only.
-`advice:` is build-only. Labels may appear in any order, followed by a blank line and the body.
+`advice:` and optional `mcp:` are build-only. Name personal MCP servers in `mcp:` to keep them available for that build.
+Labels may appear in any order, followed by a blank line and the body.
 The first blank or other line ends the header. Values must be non-empty and
 single-line. A duplicate label or both grants together is refused before any run folder or quota.
 A build task requires `advice:` in this header: `mechanical`, `revert`, `docs-only`, `test-only`, or
@@ -428,7 +429,8 @@ Main files:
 | `stderr.log` | What the CLI said outside the protocol: panics, rejection of an unknown flag, execpolicy refusals. It is not normally empty—a live probe on 2026-08-05 found 488 bytes there in a healthy run. |
 | `result.json` | Structured scout or build response. |
 | `review.json` | Structured review response. |
-| `report.md` | Detailed scout or build report extracted from JSON. |
+| `report.md` | Report extracted from scout or build answers or rendered from arbiter, advisor `advise`, or review answers. An attested arbiter probe companion is cited by SHA-256 here. |
+| `probes.md` | Full probe blocks for an OK arbiter run with probes when companion publication succeeds. Transport cleanup retains it with `report.md`. |
 | `meta.json` | Verdict, reason, token accounting, environment, and environment changes. |
 | `reply.txt` | Short response to the dispatcher; worker writes it last. |
 
@@ -444,8 +446,31 @@ llm-bridge projects llm-bridge # runs for one project: agent, verdict, tokens, s
 llm-bridge projects --json       # same for a machine
 llm-bridge runs show <project> <runId> --json # the sealed final record of one attempt
 llm-bridge read <run>             # progress of one run from its events
-llm-bridge report export <run> <path> # copy a successful arbiter report into its repository, even after transport pruning
+llm-bridge report export <run> <path> # copy an attested report into its repository, even after transport pruning
+llm-bridge report reconstruct <absolute run folder> <path> # render an unattested copy from the saved answer
+llm-bridge report essence <absolute run folder> # read the decision and key evidence in at most 8 KB
 ```
+
+Read the essence first and open the detailed report for unresolved points. Essence reads the named
+run's recorded verdict and structured answer, including recorded question order for scouts. It caps
+the complete output at 8192 UTF-8 bytes. A recorded answer digest must match. The output flags older
+records without a digest and reports omissions when fields exceed the budget. An unsuccessful verdict
+still shows its recorded reason. If the answer is missing, the command refuses and points to the
+detailed report when available.
+
+Reconstruction serves OK scout, advisor `advise` and review runs without a recorded report hash.
+It works after transport pruning and uses the same destination rules as export. New verdicts for
+these runs record `answer_sha256`, the digest of the bytes used to decide the verdict. The reconstructed
+report states whether its source matched that digest or came from a run that did not record one.
+
+Export accepts an OK `codex-arbiter`, `codex-scout`, `codex-advisor` (`advise`) or `codex-review`
+run with a verified report hash. The destination must be a Markdown path inside the recorded
+repository and outside the run folder. Export keeps an identical existing file and immediately
+refuses different bytes, including a partial copy. Creating a new copy requires hard-link support
+on the destination volume.
+For arbiter runs with a probe digest, export verifies both files and checks both destinations
+before publishing `<path>.probes.md` first and `<path>.md` last. A retry can reuse an identical
+companion left by an interrupted export.
 
 The “live now” column is computed by the same module used by the response guard and worktree lock—
 the package's single answer to whether a run is currently active. A directory with unreadable
@@ -794,10 +819,12 @@ Claude Code always loads this core because it has no `paths` frontmatter. It sta
 without loading all the detailed guidance. This is Claude Code's rules folder; the Codex
 execpolicy file `llm-bridge.rules` described above is a separate restriction on commands.
 
-Before writing an order, the core routes the orchestrator to `llm-bridge guidance [<topic>]`.
-Without a topic it lists `order` (header and scope), `advisor` (phases and grants), `budget`
-(deadline and slicing), `records` (finding and reading runs), and `concurrency` (parallel and
-writing runs). A topic prints the installed `<home>/guidance/<topic>.md`, copied from
+Before the first task file, the core routes the orchestrator to `llm-bridge guidance order-start`, including
+the normal advisor scope and advise sequence. Reuse it while it remains in context and reread it after
+compaction or a package update. Derive the file boundary for every assignment. Read
+`llm-bridge guidance order-next` before a repeat. The complete rules remain available under
+`llm-bridge guidance order`, and `llm-bridge guidance` lists all topics.
+A topic renders the installed `<home>/guidance/<topic>.md`, copied from
 `src/home/guidance/`, rather than the clone's copy. The 2026-08-26 seeded-config incident showed
 why a command must read the host's actual installation. Unknown topics or more than one argument
 exit 2; an unreadable topic file exits 1, names the file and asks for `llm-bridge update`.

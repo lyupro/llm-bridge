@@ -16,6 +16,10 @@ export function parseJsonText(file, raw) {
   }
 }
 
+export function parseJsonBytes(file, bytes) {
+  return parseJsonText(file, bytes.toString('utf8'));
+}
+
 export async function readJsonFile(file) {
   return parseJsonText(file, await fsp.readFile(file, 'utf8'));
 }

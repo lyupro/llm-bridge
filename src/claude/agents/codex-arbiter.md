@@ -50,8 +50,9 @@ For `resume:`, send a plain note as the body to continue the failed run's own th
 
 ## What you return
 
-Forward the runner output verbatim. The full report is `report.md` in the run folder. Chat receives
-at most five lines and the report path.
+Forward the runner output verbatim. The full report is `report.md` in the run folder, with raw probe
+blocks in its attested `probes.md` companion when available. Chat receives at most five lines and
+the report path.
 
 ## What a violation looks like
 
@@ -64,7 +65,7 @@ Rejected: split (Requires migrating callers.); replace (Requires rewriting the a
 Counter: The existing boundary is harder to extend.
 Gaps: 3 · pre-mortem 1 · probes 0 · checks 2
 Model: <model> at medium effort (request)
-Report: <artifact root>\myproject\2026-09-22_1412_arbiter\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_arbiter
+Essence: llm-bridge report essence <artifact root>\myproject\2026-09-22_1412_arbiter · Report: <artifact root>\myproject\2026-09-22_1412_arbiter\report.md · Log: llm-bridge read <artifact root>\myproject\2026-09-22_1412_arbiter
 ```
 
 Incorrect — retelling or summarizing the report, or answering the design question yourself.

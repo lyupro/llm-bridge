@@ -82,7 +82,9 @@ The file is created after all task/schema/snapshot artifacts and before the work
 | `args` | always | Full argv for the Codex command, including the sandbox, output schema, and result path. |
 
 `args` already contains the decisions about `hooks` and `plugins`, `effort`, directory, schema, and
-result file. The worker never rebuilds `args` from configuration. For an automatic continuation,
+result file. For builds it also carries any personal MCP disable overrides resolved after admission,
+before the launcher takes its snapshot. The worker never rebuilds `args` from configuration.
+For an automatic continuation,
 the worker writes the child's order through `reserveRecoveryChild` only from the parent's frozen
 `worker.json`, `env.json` and frozen inputs, never from `config.json`. Both attempts execute the
 arguments in their own saved order.

@@ -108,7 +108,7 @@ OK — The settings.json hook loads twice, once from the plugin and once from th
 Key finding: duplicate loader (src/home/hooks/loader.ts:42)
 Unresolved: why the second load is needed
 Model: <model> at medium effort (request)
-Report: <artifact root>\myproject\2026-07-30_1412_hooks\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_hooks
+Essence: llm-bridge report essence <artifact root>\myproject\2026-07-30_1412_hooks · Report: <artifact root>\myproject\2026-07-30_1412_hooks\report.md · Log: llm-bridge read <artifact root>\myproject\2026-07-30_1412_hooks
 ```
 
 Incorrect — "Codex started in the background (PID recorded). Waiting for scouting to finish — it

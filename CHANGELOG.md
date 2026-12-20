@@ -6,7 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
 ### Added
+
+- OK arbiter runs with probes attest a separate `probes.md` and summarize the probes in `report.md`.
+  Export verifies and copies both files, and transport cleanup retains them. If companion publication
+  fails, the report keeps the full probe blocks inline and the verdict stands (OW-143 D2).
+
+- Use `llm-bridge report essence <absolute run folder>` to read a finished run's recorded verdict and key answer fields in at most 8 KB. The command verifies the answer digest when recorded and points to the detailed report. New replies with a readable recorded answer put the `Essence:` command before their report and log links.
+
+- Read `llm-bridge guidance order-start` for a first order in any role and `llm-bridge guidance order-next` before
+  repeating an order. The first topic also covers both advisor phases. The full `order` reference is still available.
+  The `Action:` row points to `order-next` when you may need to write a grant or a replacement order.
+
+### Changed
+
+- Builds turn off personal MCP servers by default to save memory. Use the build order's `mcp:` label to keep the servers you need, such as a browser server. When the personal server list is unavailable, the build starts with the existing settings and reports it in the reply (OW-140 D1).
+
+- Each `llm-bridge` command loads only its own code. A Claude Code hook call loads 16 package files instead of 330,
+  which cut a small guard from about 300 ms to under 110 ms on Windows. Help, output and exit codes are unchanged. If the
+  hook launcher itself cannot load, for example while npm replaces the package, the hook exits 1 and the host command
+  proceeds (OW-139 D1).
+
+- The two worktree hooks load heavy code only when they need it. `worktree-lock` skips the run lookup for a command that
+  writes nothing, which cut its script from about 160 ms to about 50 ms on Windows; `worktree-witness` loads the
+  comparison code only while a build is live. Their refusals and messages are unchanged (OW-139 D1).
+
+## [0.9.0] - 2026-12-18
+
+### Added
+
+- OK scout, advisor `advise` and review verdicts record `answer_sha256`. Use `llm-bridge report reconstruct <absolute run folder> <path>` to render an unattested report from an eligible answer without an attested report, checking the answer digest when recorded (OW-142c).
+
+- Successful scout, advisor `advise` and review runs publish `report.md` with a verified SHA-256 in
+  their verdict record. If publication fails, the verdict and structured answer stand and the reply
+  explains why the report cannot be exported (OW-142a).
 
 - `llm-bridge runs show <project> <runId> --json` prints one attempt's stored `settlement.json`
   byte for byte (OW-098 D34).
@@ -112,6 +147,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `llm-bridge report export` accepts attested reports from OK `codex-arbiter`, `codex-scout`,
+  `codex-advisor` (`advise`) and `codex-review` runs. It publishes the verified bytes with a
+  non-replacing hard link and removes the two-second wait for partial destination files (OW-142b).
+
 - Windows launches reuse a matching healthy Codex sandbox check, so they skip both sandbox startup
   processes while still checking for a busy worktree and registering the run. The reply names the
   original check and points to `llm-bridge doctor` for a fresh one (OW-134b3c2).
@@ -199,17 +238,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `codex-build` receives the `## Verify` command on its own line between fences. It used to stand inside a sentence, and
   a command ending in a path prefix was run with the sentence's dot, so finished work failed (OW-141).
 
-- File paths with a space, `&` or any other character Git allows no longer fail correct answers (OW-137). Advisor and
-  arbiter citations are read as whole paths instead of by a list of allowed characters, which also stops an invented
-  path from passing because its tail names a real file. Extra lookups are capped at 64 of each kind per answer.
-- `codex-build` can report a changed file under any single-line name. The report schema refused spaces and list
-  characters, so such a run left `changes` empty and finished work failed with "the report names no changes" (OW-137).
-
-- The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
-  line. Claude Code 2.1.347 sometimes writes service records before the order, and every such run was refused with
-  "the order could not be read". The refusal now names the skipped record types and the host version and carries an
-  `Action:` row; troubleshooting case T08 explains it (OW-136).
-
 - The test runner shadows installed Codex with a failing shim and guards bridge launches to prevent accidental Windows sandbox setup prompts (OW-134a D1).
 
 - A web-research answer that cites a searched page as one inline Markdown link (`[label](https://…)`) is no longer
@@ -217,6 +245,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   exactly one complete Markdown link, and only its target is judged against the searched hosts. Prose around a URL
   or several links in one item do not count. A link label that looks like `file.rs:10–20` no longer trips the
   unread-coordinate check on a marked web answer. The scout prompt now asks for bare URLs (OW-112 D1).
+
+## [0.8.5] - 2026-12-16
+
+### Fixed
+
+- File paths with a space, `&` or any other character Git allows no longer fail correct answers (OW-137). Advisor and
+  arbiter citations are read as whole paths instead of by a list of allowed characters, which also stops an invented
+  path from passing because its tail names a real file. Extra lookups are capped at 64 of each kind per answer.
+- `codex-build` can report a changed file under any single-line name. The report schema refused spaces and list
+  characters, so such a run left `changes` empty and finished work failed with "the report names no changes" (OW-137).
+
+## [0.8.4] - 2026-12-15
+
+### Fixed
+
+- The dispatcher gate takes the order from the first conversation message of the agent transcript, not from its first
+  line. Claude Code 2.1.347 sometimes writes service records before the order, and every such run was refused with
+  "the order could not be read". The refusal now names the skipped record types and the host version and carries an
+  `Action:` row; troubleshooting case T08 explains it (OW-136).
 
 ## [0.8.3] - 2026-11-20
 

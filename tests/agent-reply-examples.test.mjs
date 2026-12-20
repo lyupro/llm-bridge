@@ -135,21 +135,15 @@ test('codex-arbiter Correct block matches runner output', async () => {
 
 test('codex-review Correct block matches runner output', async () => {
   const file = 'src/claude/agents/codex-review.md';
+  const details = {
+    file: 'src/api/auth.ts', line_start: 88, line_end: 89, title: 'The promise is not awaited, and the error is lost',
+    body: 'The handler returns before the promise settles.', confidence: 'high', recommendation: 'Await the promise.',
+  };
   const result = {
     verdict: 'needs-attention',
-    findings: [
-      {
-        severity: 'high',
-        file: 'src/api/auth.ts',
-        line_start: 88,
-        title: 'The promise is not awaited, and the error is lost',
-      },
-      { severity: 'medium' },
-      { severity: 'medium' },
-      { severity: 'low' },
-      { severity: 'low' },
-      { severity: 'low' },
-    ],
+    summary: 'The authentication handler needs attention.',
+    findings: ['high', 'medium', 'medium', 'low', 'low', 'low'].map((severity) => ({ ...details, severity })),
+    next_steps: [],
   };
   const runDir = makeRun({ result, file: 'review.json', events: successfulEvents });
   assertExample(file, installedExample(file), await expectedExample('codex-review', runDir));
@@ -166,6 +160,7 @@ test('codex-scout Correct block matches runner output', async () => {
     ].join('\n\n'),
     findings: [{ fact: 'duplicate loader', where: 'src/home/hooks/loader.ts:42' }],
     unknowns: ['why the second load is needed'],
+    report_markdown: '# Duplicate hook registration\n\nThe startup trace records two loads.',
   };
   const runDir = makeRun({ result, events: successfulEvents });
   assertExample(file, installedExample(file), await expectedExample('codex-scout', runDir));
@@ -185,6 +180,6 @@ test('the comparison detects a missing codex-build Model row', async () => {
   const expected = await expectedExample('codex-build', buildRun());
   assert.throws(() => assertExample(file, installedExample(file, source), expected), {
     name: 'AssertionError',
-    message: /codex-build\.md line \d+: expected "Model: <model> at medium effort \(request\)", got "Report:/,
+    message: /codex-build\.md line \d+: expected "Model: <model> at medium effort \(request\)", got "Essence:/,
   });
 });

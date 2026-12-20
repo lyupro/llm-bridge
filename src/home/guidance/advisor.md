@@ -57,6 +57,8 @@ The advise reply's first row includes `Already decided:` with one of these state
 
 ## Use the answer
 
-An advise answer recommends one option id and explains the choice, rejects alternatives with their costs, gives the strongest counterargument and a pre-mortem of risks. Its short form begins `OK — recommend <option_id>: Already decided: <state> · <text>` and includes `Rejected:`, `Counter:` and `Risks:`. The full structured result and report stay in the run folder.
+An advise answer recommends one option id and explains the choice, rejects alternatives with their costs, gives the strongest counterargument and a pre-mortem of risks. Its short form begins `OK — recommend <option_id>: Already decided: <state> · <text>` and includes `Rejected:`, `Counter:` and `Risks:`. The run folder holds the full `result.json` and, when attested, `report.md`. If the report cannot be attested, the reply points to `result.json` and the advice remains valid.
+
+Use `llm-bridge report export <run> <path>` to copy an attested `advise` report to a Markdown path in the run's repository.
 
 To cite it in a build task, use exactly one `advice:` line whose value is the absolute folder of the successful advise run. Its `meta.json` must identify `codex-advisor`, phase advise, status OK. A scope folder, report filename, failed advise or recommendation text is not a valid advice reference.
