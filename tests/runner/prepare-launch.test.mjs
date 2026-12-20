@@ -9,6 +9,7 @@ import { orderLabelReason, orderRuleMessage } from '../../src/home/lib/order-rul
 import { orderInputName } from '../../src/home/lib/order-schema.mjs';
 import { renderConventions } from '../../src/home/lib/runner/conventions.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
+import { runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { buildLaunchSnapshot } from '../../src/home/lib/runner/launch-snapshot.mjs';
 import { prepareLaunch } from '../../src/home/lib/runner/prepare-launch.mjs';
 import { preflightRefusal, runPhaseDecision } from '../../src/home/lib/runner/preflight.mjs';
@@ -91,8 +92,10 @@ test('prepares the same fresh scout task bytes without creating run paths', () =
   const { task: taskText, settled } = settleTaskDocument({
     opts, document: { ...input.document.taskDocument, header: input.document.parsed },
   });
+  const launchOpts = { ...opts, ...settled, phase: 'default' };
+  const profile = runProfile({ ...launchOpts, models: launchOpts.models || input.runEnv.models });
   const direct = buildLaunchSnapshot({
-    opts: { ...opts, ...settled, phase: 'default' }, taskText, repoRoot: top, isGitRepo: true, runDir,
+    opts: launchOpts, profile, taskText, repoRoot: top, isGitRepo: true, runDir,
     advisorTask: null, arbiterInput: null, resumedFrom: null, resumeInputs: null, situationKind: undefined,
     isolationFlags: input.isolationFlags, runEnv: input.runEnv, recoveryBrake: input.recoveryBrake,
     platform: input.platform, reviewScope: null, conventions: renderConventions(top),

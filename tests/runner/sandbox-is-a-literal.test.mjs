@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { codexArgs, resumeArgs, sandboxModeFor } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, resumeArgs, runProfile, sandboxModeFor } from '../../src/home/lib/runner/codex-args.mjs';
 import { CLEAN_ENV, loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 
 const SANDBOX_BY_AGENT = new Map([
@@ -18,11 +18,8 @@ test('every runner command has exactly its one literal contract sandbox', () => 
   const runDir = path.join(os.tmpdir(), 'codex-run');
 
   for (const [agent, expectedSandbox] of SANDBOX_BY_AGENT) {
-    const args = codexArgs(
-      { agent, effort: 'medium', repo: process.cwd(), models: {} },
-      runDir,
-      true,
-    );
+    const opts = { agent, effort: 'medium', repo: process.cwd(), models: {} };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     const sandboxFlags = args.flatMap((arg, index) => arg === '--sandbox' ? [index] : []);
 
     assert.deepEqual(sandboxFlags, [args.indexOf('--sandbox')], agent);

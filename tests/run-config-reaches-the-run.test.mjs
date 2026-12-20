@@ -21,12 +21,14 @@ test('the operator home profile reaches the assembled Codex command', async () =
 
     const source = `
       import { loadRunEnv } from ${JSON.stringify(RUN_ENV)};
-      import { codexArgs } from ${JSON.stringify(CODEX_ARGS)};
+      import { codexArgs, runProfile } from ${JSON.stringify(CODEX_ARGS)};
       loadRunEnv();
+      const opts = { agent: 'codex-build', repo: process.cwd() };
       const args = codexArgs(
-        { agent: 'codex-build', repo: process.cwd() },
+        opts,
         ${JSON.stringify(path.join(brandHome, 'run'))},
         true,
+        runProfile(opts),
       );
       process.stdout.write(JSON.stringify(args));
     `;

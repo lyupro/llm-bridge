@@ -20,7 +20,7 @@ test('sandboxModeFor rejects unknown agents', () => {
 for (const isGitRepo of [true, false]) {
   test(`OW-097 D1 builds isolated arbiter arguments with isGitRepo=${isGitRepo}`, () => {
     const opts = { agent: 'codex-arbiter', repo: '/repo', effort: 'high', models: {} };
-    const args = codexArgs(opts, '/run', isGitRepo);
+    const args = codexArgs(opts, '/run', isGitRepo, runProfile(opts));
     assert.deepEqual(args, [
       'exec', '--json', ...CLEAN_ENV, '--ignore-user-config',
       '-c', 'model_reasoning_effort=high',
@@ -59,14 +59,15 @@ for (const role of ['scout', 'build', 'review', 'advisor']) {
       const resolved = runProfile(opts);
       assert.equal(resolved.speed, '');
       assert.equal(resolved.speed_source, 'codex default');
-      assert.equal(codexArgs(opts, '/run', true).some((arg) => arg.includes('service_tier')), false);
+      assert.equal(codexArgs(opts, '/run', true, resolved).some((arg) => arg.includes('service_tier')), false);
     }
   });
 
   test(`${agent} requests exactly the pinned identifier beside its reasoning effort`, () => {
     const speed = randomUUID();
     const models = { [role]: { speed, effort: 'high' } };
-    const args = codexArgs({ agent, repo: '/repo', models }, '/run', true);
+    const opts = { agent, repo: '/repo', models };
+    const args = codexArgs(opts, '/run', true, runProfile(opts));
     assert.deepEqual(args.filter((arg) => arg.startsWith('service_tier=')), [`service_tier=${speed}`]);
     const effortIndex = args.indexOf('model_reasoning_effort=high');
     assert.deepEqual(args.slice(effortIndex - 1, effortIndex + 3),
@@ -88,6 +89,7 @@ test('fresh argv uses the supplied profile for model, effort, and speed', () => 
   const args = codexArgs(opts, '/run', true, profile);
   const modelIndex = args.indexOf('-m');
   assert.ok(modelIndex >= 0);
+  assert.equal(args.filter((arg) => arg === '-m').length, 1);
   assert.equal(args[modelIndex + 1], profile.model);
   assert.deepEqual(args.filter((arg) => arg.startsWith('model_reasoning_effort=')), [
     `model_reasoning_effort=${profile.effort}`,
@@ -95,6 +97,16 @@ test('fresh argv uses the supplied profile for model, effort, and speed', () => 
   assert.deepEqual(args.filter((arg) => arg.startsWith('service_tier=')), [
     `service_tier=${profile.speed}`,
   ]);
+});
+
+test('OW-074 D3 requires a resolved profile with non-empty effort for fresh argv', () => {
+  const opts = { agent: 'codex-scout', repo: '/repo', models: {} };
+  for (const profile of [undefined, null, 'high', Object.assign([], { effort: 'high' }),
+    {}, { effort: 1 }, { effort: '' }, { effort: ' ' }]) {
+    assert.throws(() => codexArgs(opts, '/run', true, profile), {
+      name: 'TypeError', message: /fresh launch requires a resolved profile/i,
+    });
+  }
 });
 
 const familyOpts = { agent: 'codex-scout', repo: '/repo', models: { scout: { family: 'sol' } } };
@@ -107,10 +119,14 @@ const pins = [
 ];
 const freshOptions = { repo: '/repo', effort: 'high', models: {} };
 const frozenOptions = { ...resumeOpts, profile: { effort: 'high' }, isolationFlags: ['--ignore-rules'] };
+const freshArgv = (agent, isGitRepo) => (options) => {
+  const opts = { ...freshOptions, agent, ...options };
+  return codexArgs(opts, '/run', isGitRepo, runProfile(opts));
+};
 const argvShapes = {
-  scout: (options) => codexArgs({ ...freshOptions, agent: 'codex-scout', ...options }, '/run', true),
-  build: (options) => codexArgs({ ...freshOptions, agent: 'codex-build', ...options }, '/run', false),
-  review: (options) => codexArgs({ ...freshOptions, agent: 'codex-review', ...options }, '/run', true),
+  scout: freshArgv('codex-scout', true),
+  build: freshArgv('codex-build', false),
+  review: freshArgv('codex-review', true),
   resume: (options) => resumeArgs({ ...frozenOptions, ...options }),
 };
 
@@ -183,7 +199,7 @@ test('an empty MCP override preserves build argv byte for byte and only builds u
 
 // OW-094 D1: either builder would return argv without -m if it let an unresolved family through.
 for (const [kind, buildArgs] of [
-  ['fresh', (opts) => codexArgs(opts, '/run', true)],
+  ['fresh', (opts) => codexArgs(opts, '/run', true, runProfile(opts))],
   ['resume', (opts) => resumeArgs({ ...resumeOpts, profile: runProfile(opts) })],
 ]) {
   test(`${kind} argv refuses an unresolved family before Codex can choose its default`, () => {

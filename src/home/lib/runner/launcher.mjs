@@ -221,12 +221,12 @@ export async function launcher(argv = process.argv.slice(2)) {
           owner: { pid: process.pid, processStartedAt: performance.timeOrigin },
         });
         ownAttempt(runDir);
-        return { runFolder: path.basename(runDir), value: { runDir, runId, runEnv } };
+        return { runFolder: path.basename(runDir), value: { runDir, runId, runEnv, profile } }; // OW-074 D3: keep argv tied to registration.
       },
     });
     if (refusal) die(refusal.text, { action: refusal.action, exit: refusal.exit });
     if (value === EXIT.FAIL) return value;
-    const { runDir, runId, runEnv } = value;
+    const { runDir, runId, runEnv, profile } = value;
 
     // Printed before anything can go wrong: even a dispatcher that dies mid-run leaves the
     // orchestrator with a folder to look into.
@@ -254,7 +254,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     const snapshot = buildLaunchSnapshot({
       opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
       isolationFlags: CLEAN_ENV, runEnv, recoveryBrake: RECOVERY_BRAKE, platform: process.platform,
-      reviewScope, conventions,
+      reviewScope, conventions, profile,
     });
     const prompt = resumedFrom ? null : assembleTaskPrompt({
       body: taskBody.bytes, opts, scope: reviewScope,

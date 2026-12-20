@@ -93,6 +93,15 @@ export function preflightRefusal(input) {
   const startupOwner = marked ? `
 const { firstStdoutReceiptDir } = await import(${JSON.stringify(RECEIPTS_MODULE)});
 const runEnvironment = await import(${JSON.stringify(RUN_ENV_URL)});
+const clone = globalThis.structuredClone;
+let launchEnv;
+if (${changeProfileAfterRegistration}) {
+  globalThis.structuredClone = (value, ...rest) => {
+    const copy = clone(value, ...rest);
+    if (value === runEnvironment.RUN_ENV) launchEnv = copy;
+    return copy;
+  };
+}
 const log = console.log;
 console.log = (line, ...rest) => {
   if (typeof line === 'string' && line.startsWith('RUN=')) {
@@ -101,8 +110,12 @@ console.log = (line, ...rest) => {
     assert.equal(attempt.generation, 1);
     assert.deepEqual(attempt.owner, { role: 'launcher', pid: process.pid, processStartedAt: performance.timeOrigin });
     assert.equal(attempt.handoff, null);
-    // A second profile resolution after registration would diverge from the saved model.
-    if (${changeProfileAfterRegistration}) runEnvironment.RUN_ENV.models.scout.model = 'changed-after-registration';
+    // OW-074 D3: force a different model if snapshot assembly resolves from either config.
+    if (${changeProfileAfterRegistration}) {
+      runEnvironment.RUN_ENV.models.scout.model = 'changed-after-registration';
+      assert.ok(launchEnv);
+      launchEnv.models.scout.model = 'changed-after-registration';
+    }
   }
   log(line, ...rest);
 };
@@ -153,6 +166,7 @@ function assertMarked({ dir, status, worker }, model, source) {
   assert.equal(registration.requestedModelSource, source);
   assert.equal(registration.requestedModel, worker.profile.model || null);
   assert.equal(registration.requestedModelSource, worker.profile.model_source);
+  assert.equal(worker.args.filter((arg) => arg === '-m').length, model === null ? 0 : 1);
   if (model === null) assert.equal(worker.args.includes('-m'), false);
   else assert.equal(worker.args[worker.args.indexOf('-m') + 1], model);
 }
@@ -253,11 +267,14 @@ for (const [label, afterPreflight, diagnostic] of [
   });
 }
 
-test('codexArgs uses the supplied profile while three-argument callers still resolve their own', () => {
+test('codexArgs uses the supplied profile and refuses three-argument callers', () => {
   loadRunEnv();
   const opts = { agent: 'codex-scout', repo: process.cwd(), models: { scout: { model: 'fixture-other' } } };
   const profile = runProfile({ ...opts, models: { scout: { model: PINNED } } });
-  const original = codexArgs(opts, opts.repo, false);
+  assert.throws(() => codexArgs(opts, opts.repo, false), {
+    name: 'TypeError', message: /fresh launch requires a resolved profile/i,
+  });
+  const original = codexArgs(opts, opts.repo, false, runProfile(opts));
   const selected = codexArgs(opts, opts.repo, false, profile);
   assert.deepEqual(selected, original.map((arg) => arg === 'fixture-other' ? PINNED : arg));
   assert.ok(original.includes('fixture-other'));

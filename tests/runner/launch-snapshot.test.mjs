@@ -5,6 +5,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { ENV_KEYS } from '../../src/home/lib/package-identity.mjs';
 import { arbiterPolicy } from '../../src/home/lib/meta/arbiter-policy.mjs';
+import { runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 let fixtureRoot;
@@ -120,7 +121,7 @@ const resumeInputs = {
 };
 
 function fixture(name, agent, fields = {}) {
-  return {
+  const input = {
     taskText: 'Trace the résumé artifact.',
     repoRoot: fixtureRoot,
     isGitRepo: false,
@@ -142,6 +143,10 @@ function fixture(name, agent, fields = {}) {
       ...fields.opts,
     },
   };
+  if (!input.resumedFrom) {
+    input.profile = runProfile({ ...input.opts, models: input.opts.models || runEnv.models });
+  }
+  return input;
 }
 
 const baseFiles = ['env.json', 'task.md', 'schema.json'];
@@ -171,7 +176,11 @@ for (const [name, agent, fields, names] of [
     assertDeepFrozen(snapshot);
     assert.equal(Object.isFrozen(input.opts.scopeNewPatterns), false);
     assert.equal(Object.isFrozen(input.recoveryBrake), false);
-    if (input.resumeInputs) assert.equal(Object.isFrozen(input.resumeInputs.profile), false);
+    if (input.resumeInputs) {
+      assert.equal(Object.hasOwn(input, 'profile'), false);
+      assert.equal(Object.isFrozen(input.resumeInputs.profile), false);
+      assert.deepEqual(snapshot.profile, input.resumeInputs.profile);
+    }
     assert.deepEqual(snapshot.files.map(({ name }) => name), names);
     assert.deepEqual(snapshot.files.filter(({ atomicBytes }) => atomicBytes).map(({ name }) => name),
       name === 'arbiter' ? ['arbiter-input.json'] : []);
@@ -214,6 +223,24 @@ for (const [name, agent, fields, names] of [
     assert.deepEqual(fs.readFileSync(path.join(legacy, 'worker.json')), legacyOrder);
   });
 }
+
+test('OW-074 D3 requires a profile for a fresh snapshot', () => {
+  const { profile, ...input } = fixture('missing-profile', 'codex-scout', { opts: { questions: [] } });
+  assert.throws(() => buildLaunchSnapshot(input), { name: 'TypeError', message: /requires a resolved profile/ });
+});
+
+test('fresh snapshot uses the supplied profile for argv and worker order', () => {
+  const input = fixture('pinned-model', 'codex-scout', {
+    opts: { questions: [], models: { scout: { model: 'pinned-model' } } },
+  });
+  input.opts.models = { scout: { model: 'other-model' } };
+  const { codexArgv, profile, workerOrder } = buildLaunchSnapshot(input);
+  assert.equal(codexArgv.filter((arg) => arg === '-m').length, 1);
+  assert.equal(codexArgv[codexArgv.indexOf('-m') + 1], 'pinned-model');
+  assert.deepEqual(profile, input.profile);
+  assert.equal(workerOrder.profile, profile);
+  assert.equal(workerOrder.args, codexArgv);
+});
 
 test('a fresh scout snapshot has the same task bytes without launcher initialization', () => {
   const input = fixture('child-scout', 'codex-scout', {

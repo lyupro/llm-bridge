@@ -17,6 +17,7 @@ import {
 } from '../../src/home/lib/runner/arbiter-launch.mjs';
 import { EXIT } from '../../src/home/lib/runner/exit-codes.mjs';
 import { git } from '../../src/home/lib/runner/git-state.mjs';
+import { runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { buildLaunchPayload } from '../../src/home/lib/runner/launch-payload.mjs';
 import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { validAdvice } from '../meta/advisor-fixtures.mjs';
@@ -171,8 +172,9 @@ test('a fresh operator request passes the validated stance, doubt and agreeing e
   assert.equal(arbiterInput.input.task.operatorDoubt, doubt);
   assert.deepEqual(arbiterInput.input.evidence, [snapshot]);
 
+  const opts = { agent: 'codex-arbiter', models: {} };
   const { taskMarkdown } = buildLaunchPayload({
-    opts: { agent: 'codex-arbiter', models: {} }, taskText, repoRoot, arbiterInput,
+    opts, profile: runProfile(opts), taskText, repoRoot, arbiterInput,
     isGitRepo: false, runDir: path.join(projectRunsRoot, 'arbiter'),
     // A2c0b: a fresh payload takes its isolation flags, review scope and conventions explicitly.
     isolationFlags: [], reviewScope: null, conventions: '',

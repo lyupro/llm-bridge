@@ -1,7 +1,7 @@
 /** Computes what one launch hands Codex without writing run artifacts or creating a run folder. */
 import { adviseSection, decisionLedgerSection } from './advise-carry.mjs';
 import { arbiterInputSection } from './arbiter-launch.mjs';
-import { codexArgs, runProfile } from './codex-args.mjs';
+import { codexArgs } from './codex-args.mjs';
 import { INSTRUCTIONS } from './prompts.mjs';
 import { questionsFromTexts, questionListLines } from './question-kind.mjs';
 import { resumeLaunchBytes, resumeWorkerFields } from './resume-launch.mjs';
@@ -9,7 +9,7 @@ import { schemaFor } from './schemas.mjs';
 
 export function buildLaunchPayload({
   opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,
-  reviewScope, conventions,
+  reviewScope, conventions, profile,
 }) {
   // Plan_80 E13: resume artifacts come only from the named pass, never today's repository.
   if (resumedFrom) {
@@ -30,6 +30,7 @@ export function buildLaunchPayload({
   if (isolationFlags === undefined) throw new TypeError('Fresh launch payload requires isolation flags.');
   if (reviewScope === undefined) throw new TypeError('Fresh launch payload requires a review scope or null.');
   if (typeof conventions !== 'string') throw new TypeError('Fresh launch payload requires rendered conventions.');
+  if (profile == null) throw new TypeError('Fresh launch payload requires a resolved profile.');
 
   const questions = opts.agent === 'codex-scout' ? questionsFromTexts(opts.questions) : [];
   // The extra sections carry the two things prose could not enforce: what has to be answered,
@@ -71,8 +72,7 @@ export function buildLaunchPayload({
   sections.push(`## Instructions for Codex\n\n${INSTRUCTIONS[opts.agent](opts, reviewScope, questions)}`);
 
   const launchOpts = { ...opts, repo: repoRoot };
-  const profile = runProfile(launchOpts);
-  // Plan_85 / OW-074 C3b: one resolved profile feeds argv and worker.json, so they cannot disagree.
+  // OW-074 D3: use the caller's resolved profile for both argv and the worker record.
   return {
     reviewScope,
     questions,

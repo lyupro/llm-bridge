@@ -16,7 +16,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isolatedNodeArgs, makeAccountProfile } from './account-root/launch.mjs';
 import { runsPrefixInside, worktreeSnapshot } from '../src/home/lib/run-codex.mjs';
-import { codexArgs } from '../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, runProfile } from '../src/home/lib/runner/codex-args.mjs';
 import { orderDiagnosticMessage } from '../src/home/lib/order-diagnostics.mjs';
 import { loadRunEnv } from '../src/home/lib/runner/run-env.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
@@ -152,7 +152,8 @@ test('no runner mode leaves subagent spawning available', () => {
   loadRunEnv();
   const runDir = path.join(os.tmpdir(), 'codex-run');
   for (const agent of ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor']) {
-    const args = codexArgs({ agent, repo: process.cwd() }, runDir, true);
+    const opts = { agent, repo: process.cwd() };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     assert.equal(args.filter((arg) => arg === 'agents.enabled=false').length, 1, agent);
   }
 });
@@ -161,7 +162,8 @@ test('no runner mode disables installed Codex rules', () => {
   loadRunEnv();
   const runDir = path.join(os.tmpdir(), 'codex-run');
   for (const agent of ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor']) {
-    const args = codexArgs({ agent, effort: 'medium', repo: process.cwd() }, runDir, true);
+    const opts = { agent, effort: 'medium', repo: process.cwd() };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     assert.equal(args.includes('--ignore-rules'), false, agent);
   }
 });
@@ -177,11 +179,8 @@ test('each runner mode passes its configured model exactly once', () => {
   ];
   for (const [agent, key] of cases) {
     const model = `model-${key}`;
-    const args = codexArgs(
-      { agent, effort: 'medium', repo: process.cwd(), models: { [key]: { model } } },
-      runDir,
-      true,
-    );
+    const opts = { agent, effort: 'medium', repo: process.cwd(), models: { [key]: { model } } };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     assert.equal(args.filter((arg) => arg === '-m').length, 1, agent);
     assert.equal(args[args.indexOf('-m') + 1], model, agent);
     assert.ok(args.indexOf('-m') < args.indexOf('--sandbox'), agent);
@@ -195,19 +194,17 @@ test('reasoning depth comes from the request first, then the mode profile, then 
   loadRunEnv();
   const runDir = path.join(os.tmpdir(), 'codex-run');
   const depthOf = (args) => args[args.indexOf('-c') + 1];
-  const profile = { models: { build: { model: 'model-b', effort: 'max' } } };
+  const opts = { agent: 'codex-build', repo: process.cwd(), models: { build: { model: 'model-b', effort: 'max' } } };
 
-  const configured = codexArgs({ agent: 'codex-build', repo: process.cwd(), ...profile }, runDir, true);
+  const configured = codexArgs(opts, runDir, true, runProfile(opts));
   assert.equal(depthOf(configured), 'model_reasoning_effort=max');
 
-  const asked = codexArgs(
-    { agent: 'codex-build', effort: 'low', repo: process.cwd(), ...profile },
-    runDir,
-    true,
-  );
+  const requestedOpts = { ...opts, effort: 'low' };
+  const asked = codexArgs(requestedOpts, runDir, true, runProfile(requestedOpts));
   assert.equal(depthOf(asked), 'model_reasoning_effort=low');
 
-  const bare = codexArgs({ agent: 'codex-build', repo: process.cwd(), models: {} }, runDir, true);
+  const bareOpts = { ...opts, models: {} };
+  const bare = codexArgs(bareOpts, runDir, true, runProfile(bareOpts));
   assert.equal(depthOf(bare), 'model_reasoning_effort=medium');
 });
 
@@ -215,7 +212,8 @@ test('runner modes omit the model flag when their model is not configured', () =
   loadRunEnv();
   const runDir = path.join(os.tmpdir(), 'codex-run');
   for (const agent of ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor']) {
-    const args = codexArgs({ agent, effort: 'medium', repo: process.cwd(), models: {} }, runDir, true);
+    const opts = { agent, effort: 'medium', repo: process.cwd(), models: {} };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     assert.equal(args.includes('-m'), false, agent);
   }
 });
@@ -224,7 +222,8 @@ test('all runner modes request the structured JSON event stream', () => {
   loadRunEnv();
   const runDir = path.join(os.tmpdir(), 'codex-run');
   for (const agent of ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor']) {
-    const args = codexArgs({ agent, effort: 'medium', repo: process.cwd() }, runDir, true);
+    const opts = { agent, effort: 'medium', repo: process.cwd() };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     assert.equal(args.filter((arg) => arg === '--json').length, 1, agent);
   }
 });

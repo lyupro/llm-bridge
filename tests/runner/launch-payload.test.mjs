@@ -150,18 +150,20 @@ for (const {
   const { agent, phase } = opts;
   test(`builds the ${agent} ${phase} payload without writing files`, () => {
     const { tree, input } = launchFixture(opts, scope !== null);
+    const launchOpts = { ...input.opts, repo: input.repoRoot };
+    const profile = runProfile(launchOpts);
     const index = path.join(input.repoRoot, '.git', 'index');
     const indexBefore = input.isGitRepo ? fs.readFileSync(index) : null;
     const optionalLocks = process.env.GIT_OPTIONAL_LOCKS;
     const suppliedScope = input.isGitRepo ? readReviewScope(input.repoRoot, opts.changeset) : null;
-    const payload = checkRepeatedBuild(tree, { ...input, advisorTask, arbiterInput, reviewScope: suppliedScope });
+    const payload = checkRepeatedBuild(tree, { ...input, profile, advisorTask, arbiterInput, reviewScope: suppliedScope });
     if (indexBefore) assert.deepEqual(fs.readFileSync(index), indexBefore);
     assert.equal(process.env.GIT_OPTIONAL_LOCKS, optionalLocks);
     assert.equal(payload.resumedWorker, undefined);
     assert.deepEqual(payload.reviewScope, scope);
     assert.deepEqual(payload.questions, questions);
     assert.equal(payload.schemaText, JSON.stringify(schemaFor(agent, phase), null, 2) + '\n');
-    assert.deepEqual(payload.codexArgv, codexArgs({ ...input.opts, repo: input.repoRoot }, input.runDir, input.isGitRepo));
+    assert.deepEqual(payload.codexArgv, codexArgs(launchOpts, input.runDir, input.isGitRepo, profile));
 
     const operatorSection = `## Operator task (verbatim)\n\n${taskText}\n\n`;
     assert.ok(payload.taskMarkdown.startsWith(operatorSection));
@@ -179,8 +181,10 @@ for (const {
   });
 }
 
-test('fresh payload requires the isolation flags, review scope, and rendered conventions', () => {
+test('fresh payload requires the isolation flags, review scope, rendered conventions, and resolved profile', () => {
   const { input } = launchFixture({ agent: 'codex-scout', phase: 'default', questions: [] });
+  assert.throws(() => buildLaunchPayload(input), { name: 'TypeError', message: /requires a resolved profile/ });
+  input.profile = runProfile(input.opts);
   assert.throws(() => buildLaunchPayload({ ...input, isolationFlags: undefined }), /requires isolation flags/);
   assert.throws(() => buildLaunchPayload({ ...input, reviewScope: undefined }), /requires a review scope/);
   assert.throws(() => buildLaunchPayload({ ...input, conventions: undefined }), /requires rendered conventions/);
@@ -197,6 +201,7 @@ for (const [source, scout, familyResolution, model] of [
       agent: 'codex-scout', phase: 'default', questions: [], models: { scout }, familyResolution,
     });
     const expected = runProfile({ ...input.opts, repo: input.repoRoot });
+    input.profile = expected;
     assert.equal(expected.model_source, source);
     assert.equal(expected.model, model);
     if (source === 'family-unresolved') {
@@ -221,7 +226,7 @@ for (const [source, scout, familyResolution, model] of [
   });
 }
 
-test('fresh payload reads the configured profile once for argv and metadata', () => {
+test('fresh payload uses the caller resolution for argv and metadata without reading configuration again', () => {
   let reads = 0;
   const models = {
     get scout() {
@@ -230,13 +235,22 @@ test('fresh payload reads the configured profile once for argv and metadata', ()
     },
   };
   const { input } = launchFixture({ agent: 'codex-scout', phase: 'default', questions: [], models });
+  input.profile = runProfile(input.opts);
+  input.opts.models = {
+    get scout() {
+      reads += 1;
+      return { model: 'other-model', effort: 'low' };
+    },
+  };
   const { codexArgv, profile } = buildLaunchPayload(input);
   assert.equal(reads, 1);
+  assert.equal(profile, input.profile);
   assert.equal(profile.model, 'model-1');
+  assert.equal(codexArgv.filter((arg) => arg === '-m').length, 1);
   assert.equal(codexArgv[codexArgv.indexOf('-m') + 1], profile.model);
 });
 
-test('builds a resume payload using frozen inputs without a prior run folder', () => {
+test('builds a resume payload from frozen inputs without a fresh profile or prior run folder', () => {
   const { tree, input } = launchFixture({ agent: 'codex-scout', phase: 'default' });
   input.resumedFrom = 'prior-run';
   input.situationKind = 'recent-activity';

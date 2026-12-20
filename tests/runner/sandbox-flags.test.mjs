@@ -3,18 +3,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { codexArgs, resumeArgs } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, resumeArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { codexSpawnSpec, unsafeForCmd } from '../../src/home/lib/runner/codex-cmd.mjs';
 import { platformSandboxArgs, runSandboxArgs, UTF8_SHELL_POLICY, WINDOWS_SANDBOX } from '../../src/home/lib/runner/sandbox-flags.mjs';
 import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 
 const AGENTS = ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor'];
 
-const argsFor = (agent) => codexArgs(
-  { agent, effort: 'medium', repo: process.cwd(), models: {} },
-  path.join(os.tmpdir(), 'codex-run'),
-  true,
-);
+const argsFor = (agent) => {
+  const opts = { agent, effort: 'medium', repo: process.cwd(), models: {} };
+  return codexArgs(opts, path.join(os.tmpdir(), 'codex-run'), true, runProfile(opts));
+};
 
 test('Windows gets the elevated sandbox key and other platforms get nothing', () => {
   assert.deepEqual(platformSandboxArgs('win32'), ['-c', 'windows.sandbox=elevated']);
@@ -61,9 +60,9 @@ test('every fresh role and resume form carries the UTF-8 pair exactly once on bo
             const profile = { effort: 'high', ...(hasModel ? { model: 'configured-model' } : {}),
               ...(hasSpeed ? { speed: 'configured-tier' } : {}) };
             const label = `${platform} ${role.agent} ${role.phase || ''} model=${hasModel} speed=${hasSpeed}`;
+            const opts = { ...role, repo: '/repo', models: { [role.agent.slice(6)]: profile } };
             for (const isGitRepo of [false, true]) {
-              check(codexArgs({ ...role, repo: '/repo', models: { [role.agent.slice(6)]: profile } },
-                runDir, isGitRepo), `${label} fresh git=${isGitRepo}`);
+              check(codexArgs(opts, runDir, isGitRepo, runProfile(opts)), `${label} fresh git=${isGitRepo}`);
             }
             if (role.agent === 'codex-build') continue;
             for (const isolationFlags of [[], ['--disable', 'plugins']]) {

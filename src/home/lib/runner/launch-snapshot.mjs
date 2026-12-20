@@ -28,13 +28,13 @@ function freezeDeep(value) {
 
 export function buildLaunchSnapshot({
   opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-  isolationFlags, runEnv, recoveryBrake, platform, reviewScope: inputReviewScope, conventions,
+  isolationFlags, runEnv, recoveryBrake, platform, reviewScope: inputReviewScope, conventions, profile: inputProfile,
 }) {
   if (typeof platform !== 'string' || platform.length === 0) throw new TypeError('Launch snapshot requires a platform.');
   const {
     reviewScope, questions, taskMarkdown, schemaText, codexArgv, profile: payloadProfile, resumedWorker, resumeBytes,
   } = buildLaunchPayload({
-    opts: { ...opts, models: opts.models || runEnv.models },
+    opts, profile: inputProfile,
     taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind, isolationFlags,
     reviewScope: inputReviewScope, conventions,
   });

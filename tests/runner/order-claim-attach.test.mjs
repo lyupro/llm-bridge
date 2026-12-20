@@ -137,7 +137,7 @@ test('launcher holds the claim from before abandonment until worker registration
     'const runDir = makeRunDir(',
     'const { runId } = await registerAttempt({',
     'ownAttempt(runDir)',
-    'return { runFolder: path.basename(runDir), value: { runDir, runId, runEnv } };',
+    'return { runFolder: path.basename(runDir), value: { runDir, runId,',
     'if (refusal) die(refusal.text,',
     'console.log(runLine(',
     'if (warning) writeStatus(runDir, { sandbox_setup_warning: warning });',

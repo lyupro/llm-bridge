@@ -142,7 +142,12 @@ export function resumeArgs({ agent, profile, threadId, runDir, isolationFlags, r
   ];
 }
 
-export function codexArgs(opts, runDir, isGitRepo, profile = runProfile(opts), isolationFlags = CLEAN_ENV) {
+export function codexArgs(opts, runDir, isGitRepo, profile, isolationFlags = CLEAN_ENV) {
+  // OW-074 D3: require the launch's profile so argv cannot diverge from registration.
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
+      typeof profile.effort !== 'string' || !profile.effort.trim()) {
+    throw new TypeError('Fresh launch requires a resolved profile with non-empty effort.');
+  }
   const sandboxMode = sandboxModeFor(opts.agent);
   const schema = path.join(runDir, 'schema.json');
   const effort = `model_reasoning_effort=${profile.effort}`;

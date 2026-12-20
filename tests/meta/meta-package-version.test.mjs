@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { collect } from '../../src/home/lib/write-meta.mjs';
-import { codexArgs } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 import { makeHomeImage } from '../home-image.mjs';
@@ -34,11 +34,8 @@ test('every runner mode selects only a contract sandbox', () => {
   const allowed = new Set(['read-only', 'workspace-write']);
 
   for (const agent of ['codex-scout', 'codex-build', 'codex-review', 'codex-advisor']) {
-    const args = codexArgs(
-      { agent, effort: 'medium', repo: process.cwd(), models: {} },
-      runDir,
-      true,
-    );
+    const opts = { agent, effort: 'medium', repo: process.cwd(), models: {} };
+    const args = codexArgs(opts, runDir, true, runProfile(opts));
     assert.equal(args.filter((arg) => arg === '--sandbox').length, 1, agent);
     assert.equal(allowed.has(args[args.indexOf('--sandbox') + 1]), true, agent);
   }

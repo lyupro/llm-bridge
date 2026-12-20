@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { codexArgs, resumeArgs } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, resumeArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { competingRecipientOverrides, recipientPinArgs } from '../../src/home/lib/runner/recipient-pins.mjs';
 import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 
@@ -19,10 +19,14 @@ test('recipient pins bind OpenAI ChatGPT to the enrolled lowercase workspace UUI
   }
 });
 
+const freshArgv = (agent) => (recipientPins) => {
+  const opts = { agent, repo: '/repo', models: {}, recipientPins };
+  return codexArgs(opts, '/run', true, runProfile(opts));
+};
 const shapes = {
-  scout: (recipientPins) => codexArgs({ agent: 'codex-scout', repo: '/repo', models: {}, recipientPins }, '/run', true),
-  build: (recipientPins) => codexArgs({ agent: 'codex-build', repo: '/repo', models: {}, recipientPins }, '/run', true),
-  review: (recipientPins) => codexArgs({ agent: 'codex-review', repo: '/repo', models: {}, recipientPins }, '/run', true),
+  scout: freshArgv('codex-scout'),
+  build: freshArgv('codex-build'),
+  review: freshArgv('codex-review'),
   resume: (recipientPins) => resumeArgs({
     agent: 'codex-scout', profile: { effort: 'high' }, threadId: uuid, runDir: '/run', isolationFlags: [], recipientPins,
   }),

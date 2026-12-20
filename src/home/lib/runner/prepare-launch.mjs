@@ -100,7 +100,9 @@ export async function prepareLaunch({
   const preflight = preflightRefusal({ agent: opts.agent, projectRunsRoot, repoRoot });
   if (preflight) return freezeRefusal({ refusal: { text: preflight, action: 'run-in-progress', exit: EXIT.FAIL } });
 
-  if (runProfile({ ...opts, models: opts.models || runEnv.models }).family) {
+  // OW-074 D3: use the same resolution for the family check and fresh snapshot.
+  const profile = runProfile({ ...opts, models: opts.models || runEnv.models });
+  if (profile.family) {
     const text = 'Model-family roles cannot be launched through the Codex host until OW-094 B5 provides the shared resolver.';
     return freezeRefusal({ refusal: { text, action: 'usage', exit: EXIT.USAGE } });
   }
@@ -111,7 +113,7 @@ export async function prepareLaunch({
   const conventions = resumedFrom ? '' : renderConventions(repoRoot);
   const snapshot = buildLaunchSnapshot({
     opts, taskText, repoRoot, isGitRepo, runDir, advisorTask, arbiterInput, resumedFrom, resumeInputs, situationKind,
-    isolationFlags, runEnv, recoveryBrake, platform, reviewScope, conventions,
+    isolationFlags, runEnv, recoveryBrake, platform, reviewScope, conventions, profile,
   });
   return Object.freeze({ snapshot, runDir, header, ...gate });
 }

@@ -12,7 +12,7 @@ import { launcherProcessMocks } from './launcher-mocks.mjs';
 import { orderInvocation, orderTaskText } from './order-invocation.mjs';
 import { advisorSchema, schemaFor, SCHEMAS } from '../../src/home/lib/runner/schemas.mjs';
 import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
-import { codexArgs } from '../../src/home/lib/runner/codex-args.mjs';
+import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
 import { loadRunEnv } from '../../src/home/lib/runner/run-env.mjs';
 import { validScope } from '../meta/advisor-fixtures.mjs';
 import { parseAdvisorTask } from '../../src/home/lib/meta/advisor-task.mjs';
@@ -244,7 +244,8 @@ test('advise refuses for free when the continued run is not an OK scope run', ()
 test('advisor plain exec omits scout-only git bypass in a repository and keeps config defaults', () => {
   loadRunEnv();
   for (const isGitRepo of [true, false]) {
-    const args = codexArgs({ agent: 'codex-advisor', repo: '/repo', models: {} }, '/run', isGitRepo);
+    const opts = { agent: 'codex-advisor', repo: '/repo', models: {} };
+    const args = codexArgs(opts, '/run', isGitRepo, runProfile(opts));
     assert.equal(args.includes('--skip-git-repo-check'), !isGitRepo);
     assert.equal(args.includes('-m'), false);
     assert.equal(args.includes('--question'), false);
