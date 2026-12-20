@@ -14,10 +14,10 @@ export const DIAGNOSTICS = Object.freeze({
       `--${NO_WAIT_FLAG.name} cannot be combined with a ${grant} grant: ` +
       'checking an existing run must never authorize a new one.',
   }),
-  'task-channel-conflict': Object.freeze({
+  'task-file-required': Object.freeze({
     data: Object.freeze([]),
     category: 'cli-flags',
-    message: () => `task text was supplied through both stdin and --${TASK_FILE_FLAG.name}; choose exactly one channel`,
+    message: () => `--${TASK_FILE_FLAG.name} is required. Save the task to a file and pass its absolute path with --${TASK_FILE_FLAG.name}.`,
   }),
   'unexpected-argument': Object.freeze({
     data: Object.freeze(['value']),

@@ -13,15 +13,15 @@ const INPUT = new URL('../../src/home/lib/runner/task-input.mjs', import.meta.ur
 const PREFLIGHT = new URL('../../src/home/lib/runner/preflight.mjs', import.meta.url).href;
 const NOTE = 'Continue the failed run with its frozen inputs.';
 
-function run({ agent = 'codex-scout', grant = 'resume', body = NOTE, stdin = false, mode = 'settle',
+function run({ agent = 'codex-scout', grant = 'resume', body = NOTE, mode = 'settle',
   noWait = false } = {}) {
   const root = makeTempTree('resume-task-body-');
   const taskFile = path.join(root, 'task.md');
   const text = `repository: ${root}\norder id: resume-body\n` +
     (agent === 'codex-advisor' ? 'phase: scope\n' : '') +
     `${grant}: failed-run — continue the same pass\n\n${body}\n`;
-  if (!stdin) fs.writeFileSync(taskFile, text, 'utf8');
-  const opts = { agent, noWait, ...(stdin ? {} : { 'task-file': taskFile }) };
+  fs.writeFileSync(taskFile, text, 'utf8');
+  const opts = { agent, noWait, 'task-file': taskFile };
   const script = [
     `import { readTaskDocument } from ${JSON.stringify(ARGS)};`,
     `import { settleTaskInput } from ${JSON.stringify(INPUT)};`,
@@ -40,7 +40,7 @@ function run({ agent = 'codex-scout', grant = 'resume', body = NOTE, stdin = fal
     '}',
   ].join('\n');
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: root, encoding: 'utf8', input: stdin ? text : '',
+    cwd: root, encoding: 'utf8',
   });
   return { ...result, taskFile };
 }
@@ -139,30 +139,13 @@ for (const grant of ['retry', 'continue']) {
   });
 }
 
-for (const stdin of [false, true]) {
-  test(`empty resume body is still required through ${stdin ? 'stdin' : 'task file'}`, () => {
-    const result = run({ body: ' \t\n', stdin });
-    refused(result, 'task-body-required', stdin ? { channel: 'stdin' }
-      : { channel: 'task-file', taskFile: result.taskFile });
-  });
+test('resume requires a non-empty task file body', () => {
+  const result = run({ body: ' \t\n' });
+  refused(result, 'task-body-required', { taskFile: result.taskFile });
+});
 
-  test(`resume still rejects --no-wait through ${stdin ? 'stdin' : 'task file'}`, () => {
-    const result = run({ stdin, noWait: true });
-    assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /--no-wait cannot be combined with a `resume:` grant/);
-  });
-}
-
-for (const [section, heading] of [
-  ['## Questions', 'Questions'], ['### verify', 'verify'], ['## Options', 'Options'], ['# Paths', 'Paths'],
-]) {
-  test(`stdin resume refuses ${heading} before section parsing`, () => {
-    refused(run({ stdin: true, body: `${NOTE}\n${section}`, mode: 'read' }), 'resume-task-body', { heading });
-  });
-}
-
-test('stdin scout resume accepts a plain audit note', () => {
-  const { document } = accepted(run({ stdin: true }));
-  assert.equal(document.task, NOTE);
-  assert.equal(document.header.grant.kind, 'resume');
+test('resume still rejects --no-wait with a task file', () => {
+  const result = run({ noWait: true });
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /--no-wait cannot be combined with a `resume:` grant/);
 });

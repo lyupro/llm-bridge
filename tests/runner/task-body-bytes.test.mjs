@@ -33,25 +33,24 @@ for (const [label, file, body] of cases) {
   });
 }
 
-function settle({ taskFile, input }) {
+function settle(taskFile) {
+  const argsUrl = new URL('../../src/home/lib/runner/args.mjs', import.meta.url).href;
   const moduleUrl = new URL('../../src/home/lib/runner/task-input.mjs', import.meta.url).href;
   const script = `
     import fs from 'node:fs';
     import { mock } from 'node:test';
+    import { parseArgs } from ${JSON.stringify(argsUrl)};
     import { settleTaskInput } from ${JSON.stringify(moduleUrl)};
 
-    const taskFile = process.argv[1];
-    const opts = { agent: 'codex-review' };
-    if (taskFile) opts['task-file'] = taskFile;
+    const opts = parseArgs(process.argv.slice(1));
     const readFile = mock.method(fs, 'readFileSync');
     const document = settleTaskInput(opts);
-    const channelReads = readFile.mock.calls.filter(({ arguments: args }) => args[0] === (taskFile ?? 0));
+    const taskReads = readFile.mock.calls.filter(({ arguments: args }) => args[0] === opts['task-file']);
     console.log(JSON.stringify({ document, questions: opts.questions, verify: opts.verify,
-      reads: channelReads.map(({ arguments: args }) => args) }));
+      reads: taskReads.map(({ arguments: args }) => args) }));
   `;
-  const argv = ['--input-type=module', '-e', script];
-  if (taskFile) argv.push(taskFile);
-  const result = spawnSync(process.execPath, argv, { input, encoding: 'utf8' });
+  const argv = ['--input-type=module', '-e', script, '--', '--agent', 'codex-review', '--task-file', taskFile];
+  const result = spawnSync(process.execPath, argv, { encoding: 'utf8' });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
@@ -63,7 +62,7 @@ function expectedFileBody(bytes) {
 
 test('D30 settles a real file from one Buffer read and hashes the exact slice', () => {
   const dir = makeTempTree('task-body-bytes-');
-  const taskFile = path.join(dir, 'task.md');
+  const taskFile = path.resolve(dir, 'task.md').replaceAll('\\', '/');
   const body = Buffer.concat([
     Buffer.from('\r\n## Task\rInspect ', 'utf8'),
     Buffer.from([0xff]),
@@ -72,7 +71,7 @@ test('D30 settles a real file from one Buffer read and hashes the exact slice', 
   const header = Buffer.from(`\uFEFForder id: body-witness\r\nrepository: ${dir}\r`, 'utf8');
   fs.writeFileSync(taskFile, Buffer.concat([header, body]));
 
-  const { document, questions, verify, reads } = settle({ taskFile, input: '' });
+  const { document, questions, verify, reads } = settle(taskFile);
   assert.deepEqual(reads, [[taskFile]]);
   assert.deepEqual(document.taskBody, expectedFileBody(body));
   assert.equal(document.task, 'Inspect \uFFFD');
@@ -80,24 +79,27 @@ test('D30 settles a real file from one Buffer read and hashes the exact slice', 
   assert.equal(verify, 'npm test');
 });
 
-test('D30 settles stdin from one Buffer read with raw body bytes and a null digest', () => {
-  const dir = makeTempTree('task-body-stdin-');
+test('D30 settles a plain order from one Buffer read and hashes the raw body bytes', () => {
+  const dir = makeTempTree('task-body-plain-');
+  const taskFile = path.resolve(dir, 'task.md').replaceAll('\\', '/');
   const body = Buffer.from('\nInspect.\r\n', 'utf8');
   const header = Buffer.from(`order id: body-witness\nrepository: ${dir}\n`, 'utf8');
-  const { document, reads } = settle({ input: Buffer.concat([header, body]) });
-  assert.deepEqual(reads, [[0]]);
+  fs.writeFileSync(taskFile, Buffer.concat([header, body]));
+
+  const { document, reads } = settle(taskFile);
+  assert.deepEqual(reads, [[taskFile]]);
   assert.equal(document.task, 'Inspect.');
-  assert.deepEqual(document.taskBody, { channel: 'stdin', bytes: body.toJSON(), sha256: null });
+  assert.deepEqual(document.taskBody, expectedFileBody(body));
 });
 
 test('D30 captures the file body of a resume order at intake', () => {
   const dir = makeTempTree('task-body-resume-');
-  const taskFile = path.join(dir, 'task.md');
+  const taskFile = path.resolve(dir, 'task.md').replaceAll('\\', '/');
   const header = Buffer.from(`order id: body-witness\nrepository: ${dir}\nresume: prior-run — finish it\r\n`, 'utf8');
   const body = Buffer.from('\r\nFinish the review. \r', 'utf8');
   fs.writeFileSync(taskFile, Buffer.concat([header, body]));
 
-  const { document } = settle({ taskFile, input: '' });
+  const { document } = settle(taskFile);
   assert.equal(document.header.grant.kind, 'resume');
   assert.equal(document.task, 'Finish the review.');
   assert.deepEqual(document.taskBody, expectedFileBody(body));

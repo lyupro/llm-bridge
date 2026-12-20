@@ -1,9 +1,9 @@
-/** Guards task-file/stdin selection before a run folder or paid process can exist. */
+/** Guards file-only task input before a run folder or paid process can exist. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
@@ -14,6 +14,7 @@ import { repositoryRefusal } from '../../src/home/lib/runner/order-repository.mj
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const RUNNER = path.join(ROOT, 'src', 'home', 'lib', 'run-codex.mjs');
 const BIN = path.join(ROOT, 'bin', 'llm-bridge.mjs');
+const TASK_FILE_REQUIRED = '--task-file is required. Save the task to a file and pass its absolute path with --task-file.';
 
 function fixture(t) {
   const root = makeTempTree('task-input-');
@@ -22,7 +23,7 @@ function fixture(t) {
 }
 
 function args(taskFile) {
-  // raw argv: task-channel tests need literal paths, missing files, and absent --task-file.
+  // raw argv: task-input tests need literal paths, missing files, and absent --task-file.
   return ['--agent', 'codex-build', ...(taskFile ? ['--task-file', taskFile] : [])];
 }
 
@@ -32,14 +33,50 @@ function taskText(repo, task) {
   });
 }
 
-function run(profile, entry, argv, root, input, extraEnv = {}) {
+function run(profile, entry, argv, root) {
   return spawnSync(process.execPath, isolatedNodeArgs(profile, [entry, ...argv]), {
     cwd: root,
     encoding: 'utf8',
-    input,
     windowsHide: true,
+    env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs') },
+  });
+}
+
+function runWithOpenStdin(profile, entry, argv, root, { input, extraEnv } = {}) {
+  const child = spawn(process.execPath, isolatedNodeArgs(profile, [entry, ...argv]), {
+    cwd: root,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: path.join(root, 'runs'), ...extraEnv },
   });
+  let stdout = '';
+  let stderr = '';
+  let error;
+  let timedOut = false;
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+  child.on('error', (err) => { error = err; });
+  child.stdin.on('error', (err) => { error = err; });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill('SIGKILL');
+  }, 3000);
+  return new Promise((resolve) => {
+    child.once('close', (status, signal) => {
+      clearTimeout(timer);
+      resolve({ status, signal, stdout, stderr, error, timedOut, killed: child.killed });
+    });
+    // OW-146 D1: leave the writer open so any attempt to read stdin to EOF blocks.
+    if (input !== undefined) child.stdin.write(input);
+  });
+}
+
+function assertOpenStdinRefusal(result) {
+  assert.ifError(result.error);
+  assert.equal(result.timedOut, false, 'launcher timed out with stdin open');
+  assert.equal(result.killed, false);
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 2, result.stderr);
 }
 
 test('--task-file reads a non-empty task before later runner validation', (t) => {
@@ -50,7 +87,7 @@ test('--task-file reads a non-empty task before later runner validation', (t) =>
   const result = run(makeAccountProfile(), RUNNER, args(taskFile), root);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /`scope:` pattern/);
-  assert.doesNotMatch(result.stderr, /task file.*empty|stdin is empty/);
+  assert.doesNotMatch(result.stderr, /task file.*empty/);
 });
 
 test('missing and empty task files name the task-file channel', (t) => {
@@ -77,43 +114,56 @@ test('--task-file refuses relative paths with the received value', (t) => {
   assert.match(result.stderr, /--task-file must be an absolute path; got "task\.md"/);
 });
 
-test('stdin remains the fallback and an empty stdin names that channel', (t) => {
+test('--task-file without a value has its own refusal', async (t) => {
   const root = fixture(t);
-  const profile = makeAccountProfile();
-  // raw argv: the fallback channel must have no --task-file.
-  const accepted = run(profile, RUNNER, args(), root, taskText(root, 'task from stdin'));
-  assert.equal(accepted.status, 2);
-  assert.match(accepted.stderr, /`scope:` pattern/);
-  // raw argv: empty stdin must remain empty and have no --task-file.
-  const empty = run(profile, RUNNER, args(), root, '');
-  assert.equal(empty.status, 2);
-  assert.match(empty.stderr, /task text on stdin is empty/);
+  // raw argv: pass the flag without its value to distinguish it from an absent flag.
+  const result = await runWithOpenStdin(makeAccountProfile(), RUNNER, [...args(), '--task-file'], root);
+  assertOpenStdinRefusal(result);
+  assert.equal(result.stderr.split(/\r?\n/, 1)[0], 'run-codex: missing value for --task-file');
+  assert.equal(fs.existsSync(path.join(root, 'runs')), false);
 });
 
-test('non-empty stdin and --task-file refuse instead of choosing precedence', (t) => {
+test('bytes on open stdin do not change the outcome of reading a task file', async (t) => {
   const root = fixture(t);
   const taskFile = path.join(root, 'task.md');
   fs.writeFileSync(taskFile, taskText(root, 'task from file'));
-  // raw argv: both input channels deliberately provide non-empty task text.
-  const result = run(makeAccountProfile(), RUNNER, args(taskFile), root, taskText(root, 'task from stdin'));
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /both stdin and --task-file/);
+  const profile = makeAccountProfile();
+  // raw argv: give the launcher the same file with idle and populated open pipes.
+  const argv = args(taskFile);
+  const [idle, populated] = await Promise.all([
+    runWithOpenStdin(profile, RUNNER, argv, root),
+    runWithOpenStdin(profile, RUNNER, argv, root, { input: taskText(root, 'ignored stdin bytes') }),
+  ]);
+  assertOpenStdinRefusal(idle);
+  assertOpenStdinRefusal(populated);
+  assert.match(idle.stderr, /`scope:` pattern/);
+  assert.equal(populated.stdout, idle.stdout);
+  assert.equal(populated.stderr, idle.stderr);
+  assert.equal(fs.existsSync(path.join(root, 'runs')), false);
 });
 
-test('the direct file and package run command share task-channel output and exit code', async (t) => {
-  const root = fixture(t);
-  const taskFile = path.join(root, 'empty.md');
-  fs.writeFileSync(taskFile, '');
-  // raw argv: both entry points must receive the same deliberately empty task file.
-  const argv = args(taskFile);
-  const profile = makeAccountProfile();
-  const direct = run(profile, RUNNER, argv, root);
-  // raw argv: the package entry point requires its run subcommand for transport parity.
-  const command = run(profile, BIN, ['run', ...argv], root, undefined, { LLM_BRIDGE_HOME: await makeHomeImage(t) });
-  assert.equal(command.status, direct.status);
-  assert.equal(command.stdout, direct.stdout);
-  assert.equal(command.stderr, direct.stderr);
-});
+for (const missing of [false, true]) {
+  test(`the direct runner and package command refuse ${missing ? 'a missing --task-file' : 'an empty task file'} with stdin open`, async (t) => {
+    const root = fixture(t);
+    const taskFile = path.join(root, 'empty.md');
+    fs.writeFileSync(taskFile, '');
+    // raw argv: both entry points must receive the same empty file or omit the flag.
+    const argv = args(missing ? undefined : taskFile);
+    const expected = missing ? TASK_FILE_REQUIRED : `task file from --task-file is empty: ${taskFile}`;
+    const profile = makeAccountProfile();
+    const home = await makeHomeImage(t);
+    const [direct, command] = await Promise.all([
+      runWithOpenStdin(profile, RUNNER, argv, root),
+      runWithOpenStdin(profile, BIN, ['run', ...argv], root, { extraEnv: { LLM_BRIDGE_HOME: home } }),
+    ]);
+    assertOpenStdinRefusal(direct);
+    assertOpenStdinRefusal(command);
+    assert.equal(direct.stderr.split(/\r?\n/, 1)[0], `run-codex: ${expected}`);
+    assert.equal(command.stdout, direct.stdout);
+    assert.equal(command.stderr, direct.stderr);
+    assert.equal(fs.existsSync(path.join(root, 'runs')), false);
+  });
+}
 
 test('the direct file and package run command share the runner crash reply and exit code', async (t) => {
   const root = fixture(t);
@@ -285,17 +335,18 @@ for (const agent of ['codex-scout', 'codex-build', 'codex-review', 'codex-adviso
     assert.match(outside.stderr, /requires a repository label; add repository: <absolute path>/);
     assert.match(outside.stderr, /The run folder was not created; quota was not spent\./);
 
-    const stdin = settleFrom(profile, repoB, agent, null, repositoryOrder(agent));
-    assert.equal(stdin.status, 2, stdin.stderr);
-    assert.match(stdin.stderr, /"stdin" requires a repository label; add repository: <absolute path>/);
-    assert.match(stdin.stderr, /The run folder was not created; quota was not spent\./);
+    const missingTaskFile = settleFrom(profile, repoB, agent, null, repositoryOrder(agent, repoB), `
+      Object.defineProperty(process, 'stdin', {
+        get() { throw new Error('task settlement must not access stdin'); },
+      });
+    `);
+    assert.equal(missingTaskFile.status, 2, missingTaskFile.stderr);
+    assert.equal(missingTaskFile.stderr.split(/\r?\n/, 1)[0], `run-codex: ${TASK_FILE_REQUIRED}`);
 
     fs.writeFileSync(outsideTask, repositoryOrder(agent, repoB));
-    for (const [file, input] of [[outsideTask, ''], [null, repositoryOrder(agent, repoB)]]) {
-      const labeled = settleFrom(profile, repoA, agent, file, input);
-      assert.equal(labeled.status, 0, labeled.stderr);
-      assert.equal(JSON.parse(labeled.stdout).repo, fs.realpathSync(repoB));
-    }
+    const labeled = settleFrom(profile, repoA, agent, outsideTask);
+    assert.equal(labeled.status, 0, labeled.stderr);
+    assert.equal(JSON.parse(labeled.stdout).repo, fs.realpathSync(repoB));
     assert.equal(fs.existsSync(path.join(root, 'runs')), false);
   });
 }

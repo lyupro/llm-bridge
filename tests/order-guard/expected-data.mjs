@@ -1,6 +1,6 @@
 /** Lists data parameters that each registered order message may render. */
 export const expectedData = {
-  'task-file-path': ['value'], 'task-body-required': ['channel', 'taskFile'],
+  'task-file-path': ['value'], 'task-body-required': ['taskFile'],
   'resume-task-body': ['heading'],
   'effort-value': ['value'], 'mcp-names': [], 'run-slug': ['value'],
   'repository-path': ['violation', 'value', 'segment', 'context', 'label'],
@@ -8,7 +8,7 @@ export const expectedData = {
   'repository-source': ['violation', 'taskFile', 'taskFileRoot', 'labelRepo', 'error', 'context', 'label', 'run', 'runRepo',
     'checkout', 'owner', 'user'],
   'scout-questions': ['violation', 'line'], 'question-kind-marker': ['index', 'text', 'context'],
-  'verify-line': ['violation'], 'no-wait-grant-conflict': ['grant'], 'task-channel-conflict': [],
+  'verify-line': ['violation'], 'no-wait-grant-conflict': ['grant'], 'task-file-required': [],
   'unexpected-argument': ['value'], 'unknown-flag': ['name'], 'boolean-flag-value': ['name', 'value'],
   'missing-flag-value': ['key'], 'flag-shell-safety': ['name', 'sequence'], 'agent-required': [],
   'agent-known': ['agent'], 'task-file-readable': ['message'],

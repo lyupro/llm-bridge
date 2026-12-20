@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
-import { orderInvocation, orderTaskText } from './order-invocation.mjs';
+import { orderInvocation } from './order-invocation.mjs';
 import { advisorSchema, schemaFor, SCHEMAS } from '../../src/home/lib/runner/schemas.mjs';
 import { INSTRUCTIONS } from '../../src/home/lib/runner/prompts.mjs';
 import { codexArgs, runProfile } from '../../src/home/lib/runner/codex-args.mjs';
@@ -42,17 +42,14 @@ function fixture(config = {}) {
   return { root, repo, home, runs, profile: makeAccountProfile() };
 }
 
-function launch(tree, { phase, task = TASK, refuse = false, grant, taskFile = true, decisions } = {}) {
+function launch(tree, { phase, task = TASK, refuse = false, grant, decisions } = {}) {
   const invocation = {
     agent: 'codex-advisor', order: { repository: tree.repo, 'order id': 'advisor-fixture',
       ...(phase === undefined ? {} : { phase }), ...(decisions === undefined ? {} : { decisions }) },
     grant, task, dir: tree.root,
   };
-  let { argv: args } = orderInvocation(invocation);
-  if (!taskFile) {
-    // raw argv: the task-gate matrix must still exercise stdin without --task-file.
-    args = ['--agent', invocation.agent];
-  }
+  const { argv: args, taskFile } = orderInvocation(invocation);
+  args[args.indexOf('--task-file') + 1] = taskFile.replaceAll('\\', '/');
   const source = `
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -67,7 +64,7 @@ catch (error) {
 `;
   // raw argv: run the launcher with mocked process APIs in an isolated Node module.
   return spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
-    cwd: tree.repo, input: taskFile ? '' : orderTaskText(invocation), encoding: 'utf8', timeout: 10_000, windowsHide: true,
+    cwd: tree.repo, encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs },
   });
 }
@@ -95,7 +92,7 @@ function assertFree(tree, output, code, message, freeSentence = true) {
 test('scope writes its phase schema, read-only argv, configured profile and answer language', () => {
   const model = randomUUID();
   const tree = fixture({ models: { advisor: { model, effort: 'high' } }, answerLanguage: 'Spanish' });
-  const { dir, schema, worker, status, task } = runFrom(launch(tree, { phase: 'scope', taskFile: true }));
+  const { dir, schema, worker, status, task } = runFrom(launch(tree, { phase: 'scope' }));
   assert.deepEqual(schema, advisorSchema('scope'));
   assert.equal(worker.phase, 'scope');
   assert.equal(status.phase, 'scope');
@@ -124,13 +121,11 @@ test('advise without a continuation grant refuses before a probe or run folder e
     /requires a `continue:` grant naming the scope run: phase 2 continues the scope run of the same order so it can settle the risks phase 1 predicted/);
 });
 
-for (const taskFile of [false, true]) {
-  test(`biased advisor task is refused through the launcher (task file=${taskFile})`, () => {
-    const tree = fixture();
-    const task = TASK.replace('Keep the boundary.', 'Keep the boundary (recommended).');
-    assertFree(tree, launch(tree, { phase: 'scope', task, taskFile, refuse: true }), 1, /remove preference marker/);
-  });
-}
+test('biased advisor task is refused through the launcher (task file=true)', () => {
+  const tree = fixture();
+  const task = TASK.replace('Keep the boundary.', 'Keep the boundary (recommended).');
+  assertFree(tree, launch(tree, { phase: 'scope', task, refuse: true }), 1, /remove preference marker/);
+});
 
 test('advisor requires an explicit phase and refuses undeclared phases for free', () => {
   for (const phase of [undefined, 'default', 'typo']) {

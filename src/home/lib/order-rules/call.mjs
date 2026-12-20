@@ -7,14 +7,10 @@ export const RULES = Object.freeze({
     message: ({ value }) => `--task-file must be an absolute path; got ${JSON.stringify(value)}`,
   }),
   'task-body-required': Object.freeze({
-    data: Object.freeze(['channel', 'taskFile']),
+    data: Object.freeze(['taskFile']),
     topic: 'order',
     rule: 'The task file carries a non-empty body after the header and the blank line.',
-    message: ({ channel, taskFile }) => {
-      if (channel === 'task-file') return `task file from --task-file is empty: ${taskFile}`;
-      if (channel === 'stdin') return 'task text on stdin is empty';
-      throw new Error(`unknown task-body-required channel: ${channel}`);
-    },
+    message: ({ taskFile }) => `task file from --task-file is empty: ${taskFile}`,
   }),
   'writing-run-exclusive': Object.freeze({
     data: Object.freeze(['run', 'activePath', 'identity']),

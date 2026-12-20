@@ -59,7 +59,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
     assert.equal(typeof entry.message, 'function');
   }
   assert.deepEqual(Object.keys(ORDER_DIAGNOSTICS).sort(), [
-    'no-wait-grant-conflict', 'task-channel-conflict', 'unexpected-argument', 'unknown-flag',
+    'no-wait-grant-conflict', 'task-file-required', 'unexpected-argument', 'unknown-flag',
     'boolean-flag-value', 'missing-flag-value', 'flag-shell-safety', 'agent-required', 'agent-known',
     'task-file-readable',
     'project-runs-folder-required',

@@ -211,9 +211,8 @@ const callRefusals = [
   ['task-file-path', { value: 'task.md' }, '--task-file must be an absolute path; got "task.md"'],
   ['task-file-path', { value: 'task "quoted"\n.md' },
     '--task-file must be an absolute path; got "task \\"quoted\\"\\n.md"'],
-  ['task-body-required', { channel: 'task-file', taskFile: 'C:/task file.md' },
+  ['task-body-required', { taskFile: 'C:/task file.md' },
     'task file from --task-file is empty: C:/task file.md'],
-  ['task-body-required', { channel: 'stdin' }, 'task text on stdin is empty'],
 ];
 for (const [key, values, expected] of callRefusals) {
   test(key + ' preserves the call/task-file refusal: ' + expected, () => {
@@ -224,8 +223,8 @@ for (const [key, values, expected] of callRefusals) {
 }
 
 const cliRefusals = [
-  ['task-channel-conflict', {},
-    'task text was supplied through both stdin and --task-file; choose exactly one channel'],
+  ['task-file-required', {},
+    '--task-file is required. Save the task to a file and pass its absolute path with --task-file.'],
   ['unexpected-argument', { value: 'task text' }, 'unexpected argument: task text'],
   ['unknown-flag', { name: 'bogus' },
     'unknown flag --bogus: llm-bridge run takes only --agent, --task-file and --no-wait; ' +
@@ -272,14 +271,6 @@ test('location composition preserves forwarded header and section text without o
     'C:/task file.md: line 1: duplicate scope label: scope: src/**\nNo quota.');
   assert.equal(orderRefusalAt('C:/task file.md', orderRuleMessage('verify-line', { violation: 'empty' })),
     'C:/task file.md: Verify section is empty');
-});
-
-test('task-body-required rejects absent and unknown channels instead of selecting one silently', () => {
-  for (const channel of [undefined, 'unknown']) {
-    assert.throws(() => orderRuleMessage('task-body-required', { channel }), {
-      message: 'unknown task-body-required channel: ' + channel,
-    });
-  }
 });
 
 test('args.mjs is guarded after migration with no literal refusals or opt-outs', () => {

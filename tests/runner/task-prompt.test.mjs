@@ -34,13 +34,10 @@ function orderBytes(repo, body, resumeHeader = '') {
   return Buffer.concat([header, body]);
 }
 
-function launch(tree, order, { channel = 'file', runs = 'runs' } = {}) {
-  const argv = ['--agent', 'codex-scout'];
-  if (channel === 'file') {
-    const taskFile = path.join(tree.root, 'order.md');
-    fs.writeFileSync(taskFile, order);
-    argv.push('--task-file', taskFile);
-  }
+function launch(tree, order) {
+  const taskFile = path.resolve(tree.root, 'order.md').replaceAll('\\', '/');
+  fs.writeFileSync(taskFile, order);
+  const argv = ['--agent', 'codex-scout', '--task-file', taskFile];
   const source = `
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -50,10 +47,10 @@ const { launcher } = await import(${JSON.stringify(LAUNCHER)});
 process.exitCode = await launcher(${JSON.stringify(argv)});
 `;
   const result = spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
-    cwd: tree.repo, input: channel === 'stdin' ? order : '', encoding: 'utf8',
+    cwd: tree.repo, encoding: 'utf8',
     timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, CODEX_HOME: tree.codexHome,
-      LLM_BRIDGE_RUNS_ROOT: path.join(tree.root, runs) },
+      LLM_BRIDGE_RUNS_ROOT: path.join(tree.root, 'runs') },
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -63,11 +60,10 @@ process.exitCode = await launcher(${JSON.stringify(argv)});
   return { dir, prompt: fs.readFileSync(path.join(dir, 'task.md')), worker: json(dir, 'worker.json') };
 }
 
-test('D30 records the exact mixed-ending file slice and renders the same bytes from stdin', () => {
+test('D30 records and renders the exact mixed-ending file slice', () => {
   const tree = fixture();
   const order = orderBytes(tree.repo, BODY);
   const fromFile = launch(tree, order);
-  const fromStdin = launch(tree, order, { channel: 'stdin', runs: 'piped-runs' });
 
   const { offset, length, sha256 } = fromFile.worker.task_body;
   assert.equal(offset, PREFIX.length);
@@ -76,8 +72,6 @@ test('D30 records the exact mixed-ending file slice and renders the same bytes f
   const slice = fromFile.prompt.subarray(offset, offset + length);
   assert.deepEqual(slice, BODY);
   assert.equal(createHash('sha256').update(slice).digest('hex'), sha256);
-  assert.deepEqual(fromStdin.prompt, fromFile.prompt);
-  assert.equal(fromStdin.worker.task_body, null);
 
   const suffix = fromFile.prompt.subarray(offset + length).toString('utf8');
   assert.match(suffix, /Answer each generated sub-question ID exactly once, in the listed order\./);

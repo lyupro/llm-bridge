@@ -34,12 +34,14 @@ function link(t, target, destination, type = 'file') {
   }
 }
 
-function settle(repo, decisions, agent = 'codex-advisor') {
+function settle({ tree, repo }, decisions, agent = 'codex-advisor') {
+  const argsUrl = new URL('../../src/home/lib/runner/args.mjs', import.meta.url).href;
   const inputUrl = new URL('../../src/home/lib/runner/task-input.mjs', import.meta.url).href;
   const script = `
+    import { parseArgs } from ${JSON.stringify(argsUrl)};
     import { settleTaskInput } from ${JSON.stringify(inputUrl)};
-    const opts = { agent: ${JSON.stringify(agent)} };
     try {
+      const opts = parseArgs(process.argv.slice(1));
       const document = settleTaskInput(opts);
       console.log(JSON.stringify({ opts, ...document }));
     } catch (error) { process.exitCode = error.exitCode ?? 1; }
@@ -48,19 +50,21 @@ function settle(repo, decisions, agent = 'codex-advisor') {
   if (agent === 'codex-advisor') lines.push('phase: scope');
   if (agent === 'codex-build') lines.push('scope: src/**', 'advice: mechanical');
   if (decisions !== undefined) lines.push(`decisions: ${decisions}`);
-  const input = lines.join('\n') + '\n\nInspect the plan.\n';
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-    input, encoding: 'utf8', windowsHide: true,
-  });
+  const taskFile = path.resolve(tree, 'order.md').replaceAll('\\', '/');
+  fs.writeFileSync(taskFile, lines.join('\n') + '\n\nInspect the plan.\n', 'utf8');
+  const result = spawnSync(process.execPath,
+    ['--input-type=module', '-e', script, '--', '--agent', agent, '--task-file', taskFile],
+    { encoding: 'utf8', windowsHide: true });
   assert.ifError(result.error);
   return result;
 }
 
 for (const value of ['ledger.md', 'docs/plans/open-work.md', './docs//plans/open-work.md']) {
   test(`accepts and transports one readable ledger: ${value}`, (t) => {
-    const { repo } = fixture(t);
+    const tree = fixture(t);
+    const { repo } = tree;
     assert.equal(decisionsLedgerRefusal(repo, value), null);
-    const result = settle(repo, value);
+    const result = settle(tree, value);
     assert.equal(result.status, 0, result.stderr);
     const { opts, header, task } = JSON.parse(result.stdout);
     assert.equal(opts.decisions, path.posix.normalize(value));
@@ -79,10 +83,11 @@ const malformed = [
 ];
 for (const value of malformed) {
   test(`refuses malformed ledger before start: ${JSON.stringify(value)}`, (t) => {
-    const { repo } = fixture(t);
+    const tree = fixture(t);
+    const { repo } = tree;
     assert.match(decisionsPathRefusal(value), /exactly one repository-relative file path/);
     assert.equal(decisionsLedgerRefusal(repo, value), decisionsPathRefusal(value));
-    const result = settle(repo, value);
+    const result = settle(tree, value);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /`decisions:`/);
     assert.match(result.stderr, /exactly one repository-relative file path/);
@@ -98,9 +103,10 @@ test('non-string and empty ledger values are not valid paths', () => {
 
 for (const value of ['docs', 'missing.md']) {
   test(`refuses a non-file ledger before start: ${value}`, (t) => {
-    const { repo } = fixture(t);
+    const tree = fixture(t);
+    const { repo } = tree;
     assert.match(decisionsLedgerRefusal(repo, value), /regular readable file/);
-    const result = settle(repo, value);
+    const result = settle(tree, value);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /`decisions:`.*regular readable file/);
     assert.match(result.stderr, /The run folder was not created; quota was not spent\./);
@@ -119,10 +125,11 @@ test('refuses an unreadable regular file', (t) => {
 
 for (const outside of [false, true]) {
   test(`${outside ? 'refuses an escaping' : 'accepts an in-repository'} file symlink`, (t) => {
-    const { tree, repo } = fixture(t);
+    const directories = fixture(t);
+    const { tree, repo } = directories;
     const target = path.join(outside ? tree : repo, outside ? 'outside.md' : 'ledger.md');
     if (!link(t, target, path.join(repo, 'linked.md'))) return;
-    const result = settle(repo, 'linked.md');
+    const result = settle(directories, 'linked.md');
     if (outside) {
       assert.match(decisionsLedgerRefusal(repo, 'linked.md'), /after resolving links/);
       assert.equal(result.status, 2, result.stderr);
@@ -137,12 +144,13 @@ for (const outside of [false, true]) {
 
 for (const outside of [false, true]) {
   test(`${outside ? 'refuses an escaping' : 'accepts an in-repository'} linked parent folder`, (t) => {
-    const { tree, repo } = fixture(t);
+    const directories = fixture(t);
+    const { tree, repo } = directories;
     const target = outside ? tree : path.join(repo, 'docs');
     const type = process.platform === 'win32' ? 'junction' : 'dir';
     if (!link(t, target, path.join(repo, 'linked-folder'), type)) return;
     const value = outside ? 'linked-folder/outside.md' : 'linked-folder/plans/open-work.md';
-    const result = settle(repo, value);
+    const result = settle(directories, value);
     assert.equal(result.status, outside ? 2 : 0, result.stderr);
     if (outside) assert.match(result.stderr, /after resolving links/);
     else assert.equal(JSON.parse(result.stdout).opts.decisions, value);
@@ -151,23 +159,23 @@ for (const outside of [false, true]) {
 
 for (const agent of ['codex-build', 'codex-scout', 'codex-review']) {
   test(`${agent} refuses decisions through the existing agent rule`, (t) => {
-    const { repo } = fixture(t);
+    const directories = fixture(t);
     const parsed = parseTaskHeader('order id: ow083-b1\nscope: src/**\ndecisions: ledger.md\n\nTask');
     const { order, problems } = orderFromHeader(agent, parsed);
     assert.equal(order.has('decisions'), false);
     assert.ok(problems.some(({ reason }) => reason === `label "decisions" is not accepted by ${agent}`));
-    const result = settle(repo, 'ledger.md', agent);
+    const result = settle(directories, 'ledger.md', agent);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, new RegExp(`label "decisions" is not accepted by ${agent}`));
   });
 }
 
 test('absent decisions is null in order options and settled input', (t) => {
-  const { repo } = fixture(t);
+  const directories = fixture(t);
   const normalized = orderOptions('codex-advisor', new Map([['order id', 'ow083-b1']]));
   assert.equal(normalized.options.decisions, null);
   assert.deepEqual(normalized.problems, []);
-  const result = settle(repo, undefined);
+  const result = settle(directories, undefined);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).opts.decisions, null);
 });

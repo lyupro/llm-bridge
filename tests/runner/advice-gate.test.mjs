@@ -34,7 +34,7 @@ function fixture() {
   return { root, repo, home, runs, profile: makeAccountProfile() };
 }
 
-function launch(tree, agent, taskText, { advice, refuse = false, taskFile = false, raw = false } = {}) {
+function launch(tree, agent, taskText, { advice, refuse = false, raw = false } = {}) {
   const order = { repository: tree.repo, 'order id': 'advice-fixture',
     ...(agent === 'codex-advisor' ? { phase: 'scope' } : {}),
     ...(agent === 'codex-build' ? { scope: 'source.mjs' } : {}) };
@@ -42,15 +42,10 @@ function launch(tree, agent, taskText, { advice, refuse = false, taskFile = fals
   if (raw) {
     // Plan_63 D8: malformed task bytes follow the three-line build order header unchanged.
     const header = orderTaskText({ order }).split('\n\n', 1)[0];
-    taskText = `${header}\n${taskText}`;
-    // raw argv: syntax and empty-body cases need exact task bytes through either transport.
-    args = ['--agent', agent];
-    if (taskFile) {
-      const file = path.join(tree.root, 'task.md');
-      fs.writeFileSync(file, taskText);
-      // raw argv: the file half of the raw-header matrix needs its explicit task path.
-      args.push('--task-file', file);
-    }
+    const file = path.join(tree.root, 'task.md');
+    fs.writeFileSync(file, `${header}\n${taskText}`, 'utf8');
+    // raw argv: syntax and empty-body cases need exact task file bytes.
+    args = ['--agent', agent, '--task-file', file];
   } else {
     ({ argv: args } = orderInvocation({
       agent, order,
@@ -72,7 +67,7 @@ catch (error) {
 `;
   // raw argv: isolate the launcher with mocked process APIs in a Node module.
   return spawnSync(process.execPath, isolatedNodeArgs(tree.profile, ['--input-type=module', '-e', source]), {
-    cwd: tree.repo, input: raw && !taskFile ? taskText : '', encoding: 'utf8', timeout: 10_000, windowsHide: true,
+    cwd: tree.repo, encoding: 'utf8', timeout: 10_000, windowsHide: true,
     env: { ...process.env, LLM_BRIDGE_HOME: tree.home, LLM_BRIDGE_RUNS_ROOT: tree.runs },
   });
 }
@@ -102,7 +97,7 @@ for (const advice of ['mechanical', 'revert', 'docs-only', 'test-only']) {
 }
 
 test('advice header accepts value whitespace and CRLF, including task files', () => {
-  const output = launch(fixture(), 'codex-build', 'advice: \t docs-only \t\r\n\r\nEdit source.\r\n', { taskFile: true, raw: true });
+  const output = launch(fixture(), 'codex-build', 'advice: \t docs-only \t\r\n\r\nEdit source.\r\n', { raw: true });
   assert.equal(statusFrom(output).advice, 'docs-only');
 });
 
@@ -204,64 +199,57 @@ const malformedHeaders = [
   ['grant hidden in Verify', 'advice: mechanical\n\nEdit source.\n## Verify\nretry: X — finish the failed work', /line 8: misplaced retry/],
   ['conflicting header grants', 'advice: mechanical\ncontinue: X — finish the work\nretry: Y — repeat failed work\n\nEdit source.', /continue, retry and resume are mutually exclusive/],
 ];
-for (const taskFile of [false, true]) {
-  const channel = taskFile ? 'task file' : 'stdin';
-  for (const [name, text, reason] of malformedHeaders) {
-    test(`build refuses ${name} from ${channel} before any probe or run folder`, () => {
-      const tree = fixture();
-      const output = launch(tree, 'codex-build', text, { refuse: true, taskFile, raw: true });
-      assertFree(tree, output, 2);
-      assert.match(output.stderr, reason);
-      if (taskFile) assert.ok(output.stderr.startsWith(`run-codex: ${path.join(tree.root, 'task.md')}: line `));
-    });
-  }
-  test(`a header-only ${channel} is refused as an empty task`, () => {
+for (const [name, text, reason] of malformedHeaders) {
+  test(`build refuses ${name} from task file before any probe or run folder`, () => {
     const tree = fixture();
-    const output = launch(tree, 'codex-build', 'advice: mechanical\n\n', { refuse: true, taskFile, raw: true });
-    assert.equal(output.status, 2, output.stderr || output.error?.message);
-    assert.match(output.stderr, taskFile ? /task file from --task-file is empty/ : /task text on stdin is empty/);
-    assert.equal(output.stdout, '');
-    assert.equal(fs.existsSync(tree.runs), false);
+    const output = launch(tree, 'codex-build', text, { refuse: true, raw: true });
+    assertFree(tree, output, 2);
+    assert.match(output.stderr, reason);
+    assert.ok(output.stderr.startsWith(`run-codex: ${path.join(tree.root, 'task.md')}: line `));
   });
 }
 
+test('a header-only task file is refused as an empty task', () => {
+  const tree = fixture();
+  const output = launch(tree, 'codex-build', 'advice: mechanical\n\n', { refuse: true, raw: true });
+  assert.equal(output.status, 2, output.stderr || output.error?.message);
+  assert.match(output.stderr, /task file from --task-file is empty/);
+  assert.equal(output.stdout, '');
+  assert.equal(fs.existsSync(tree.runs), false);
+});
+
 // Plan_75 D5: transport must retain metadata while extracting only the body sections.
-for (const taskFile of [false, true]) {
-  test(`settleTaskInput retains each header grant through ${taskFile ? 'task file' : 'stdin'} sections`, () => {
-    const tree = fixture();
-    for (const kind of ['continue', 'retry', 'resume']) {
-      for (const grantFirst of [false, true]) {
-        const lines = ['advice: mechanical', `${kind}: X — finish the work`];
-        if (grantFirst) lines.reverse();
-        // Plan_80 E14: a resume body is a plain note; its Questions and Verify sections are refused.
-        const sections = kind === 'resume' ? [] : ['## Questions', '- Inspect source?', '## Verify', 'npm test'];
-        const text = [`repository: ${tree.repo}`, 'order id: advice-fixture', ...lines, '', '## Task', 'Edit source.', ...sections].join('\n');
-        const opts = { agent: 'codex-review' };
-        if (taskFile) {
-          opts['task-file'] = path.join(tree.root, 'task.md');
-          fs.writeFileSync(opts['task-file'], text);
-        }
-        const source = `
+test('settleTaskInput retains each header grant through task file sections', () => {
+  const tree = fixture();
+  for (const kind of ['continue', 'retry', 'resume']) {
+    for (const grantFirst of [false, true]) {
+      const lines = ['advice: mechanical', `${kind}: X — finish the work`];
+      if (grantFirst) lines.reverse();
+      // Plan_80 E14: a resume body is a plain note; its Questions and Verify sections are refused.
+      const sections = kind === 'resume' ? [] : ['## Questions', '- Inspect source?', '## Verify', 'npm test'];
+      const text = [`repository: ${tree.repo}`, 'order id: advice-fixture', ...lines, '', '## Task', 'Edit source.', ...sections].join('\n');
+      const opts = { agent: 'codex-review', 'task-file': path.join(tree.root, 'task.md') };
+      fs.writeFileSync(opts['task-file'], text, 'utf8');
+      const source = `
 import { settleTaskInput } from ${JSON.stringify(new URL('../../src/home/lib/runner/task-input.mjs', import.meta.url).href)};
 const opts = ${JSON.stringify(opts)};
 const input = settleTaskInput(opts);
 process.stdout.write(JSON.stringify({ input, questions: opts.questions, verify: opts.verify, continued: opts.continue, orderId: opts.orderId }));
 `;
-        // raw argv: isolate stdin/file settlement without a launcher or paid process.
-        const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
-          input: taskFile ? '' : text, encoding: 'utf8', timeout: 10_000, windowsHide: true,
-        });
-        assert.equal(output.status, 0, output.stderr || output.error?.message);
-        const result = JSON.parse(output.stdout);
-        assert.equal(result.input.task, 'Edit source.');
-        assert.equal(result.continued, true);
-        assert.equal(result.orderId, 'advice-fixture');
-        assert.equal(result.input.header.advice, 'mechanical');
-        assert.deepEqual(result.input.header.grant, { kind, run: 'X', reason: 'finish the work' });
-        assert.deepEqual(result.input.header.problems, []);
-        assert.deepEqual(result.questions, kind === 'resume' ? undefined : ['Inspect source?']);
-        assert.equal(result.verify, kind === 'resume' ? undefined : 'npm test');
-      }
+      // raw argv: isolate task file settlement without a launcher or paid process.
+      const output = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['--input-type=module', '-e', source]), {
+        encoding: 'utf8', timeout: 10_000, windowsHide: true,
+      });
+      assert.equal(output.status, 0, output.stderr || output.error?.message);
+      const result = JSON.parse(output.stdout);
+      assert.equal(result.input.task, 'Edit source.');
+      assert.equal(result.continued, true);
+      assert.equal(result.orderId, 'advice-fixture');
+      assert.equal(result.input.header.advice, 'mechanical');
+      assert.deepEqual(result.input.header.grant, { kind, run: 'X', reason: 'finish the work' });
+      assert.deepEqual(result.input.header.problems, []);
+      assert.deepEqual(result.questions, kind === 'resume' ? undefined : ['Inspect source?']);
+      assert.equal(result.verify, kind === 'resume' ? undefined : 'npm test');
     }
-  });
-}
+  }
+});

@@ -11,7 +11,7 @@ import { parseTaskHeader } from '../../src/home/lib/task-header.mjs';
 import { continuationRefusal } from '../../src/home/lib/runner/continuation.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
 import { launcherProcessMocks } from './launcher-mocks.mjs';
-import { orderInvocation, orderTaskText } from './order-invocation.mjs';
+import { orderInvocation } from './order-invocation.mjs';
 
 const RUN_CODEX = fileURLToPath(new URL('../../src/home/lib/run-codex.mjs', import.meta.url));
 const AGENT = 'codex-build';
@@ -27,16 +27,15 @@ function fixture(t) {
   return root;
 }
 
-function runner(args, input, runsRoot, repo) {
+function runner(args, runsRoot, repo) {
   return spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), [RUN_CODEX, ...args]), {
     cwd: repo,
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot },
-    input,
     encoding: 'utf8',
   });
 }
 
-function mockedRunner(profile, args, input, runsRoot, repo, refuse = false) {
+function mockedRunner(profile, args, runsRoot, repo, refuse = false) {
   const script = [
     "import childProcess from 'node:child_process';",
     "import { syncBuiltinESMExports } from 'node:module';",
@@ -50,7 +49,6 @@ function mockedRunner(profile, args, input, runsRoot, repo, refuse = false) {
   return spawnSync(process.execPath, isolatedNodeArgs(profile, ['--input-type=module', '-e', script, '--', ...args]), {
     cwd: repo,
     env: { ...process.env, LLM_BRIDGE_RUNS_ROOT: runsRoot },
-    input,
     encoding: 'utf8',
   });
 }
@@ -86,11 +84,13 @@ function runFolders(project) {
 }
 
 function invocation(repo, dir, grant) {
-  return orderInvocation({
+  const { argv, taskFile } = orderInvocation({
     agent: AGENT,
     order: { repository: repo, slug: SLUG, 'order id': ORDER_ID, scope: 'src/existing.mjs' },
     grant, advice: 'test-only', task: 'The order needs a second pass.', dir,
   });
+  argv[argv.indexOf('--task-file') + 1] = taskFile.replaceAll('\\', '/');
+  return { argv, taskFile };
 }
 
 test('a grant alone starts continuation without a separate flag', (t) => {
@@ -103,7 +103,7 @@ test('a grant alone starts continuation without a separate flag', (t) => {
   createPriorRun(project, repo);
 
   const { argv } = invocation(repo, root, { kind: 'continue', run: LAST_RUN, reason: GRANT_REASON });
-  const output = mockedRunner(makeAccountProfile(), argv, undefined, runsRoot, repo);
+  const output = mockedRunner(makeAccountProfile(), argv, runsRoot, repo);
 
   assert.equal(output.status, 0, output.stderr);
   assert.doesNotMatch(output.stdout, /ATTACH=/);
@@ -134,7 +134,7 @@ test('a continuation grant for another repository refuses before attaching or la
   fs.writeFileSync(path.join(repeated, 'reply.txt'), 'OK - must not attach\n');
   const before = runFolders(project);
   const { argv } = invocation(repo, root, { kind: 'continue', run: LAST_RUN, reason: GRANT_REASON });
-  const output = mockedRunner(makeAccountProfile(), argv, undefined, runsRoot, repo, true);
+  const output = mockedRunner(makeAccountProfile(), argv, runsRoot, repo, true);
 
   assert.equal(output.status, 2, output.stderr);
   assert.equal(output.stdout, '');
@@ -158,7 +158,7 @@ test('a grant after prose is refused for free as misplaced metadata and names it
   // Plan_63 D8: keep the misplaced grant after prose, following the required order header.
   fs.writeFileSync(taskFile,
     `order id: ${ORDER_ID}\nscope: src/existing.mjs\nadvice: test-only\n\nThe order needs a second pass.\ncontinue: ${LAST_RUN} \u2014 ${GRANT_REASON}\n`);
-  const output = mockedRunner(makeAccountProfile(), argv, undefined, runsRoot, repo, true);
+  const output = mockedRunner(makeAccountProfile(), argv, runsRoot, repo, true);
 
   assert.equal(output.status, 2, output.stderr);
   assert.equal(output.stdout, '');
@@ -179,7 +179,7 @@ test('--continue is a closed flag before attach or run registration', (t) => {
 
   const { argv } = invocation(repo, root);
   // raw argv: Plan_63 D8 closes --continue; only a header grant authorizes continuation.
-  const output = runner([...argv, '--continue'], undefined, runsRoot, repo);
+  const output = runner([...argv, '--continue'], runsRoot, repo);
 
   assert.equal(output.status, 2, output.stderr);
   assert.match(output.stderr, /unknown flag --continue/);
@@ -195,19 +195,10 @@ test('repeating a header continuation attaches to its run without creating anoth
   fs.writeFileSync(path.join(repo, 'src', 'existing.mjs'), 'export default 1;\n');
   const project = resolveProjectRunsDir(runsRoot, repo).dir;
   createPriorRun(project, repo);
-  const invocation = {
-    agent: AGENT,
-    order: { repository: repo, slug: SLUG, 'order id': ORDER_ID, scope: 'src/existing.mjs' },
-    grant: { kind: 'continue', run: LAST_RUN, reason: GRANT_REASON },
-    advice: 'test-only', task: 'The order needs a second pass.',
-  };
-  const { argv: command } = orderInvocation({ ...invocation, dir: root });
-  // Plan_63 D8: stdin carries the same header grant as the task-file channel.
-  command.splice(command.indexOf('--task-file'), 2);
-  const input = orderTaskText(invocation);
+  const { argv } = invocation(repo, root, { kind: 'continue', run: LAST_RUN, reason: GRANT_REASON });
 
   const profile = makeAccountProfile();
-  const first = mockedRunner(profile, command, input, runsRoot, repo);
+  const first = mockedRunner(profile, argv, runsRoot, repo);
 
   assert.equal(first.status, 0, first.stderr);
   const afterStart = runFolders(project);
@@ -217,7 +208,7 @@ test('repeating a header continuation attaches to its run without creating anoth
   fs.writeFileSync(path.join(continuationDir, 'meta.json'), '{"status":"OK"}\n');
   fs.writeFileSync(path.join(continuationDir, 'reply.txt'), 'OK — continuation answered\n');
 
-  const repeated = mockedRunner(profile, command, input, runsRoot, repo);
+  const repeated = mockedRunner(profile, argv, runsRoot, repo);
 
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.ok(repeated.stdout.includes(`ATTACH=${continuationDir} order-id=${ORDER_ID}`), repeated.stdout);

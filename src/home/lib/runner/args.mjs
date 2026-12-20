@@ -59,60 +59,40 @@ function resumeBodyRefusal(parsed) {
 }
 
 export function readTaskDocument(opts) {
+  const taskFile = opts[TASK_FILE_FLAG.name];
+  // OW-146 D1: an inherited pipe may stay open indefinitely, so only read the named task file.
+  if (taskFile === undefined) die(orderDiagnosticMessage('task-file-required'), { action: 'usage' });
+
   const refuse = (message) => die([message, renderOrderHeaderHelp(opts[AGENT_FLAG.name])].filter(Boolean).join('\n'), { action: 'usage' });
-  const stdinBytes = process.stdin.isTTY ? Buffer.alloc(0) : fs.readFileSync(0);
-  const stdinText = stdinBytes.toString('utf8');
-  if (opts[TASK_FILE_FLAG.name] !== undefined) {
-    if (stdinText.trim()) {
-      refuse(orderDiagnosticMessage('task-channel-conflict'));
-    }
-    const taskFile = opts[TASK_FILE_FLAG.name];
-    // The 2026-08-15 incident resolved a relative order against the repository cwd and ran an
-    // unrelated task.md. Refuse the supplied value instead of silently selecting another file.
-    if (!isAbsoluteTaskFilePath(taskFile)) {
-      refuse(orderRuleMessage('task-file-path', { value: taskFile }));
-    }
-    let fileBytes;
-    try {
-      fileBytes = fs.readFileSync(taskFile);
-    } catch (err) {
-      refuse(orderDiagnosticMessage('task-file-readable', { message: err.message }));
-    }
-    const fileText = fileBytes.toString('utf8');
-    if (!fileText.trim()) refuse(orderRuleMessage('task-body-required', { channel: TASK_FILE_FLAG.name, taskFile }));
-    // Plan_75 D5, 2026-10-03 20:42: validate raw metadata before sections can hide a grant.
-    const parsed = parseTaskHeader(fileText);
-    const refusal = taskHeaderRefusal(parsed);
-    if (refusal) refuse(orderRefusalAt(taskFile, refusal));
-    if (!parsed.body.trim()) refuse(orderRuleMessage('task-body-required', { channel: TASK_FILE_FLAG.name, taskFile }));
-    const bodyRefusal = resumeBodyRefusal(parsed);
-    if (bodyRefusal) refuse(orderRefusalAt(taskFile, bodyRefusal));
-    let document;
-    try {
-      document = parseTaskDocument(parsed.body);
-    } catch (err) {
-      refuse(orderRefusalAt(taskFile, err.message));
-    }
-    const bytes = sliceTaskBodyBytes(fileBytes, parsed.entries.length);
-    const taskBody = { channel: 'file', bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
-    return { ...document, header: parsed, taskBody };
+  // The 2026-08-15 incident resolved a relative order against the repository cwd and ran an
+  // unrelated task.md. Refuse the supplied value instead of silently selecting another file.
+  if (!isAbsoluteTaskFilePath(taskFile)) {
+    refuse(orderRuleMessage('task-file-path', { value: taskFile }));
   }
-  if (!stdinText.trim()) refuse(orderRuleMessage('task-body-required', { channel: 'stdin' }));
-  const parsed = parseTaskHeader(stdinText);
-  const refusal = taskHeaderRefusal(parsed);
-  if (refusal) refuse(refusal);
-  if (!parsed.body.trim()) refuse(orderRuleMessage('task-body-required', { channel: 'stdin' }));
-  const bodyRefusal = resumeBodyRefusal(parsed);
-  if (bodyRefusal) refuse(bodyRefusal);
+  let fileBytes;
   try {
-    return {
-      ...parseTaskDocument(parsed.body),
-      header: parsed,
-      taskBody: { channel: 'stdin', bytes: sliceTaskBodyBytes(stdinBytes, parsed.entries.length), sha256: null },
-    };
+    fileBytes = fs.readFileSync(taskFile);
   } catch (err) {
-    refuse(err.message);
+    refuse(orderDiagnosticMessage('task-file-readable', { message: err.message }));
   }
+  const fileText = fileBytes.toString('utf8');
+  if (!fileText.trim()) refuse(orderRuleMessage('task-body-required', { taskFile }));
+  // Plan_75 D5, 2026-10-03 20:42: validate raw metadata before sections can hide a grant.
+  const parsed = parseTaskHeader(fileText);
+  const refusal = taskHeaderRefusal(parsed);
+  if (refusal) refuse(orderRefusalAt(taskFile, refusal));
+  if (!parsed.body.trim()) refuse(orderRuleMessage('task-body-required', { taskFile }));
+  const bodyRefusal = resumeBodyRefusal(parsed);
+  if (bodyRefusal) refuse(orderRefusalAt(taskFile, bodyRefusal));
+  let document;
+  try {
+    document = parseTaskDocument(parsed.body);
+  } catch (err) {
+    refuse(orderRefusalAt(taskFile, err.message));
+  }
+  const bytes = sliceTaskBodyBytes(fileBytes, parsed.entries.length);
+  const taskBody = { channel: 'file', bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { ...document, header: parsed, taskBody };
 }
 
 // Flags that carry no value. A value is accepted only in its explicit yes/no spellings;
