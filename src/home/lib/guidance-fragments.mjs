@@ -10,7 +10,7 @@ export const GUIDANCE_FRAGMENTS = Object.freeze({
     + 'Review `changeset:` accepts `uncommitted` (default), `base:<name>` or `commit:<id>` with no whitespace.',
   'shell-safety': 'Keep header values short. The list applies to the call and headers except `mcp:`, `advice:` and grants.',
   repository: 'The task file’s Git worktree determines the repository. `repository:` names an absolute existing directory '
-    + 'and is required outside Git or on stdin. If the task file is in Git, the directory must share its root. '
+    + 'and is required when the task file is outside Git. If the task file is in Git, the directory must share its root. '
     + 'Except for `.` and `..`, segments cannot end in a dot or space.',
   scout: 'Include a non-empty `## Questions` section. In any Questions section, write one Markdown list item per '
     + 'question (a dash, asterisk or number with a dot). Only the author marks questions. Use at most one marker at '

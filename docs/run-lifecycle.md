@@ -59,7 +59,7 @@ complete job before detaching from the launcher.
    `$`, doubled backslashes (`\\`) and a final backslash (`\`) are refused because the shell would
    rewrite them inside the command's double quotes.
 3. Dispatchers always pass `--task-file`; the launcher reads it and rejects an empty task.
-   A direct runner call may instead pipe the task on stdin, which requires a `repository:` header.
+   A direct runner call also requires `--task-file`.
    It parses the header and validates the order: `order id:` for all agents, `scope:` for build,
    and `phase:` (`scope` or `advise`) for advisor are required. The orchestrator supplies the job
    label and scout subquestions under `## Questions` in the task body; the runner does not invent
@@ -85,7 +85,7 @@ complete job before detaching from the launcher.
    Optional header `repository:` must name an absolute existing directory under the unchanged
    OW-061 rules; its git root must be that same worktree, so a subdirectory is allowed. A disagreement
    is a free refusal under rule `repository-source`, violation `mismatch`, naming both roots.
-   A task file outside git or a task piped on stdin requires `repository:`; omission is the free
+   A task file outside git requires `repository:`; omission is the free
    refusal `label-required`. A non-git directory named by the label is accepted as is. A git discovery
    error is refused as `discovery-failed`, never treated as outside git.
    Grants (`continue:`, `retry:`, `resume:`) keep the order in its repository: a named run recorded for

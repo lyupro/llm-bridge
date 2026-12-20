@@ -15,7 +15,7 @@
  *   --changeset uncommitted | base:<branch> | commit:<sha>, codex-review only
  *   --continue  acknowledge that this repo+slug already has runs (required if it does)
  *
- * The operator's task text arrives verbatim through stdin or --task-file.
+ * The operator's task text arrives verbatim only through --task-file.
  *
  * Why this is a script and not a list of steps inside an agent prompt: a prompt can be
  * silently not followed, and twice it wasn't — one dispatcher reviewed the diff itself
