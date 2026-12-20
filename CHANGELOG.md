@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-20
+
+### Changed
+
 - Refuse retries with unrecognized verdicts, same-order continuations with live workers, invalid
   review changesets and task bodies without a blank line after the header. Name resume alongside
   continue and retry in the shared grant rules (OW-145).
