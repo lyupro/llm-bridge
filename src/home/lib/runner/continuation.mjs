@@ -110,7 +110,8 @@ export function continuationRefusal(runsRootPath, chain, isContinue, orderId, gr
   const previous = path.join(runsRootPath, ofThisOrder[0]);
   const status = ofThisOrder[0] === last ? namedStatus : readJson(path.join(previous, 'status.json'));
   const meta = readJson(path.join(previous, 'meta.json'));
-  if (!meta?.status || status?.state === 'running') {
+  // OW-145: a written verdict can precede worker exit even within the same order.
+  if (!meta?.status || status?.state === 'running' || liveness({ runDir: previous, status })) {
     return refuse('unfinished', { previous });
   }
   return null;
@@ -149,8 +150,8 @@ export function retryRefusal(runsRootPath, chain, isContinue, orderId, grant, li
   if (!meta?.status || liveness({ runDir, status })) {
     return refuse('unfinished', { labelName: orderInputName('retry') });
   }
-  // Characterized legacy path: a truthy unrecognized verdict has no retry refusal.
-  if (!isRecordedStatus(meta.status)) return null;
+  // OW-145: an unfamiliar verdict cannot authorize a paid retry.
+  if (!isRecordedStatus(meta.status)) return refuse('unrecognized', { status: meta.status });
   return retryAdmission.get(meta.status)(refuse, runsRootPath, status, runDir, meta, nextProfile);
 }
 

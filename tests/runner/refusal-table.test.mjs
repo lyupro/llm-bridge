@@ -16,6 +16,13 @@ import fs from 'node:fs';
 const read = (relative) =>
   fs.readFileSync(new URL(`../../src/home/lib/runner/${relative}`, import.meta.url), 'utf8');
 
+// OW-145: these value refusals share existing launcher gates and add no new registration sites.
+const VALUE_REFUSALS = [
+  ['../task-header.mjs', "orderRuleMessage('header-blank-line')", ' = settleTaskInput(opts)'],
+  ['order-options.mjs', "orderRuleMessage('changeset-value'", ' = settleTaskInput(opts)'],
+  ['continuation.mjs', "return refuse('unrecognized', { status: meta.status })", 'await passGate('],
+];
+
 const LAUNCHER = read('launcher.mjs');
 const PASS_GATE = read('pass-gate.mjs');
 
@@ -211,6 +218,14 @@ test('the launcher registers a run exactly once', () => {
   assert.notEqual(registrationIndex, -1);
   assert.equal(LAUNCHER.split('= makeRunDir(').length - 1, 1);
 });
+
+for (const [file, marker, entry] of VALUE_REFUSALS) {
+  test(`${marker} refuses before registration`, () => {
+    assert.ok(read(file).includes(marker), `missing refusal in ${file}`);
+    const at = LAUNCHER.indexOf(entry);
+    assert.ok(at >= 0 && at < registrationIndex);
+  });
+}
 
 test('task gates precede the paid sandbox probe and read the one parsed task', () => {
   // Plan_59 D5/D6: a biased advisor task or a build order without advice costs nothing. The task

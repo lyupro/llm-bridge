@@ -74,7 +74,7 @@ const continuationMessages = [
       'Ready retry line: retry: B — capacity (repeats that pass under order o). ' +
       'A further pass needs a new order id from the orchestrator.'],
   ['unfinished', {},
-    '`continue:` is refused: previous run C:/runs/B has no finished verdict and may still be editing the worktree. ' +
+    '`continue:` is refused: previous run C:/runs/B has no finished verdict or its worker may still be editing the worktree. ' +
       'Repeat without `continue:` to attach to it. Last run: B. Outcome: FAIL — capacity. ' +
       'Ready grant line: continue: B — finish tests. ' +
       'Ready retry line: retry: B — capacity (repeats that pass under order o).'],
@@ -95,6 +95,8 @@ const retryMessages = [
       'Repeat without `retry:` to attach to it.'],
   ['ended-ok', { run: 'B' },
     'Retry is refused: run B ended OK. A retry repeats a failed pass; use continue: for the next pass.'],
+  ['unrecognized', { run: 'B', status: 'NEW' },
+    'Retry is refused: run B has no recognized verdict ("NEW"). Start a new order.'],
   ['capacity-then-silence', { run: 'B' },
     'Retry is refused: run B ended with capacity-then-silence (failed model: unknown, next model: unknown). ' +
       'Model-change proof is impossible. Wait and submit a new order later.'],

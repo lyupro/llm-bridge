@@ -58,7 +58,7 @@ export const RULES = Object.freeze({
           `${hints} A further pass needs a new order id from the orchestrator.`;
       }
       if (violation === 'unfinished') {
-        return `${labelName} is refused: previous run ${previous} has no finished verdict and may still ` +
+        return `${labelName} is refused: previous run ${previous} has no finished verdict or its worker may still ` +
           `be editing the worktree. Repeat without ${labelName} to attach to it. ${hints}`;
       }
       if (violation === 'handoff') {
@@ -104,6 +104,9 @@ export const RULES = Object.freeze({
       if (violation === 'unfinished') {
         return `Retry is refused: run ${run} has no finished verdict or its worker may still be alive and writing. ` +
           `Repeat without ${labelName} to attach to it.`;
+      }
+      if (violation === 'unrecognized') {
+        return `Retry is refused: run ${run} has no recognized verdict (${JSON.stringify(status)}). Start a new order.`;
       }
       if (violation === 'ended-ok') {
         return `Retry is refused: run ${run} ended OK. A retry repeats a failed pass; use continue: for the next pass.`;
@@ -174,7 +177,7 @@ export const RULES = Object.freeze({
   'grant-last-run-hint': Object.freeze({
     data: Object.freeze(['variant', 'run', 'status', 'reason']),
     topic: 'order',
-    rule: 'Use the latest recorded run and its outcome when repairing a continue or retry header grant.',
+    rule: 'Use the latest recorded run and its outcome when repairing a continue, retry or resume grant.',
     message: ({ variant, run, status, reason }) => {
       if (variant === 'none') return 'Last run: none. Outcome: none.';
       if (variant === 'last') return `Last run: ${run}. Outcome: ${status} — ${reason}.`;
@@ -273,7 +276,7 @@ export const RULES = Object.freeze({
   'repeat-task-grant-required': Object.freeze({
     data: Object.freeze(['violation', 'continueLabel', 'slugLabel', 'slug', 'count', 'latest', 'orderId', 'run', 'repairLabels']),
     topic: 'order',
-    rule: 'Ask the orchestrator for a continue grant before repeating an existing task, even under a different slug.',
+    rule: 'Ask the orchestrator to grant continue for the next pass of an existing task, even under a different slug, or retry or resume to repair a failed pass.',
     message: ({ violation, continueLabel, slugLabel, slug, count, latest, hints, orderId, run, repairLabels }) => {
       if (violation === 'arbitration') {
         const previous = `Order id ${JSON.stringify(orderId)} already has a started arbitration. ` +

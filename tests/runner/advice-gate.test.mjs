@@ -125,7 +125,8 @@ const invalid = {
   duplicate: () => 'advice: mechanical\n - ADVICE: revert',
   empty: () => 'advice: \nEdit source.',
   'free text': () => 'advice: the best choice',
-  'inline label': () => 'Edit source with advice: mechanical',
+  // OW-145: a blank line keeps this prose in the body, where the misplaced-label guard must catch it.
+  'inline label': () => '\nEdit source with advice: mechanical',
   'wrong value case': () => 'advice: Mechanical',
   relative: () => 'advice: ./advisor',
   'nonexistent path': (tree) => `advice: ${path.join(tree.root, 'missing')}`,

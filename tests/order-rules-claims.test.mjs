@@ -49,13 +49,13 @@ const ownerMessages = [
   [{ ...ownerValues, violation: 'different-task', labelName: orderInputName('order id') },
     'Order id collision: "order-1" already belongs to run folder C:/runs/2026-08-15_090000_plan42-run2 ' +
       '(slug plan42-run2, started_at 2026-08-15T09:00:00.000Z) with a different task. ' +
-      'Use a new order id (`order id:`), or a continue:/retry: header line if this is another pass of that order.'],
+      'Use a new order id (`order id:`), or a continue:, retry: or resume: header line if this is another pass of that order.'],
   [{ ...ownerValues, violation: 'predates-hash-scheme', hashScheme: 2 },
     'Order id collision: "order-1" already belongs to run folder C:/runs/2026-08-15_090000_plan42-run2 ' +
       '(slug plan42-run2, started_at 2026-08-15T09:00:00.000Z), recorded before the task header (hash scheme 2), ' +
       'so its task cannot be compared. Its answer is already on disk in that folder ' +
       '(llm-bridge read "C:/runs/2026-08-15_090000_plan42-run2"). ' +
-      'Another pass of that order needs a continue:/retry: header line; a new task needs a new order id.'],
+      'Another pass of that order needs a continue:, retry: or resume: header line; a new task needs a new order id.'],
 ];
 const diagnosticMessages = [
   ['order-claim-input-valid', { violation: 'order-id' }, 'internal', 'orderId must be a non-empty string'],

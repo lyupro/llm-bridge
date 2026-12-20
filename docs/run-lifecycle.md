@@ -383,10 +383,12 @@ next pass, and a `retry:` grant repeats a failed pass. The dispatcher never adds
 command. The header consists of consecutive lowercase `label: value` lines in any order at the very
 start of the task. The registry in `src/home/lib/order-schema.mjs` requires `order id:` for all agents,
 `scope:` for build only and `phase:` for advisor only. Optional `scope new:` and `mcp:` are build-only;
-`changeset:` is review-only; `slug:`, `effort:` and `repository:` apply to all agents. Build also
-requires `advice:`. Either grant is conditional for all agents. One initial BOM is ignored;
-no blank line may precede the header. The first blank or other line ends it; separate the header
-from the task body with a blank line. A build continuation has this form:
+`changeset:` is review-only and accepts `uncommitted`, `base:<name>` or `commit:<id>`. The name or
+id must be non-empty and contain no whitespace. Other values are refused before launch.
+`slug:`, `effort:` and `repository:` apply to all agents. Build also requires `advice:`.
+`continue:` and `retry:` are conditional grants. Read-only roles also accept `resume:`.
+One initial BOM is ignored. No blank line may precede the header. When the body follows the
+header, a blank or whitespace-only separator is required. A build continuation has this form:
 
 ```text
 order id: plan-14-build
@@ -402,8 +404,8 @@ llm-bridge run --agent codex-build --task-file "/abs/path/to/follow-up.md"
 ```
 
 The grant names the run after which execution continues and gives the reason. Each value must be
-non-empty and single-line; duplicate labels and both grants together are free refusals. After
-`continue:` or `retry:` there must be a bare folder name (`[A-Za-z0-9._-]+`, excluding `.` and `..`),
+non-empty and single-line. Duplicate labels and multiple grants are free refusals. After
+`continue:`, `retry:` or `resume:` there must be a bare folder name (`[A-Za-z0-9._-]+`, excluding `.` and `..`),
 `—`, and a non-placeholder reason. The line form constitutes authorization, not the existence of
 the named directory. A typo in the name is still authorization in the wrong form for the
 directory check: the runner does not silently replace it with the correct name. Mentioning `continue:`
@@ -449,12 +451,13 @@ continuing a failed scope spent the order's single continuation and left its `ad
 order id; `advise` then continues that order.
 
 A limit applies on top of continuation authorization: a `continue:` grant in the header is
-permitted once per job label and only after a run with a recorded verdict:
+permitted once per job label and only after the previous pass has a recorded verdict and its worker
+has stopped:
 
 - no runs with this label — continuation is allowed;
-- one run with a verdict — allowed;
-- one run without a verdict — refusal: the run may still be editing the tree, and a repeat without
-  a grant will attach to it;
+- one run with a verdict and a stopped worker — allowed;
+- one run with no verdict or a possibly live worker — refusal. A repeat without a grant attaches
+  to the run;
 - two or more — refusal naming the spent runs; another attempt requires a new job label from the
   orchestrator.
 
@@ -469,10 +472,11 @@ unstartable task is worse than the retry storm the limit was introduced to preve
 
 ## Retry authorization
 
-`retry: <failed run> — <reason>` in the header repeats a `FAIL`, `LIMIT`, `UNAVAILABLE`,
-or `CAPACITY` pass once under that grant. The named folder must exist and be the last run of the
+`retry: <failed run> — <reason>` in the header repeats a `FAIL` or `CAPACITY` pass once under
+that grant. The named folder must exist and be the last run of the
 chain, have a finished verdict and a worker proven dead, and match this call's order id, agent, and
 phase. A missing verdict, a worker that may still be alive, or an `OK` outcome is a free refusal.
+An unrecognized verdict requires a new order. After `LIMIT` or `UNAVAILABLE`, follow the handoff.
 An advisor `advise` retry carries the original `OK` scope, rather than treating the failed advise
 run as a scope result.
 

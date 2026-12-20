@@ -38,7 +38,7 @@ test('an order id owned by a different task is denied before dispatch', async (t
   assert.match(reason, /2026-08-15T09:00:00\.000Z/);
   assert.match(reason, /new order id/);
   assert.match(reason, /with a different task/);
-  assert.match(reason, /continue:\/retry: header line/);
+  assert.match(reason, /continue:, retry: or resume: header line/);
   assert.doesNotMatch(reason, /cannot be compared/);
 });
 

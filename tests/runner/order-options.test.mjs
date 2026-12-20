@@ -70,11 +70,22 @@ test('empty or whitespace-containing efforts produce channel-neutral problems', 
   }
 });
 
-test('changeset defaults to uncommitted and preserves explicit values', () => {
-  for (const changeset of [undefined, '', 'HEAD~1..HEAD']) {
+test('changeset defaults to uncommitted and preserves the three valid forms', () => {
+  for (const changeset of [undefined, 'uncommitted', 'base:main', 'commit:abc123']) {
     const entries = [['order id', 'ord-1']];
     if (changeset !== undefined) entries.push(['changeset', changeset]);
-    assert.equal(normalise(entries).options.changeset, changeset || 'uncommitted');
+    const { options, problems } = normalise(entries);
+    assert.equal(options.changeset, changeset ?? 'uncommitted');
+    assert.deepEqual(problems, []);
+  }
+});
+
+test('OW-145: malformed changesets refuse at the label instead of selecting a different diff', () => {
+  for (const value of ['bas:main', 'base:', 'commit:', '', 'HEAD~1..HEAD', 'base:two words', 'commit:x\ty']) {
+    const { problems } = normalise([['order id', 'ord-1'], ['changeset', value]]);
+    assert.deepEqual(problems, [{ label: 'changeset',
+      reason: 'must be uncommitted, base:<name> or commit:<id> with a non-empty name or id and no whitespace; got ' +
+        JSON.stringify(value) }]);
   }
 });
 

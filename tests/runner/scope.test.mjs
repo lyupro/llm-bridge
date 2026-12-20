@@ -351,7 +351,7 @@ test('a scout scope is refused: the label binds only codex-build', (t) => {
   const runsRoot = path.join(root, 'runs');
   const text = [
     'order id: scout-scope-order', `repository: ${repo}`, 'slug: scout-scope', 'scope: srcc/**',
-    '## Task', 'scout with a scope label', '## Questions', '- which module owns the scope check?',
+    '', '## Task', 'scout with a scope label', '## Questions', '- which module owns the scope check?',
   ].join('\n');
   const taskFile = path.join(root, 'task.md');
   fs.writeFileSync(taskFile, text);

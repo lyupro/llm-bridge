@@ -9,7 +9,7 @@ export const ORDER_RULE_VIEWS = [
   ...start('fragment:call', 'task-file-path', 'dispatcher-call-shape',
     'dispatcher-task-file-help', 'dispatcher-call-refusal'),
   ...start('fragment:header', 'order-header-label-shape', 'unknown-header-label',
-    'duplicate-order-label', 'order-value-placeholder', 'task-body-required'),
+    'duplicate-order-label', 'order-value-placeholder', 'task-body-required', 'header-blank-line', 'changeset-value'),
   ...start('order-header-labels', 'agent-accepted-labels', 'required-order-labels'),
   ...start('fragment:shell-safety', 'header-shell-safety'),
   ...start('fragment:repository', 'repository-path', 'repository-source'),

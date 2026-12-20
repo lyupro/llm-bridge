@@ -57,12 +57,16 @@ function mockedRunner(profile, args, input, runsRoot, repo, refuse = false) {
 
 function createPriorRun(project, repo) {
   const runDir = path.join(project, LAST_RUN);
+  // OW-145: the prior run needs an exited worker as well as a saved verdict.
+  const worker = spawnSync(process.execPath, isolatedNodeArgs(makeAccountProfile(), ['-e', '0']));
+  assert.ifError(worker.error);
+  assert.equal(worker.status, 0);
   fs.mkdirSync(runDir, { recursive: true });
   fs.writeFileSync(
     path.join(runDir, 'status.json'),
     JSON.stringify({
       state: 'finished',
-      pid: process.pid,
+      pid: worker.pid,
       agent: AGENT,
       repo,
       slug: SLUG,

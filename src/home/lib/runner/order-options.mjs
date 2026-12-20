@@ -1,7 +1,7 @@
 /** Normalises one order's values into runner options, whatever channel carried them (Plan_63 D5). */
 import { orderRuleMessage } from '../order-rules.mjs';
 import path from 'node:path';
-import { decisionsPathRefusal, parseMcpNames } from '../order-values.mjs';
+import { decisionsPathRefusal, isChangesetValue, parseMcpNames } from '../order-values.mjs';
 
 export function orderOptions(agentType, order) {
   const options = { orderId: (order.get('order id') ?? '').trim() };
@@ -34,7 +34,10 @@ export function orderOptions(agentType, order) {
     problems.push({ label: order.has('slug') ? 'slug' : 'order id',
       reason: orderRuleMessage('run-slug', { value: options.slug }) });
   }
-  options.changeset = order.get('changeset') || 'uncommitted';
+  options.changeset = order.has('changeset') ? order.get('changeset') : 'uncommitted';
+  if (!isChangesetValue(options.changeset)) {
+    problems.push({ label: 'changeset', reason: orderRuleMessage('changeset-value', { value: options.changeset }) });
+  }
   const declaredScopePatterns = (order.get('scope') || '').split(',').map((p) => p.trim()).filter(Boolean);
   options.scopeNewPatterns = (order.get('scope new') || '').split(',').map((p) => p.trim()).filter(Boolean);
   // Plan_27 keeps ordinary patterns strict: only paths named explicitly as new may be absent.

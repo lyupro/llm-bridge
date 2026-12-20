@@ -11,7 +11,9 @@
       "unknown-header-label": "Use only known header labels; an unknown lowercase label after a header line is refused.",
       "duplicate-order-label": "Write each header label at most once, even when the repeated values are identical.",
       "order-value-placeholder": "Replace placeholder header values with the actual values assigned to this order.",
-      "task-body-required": "The task file carries a non-empty body after the header and the blank line."
+      "task-body-required": "The task file carries a non-empty body after the header and the blank line.",
+      "header-blank-line": "Separate the last header line from the body with a blank line.",
+      "changeset-value": "Use uncommitted (default), base:<name> or commit:<id> without whitespace."
     },
     "fragment:shell-safety": {
       "header-shell-safety": "Keep header values short and free of forbidden shell sequences; put free text in the task file body."
@@ -62,13 +64,13 @@
       "grant-label-exclusive": "Keep exactly one grant label: continue, retry and resume cannot appear together, even with invalid values."
     },
     "fragment:order-identity": {
-      "order-id-owner": "Use a new order id for a new task; another pass of an owned order needs a continue or retry header grant.",
-      "repeat-task-grant-required": "Ask the orchestrator for a continue grant before repeating an existing task, even under a different slug.",
+      "order-id-owner": "Use a new order id for a new task, or a continue, retry or resume grant for another pass of an owned order.",
+      "repeat-task-grant-required": "Ask the orchestrator to grant continue for the next pass of an existing task, even under a different slug, or retry or resume to repair a failed pass.",
       "order-launch-exclusive": "Launch one run per order id at a time; repeat the same command to attach to that run."
     },
     "fragment:grant-actions": {
       "ready-grant-line": "Write a ready continue grant with the latest run and the orchestrator's reason, or a retry grant with that failed pass's recorded reason and order id; after an overload give retry guidance, after LIMIT or UNAVAILABLE name the handoff, and without a run offer no ready grant.",
-      "grant-last-run-hint": "Use the latest recorded run and its outcome when repairing a continue or retry header grant."
+      "grant-last-run-hint": "Use the latest recorded run and its outcome when repairing a continue, retry or resume grant."
     },
     "fragment:continue": {
       "continuation-grant-usable": "Grant continue to an existing last run of the task chain only when this order has not spent its one continuation and its previous pass has a finished verdict with no running worker; ask the orchestrator for the run and reason, and use a new order id for any further pass. After LIMIT or UNAVAILABLE no grant under that order continues it; once quota or access returns, a new order id may continue the last run with the identical task.",
@@ -105,8 +107,8 @@
       ],
       "reviews": {
         "fragment:header": {
-          "clause": "Use exact known labels once with real values.",
-          "reason": "The schema supplies the known label registry and checks ordinary values for placeholders."
+          "clause": "Use each known label once with a real value.",
+          "reason": "The schema supplies the known label registry and checks ordinary values for placeholders. The header parser diagnoses duplicates and unknown labels before settling options."
         },
         "fragment:shell-safety": {
           "clause": "The list applies to the call and headers except `mcp:`, `advice:` and grants.",
@@ -163,7 +165,7 @@
       }
     },
     "src/home/lib/order-values.mjs": {
-      "sha256": "7de78a4aae0692bc2e44937114e573f98f98d00b9a6ef326aba0821dc87147c2",
+      "sha256": "62425e0fdf6fc16883cee30ec6867b34b74ca0068935d95ef4bc69fd2d789fea",
       "affects": [
         "fragment:call",
         "fragment:header",
@@ -178,8 +180,8 @@
           "reason": "The dispatcher calls isAbsoluteTaskFilePath to reject paths that are neither POSIX nor Windows absolute."
         },
         "fragment:header": {
-          "clause": "real values.",
-          "reason": "Placeholder checking rejects empty values, angle-bracket examples and common template words, with explicit exceptions for real values."
+          "clause": "Review `changeset:` accepts `uncommitted` (default), `base:<name>` or `commit:<id>` with no whitespace.",
+          "reason": "The shared value check requires a non-empty suffix for base or commit. Order options supply the default only for an absent label. The Git resolver rejects invalid selectors before reading Git."
         },
         "fragment:build-mcp": {
           "clause": "comma-separated without empty names, duplicates or control characters.",
@@ -200,7 +202,7 @@
       }
     },
     "src/home/lib/task-header.mjs": {
-      "sha256": "f3bf1185b52e2e8eb2c6f2eecccbf29cbde3f8139052675a492b83977f145095",
+      "sha256": "a4c9686c8f01cce06d9d48fbd78208b72c7d6c26c2213b7be942b6b21b06962c",
       "affects": [
         "fragment:header",
         "fragment:shell-safety",
@@ -211,8 +213,8 @@
       ],
       "reviews": {
         "fragment:header": {
-          "clause": "After a header line, an unknown lowercase label with a value is refused.",
-          "reason": "The header reader reports an unknown lowercase label with a non-empty value after it has consumed a known header line."
+          "clause": "Separate the header and non-empty body with a blank line.",
+          "reason": "After a known header line, the reader reports a body line that closes the header without a blank separator, unless that line already has an unknown or misspelled label or misplaced metadata diagnostic. Whitespace-only lines separate the body and end of file needs no separator."
         },
         "fragment:shell-safety": {
           "clause": "The list applies to the call and headers except `mcp:`, `advice:` and grants.",
@@ -298,7 +300,7 @@
       }
     },
     "src/home/lib/runner/continuation.mjs": {
-      "sha256": "2ac8524469323eebf5d9a8e465c1db249ad990aa9e3da23532235ea2d201bb0b",
+      "sha256": "8a4f17cd67e97b84159935e510972b9b0fdbc6a34aaa178bb19d4c5f1527a167",
       "affects": [
         "fragment:advisor-phases",
         "fragment:order-identity",
@@ -322,12 +324,12 @@
           "reason": "All three grant gates compare the submitted folder to the last run and continuation refusals include the last-run hints."
         },
         "fragment:continue": {
-          "clause": "An order gets one continuation. Use a new id for further passes.",
-          "reason": "The continuation gate counts started passes for the target order and excludes retries and resumes. It rejects the grant once two counted passes exist."
+          "clause": "grants it, naming the existing last run in the chain after a finished verdict and stopped worker. An order gets one continuation.",
+          "reason": "The continuation gate verifies the latest named run, counts the target order's passes excluding retries and resumes, and probes the previous pass's worker only after the stored verdict and state checks pass."
         },
         "fragment:retry": {
-          "clause": "Two consecutive overloads in the same order bar another retry.",
-          "reason": "After the folder, order and worker checks, continuation dispatches FAIL and CAPACITY to retry-admission, which owns the overload rule."
+          "clause": "Use it for the last run in the chain after a finished FAIL or CAPACITY with the worker stopped. Two consecutive overloads in the same order bar another retry.",
+          "reason": "Retry checks the latest run, its order, the presence of a verdict and worker liveness. It refuses an unrecognized verdict for free and dispatches FAIL and CAPACITY to retry-admission for overload checks. The pass gate refuses LIMIT and UNAVAILABLE first."
         },
         "fragment:resume": {
           "clause": "The recorded stop facts must allow resume, the thread must not have advanced",

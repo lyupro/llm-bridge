@@ -107,19 +107,19 @@ test('the no-run, no-quota closing sentence belongs to the run-state diagnostic 
 });
 
 test('parseTaskHeader retains exact problems, their order and the complete refusal', () => {
-  const parsed = parseTaskHeader('continue: TODO\ncontinue: X — why\nbody\nadvice:');
+  const parsed = parseTaskHeader('continue: TODO\ncontinue: X — why\n\nbody\nadvice:');
   assert.deepEqual(parsed.problems, [
     { lineNo: 1, line: 'continue: TODO',
       reason: 'continue: grant must name a bare run folder (not . or ..) and a non-placeholder reason' },
     { lineNo: 2, line: 'continue: X — why', reason: 'duplicate continue label' },
-    { lineNo: 4, line: 'advice:', reason: 'advice value must be non-empty and single line; ' +
+    { lineNo: 5, line: 'advice:', reason: 'advice value must be non-empty and single line; ' +
       'move it into the header at the top of the file, spelled advice: <value>; ' +
       'if it is an example, quote it with > or reword it inside a sentence' },
   ]);
   assert.equal(taskHeaderRefusal(parsed),
     'line 1: continue: grant must name a bare run folder (not . or ..) and a non-placeholder reason: continue: TODO\n' +
     'line 2: duplicate continue label: continue: X — why\n' +
-    'line 4: advice value must be non-empty and single line; ' +
+    'line 5: advice value must be non-empty and single line; ' +
     'move it into the header at the top of the file, spelled advice: <value>; ' +
     'if it is an example, quote it with > or reword it inside a sentence: advice:\n' +
     'The run folder was not created; quota was not spent.');

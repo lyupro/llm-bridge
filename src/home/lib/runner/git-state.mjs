@@ -16,6 +16,7 @@ import { runsRoot } from './runs-root.mjs';
 import { commitNames, diffNames, listIndexedGitlinks, listUntrackedPaths, numstatRows, porcelainPaths } from './git-paths.mjs';
 import { submoduleContentRows } from './submodule-content.mjs';
 import { encodeSnapshot } from '../meta/snapshot-format.mjs';
+import { isChangesetValue } from '../order-values.mjs';
 
 export const MAX_LOG = 256 * 1024 * 1024;
 const IDENTITY_QUERIES = new Set(['cat-file', 'for-each-ref', 'rev-list', 'rev-parse', 'symbolic-ref']);
@@ -138,6 +139,8 @@ export const branchName = (repo) =>
 
 /** What exactly is under review, resolved from git rather than from wording. */
 export function reviewScope(repo, changeset) {
+  // OW-145: a misspelled selector must never review a different diff.
+  if (!isChangesetValue(changeset)) throw new TypeError(`Unknown changeset: ${JSON.stringify(changeset)}`);
   if (changeset.startsWith('base:')) {
     const base = changeset.slice(5);
     return {

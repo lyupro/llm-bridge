@@ -17,6 +17,14 @@ test('arbitration order rules publish the OW-114 trigger and advisor input contr
   }
 });
 
+test('OW-145: rules for further passes name continue, retry and resume', () => {
+  for (const key of ['order-id-owner', 'grant-last-run-hint']) {
+    assert.match(ORDER_RULES[key].rule, /continue, retry or resume/, key);
+  }
+  assert.match(ORDER_RULES['repeat-task-grant-required'].rule,
+    /continue for the next pass.*even under a different slug, or retry or resume to repair a failed pass/);
+});
+
 test('registry maps and entries are frozen and have exactly their contracted fields', () => {
   assert.ok(Object.isFrozen(ORDER_RULES));
   assert.ok(Object.isFrozen(ORDER_DIAGNOSTICS));
@@ -24,6 +32,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
     'effort-value', 'mcp-names', 'question-kind-marker', 'repository-path', 'decisions-path', 'repository-source', 'run-slug', 'scout-questions', 'verify-line',
     'task-body-required', 'task-file-path',
     'order-header-label-shape', 'unknown-header-label', 'duplicate-order-label', 'grant-label-exclusive',
+    'header-blank-line', 'changeset-value',
     'advice-value-shape', 'grant-value-shape', 'header-metadata-placement',
     'agent-accepted-labels', 'order-value-placeholder', 'header-shell-safety',
     'build-existing-scope-required', 'required-order-labels',

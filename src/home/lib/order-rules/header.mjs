@@ -40,6 +40,18 @@ export const RULES = Object.freeze({
       throw new Error(`unknown header-metadata-placement violation: ${violation}`);
     },
   }),
+  'header-blank-line': Object.freeze({
+    data: Object.freeze([]),
+    topic: 'order',
+    rule: 'Separate the last header line from the body with a blank line.',
+    message: () => 'Put an empty line between the last header line and the body.',
+  }),
+  'changeset-value': Object.freeze({
+    data: Object.freeze(['value']),
+    topic: 'order',
+    rule: 'Use uncommitted (default), base:<name> or commit:<id> without whitespace.',
+    message: ({ value }) => `must be uncommitted, base:<name> or commit:<id> with a non-empty name or id and no whitespace; got ${JSON.stringify(value)}`,
+  }),
   'effort-value': Object.freeze({
     data: Object.freeze(['value']),
     topic: 'order',
@@ -277,7 +289,7 @@ export const RULES = Object.freeze({
   'order-id-owner': Object.freeze({
     data: Object.freeze(['violation', 'orderId', 'ownerDir', 'slug', 'startedAt', 'hashScheme', 'labelName', 'runDecisions', 'orderDecisions']),
     topic: 'order',
-    rule: 'Use a new order id for a new task; another pass of an owned order needs a continue or retry header grant.',
+    rule: 'Use a new order id for a new task, or a continue, retry or resume grant for another pass of an owned order.',
     message: ({ violation, orderId, ownerDir, slug, startedAt, hashScheme, labelName, runDecisions, orderDecisions }) => {
       if (violation === 'ledger-changed') {
         return `Order id collision: ${JSON.stringify(String(orderId ?? ''))} already belongs to run folder ${ownerDir} ` +
@@ -291,13 +303,13 @@ export const RULES = Object.freeze({
           `Its answer is already on disk in that folder (llm-bridge read "${ownerDir}"). ` +
           (violation === 'arbitration-predates-hash-scheme'
             ? 'A changed arbitration brief needs a new order id.'
-            : 'Another pass of that order needs a continue:/retry: header line; a new task needs a new order id.');
+            : 'Another pass of that order needs a continue:, retry: or resume: header line; a new task needs a new order id.');
       }
       if (violation === 'arbitration-brief-changed') {
         return `${identity} with a different arbitration brief. A changed brief needs a new order id (${labelName}).`;
       }
       if (violation === 'different-task') {
-        return `${identity} with a different task. Use a new order id (${labelName}), or a continue:/retry: header line ` +
+        return `${identity} with a different task. Use a new order id (${labelName}), or a continue:, retry: or resume: header line ` +
           'if this is another pass of that order.';
       }
       throw new Error(`unknown order-id-owner violation: ${violation}`);

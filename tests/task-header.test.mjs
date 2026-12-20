@@ -99,7 +99,7 @@ test('grant validation rejects paths, dot folders, placeholders and missing reas
     for (const value of ['a/b — why', 'a\\b — why', '.. — why', '. — why',
       '<run> — why', 'TODO — why', 'X — TODO', 'X — <reason>', 'X', 'X —', 'X Y — why']) {
       const line = `${kind}: ${value}`;
-      const parsed = parseTaskHeader(`${line}\nadvice: mechanical\nbody`);
+      const parsed = parseTaskHeader(`${line}\nadvice: mechanical\n\nbody`);
       assert.equal(parsed.grant, null, line);
       assert.equal(parsed.advice, 'mechanical');
       assert.equal(parsed.fields[kind], value);
@@ -148,9 +148,9 @@ test('the first non-header line closes the header for good', () => {
     assert.equal(parsed.grant, null);
     assert.equal(parsed.body, `${terminator}\n${line}`);
     // Plan_63 D3: a lowercase unknown label right below the header is refused, and still closes it.
-    const unknown = terminator === 'unknown: value';
-    assert.equal(parsed.problems.length, unknown ? 2 : 1);
-    if (unknown) assertProblem(parsed, 2, terminator, /unknown header label "unknown"/);
+    assert.equal(parsed.problems.length, terminator ? 2 : 1);
+    if (terminator === 'unknown: value') assertProblem(parsed, 2, terminator, /unknown header label "unknown"/);
+    if (terminator === 'Do the work.') assertProblem(parsed, 2, terminator, /Put an empty line/);
     assertProblem(parsed, 3, line, /misplaced retry/);
   }
 });
@@ -168,9 +168,9 @@ test('decorated or uppercase spellings are misplaced even at physical line one',
     ['\tcontinue: X — y', 'continue'],
   ];
   for (const [line, label] of cases) {
-    for (const prefix of ['', 'advice: docs-only\nbody\n']) {
+    for (const prefix of ['', 'advice: docs-only\n', 'advice: docs-only\n\nbody\n']) {
       const parsed = parseTaskHeader(prefix + line);
-      const lineNo = prefix ? 3 : 1;
+      const lineNo = prefix.split('\n').length;
       assert.equal(parsed.problems.length, 1, line);
       assertProblem(parsed, lineNo, line, new RegExp(`misplaced ${label}`));
       assert.match(parsed.problems[0].reason, new RegExp(`spelled ${label}: <value>`));
@@ -236,6 +236,25 @@ test('body preserves whitespace, trailing empty lines and Unicode apart from lin
   assert.equal(parseTaskHeader('advice: mechanical\n').body, '');
 });
 
+test('OW-145: text immediately after headers needs a blank separator', () => {
+  const parsed = parseTaskHeader('order id: review-it\nchangeset: base:main\n## Question');
+  assert.equal(parsed.body, '## Question');
+  assert.deepEqual(parsed.problems, [{ lineNo: 3, line: '## Question',
+    reason: 'Put an empty line between the last header line and the body.' }]);
+  assert.match(taskHeaderRefusal(parsed), /quota was not spent\.$/);
+});
+
+test('OW-145: a whitespace-only separator or a header ending the file needs no separator repair', () => {
+  const separated = parseTaskHeader('order id: inspect-it\n \t \n## Question');
+  assert.equal(separated.body, ' \t \n## Question');
+  assert.deepEqual(separated.problems, []);
+  for (const ending of ['', '\n']) {
+    const headerOnly = parseTaskHeader(`order id: inspect-it${ending}`);
+    assert.equal(headerOnly.body, '');
+    assert.deepEqual(headerOnly.problems, []);
+  }
+});
+
 test('a headerless document returns empty metadata without problems', () => {
   for (const body of ['', 'Do the work.', '\nOrdinary task\n']) {
     assert.deepEqual(parseTaskHeader(body), {
@@ -246,7 +265,7 @@ test('a headerless document returns empty metadata without problems', () => {
 });
 
 test('refusal reports every problem with original lines and the no-quota statement', () => {
-  const parsed = parseTaskHeader('continue: X — why\ncontinue: Y — again\nbody\n**retry:** X');
+  const parsed = parseTaskHeader('continue: X — why\ncontinue: Y — again\n\nbody\n**retry:** X');
   assert.equal(parsed.problems.length, 2);
   assert.deepEqual(parsed.grant, { kind: 'continue', run: 'X', reason: 'why' });
   assert.equal(taskHeaderRefusal(parsed), parsed.problems
@@ -255,24 +274,24 @@ test('refusal reports every problem with original lines and the no-quota stateme
 });
 
 test('order labels populate fields and leave the header out of body without creating a grant', () => {
-  const parsed = parseTaskHeader('order id: plan-63\nscope: src/**\nadvice: mechanical\n## Task');
+  const parsed = parseTaskHeader('order id: plan-63\nscope: src/**\nadvice: mechanical\n\n## Task');
   assert.deepEqual(parsed.fields, { 'order id': 'plan-63', scope: 'src/**', advice: 'mechanical' });
-  assert.equal(parsed.body, '## Task');
+  assert.equal(parsed.body, '\n## Task');
   assert.equal(parsed.grant, null);
   assert.equal(parsed.advice, 'mechanical');
   assert.deepEqual(parsed.problems, []);
   assert.deepEqual(Object.keys(parsed), ['fields', 'grant', 'advice', 'body', 'problems']);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed)), {
-    fields: parsed.fields, grant: null, advice: 'mechanical', body: '## Task', problems: [],
+    fields: parsed.fields, grant: null, advice: 'mechanical', body: '\n## Task', problems: [],
   });
 });
 
 test('every order label uses the strict spelling and leaves new values unvalidated', () => {
   for (const label of ALL_ORDER_LABELS.filter((label) => !['continue', 'retry', 'resume'].includes(label))) {
-    const parsed = parseTaskHeader(`${label}: todo\n## Task`);
+    const parsed = parseTaskHeader(`${label}: todo\n\n## Task`);
     assert.deepEqual(parsed.fields, { [label]: 'todo' });
     assert.equal(parsed.grant, null);
-    assert.equal(parsed.body, '## Task');
+    assert.equal(parsed.body, '\n## Task');
     assert.deepEqual(parsed.problems, []);
     const empty = parseTaskHeader(`${label}:\n## Task`);
     assert.deepEqual(empty.fields, {});
@@ -315,13 +334,13 @@ test('unknown first lines, capitalized notes and headings remain task body', () 
     assert.deepEqual(parsed.fields, {});
     assert.deepEqual(parsed.problems, []);
   }
-  const parsed = parseTaskHeader('order id: y\nNote: something\nscope: ordinary prose');
-  assert.equal(parsed.body, 'Note: something\nscope: ordinary prose');
+  const parsed = parseTaskHeader('order id: y\n\nNote: something\nscope: ordinary prose');
+  assert.equal(parsed.body, '\nNote: something\nscope: ordinary prose');
   assert.deepEqual(parsed.problems, []);
 });
 
 test('the misplaced guard does not widen to any order-only label in prose', () => {
-  const body = ['## Task', ...ALL_ORDER_LABELS.filter((label) =>
+  const body = ['', '## Task', ...ALL_ORDER_LABELS.filter((label) =>
     !['continue', 'retry', 'resume'].includes(label)).map((label) => `${label}: prose`)].join('\n');
   const parsed = parseTaskHeader(`order id: y\n${body}`);
   assert.equal(parsed.body, body);

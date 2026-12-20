@@ -14,6 +14,7 @@ export const expectedData = {
   'agent-known': ['agent'], 'task-file-readable': ['message'],
   'order-header-label-shape': ['label', 'violation'],
   'unknown-header-label': ['label', 'knownLabels'],
+  'header-blank-line': [], 'changeset-value': ['value'],
   'duplicate-order-label': ['label'],
   'grant-label-exclusive': [],
   'advice-value-shape': [],

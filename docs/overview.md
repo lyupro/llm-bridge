@@ -38,7 +38,8 @@ This prevents a repeat of the 2026-09-24 `dev:install` incident, when hook names
 older global package were registered and every shell call on the machine was refused.
 
 `codex-review` supports the `uncommitted`, `base:<branch>`, and `commit:<sha>` scopes through
-`changeset:` in the task-file header. By default, it reviews uncommitted changes.
+`changeset:` in the task-file header. Omit the label to review uncommitted changes. A branch name
+or commit id must be non-empty and contain no whitespace. Other values are refused before launch.
 
 ## Running
 
@@ -292,13 +293,13 @@ only; `phase:` is required for advisor only. `continue:` and `retry:` are condit
 agents; `resume:` is accepted by read-only `codex-scout`, `codex-review` and `codex-advisor`.
 Optional `slug:`, `effort:` and `repository:` apply to all agents; `changeset:` is review-only.
 `advice:` and optional `mcp:` are build-only. Name personal MCP servers in `mcp:` to keep them available for that build.
-Labels may appear in any order, followed by a blank line and the body.
-The first blank or other line ends the header. Values must be non-empty and
-single-line. A duplicate label or both grants together is refused before any run folder or quota.
+Labels may appear in any order. Separate the last header line from the body with a blank line
+(whitespace-only is allowed). Values must be non-empty and single-line. A missing separator,
+a duplicate label or multiple grants are refused before any run folder or quota.
 A build task requires `advice:` in this header: `mechanical`, `revert`, `docs-only`, `test-only`, or
 an absolute path to an existing `OK` advisor `advise` run.
 
-Either grant names a bare run folder (`[A-Za-z0-9._-]+`, excluding `.` and `..`), followed by `—`
+Each grant names a bare run folder (`[A-Za-z0-9._-]+`, excluding `.` and `..`), followed by `—`
 and a non-placeholder reason. An invalid folder name or missing reason is a free refusal. Form
 validation does not depend on whether the directory exists: the runner does not silently correct
 a mistyped name, but refuses with the latest run's name, status, and reason, plus a ready-made line
@@ -317,8 +318,8 @@ no new work was started, and this invocation is waiting for its verdict.
 
 An order id names one task. When the id already belongs to a run whose task-body hash differs, the runner
 refuses with exit code `2` before printing anything from that run: it names the folder that owns the
-id, its slug and start time, and the two remedies — a new `order id:`, or a `continue:`/`retry:`
-header grant if this really is another pass of the same order. The refusal exists
+id, its slug and start time. Use a new `order id:` for a new task, or a `continue:`, `retry:` or
+`resume:` grant for another pass of the same order. The refusal exists
 because on 2026-08-15 a run ordered
 under the previous run's id was answered with that run's `OK`, its file list and its suite, over a
 worktree where nothing had been done.
@@ -326,10 +327,11 @@ worktree where nothing had been done.
 Each grant is single-use: it names the latest run in the chain, and its execution appends a later
 one. Repeating an identical granted command attaches to the run it already started.
 
-`retry: <failed run> — <reason>` in the header repeats a `FAIL`, `LIMIT`, `UNAVAILABLE`, or `CAPACITY` pass
+`retry: <failed run> — <reason>` in the header repeats a `FAIL` or `CAPACITY` pass
 once under that grant. The named run must be the last of its chain, have a finished verdict and a
 worker proven dead, and match the order id, agent, and phase. The new run records `retry_of` and
-does not spend another continuation of the order; an `advise` retry carries the original `OK`
+does not spend another continuation of the order; an unrecognized verdict requires a new order.
+An `advise` retry carries the original `OK`
 scope. Its reply shows `Attempt: N of this pass — retry of <run>`. A saved non-OK reply returned by
 attach ends with grant guidance. An ordinary failure with an order id can carry a ready `retry:`
 line. After a first CAPACITY, wait or change the role's model with `/llm-bridge:model` and grant

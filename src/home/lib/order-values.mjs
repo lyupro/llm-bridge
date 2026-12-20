@@ -25,6 +25,10 @@ export function parseMcpNames(value) {
   return { names };
 }
 
+// OW-145: new orders and the Git review resolver must agree on the selected diff.
+export const isChangesetValue = (value) =>
+  typeof value === 'string' && (value === 'uncommitted' || /^(?:base|commit):\S+$/.test(value));
+
 export function decisionsPathRefusal(value) {
   if (typeof value !== 'string' || !value) {
     return orderRuleMessage('decisions-path', { violation: 'shape', value });

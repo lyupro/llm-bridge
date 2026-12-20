@@ -121,6 +121,33 @@ test('an explicit grant for the current finished run permits the first continuat
   assert.equal(continuationRefusal(runsRoot, [name], true, 'order-1', grant(name), { agent: 'codex-build' }), null);
 });
 
+test('OW-145: same-order continuation checks its previous pass worker once after checking its records', (t) => {
+  const root = fixture(t);
+  const status = { state: 'finished', pid: process.pid, order_id: 'order-1' };
+  const runDir = run(root, 'A', status);
+  for (const alive of [true, false]) {
+    const checked = [];
+    const refusal = continuationRefusal(root, ['A'], true, 'order-1', grant('A'), {
+      agent: 'codex-build',
+      liveness: (input) => { checked.push(input); return alive; },
+    });
+    assert.deepEqual(checked, [{ runDir, status }]);
+    if (alive) {
+      assert.match(refusal, /no finished verdict or its worker may still be editing the worktree/);
+      assert.ok(refusal.includes(runDir));
+      assert.match(refusal, /quota was not spent\.$/);
+    } else {
+      assert.equal(refusal, null);
+    }
+  }
+  for (const name of ['running', 'missing']) {
+    run(root, name, { ...status, state: name === 'running' ? 'running' : 'finished' }, name !== 'missing');
+    assert.match(continuationRefusal(root, [name], true, 'order-1', grant(name), {
+      agent: 'codex-build', liveness: () => assert.fail('the earlier check already refused the grant'),
+    }), /no finished verdict or its worker may still be editing the worktree/);
+  }
+});
+
 test('OW-049: adding a grant under a new order keeps the finished FAIL run in the chain', (t) => {
   const runsRoot = fixture(t);
   const repo = '/repo/ow-049';

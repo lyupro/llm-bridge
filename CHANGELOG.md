@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Refuse retries with unrecognized verdicts, same-order continuations with live workers, invalid
+  review changesets and task bodies without a blank line after the header. Name resume alongside
+  continue and retry in the shared grant rules (OW-145).
+
 - Admit a retry after capacity-then-silence only when the frozen launch profile orders a different
   known model. Refuse a second consecutive overload in the same order across CAPACITY and
   capacity-then-silence FAIL, and refuse unreadable retry predecessor evidence (OW-074 D3).

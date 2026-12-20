@@ -105,7 +105,7 @@ for (const agent of ORDER_AGENTS) {
     for (const { label: grantLabel } of orderLabelsFor(agent).filter(({ conditional }) => conditional)) {
       const labels = orderLabelsFor(agent).filter(({ label }) => !['continue', 'retry', 'resume'].includes(label));
       const text = labels.map(({ label, example }) => `${label}: ${example}`)
-        .concat(`${grantLabel}: x — y`, 'advice: mechanical', '## Task').join('\n');
+        .concat(`${grantLabel}: x — y`, 'advice: mechanical', '', '## Task').join('\n');
       const parsed = parseTaskHeader(text);
       const result = orderFromHeader(agent, parsed);
       assert.deepEqual(parsed.problems, []);
@@ -113,7 +113,7 @@ for (const agent of ORDER_AGENTS) {
       assert.deepEqual(result.order, new Map(labels.map(({ label, example }) => [label, example])));
       assert.deepEqual(parsed.grant, { kind: grantLabel, run: 'x', reason: 'y' });
       assert.equal(parsed.advice, 'mechanical');
-      assert.equal(parsed.body, '## Task');
+      assert.equal(parsed.body, '\n## Task');
     }
   });
 }
@@ -137,7 +137,7 @@ test('missing required labels name the registry example with no source line', ()
 });
 
 test('a label rejected by the agent reports its original physical line', () => {
-  const parsed = parseTaskHeader('order id: plan-63\r\nscope new: x\r\n## Task');
+  const parsed = parseTaskHeader('order id: plan-63\r\nscope new: x\r\n\r\n## Task');
   const result = orderFromHeader('codex-scout', parsed);
   assert.deepEqual(result.order, new Map([['order id', 'plan-63']]));
   assert.deepEqual(result.problems, [{ lineNo: 2, line: 'scope new: x',

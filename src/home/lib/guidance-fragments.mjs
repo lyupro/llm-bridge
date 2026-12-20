@@ -5,9 +5,9 @@ export const GUIDANCE_FRAGMENTS = Object.freeze({
   call: 'Write the task file verbatim with your file tool. The only non-blank call line is `task file: <absolute path>`. '
     + 'Give the path unquoted and prefer forward slashes. The path cannot contain double quotes, `$`, doubled backslashes or a final backslash. '
     + 'The dispatcher never reads or writes the file.',
-  header: 'From line one, put consecutive lowercase `label: value` lines at column one. Use exact known '
-    + 'labels once with real values. After a header line, an unknown lowercase label with a value is refused. '
-    + 'Use a blank line to separate the header from the non-empty body.',
+  header: 'Start at line one with consecutive lowercase `label: value` lines at column one. Use each known label once '
+    + 'with a real value. Separate the header and non-empty body with a blank line. '
+    + 'Review `changeset:` accepts `uncommitted` (default), `base:<name>` or `commit:<id>` with no whitespace.',
   'shell-safety': 'Keep header values short. The list applies to the call and headers except `mcp:`, `advice:` and grants.',
   repository: 'The task file’s Git worktree determines the repository. `repository:` names an absolute existing directory '
     + 'and is required outside Git or on stdin. If the task file is in Git, the directory must share its root. '

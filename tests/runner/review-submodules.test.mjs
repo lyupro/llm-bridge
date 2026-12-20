@@ -117,6 +117,14 @@ test('a failed gitlink listing warns about incomplete coverage', () =>
     assert.doesNotMatch(prompt, /git showed no changes/);
   }));
 
+test('OW-145: review scope rejects a malformed selector before reading Git', () => {
+  for (const changeset of ['bas:main', 'base:', 'commit:', 'base:two words']) {
+    assert.throws(() => reviewScope(null, changeset), {
+      name: 'TypeError', message: `Unknown changeset: ${JSON.stringify(changeset)}`,
+    });
+  }
+});
+
 test('base and commit reviews show the recorded gitlink change without an unmeasured list', () =>
   withTempTree('review-submodule-changesets-', (tree) => {
     const { parent, base } = submoduleFixture(tree);

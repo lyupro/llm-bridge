@@ -151,6 +151,11 @@ export function parseTaskHeader(text) {
     }
   }
 
+  // OW-145: require the separator without reporting a second problem on the closing line.
+  const firstBodyLine = lines[headerEnd];
+  if (headerEnd && firstBodyLine?.trim() && !problems.some(({ lineNo }) => lineNo === headerEnd + 1)) {
+    problems.push({ lineNo: headerEnd + 1, line: firstBodyLine, reason: orderRuleMessage('header-blank-line') });
+  }
   problems.sort((a, b) => a.lineNo - b.lineNo);
   const parsed = { fields, grant, advice, body: lines.slice(headerEnd).join('\n'), problems };
   // Plan_63 C1: retain source locations for schema diagnostics without changing serialized results.

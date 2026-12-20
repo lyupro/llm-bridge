@@ -25,7 +25,7 @@ for (const scheme of [undefined, 1, 2]) {
     assert.ok(text.includes(dir));
     assert.match(text, /slug plan42-run2, started_at 2026-08-15T09:00:00.000Z/);
     assert.match(text, /new order id/);
-    assert.match(text, /continue:\/retry: header line/);
+    assert.match(text, /continue:, retry: or resume: header line/);
     if (scheme === 2) {
       assert.match(text, /with a different task/);
       assert.doesNotMatch(text, /cannot be compared/);

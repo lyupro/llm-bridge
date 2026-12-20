@@ -114,6 +114,12 @@ const taskRefusals = [
     exit: EXIT.FAIL,
   },
   {
+    name: 'an unknown review changeset',
+    agent: 'codex-review',
+    headers: [order, repository, 'changeset: bas:main'],
+    expected: /changeset:.*must be uncommitted, base:<name> or commit:<id>.*"bas:main"/,
+  },
+  {
     name: 'decisions ledger is missing',
     agent: 'codex-advisor',
     headers: [order, repository, 'phase: scope', 'decisions: tests/runner/missing-parity-ledger.md'],
