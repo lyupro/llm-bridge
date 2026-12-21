@@ -4,6 +4,7 @@ import { loadHomeRetention, loadHomeRetentionConfig } from './home-retention.mjs
 import { loadHomeRunRows } from './home-run-rows.mjs';
 import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
+import { preparePruneLiveCatalog } from './prune-live-catalog.mjs';
 import { PROJECT_PURGE_REFUSAL, needsHomeRetentionAge, prunePlan } from './prune-plan.mjs';
 import { inspectPurgeFootprint, listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
 import { askYesNo, isInteractive } from './terminal-question.mjs';
@@ -198,7 +199,8 @@ function protectionError(action, retention) {
   }
 }
 
-export async function execute(plan, home) {
+export async function execute(plan, home, homeRoot) {
+  const catalog = plan.actions.length ? await preparePruneLiveCatalog(plan.root, homeRoot) : {};
   const removed = [];
   const sizes = [];
   const failed = [];
@@ -206,10 +208,12 @@ export async function execute(plan, home) {
     const projectPurge = action.kind === 'project' && action.strategy === 'purge';
     // Guard the action path before reading the inventory, then guard each target before deleting it.
     // OW-098 7.4i requires a fresh settlement decision because confirmation can outlast the plan.
-    const actionError = (projectPurge ? PROJECT_PURGE_REFUSAL : null)
+    const actionError = catalog.error
+      || (projectPurge ? PROJECT_PURGE_REFUSAL : null)
       || inspectionError(action.path, plan.root)
       || recheckError(action, plan.root, home.judge)
-      || protectionError(action, home.retention);
+      || protectionError(action, home.retention)
+      || catalog.checkAction?.(action);
     if (actionError) {
       for (const target of action.targets) failed.push({ target, error: actionError });
       continue;
@@ -297,7 +301,7 @@ export async function prune(argv = [], options = {}) {
     return result(1, output(payload, args.json));
   }
 
-  const executed = await execute(plan, home);
+  const executed = await execute(plan, home, options.homeRoot);
   return result(executed.exitCode, args.json
     ? output(executed.payload, true)
     : reportLines(executed.payload, executed.payload.status));

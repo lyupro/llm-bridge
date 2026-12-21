@@ -584,6 +584,11 @@ With `--json`, the `protected` field appears only when the list is non-empty. Na
 purge is refused if the deletion footprint contains a protected attempt or cannot be fully inspected
 (see [Cleanup protection](run-lifecycle.md#cleanup-protection)).
 
+After confirmation, `prune` reconciles the active live catalog before deleting anything. It leaves
+listed runs intact and refuses deletion when it cannot establish catalog coverage. Let listed runs
+finish, use `llm-bridge doctor` to check catalog coverage, and run `llm-bridge update` if prune
+reports an incompatible or missing catalog API before retrying.
+
 ### Automatic cleanup
 
 The default `retention` block in `config.json` (a host file, untouched by updates) is shown below.

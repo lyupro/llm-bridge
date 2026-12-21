@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Confirmed `prune` reconciles the active live catalog before deletion, preserves runs that remain
+  listed, and refuses deletion when reconciliation or catalog coverage fails (OW-116 D4).
+
 ## [0.10.2] - 2026-12-20
 
 ### Fixed
