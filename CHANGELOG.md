@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-21
+
 ### Fixed
 
 - `projects` listings skip closing-worker process probes, and project summaries measure each run's files once (OW-147).
