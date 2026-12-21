@@ -579,6 +579,10 @@ gentle cleanup, the selected home's validated `retention.days` supplies the defa
 (90 days by default). If retention is disabled, pass `--older-than` to choose an age explicitly.
 Named runs, including named-run purge, have no implicit age filter.
 
+Prune shares one snapshot of worker start times between planning and confirmation, launching at most
+one identity command when signal and heartbeat checks need more evidence. Confirmed cleanup rechecks
+each target and keeps it when its worker record changed or identity remains uncertain.
+
 The gentle `prune` plan and report list each protected run that cleanup skipped, with its reason.
 With `--json`, the `protected` field appears only when the list is non-empty. Named-run
 purge is refused if the deletion footprint contains a protected attempt or cannot be fully inspected

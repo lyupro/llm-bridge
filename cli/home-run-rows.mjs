@@ -9,7 +9,11 @@ const REQUIRED_RUN_ROW_KEYS = [
   'schema', 'runId', 'orderId', 'lifecycle', 'outcome', 'outcomeReason', 'endCause', 'repositoryIdentity',
 ];
 
-function validateRunRows({ RUN_ROWS_PROTOCOL, projectRunRows, RUN_ROW_KEYS, RUN_ROWS_ORDER_FILTER, projectOrderRunRows }) {
+function validateRunRows(module, requirePruneSnapshot) {
+  const {
+    RUN_ROWS_PROTOCOL, projectRunRows, RUN_ROW_KEYS, RUN_ROWS_ORDER_FILTER, projectOrderRunRows,
+    RUN_ROWS_PRUNE_SNAPSHOT, createPruneSnapshot,
+  } = module;
   if (RUN_ROWS_PROTOCOL !== EXPECTED_RUN_ROWS_PROTOCOL) {
     throw new Error(`RUN_ROWS_PROTOCOL must be ${EXPECTED_RUN_ROWS_PROTOCOL}`);
   }
@@ -23,12 +27,17 @@ function validateRunRows({ RUN_ROWS_PROTOCOL, projectRunRows, RUN_ROW_KEYS, RUN_
   if (REQUIRED_RUN_ROW_KEYS.some((key, index) => RUN_ROW_KEYS[index] !== key)) {
     throw new Error('RUN_ROW_KEYS must start with the required keys in order');
   }
+  const hasPruneSnapshot = RUN_ROWS_PRUNE_SNAPSHOT === 1 && typeof createPruneSnapshot === 'function';
+  if (requirePruneSnapshot && !hasPruneSnapshot) {
+    throw new Error('The run-row judge lacks the prune snapshot capability');
+  }
   return {
     projectRunRows,
     RUN_ROW_KEYS,
     projectOrderRunRows: RUN_ROWS_ORDER_FILTER === 1 && typeof projectOrderRunRows === 'function'
       ? projectOrderRunRows
       : null,
+    createPruneSnapshot: hasPruneSnapshot ? createPruneSnapshot : null,
   };
 }
 
@@ -37,7 +46,7 @@ export async function loadHomeRunRows(command, options = {}) {
     command,
     what: 'the run-row judge',
     relativePath: 'lib/meta/run-rows.mjs',
-    validate: validateRunRows,
+    validate: (module) => validateRunRows(module, command === 'prune'),
     homeRoot: options.homeRoot,
   });
   if ('error' in result) return result;

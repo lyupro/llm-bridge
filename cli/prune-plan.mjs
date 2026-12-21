@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  inspectPurgeFootprint, listProjectRunDetails, listProjects, projectDirectory, recursiveSize,
+  inspectPurgeFootprint, listProjectRunDetails, listProjectNames, projectDirectory, recursiveSize,
 } from './runs-inventory.mjs';
 import { parseOlderThan } from './prune-args.mjs';
 import { runsRoot } from '../src/home/lib/runner/runs-root.mjs';
@@ -116,15 +116,15 @@ function selectedRuns(runs, olderThan, now, retention) {
   return olderThan ? runs.filter((run) => retention.runIsOlderThan(run.run, olderThan, now)) : runs;
 }
 
-function broadProjectPlan(root, project, args, age, now, home) {
-  const all = listProjectRunDetails(root, project, home.judge);
+function broadProjectPlan(root, project, args, age, now, home, snapshot) {
+  const all = listProjectRunDetails(root, project, home.judge, snapshot);
   if (all === null) return { error: `llm-bridge prune: unknown project "${project}"` };
   // A run that may still be alive is never a prune target. Its events.jsonl is the verdict being
   // written. Deleting it ends the run with "artifacts disagree" over work that was actually done,
   // the loss Plan_15 and Plan_16 removed. The installed judge probes the pid for liveness because
   // status.json still says "running" for an abandoned run, exactly the kind worth cleaning up.
   // OW-098 D4 widens "live" to "may be alive" through the judge's keep decision.
-  const kept = all.filter((run) => run.keep === true);
+  const kept = all.filter((run) => run.keep !== false);
   if (args.purge && kept.length) {
     const state = kept.every((run) => run.live === true) ? 'still going' : 'still going or may still be alive';
     return {
@@ -132,7 +132,7 @@ function broadProjectPlan(root, project, args, age, now, home) {
       note: `${kept.length} run(s) in "${project}" are ${state}; a project purge would delete a run that is writing right now`,
     };
   }
-  const runs = all.filter((run) => run.keep !== true);
+  const runs = all.filter((run) => run.keep === false);
   const selected = selectedRuns(runs, age, now, home.retention);
   if (args.purge) {
     // A whole-project purge must not let a recent or undated run hide behind an old one. Saying
@@ -159,12 +159,12 @@ function broadProjectPlan(root, project, args, age, now, home) {
   return { actions, protected: protectedRuns };
 }
 
-function namedRunPlan(root, project, runName, args, age, now, home) {
-  const runs = listProjectRunDetails(root, project, home.judge);
+function namedRunPlan(root, project, runName, args, age, now, home, snapshot) {
+  const runs = listProjectRunDetails(root, project, home.judge, snapshot);
   if (runs === null) return { error: `llm-bridge prune: unknown project "${project}"` };
   const run = runs.find((entry) => entry.run === runName);
   if (!run) return { error: `llm-bridge prune: unknown run "${runName}" in project "${project}"` };
-  if (run.keep === true) {
+  if (run.keep !== false) {
     return {
       error: run.live === true
         ? `llm-bridge prune: run "${runName}" is still going; its events.jsonl is the verdict being written`
@@ -221,40 +221,50 @@ export function prunePlan(args = {}, options) {
   }
   const root = path.resolve(options.runsRootPath || args.runsRootPath || runsRoot());
   const now = options.now ?? Date.now();
+  if (scope === 'run' && !safeFolderName(args.runName)) {
+    return { error: 'llm-bridge prune: a bare run folder name is required' };
+  }
+  const projects = args.allProjects ? listProjectNames(root) : [args.projectName];
+  if (!args.allProjects && projectDirectory(root, args.projectName) === null) {
+    return { error: `llm-bridge prune: unknown project "${args.projectName}"` };
+  }
+  if (scope === 'project' && args.purge) {
+    return {
+      error: `llm-bridge prune: ${PROJECT_PURGE_REFUSAL} `
+        + 'Use llm-bridge prune <project> <run> --purge for one eligible run or llm-bridge prune <project> for gentle cleanup.',
+    };
+  }
+  if (typeof home.judge.createPruneSnapshot !== 'function') {
+    throw new TypeError('options.home.judge.createPruneSnapshot is required. Run llm-bridge update.');
+  }
+  const snapshot = home.judge.createPruneSnapshot(projects.map((project) => path.join(root, project)));
+  if (typeof snapshot?.probe !== 'function' || typeof snapshot?.matches !== 'function'
+      || typeof snapshot?.recheckRun !== 'function') {
+    throw new TypeError('The run-row judge returned an invalid prune snapshot. Run llm-bridge update.');
+  }
   let actions = [];
   let note = null;
   let protectedRuns = [];
   if (args.allProjects) {
-    for (const { project } of listProjects(root, home.judge)) {
-      const result = broadProjectPlan(root, project, { ...args, purge: false }, age, now, home);
+    for (const project of projects) {
+      const result = broadProjectPlan(root, project, { ...args, purge: false }, age, now, home, snapshot);
       if (result.error) return result;
       actions.push(...result.actions);
       protectedRuns.push(...result.protected);
     }
   } else if (args.runName) {
-    if (!safeFolderName(args.runName)) {
-      return { error: 'llm-bridge prune: a bare run folder name is required' };
-    }
-    const result = namedRunPlan(root, args.projectName, args.runName, args, age, now, home);
+    const result = namedRunPlan(root, args.projectName, args.runName, args, age, now, home, snapshot);
     if (result.error) return result;
     actions = result.actions;
-  } else if (args.purge) {
-    if (projectDirectory(root, args.projectName) === null) {
-      return { error: `llm-bridge prune: unknown project "${args.projectName}"` };
-    }
-    return {
-      error: `llm-bridge prune: ${PROJECT_PURGE_REFUSAL} `
-        + 'Use llm-bridge prune <project> <run> --purge for one eligible run or llm-bridge prune <project> for gentle cleanup.',
-    };
   } else {
-    const result = broadProjectPlan(root, args.projectName, args, age, now, home);
+    const result = broadProjectPlan(root, args.projectName, args, age, now, home, snapshot);
     if (result.error) return result;
     actions = result.actions;
     note = result.note ?? null;
     protectedRuns = result.protected ?? [];
   }
 
-  return {
+  const plan = {
     root,
     scope,
     strategy: args.purge ? 'purge' : 'gentle',
@@ -266,4 +276,5 @@ export function prunePlan(args = {}, options) {
     bytes: sumBytes(actions),
     ...(protectedRuns.length ? { protected: protectedRuns } : {}),
   };
+  return Object.defineProperty(plan, 'pruneSnapshot', { value: snapshot });
 }

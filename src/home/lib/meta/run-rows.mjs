@@ -1,8 +1,11 @@
 /** Judges a project's run rows for every reader because a second judge in the package could call a live run dead (OW-098 D4). */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { liveRuns, liveRunsAmong } from '../../hooks/live-runs.mjs';
+import { sampleProcessStarts } from '../process-start-snapshot.mjs';
 import { readPublishedSettlement } from '../runner/published-settlement.mjs';
+import { RUN_ID_FILE } from '../runner/run-id.mjs';
 import { readRecordFact } from './record-fact.mjs';
 import { canonicalProjectName } from './run-attempt-id.mjs';
 import { runLiveness, workerMayBeAlive } from './run-liveness.mjs';
@@ -15,6 +18,7 @@ export const RUN_ROW_KEYS = Object.freeze([
 ]);
 export const RUN_ROWS_PROTOCOL = 2;
 export const RUN_ROWS_ORDER_FILTER = 1;
+export const RUN_ROWS_PRUNE_SNAPSHOT = 1;
 
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const number = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -31,6 +35,60 @@ function directoryEntries(dir) {
   } catch {
     return [];
   }
+}
+
+function readPruneRecord(dir) {
+  const stat = fs.lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isDirectory()) return null;
+  return {
+    directory: [stat.dev, stat.ino, stat.birthtimeNs],
+    attempt: readRecordFact(path.join(dir, RUN_ID_FILE)),
+    status: readRecordFact(path.join(dir, 'status.json')),
+  };
+}
+
+function readableRecord({ attempt, status }) {
+  return [attempt, status].every(({ kind }) => kind === 'present' || kind === 'absent');
+}
+
+export function createPruneSnapshot(projectDirs) {
+  const records = new Map();
+  for (const project of projectDirs) {
+    const root = path.resolve(project);
+    for (const { name } of directoryEntries(root)) {
+      const dir = path.join(root, name);
+      records.set(dir, readPruneRecord(dir));
+    }
+  }
+
+  const candidates = new Map();
+  for (const [runDir, record] of records) {
+    if (!record?.status.value) continue;
+    // Let the existing judge run signal and heartbeat checks before asking for a start time.
+    workerMayBeAlive({
+      runDir, status: record.status.value,
+      probe(pid) { candidates.set(runDir, pid); return null; },
+    });
+  }
+  const startOf = sampleProcessStarts(candidates.values());
+  const matches = (dir, record) => record !== null && isDeepStrictEqual(records.get(dir), record);
+  const probe = (pid, { runDir, status }) => {
+    if (candidates.get(runDir) !== pid || !isDeepStrictEqual(records.get(runDir)?.status.value, status)) {
+      return null;
+    }
+    return startOf(pid);
+  };
+  return Object.freeze({
+    matches,
+    probe,
+    recheckRun(runDir) {
+      const record = readPruneRecord(runDir);
+      if (record && !readableRecord(record)) return { keep: true, unreadable: true };
+      if (!matches(runDir, record)) return { keep: true };
+      const status = record.status.value ?? null;
+      return { keep: judgeRun(runDir, status, null, false, false, { probe }).keep };
+    },
+  });
 }
 
 function runNamesFor(projectDir) {
@@ -120,6 +178,27 @@ export function projectRunRows(projectDir, options = {}) {
   const root = path.resolve(projectDir);
   const namesFor = runNamesFor(root);
   const entries = directoryEntries(root);
+  if (options.pruneSnapshot) {
+    const snapshot = options.pruneSnapshot;
+    const matchedDirs = new Set();
+    const records = entries.map(({ name }) => {
+      const dir = path.join(root, name);
+      const record = readPruneRecord(dir);
+      if (snapshot.matches(dir, record)) matchedDirs.add(dir);
+      return { name, dir, record };
+    });
+    const statusByDir = new Map(records.map(({ dir, record }) => [dir, record?.status.value ?? null]));
+    const identityOptions = {
+      probe: (pid, evidence) => matchedDirs.has(evidence.runDir) ? snapshot.probe(pid, evidence) : null,
+    };
+    const livePaths = liveRunPaths(() => liveRunsAmong(statusByDir.keys(), { statusByDir, identityOptions }));
+    return records.map(({ name, dir, record }) => {
+      const row = projectRunRow(name, dir, livePaths, identityOptions, namesFor(name),
+        record?.status ?? { kind: 'absent' });
+      if (!matchedDirs.has(dir)) row.keep = true;
+      return row;
+    });
+  }
   const livePaths = liveRunPaths(() => liveRuns(root, options));
   return entries.map(({ name }) => projectRunRow(name, path.join(root, name), livePaths, options, namesFor(name)));
 }

@@ -49,7 +49,7 @@ function recognizedStatus(runDir, status, options) {
   // recorded 11,962 folders and CPU near 76% during hook scans. Judge identity last because that
   // probe can spawn PowerShell.
   const judged = () => {
-    const liveness = runLiveness({ runDir, status });
+    const liveness = runLiveness({ runDir, status, ...options.identityOptions });
     // Plan_31 needs confirmed process identity before warning about paid work that TaskStop leaves
     // behind; existing lock/reply guards retain the fail-open default for uncertain identities.
     return options.requireConfirmedIdentity === true

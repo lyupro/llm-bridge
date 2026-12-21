@@ -6,7 +6,8 @@ import { inspectSegments } from './link-segments.mjs';
 import { parsePruneArgs } from './prune-args.mjs';
 import { preparePruneLiveCatalog } from './prune-live-catalog.mjs';
 import { PROJECT_PURGE_REFUSAL, needsHomeRetentionAge, prunePlan } from './prune-plan.mjs';
-import { inspectPurgeFootprint, listProjectRunDetails, recursiveSize } from './runs-inventory.mjs';
+import { recheckError } from './prune-recheck.mjs';
+import { inspectPurgeFootprint, recursiveSize } from './runs-inventory.mjs';
 import { askYesNo, isInteractive } from './terminal-question.mjs';
 
 function formatBytes(bytes) {
@@ -164,23 +165,6 @@ function inspectionError(target, root) {
   return null;
 }
 
-function recheckError(action, root, judge) {
-  try {
-    const rows = listProjectRunDetails(root, action.project, judge);
-    if (action.kind === 'run') {
-      const run = rows?.find((row) => row.run === action.run);
-      if (run && run.keep !== true) return null;
-    } else if (rows && rows.every((row) => row.keep !== true && action.runs.includes(row.run))) {
-      return null;
-    }
-  } catch {
-    // A failed inventory read cannot establish that deletion is safe.
-  }
-  return action.kind === 'run'
-    ? 'run may still be alive or could not be re-checked; nothing deleted'
-    : 'project has a run that may still be alive or could not be re-checked; nothing deleted';
-}
-
 function protectionError(action, retention) {
   if (action.strategy === 'purge') {
     const footprint = inspectPurgeFootprint(action.path, retention.settlementCleanupProtection);
@@ -211,7 +195,7 @@ export async function execute(plan, home, homeRoot) {
     const actionError = catalog.error
       || (projectPurge ? PROJECT_PURGE_REFUSAL : null)
       || inspectionError(action.path, plan.root)
-      || recheckError(action, plan.root, home.judge)
+      || recheckError(action, plan.pruneSnapshot)
       || protectionError(action, home.retention)
       || catalog.checkAction?.(action);
     if (actionError) {

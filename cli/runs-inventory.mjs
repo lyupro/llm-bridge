@@ -132,10 +132,10 @@ function newer(left, right) {
   return rightOrder > leftOrder ? right : left;
 }
 
-function inventoryRunRows(projectDir, judge, { displayOnly }) {
+function inventoryRunRows(projectDir, judge, options) {
   const entries = directoryEntries(projectDir);
-  const rows = displayOnly
-    ? judge.projectRunRows(projectDir, { displayOnly: true })
+  const rows = options.displayOnly || options.pruneSnapshot
+    ? judge.projectRunRows(projectDir, options)
     : judge.projectRunRows(projectDir);
   const byName = new Map(rows.map((row) => [row.run, row]));
   // OW-098 D4 requires a row for every package-listed folder before it can appear in a prune plan.
@@ -176,6 +176,11 @@ function projectEntries(root) {
   return directoryEntries(root).filter((entry) => entry.name !== '.git');
 }
 
+/** Lists project names without judging or measuring their runs. */
+export function listProjectNames(root) {
+  return projectEntries(root).map(({ name }) => name);
+}
+
 /** Lists one summary row per project directory. */
 export function listProjects(runsRootPath, judge) {
   requireJudge(judge);
@@ -183,12 +188,12 @@ export function listProjects(runsRootPath, judge) {
   return projectEntries(root).map((entry) => projectSummary(path.join(root, entry.name), judge));
 }
 
-function projectRunDetails(runsRootPath, projectName, judge, { displayOnly }) {
+function projectRunDetails(runsRootPath, projectName, judge, options) {
   requireJudge(judge);
   const root = normalizeRoot(runsRootPath);
   const projectDir = projectDirectory(root, projectName);
   if (projectDir === null) return null;
-  return inventoryRunRows(projectDir, judge, { displayOnly }).map((row) => {
+  return inventoryRunRows(projectDir, judge, options).map((row) => {
     const runPath = path.resolve(projectDir, row.run);
     // D10: the core names no run root, so each JSON row must carry its address.
     return { ...row, path: runPath, size: recursiveSize(runPath) };
@@ -196,8 +201,8 @@ function projectRunDetails(runsRootPath, projectName, judge, { displayOnly }) {
 }
 
 /** Lists the full judge rows with package paths and sizes, or null for an unknown project. */
-export function listProjectRunDetails(runsRootPath, projectName, judge) {
-  return projectRunDetails(runsRootPath, projectName, judge, { displayOnly: false });
+export function listProjectRunDetails(runsRootPath, projectName, judge, pruneSnapshot) {
+  return projectRunDetails(runsRootPath, projectName, judge, { pruneSnapshot });
 }
 
 /**

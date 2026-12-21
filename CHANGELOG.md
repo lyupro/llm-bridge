@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `projects` listings skip closing-worker process probes, and project summaries measure each run's files once (OW-147).
+- Prune shares one worker start-time snapshot across planning and confirmed cleanup and rechecks only the affected runs (OW-147).
 - Confirmed `prune` reconciles the active live catalog before deletion, preserves runs that remain
   listed, and refuses deletion when reconciliation or catalog coverage fails (OW-116 D4).
 

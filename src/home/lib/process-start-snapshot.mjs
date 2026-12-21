@@ -1,0 +1,100 @@
+/** Samples start-time observations for a bounded set of process IDs in one OS call. */
+import { spawnSync } from 'node:child_process';
+import { PROCESS_START_PROBE_TIMEOUT_MS } from './process-identity.mjs';
+
+const PID_LIST_LIMIT = 20_000;
+const OUTPUT_LIMIT = 256 * 1024;
+const UNKNOWN = () => null;
+
+function boundedPids(pids) {
+  const selected = new Set();
+  let length = 0;
+  for (const pid of pids) {
+    if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fff_ffff || selected.has(pid)) continue;
+    length += String(pid).length + 1;
+    // OW-147 D1 permits the overflow to remain unknown. Reserve room for the script and quoting.
+    if (length > PID_LIST_LIMIT) break;
+    selected.add(pid);
+  }
+  return selected;
+}
+
+function windowsArgs(pidList) {
+  return ['-NoProfile', '-NonInteractive', '-Command', [
+    `$ids = @(${pidList})`,
+    '$found = @{}',
+    "function Write-Start($id, $date) { [Console]::WriteLine(('{0} {1}' -f $id, $date.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture))) }",
+    'Get-Process -Id $ids -ErrorAction SilentlyContinue | ForEach-Object { try {',
+    '  $start = $_.StartTime',
+    '  if ($start) { Write-Start $_.Id $start; $found[[int]$_.Id] = $true }',
+    '} catch {} }',
+    '$unresolved = @($ids | Where-Object { -not $found.ContainsKey($_) })',
+    'if ($unresolved.Count) {',
+    "  $filter = ($unresolved | ForEach-Object { 'ProcessId=' + $_ }) -join ' OR '",
+    '  try { Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop | ForEach-Object {',
+    '    if ($_.CreationDate) { Write-Start $_.ProcessId $_.CreationDate }',
+    '  } } catch { exit 1 }',
+    '}',
+  ].join('\n')];
+}
+
+function windowsTime(value) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/.test(value)) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19)
+    ? { time, stamp: value }
+    : null;
+}
+
+function posixTime(value) {
+  const fields = /^(\w{3}) (\w{3}) +(\d{1,2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(value);
+  if (!fields) return null;
+  const [, weekday, month, day, clock, year] = fields;
+  const stamp = `${weekday}, ${day.padStart(2, '0')} ${month} ${year} ${clock} GMT`;
+  const time = Date.parse(stamp);
+  return Number.isFinite(time) && new Date(time).toUTCString() === stamp ? { time, stamp } : null;
+}
+
+function observations(stdout, selected, parseTime) {
+  const times = new Map();
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const row = /^\s*(\d+)(?:\s+(.*))?$/.exec(line);
+    if (!row) return UNKNOWN;
+    const pid = Number(row[1]);
+    if (!selected.has(pid)) continue;
+    const next = parseTime(row[2]?.trim() ?? '');
+    const previous = times.get(pid);
+    times.set(pid, times.has(pid) && previous?.stamp !== next?.stamp ? null : next);
+  }
+  return (pid) => times.get(pid)?.time ?? null;
+}
+
+export function sampleProcessStarts(pids, { platform = process.platform, run = spawnSync } = {}) {
+  const selected = boundedPids(pids);
+  if (!selected.size) return UNKNOWN;
+  const list = [...selected].join(',');
+  const windows = platform === 'win32';
+  try {
+    const result = run(windows ? 'powershell.exe' : 'ps', windows
+      ? windowsArgs(list)
+      : ['-o', 'pid=', '-o', 'lstart=', '-p', list], {
+      encoding: 'utf8',
+      shell: false,
+      windowsHide: true,
+      timeout: PROCESS_START_PROBE_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+      maxBuffer: OUTPUT_LIMIT,
+      // POSIX lstart has no zone. Fix the subprocess locale and zone before parsing it.
+      ...(windows ? {} : { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } }),
+    });
+    const stdout = result?.stdout;
+    if (result?.error || result?.status !== 0 || typeof stdout !== 'string'
+        || Buffer.byteLength(stdout) >= OUTPUT_LIMIT || (stdout && !stdout.endsWith('\n'))) {
+      return UNKNOWN;
+    }
+    return observations(stdout, selected, windows ? windowsTime : posixTime);
+  } catch {
+    return UNKNOWN;
+  }
+}

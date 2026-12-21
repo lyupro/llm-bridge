@@ -113,3 +113,18 @@ test('projects refuses a judge that drops an inventoried run', async (t) => {
 
   assertUpdateDiagnostic(cli(1, 'projects', PROJECT, '--json'));
 });
+
+test('a protocol 2 home without the prune snapshot still serves projects', async (t) => {
+  const { cli, judge, transports } = await makeFixture(t);
+  await fs.copyFile(judge, path.join(path.dirname(judge), 'run-rows-original.mjs'));
+  await fs.writeFile(judge, `
+export { RUN_ROWS_PROTOCOL, RUN_ROW_KEYS, projectRunRows } from './run-rows-original.mjs';
+`, 'utf8');
+
+  assert.equal(JSON.parse(cli(0, 'projects', PROJECT, '--json').stdout)[0].run, RUN);
+  const { error, status } = JSON.parse(cli(1, 'prune', PROJECT, RUN, '--json').stdout);
+  assert.equal(status, 'error');
+  assert.equal(error, `llm-bridge prune: cannot load the run-row judge in ${path.resolve(judge, '../../..')}. `
+    + 'The run-row judge lacks the prune snapshot capability. Run llm-bridge update.');
+  await assertTransportIntact(transports);
+});

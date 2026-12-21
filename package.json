@@ -1,7 +1,7 @@
 {
   "name": "@lyupro/llm-bridge",
   "version": "0.10.2",
-  "description": "Claude Code-to-Codex delegation with 8 guards, 11375 tests, zero runtime dependencies, and zero build steps.",
+  "description": "Claude Code-to-Codex delegation with 8 guards, 11413 tests, zero runtime dependencies, and zero build steps.",
   "keywords": [
     "claude-code",
     "codex",

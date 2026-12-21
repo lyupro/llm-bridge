@@ -123,25 +123,28 @@ for (const [name, runFlags, targetPaths] of [
       const dir = makeRun(root, 'alpha', 'manual-run');
       const error = 'run may still be alive or could not be re-checked; nothing deleted';
       const order = [];
-      let calls = 0;
       const commandOptions = options(root, () => { order.push('confirm'); return true; });
       commandOptions.home = {
         retention,
         judge: {
           ...judge,
-          projectRunRows(project) {
+          projectRunRows(...args) {
             order.push('judge');
-            calls += 1;
-            if (throws && calls === 2) throw new Error('judge read failed');
-            return judge.projectRunRows(project).map((row) => ({ ...row, keep: calls === 2 }));
+            return judge.projectRunRows(...args);
+          },
+          createPruneSnapshot(projects) {
+            const snapshot = judge.createPruneSnapshot(projects);
+            return { ...snapshot, recheckRun() {
+              order.push('recheck');
+              if (throws) throw new Error('judge read failed');
+              return { keep: true };
+            } };
           },
         },
       };
-
       const flags = format === 'json' ? ['--json'] : [];
       const result = await prune(['alpha', ...runFlags, '-f', ...flags], commandOptions);
-
-      assert.deepEqual(order, projectPurge ? [] : ['judge', 'confirm', 'judge']);
+      assert.deepEqual(order, projectPurge ? [] : ['judge', 'confirm', 'recheck']);
       assert.equal(result.exitCode, 1);
       assert.equal(fs.existsSync(dir), true);
       for (const file of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(dir, file)), true, file);
@@ -166,7 +169,7 @@ for (const [name, runFlags, targetPaths] of [
   }
 }
 
-test('a run missing from the fresh inventory fails the action', async (t) => {
+test('a run missing at the target recheck fails the action', async (t) => {
   const root = fixture(t);
   const run = 'manual-run';
   const dir = makeRun(root, 'alpha', run);
@@ -198,40 +201,37 @@ test('project purge refuses before confirmation can introduce an unplanned run f
   for (const name of [...TRANSPORT, ...KEEP]) assert.equal(fs.existsSync(path.join(planned, name)), true, name);
 });
 
-test('each action re-checks the project after the preceding action deletes its targets', async (t) => {
+test('each action rechecks its run after the preceding action deletes its targets', async (t) => {
   const root = fixture(t);
   const first = makeRun(root, 'alpha', '2026-07-01_090000_first');
   const secondRun = '2026-07-02_090000_second';
   const second = makeRun(root, 'alpha', secondRun);
-  const firstEventLog = path.join(first, 'events.jsonl');
+  const firstEventLog = path.join(first, TRANSPORT[0]);
   const observations = [];
-
   const result = await prune(['alpha', '-f'], {
     ...options(root),
     home: {
       ...home,
       judge: {
         ...judge,
-        projectRunRows(project) {
-          const firstLogExists = fs.existsSync(firstEventLog);
-          observations.push(firstLogExists);
-          return judge.projectRunRows(project).map((row) => ({
-            ...row,
-            keep: row.run === secondRun && !firstLogExists,
-          }));
+        createPruneSnapshot(projects) {
+          const snapshot = judge.createPruneSnapshot(projects);
+          return { ...snapshot, recheckRun(dir) {
+            const firstLogExists = fs.existsSync(firstEventLog);
+            observations.push([dir, firstLogExists]);
+            return dir === second ? { keep: !firstLogExists } : snapshot.recheckRun(dir);
+          } };
         },
       },
     },
   });
-
-  assert.deepEqual(observations, [true, true, false]);
+  assert.deepEqual(observations, [[first, true], [second, false]]);
   assert.equal(result.exitCode, 1);
   for (const name of TRANSPORT) {
     assert.equal(fs.existsSync(path.join(first, name)), false, name);
     assert.equal(fs.existsSync(path.join(second, name)), true, name);
   }
 });
-
 test('all-projects gently removes old transport without accepting purge', async (t) => {
   const root = fixture(t);
   const alpha = makeRun(root, 'alpha', '2026-07-01_090000_old');
