@@ -132,9 +132,11 @@ function newer(left, right) {
   return rightOrder > leftOrder ? right : left;
 }
 
-function projectRunDetails(projectDir, judge) {
+function inventoryRunRows(projectDir, judge, { displayOnly }) {
   const entries = directoryEntries(projectDir);
-  const rows = judge.projectRunRows(projectDir);
+  const rows = displayOnly
+    ? judge.projectRunRows(projectDir, { displayOnly: true })
+    : judge.projectRunRows(projectDir);
   const byName = new Map(rows.map((row) => [row.run, row]));
   // OW-098 D4 requires a row for every package-listed folder before it can appear in a prune plan.
   if (rows.length !== entries.length || byName.size !== rows.length
@@ -142,25 +144,21 @@ function projectRunDetails(projectDir, judge) {
     throw new Error(`Project "${path.basename(projectDir)}" has ${entries.length} run folders and `
       + `${rows.length} judge rows with mismatched names. Run llm-bridge update.`);
   }
-  return entries.map(({ name }) => {
-    const runPath = path.resolve(projectDir, name);
-    // D10: the core names no run root, so each JSON row must carry its address.
-    return { ...byName.get(name), path: runPath, size: recursiveSize(runPath) };
-  });
+  return entries.map(({ name }) => byName.get(name));
 }
 
 function projectSummary(projectDir, judge) {
-  const details = projectRunDetails(projectDir, judge);
+  const rows = inventoryRunRows(projectDir, judge, { displayOnly: true });
   // Sum what is known instead of blanking the column. One archived run without accounting used to
   // erase the total of every run beside it, which reads as "spent nothing" — the opposite of true.
-  const counted = details.filter((run) => run.tokens !== null);
-  const latest = details.reduce((current, run) => newer(current, run.timestamp), null);
+  const counted = rows.filter((run) => run.tokens !== null);
+  const latest = rows.reduce((current, run) => newer(current, run.timestamp), null);
   return {
     project: path.basename(projectDir),
-    runs: details.length,
+    runs: rows.length,
     size: recursiveSize(projectDir),
     totalTokens: counted.length ? counted.reduce((sum, run) => sum + run.tokens, 0) : null,
-    liveNow: details.filter((run) => run.live === true).length,
+    liveNow: rows.filter((run) => run.live === true).length,
     lastRun: latest,
   };
 }
@@ -185,12 +183,21 @@ export function listProjects(runsRootPath, judge) {
   return projectEntries(root).map((entry) => projectSummary(path.join(root, entry.name), judge));
 }
 
-/** Lists the full judge rows with package paths and sizes, or null for an unknown project. */
-export function listProjectRunDetails(runsRootPath, projectName, judge) {
+function projectRunDetails(runsRootPath, projectName, judge, { displayOnly }) {
   requireJudge(judge);
   const root = normalizeRoot(runsRootPath);
   const projectDir = projectDirectory(root, projectName);
-  return projectDir ? projectRunDetails(projectDir, judge) : null;
+  if (projectDir === null) return null;
+  return inventoryRunRows(projectDir, judge, { displayOnly }).map((row) => {
+    const runPath = path.resolve(projectDir, row.run);
+    // D10: the core names no run root, so each JSON row must carry its address.
+    return { ...row, path: runPath, size: recursiveSize(runPath) };
+  });
+}
+
+/** Lists the full judge rows with package paths and sizes, or null for an unknown project. */
+export function listProjectRunDetails(runsRootPath, projectName, judge) {
+  return projectRunDetails(runsRootPath, projectName, judge, { displayOnly: false });
 }
 
 /**
@@ -199,7 +206,7 @@ export function listProjectRunDetails(runsRootPath, projectName, judge) {
  * `running` in its status.json, and only the pid probe tells the two apart.
  */
 export function listProjectRuns(runsRootPath, projectName, judge) {
-  const details = listProjectRunDetails(runsRootPath, projectName, judge);
+  const details = projectRunDetails(runsRootPath, projectName, judge, { displayOnly: true });
   if (details === null) return null;
   return details.map((row) => Object.fromEntries(judge.RUN_ROW_KEYS.map((key) => [key, row[key]])));
 }
@@ -212,7 +219,7 @@ export function listProjectOrderRuns(runsRootPath, projectName, orderId, judge) 
   const projectDir = projectDirectory(normalizeRoot(runsRootPath), projectName);
   if (projectDir === null) return null;
 
-  return judge.projectOrderRunRows(projectDir, orderId).map((row) => {
+  return judge.projectOrderRunRows(projectDir, orderId, { displayOnly: true }).map((row) => {
     const runPath = path.resolve(projectDir, row.run);
     const details = { ...row, path: runPath, size: recursiveSize(runPath) };
     return Object.fromEntries(judge.RUN_ROW_KEYS.map((key) => [key, details[key]]));

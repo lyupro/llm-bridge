@@ -268,6 +268,47 @@ test('protects a stale running process and a worker writing after the run finish
   assert.deepEqual(probes, [pid, pid]);
 });
 
+test('display rows preserve every field except keep for both judges', (t) => {
+  const projectDir = fixture(t);
+  const now = Date.now();
+  const start = now - 60 * 60 * 1000;
+  const runningPid = 42;
+  const finishedPid = 43;
+  const status = (state, pid, startedAt = start) => JSON.stringify({
+    state, pid, agent: 'codex', slug: 'run', repo: projectDir, order_id: 'order-1',
+    process_started_at: new Date(startedAt).toISOString(),
+  });
+  makeRun(projectDir, 'a-finished', { 'status.json': status('finished', finishedPid, start - 60_000) });
+  makeRun(projectDir, 'b-failed', {
+    'status.json': status('finished', null), 'meta.json': '{"status":"FAIL"}',
+  });
+  makeRun(projectDir, 'c-abandoned', { 'status.json': status('running', Number.MAX_SAFE_INTEGER) });
+  const running = makeRun(projectDir, 'd-running', {
+    'status.json': status('running', runningPid), heartbeat: '',
+  });
+  fs.utimesSync(path.join(running, 'heartbeat'), new Date(start), new Date(start));
+  makeRun(projectDir, 'e-unreadable', { 'status.json': '{broken', 'meta.json': '{broken' });
+  makeRun(projectDir, 'f-live', { 'status.json': status('running', process.pid), heartbeat: '' });
+
+  const probe = t.mock.fn(() => start);
+  const options = { now, kill: () => {}, probe };
+  const orderRows = (dir, mode) => projectOrderRunRows(dir, 'order-1', mode);
+  for (const judge of [projectRunRows, orderRows]) {
+    probe.mock.resetCalls();
+    const ordinary = judge(projectDir, options);
+    assert.deepEqual(ordinary.map(({ verdict, live, keep }) => [verdict, live, keep]), [
+      ['finished', false, false], ['FAIL', false, false], ['abandoned', false, false],
+      ['running', false, true], [null, false, false], ['running', true, true],
+    ]);
+    assert.deepEqual(probe.mock.calls.map(({ arguments: [pid] }) => pid), [finishedPid, runningPid]);
+
+    probe.mock.resetCalls();
+    const display = judge(projectDir, { ...options, displayOnly: true });
+    assert.deepEqual(display, ordinary.map((row) => ({ ...row, keep: true })));
+    assert.deepEqual(probe.mock.calls.map(({ arguments: [pid] }) => pid), [runningPid]);
+  }
+});
+
 test('protects a run when a liveness judge throws', (t) => {
   const projectDir = fixture(t);
   const dir = makeRun(projectDir, 'run', {

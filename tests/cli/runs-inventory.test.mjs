@@ -82,6 +82,25 @@ test('lists one measured summary per project and marks live runs', (t) => {
   assert.equal(fs.existsSync(live), true);
 });
 
+test('summaries measure run payloads once and report unreadable project size as null', (t) => {
+  const root = fixture(t);
+  const dir = makeRun(root, 'project', 'run', { 'payload.txt': 'run data' });
+  const payload = path.join(dir, 'payload.txt');
+  fs.writeFileSync(path.join(root, 'project', 'project.txt'), 'project data', 'utf8');
+  const originalLstat = fs.lstatSync;
+  let unreadable = false;
+  const lstat = t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    if (unreadable && file === payload) throw Object.assign(new Error('Cannot read payload'), { code: 'EACCES' });
+    return originalLstat(file, ...args);
+  });
+
+  assert.equal(listProjects(root, runRows)[0].size, Buffer.byteLength('run dataproject data'));
+  assert.equal(lstat.mock.calls.filter(({ arguments: [file] }) => file === payload).length, 1);
+
+  unreadable = true;
+  assert.equal(listProjects(root, runRows)[0].size, null);
+});
+
 test('JSON run rows carry an absolute existing path even when the store root is relative', (t) => {
   const root = fixture(t);
   const dir = makeRun(root, 'project', 'finished', {
@@ -223,6 +242,27 @@ test('preserves judge details and projects public keys in the supplied order', (
   for (const key of ['keep', 'dir', 'timestamp']) {
     assert.equal(Object.hasOwn(row, key), false);
   }
+});
+
+test('prune details keep the ordinary deletion judgment for finished runs', (t) => {
+  const root = fixture(t);
+  makeRun(root, 'project', 'gone', {
+    'status.json': JSON.stringify({ state: 'finished', pid: Number.MAX_SAFE_INTEGER }),
+  });
+  makeRun(root, 'project', 'writing', {
+    'status.json': JSON.stringify({ state: 'finished', pid: process.pid }), heartbeat: '',
+  });
+  const projectRunRows = t.mock.fn(runRows.projectRunRows);
+  const judge = { ...runRows, projectRunRows };
+
+  assert.deepEqual(listProjectRunDetails(root, 'project', judge).map(({ run, keep }) => [run, keep]), [
+    ['gone', false], ['writing', true],
+  ]);
+  const projectDir = path.join(root, 'project');
+  assert.deepEqual(projectRunRows.mock.calls.map((call) => call.arguments), [[projectDir]]);
+
+  listProjectRuns(root, 'project', judge);
+  assert.deepEqual(projectRunRows.mock.calls[1].arguments, [projectDir, { displayOnly: true }]);
 });
 
 test('reports a dead running record without meta as abandoned without counting it live', (t) => {

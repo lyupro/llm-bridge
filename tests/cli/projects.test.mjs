@@ -249,7 +249,9 @@ test('--order passes the ID verbatim and lists all matches and unknowns in folde
   const result = await projects(['sample', '--order', id, '--json'], { runsRootPath: root, judge });
 
   assert.equal(result.exitCode, 0);
-  assert.deepEqual(projectOrderRunRows.mock.calls.map((call) => call.arguments), [[path.join(root, 'sample'), id]]);
+  assert.deepEqual(projectOrderRunRows.mock.calls.map((call) => call.arguments), [
+    [path.join(root, 'sample'), id, { displayOnly: true }],
+  ]);
   const rows = JSON.parse(result.output);
   assert.deepEqual(rows.map(({ run, order_id }) => [run, order_id]), [
     [SAMPLE_RUN, null], ['a-match', 'OW-098'], ['c-broken', null], ['d-retry', 'OW-098'],

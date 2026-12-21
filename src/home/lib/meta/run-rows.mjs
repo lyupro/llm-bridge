@@ -82,7 +82,9 @@ function judgeRun(runDir, status, meta, live, liveScanFailed, options) {
     const evidence = { ...options, runDir, status };
     const liveness = runLiveness(evidence);
     if (!meta) verdict = text(liveness.state);
-    const keep = liveScanFailed || liveness.processMayBeAlive === true || workerMayBeAlive(evidence);
+    // OW-147 displayOnly skips the closing-worker probe because display rows never authorize deletion.
+    const keep = options.displayOnly === true || liveScanFailed
+      || liveness.processMayBeAlive === true || workerMayBeAlive(evidence);
     return { verdict, keep, liveness };
   } catch {
     // OW-098 D4 resolves a failed liveness judgment in favor of keeping the run.
