@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { liveRuns, liveRunsAmong } from '../../hooks/live-runs.mjs';
+import { HEARTBEAT_STALE_MS, heartbeatAge } from '../heartbeat.mjs';
 import { sampleProcessStarts } from '../process-start-snapshot.mjs';
 import { readPublishedSettlement } from '../runner/published-settlement.mjs';
 import { RUN_ID_FILE } from '../runner/run-id.mjs';
@@ -47,6 +48,13 @@ function readPruneRecord(dir) {
   };
 }
 
+// OW-149: a grant may trust start times alone, but deletion cannot be undone. A recent heartbeat keeps
+// the start unknown, so prune retains the run until its folder has been quiet for five minutes.
+function recentlyActive(runDir) {
+  const age = heartbeatAge(runDir);
+  return age !== null && age <= HEARTBEAT_STALE_MS;
+}
+
 function readableRecord({ attempt, status }) {
   return [attempt, status].every(({ kind }) => kind === 'present' || kind === 'absent');
 }
@@ -64,10 +72,10 @@ export function createPruneSnapshot(projectDirs) {
   const candidates = new Map();
   for (const [runDir, record] of records) {
     if (!record?.status.value) continue;
-    // Let the existing judge run signal and heartbeat checks before asking for a start time.
+    // Let the existing judge check the signal before asking for a start time.
     workerMayBeAlive({
       runDir, status: record.status.value,
-      probe(pid) { candidates.set(runDir, pid); return null; },
+      probe(pid) { if (!recentlyActive(runDir)) candidates.set(runDir, pid); return null; },
     });
   }
   const startOf = sampleProcessStarts(candidates.values());
@@ -76,6 +84,7 @@ export function createPruneSnapshot(projectDirs) {
     if (candidates.get(runDir) !== pid || !isDeepStrictEqual(records.get(runDir)?.status.value, status)) {
       return null;
     }
+    if (recentlyActive(runDir)) return null;
     return startOf(pid);
   };
   return Object.freeze({

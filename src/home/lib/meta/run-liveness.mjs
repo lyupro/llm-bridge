@@ -65,5 +65,7 @@ export function workerMayBeAlive({ runDir, status, ...identityOptions }) {
   }
   if (status === undefined) status = readJson(path.join(runDir, 'status.json'));
   if (!status || typeof status !== 'object') return false;
-  return identityMayBeAlive(processIdentity({ runDir, status, ...identityOptions }));
+  return identityMayBeAlive(processIdentity({
+    runDir, status, ...identityOptions, finishedWorker: status.state === 'finished',
+  }));
 }

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A finished run whose process ID now belongs to another program no longer refuses `continue:`, `retry:` or
+  `resume:` while its last heartbeat is still fresh (OW-149).
+
 ## [0.10.3] - 2026-12-21
 
 ### Fixed

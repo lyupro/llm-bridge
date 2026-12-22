@@ -204,6 +204,42 @@ test('explicit worker status is passed unchanged without reading status.json', (
   assert.equal(read.mock.calls.some(({ arguments: args }) => args[0] === path.join(runDir, 'status.json')), false);
 });
 
+for (const state of ['running', 'failed', 'finished']) {
+  test(`a fresh heartbeat preserves the shortcut only for a non-finished worker (${state})`, (t) => {
+    const runDir = fixture(t);
+    heartbeat(runDir, 1_000);
+    const status = { ...running, state };
+    const signalZero = t.mock.fn(permissionDenied);
+    const processStartProbe = t.mock.fn(() => recordedStart + 18_000);
+    const finished = state === 'finished';
+
+    assert.equal(workerMayBeAlive({ runDir, status, now, signalZero, processStartProbe, ignoreHeartbeat: false }), !finished);
+    assert.deepEqual(signalZero.mock.calls.map(({ arguments: args }) => args), [[running.pid, 0]]);
+    assert.equal(processStartProbe.mock.callCount(), finished ? 1 : 0);
+    if (finished) {
+      const [pid, options] = processStartProbe.mock.calls[0].arguments;
+      assert.equal(pid, running.pid);
+      assert.strictEqual(options.status, status);
+      assert.equal(options.runDir, runDir);
+      assert.equal(options.now, now);
+    }
+  });
+}
+
+for (const [label, kill, result, expected, calls] of [
+  ['a later start', permissionDenied, { status: 0, stdout: new Date(recordedStart + 18_000).toISOString() }, false, 1],
+  ['a failed command', permissionDenied, { status: 1 }, true, 1],
+  ['an absent process', noProcess, null, false, 0],
+]) {
+  test(`finished worker command injection handles ${label}`, (t) => {
+    const runDir = fixture(t);
+    heartbeat(runDir, 1_000);
+    const commandRunner = t.mock.fn(() => result);
+    assert.equal(workerMayBeAlive({ runDir, status: { ...running, state: 'finished' }, now, kill, commandRunner }), expected);
+    assert.equal(commandRunner.mock.callCount(), calls);
+  });
+}
+
 test('a matching live process remains running even with a stale heartbeat and readable meta', (t) => {
   const runDir = fixture(t);
   const heartbeatAgeMs = heartbeat(runDir, HEARTBEAT_STALE_MS + 10_000);

@@ -578,6 +578,11 @@ a periodic timer while Codex is still running. The live-run hook considers only 
 preserves compatibility with old runs and counts as live; the file is evidence of movement, not a
 verdict.
 
+Once `status.json` says `finished`, the heartbeat no longer counts. Before a continuation, the runner
+compares process start times instead: the worker is gone only when its process is absent or the process
+now holding that pid started provably later. An unreadable or earlier start keeps the run protected.
+`prune` is stricter: while the pid is in use, it also keeps a finished run whose heartbeat is fresh.
+
 A hung run is now visible separately: the pid remains alive and `status.json` remains `running`, but the
 heartbeat modification time exceeds five minutes. Such a run cannot be closed through `unlock`: the
 worker still owns its `meta.json`. `llm-bridge stop <run>` kills the process tree first and then writes

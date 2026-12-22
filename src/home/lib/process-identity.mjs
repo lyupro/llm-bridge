@@ -118,6 +118,27 @@ function compareStartTimes(actualStart, recordedStart) {
     : IDENTITY_FOREIGN;
 }
 
+function finishedWorkerIdentity(status, actualStart) {
+  if (!Number.isFinite(actualStart) || actualStart <= 0) return IDENTITY_UNVERIFIED;
+
+  // OW-149 (2026-12-22): a reused pid blocked continuation while the old heartbeat
+  // was still fresh. Only a later start proves reuse. The OS may report an earlier
+  // start than performance.timeOrigin even for the same worker.
+  const recordedStart = timestamp(status.process_started_at);
+  if (Number.isFinite(recordedStart) && recordedStart > 0) {
+    const difference = actualStart - recordedStart;
+    if (difference > PROCESS_START_TOLERANCE_MS) return IDENTITY_FOREIGN;
+    if (difference >= -PROCESS_START_TOLERANCE_MS) return IDENTITY_ALIVE;
+    return IDENTITY_UNVERIFIED;
+  }
+
+  // The worker still existed when it wrote finished_at, even on legacy records.
+  const finishedAt = timestamp(status.finished_at);
+  return Number.isFinite(finishedAt) && finishedAt > 0 && actualStart > finishedAt + PROCESS_START_TOLERANCE_MS
+    ? IDENTITY_FOREIGN
+    : IDENTITY_UNVERIFIED;
+}
+
 // D22 requires OS identity evidence before an external closer can act on its recorded owner.
 export function ownerDeparture(options) {
   const { pid, processStartedAt, kill = signalZero, probe } = options;
@@ -144,16 +165,18 @@ export function processIdentity(input = {}) {
   const pid = options.pid ?? status.pid;
   if (!validPid(pid)) return IDENTITY_DEAD;
 
+  const finishedWorker = status.state === 'finished' && options.finishedWorker === true;
   const kill = options.kill || options.signalZero || signalZero;
-  const signal = signalIdentity(pid, kill, IDENTITY_DEAD);
+  const signal = signalIdentity(pid, kill, finishedWorker ? IDENTITY_UNVERIFIED : IDENTITY_DEAD);
   if (signal !== IDENTITY_ALIVE) return signal;
 
   const now = options.now ?? Date.now();
-  if (!options.ignoreHeartbeat && heartbeatIsFreshForIdentity(options.runDir, now)) {
+  if (!finishedWorker && !options.ignoreHeartbeat && heartbeatIsFreshForIdentity(options.runDir, now)) {
     return IDENTITY_ALIVE;
   }
 
   const processStartedAt = readStartTime(pid, options.probe || options.processStartProbe, options);
+  if (finishedWorker) return finishedWorkerIdentity(status, processStartedAt);
   if (processStartedAt === null) return IDENTITY_UNVERIFIED;
 
   const hasRecordedStart = Object.prototype.hasOwnProperty.call(status, 'process_started_at')

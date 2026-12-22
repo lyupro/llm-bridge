@@ -324,7 +324,11 @@ here. Nothing was reworded on the way out.
   the record and returns the identity, the heartbeat age, the fail-open `processMayBeAlive` and the
   state closing the run would write (`running`, `unverified`, `abandoned`, `finished`);
   `workerMayBeAlive()` answers about the worker process whatever the record says, for the window in
-  which the worker has closed `status.json` but not yet written `reply.txt`. Nothing else asks a
+  which the worker has closed `status.json` but not yet written `reply.txt`. For a `finished` record it
+  never takes the heartbeat as evidence and releases the worker only when the process is absent or
+  provably started later; an earlier or unreadable start stays `unverified` (OW-149, 2026-12-22: a pid
+  reused 18 seconds after the end kept a fresh heartbeat "alive" and refused `continue:` twice). Prune stays stricter because deletion cannot be undone: its snapshot in
+  `src/home/lib/meta/run-rows.mjs` leaves the start unknown while the heartbeat is fresh, so the run is kept. Nothing else asks a
   process identity, re-exports one under another name, or declares a pid-first wrapper, and
   `tests/one-liveness-judge.test.mjs` fails the suite on all three: the wrappers' optional inputs
   are how the response guard came to judge by a bare pid and read a number reused after a reboot as

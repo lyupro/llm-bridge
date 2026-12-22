@@ -262,6 +262,65 @@ test('legacy process identity still treats EINVAL as dead', () => {
   assert.equal(processIdentity({ status: status(), kill }), IDENTITY_DEAD);
 });
 
+const tolerance = PROCESS_START_TOLERANCE_MS;
+const finishedAt = recordedStart + 2_000;
+const noRecordedStart = { process_started_at: undefined };
+
+for (const [label, overrides, observation, expected] of [
+  ['later than the recorded start', {}, recordedStart + tolerance + 1, IDENTITY_FOREIGN],
+  ['at the upper tolerance limit', {}, recordedStart + tolerance, IDENTITY_ALIVE],
+  ['matching the recorded start', {}, recordedStart, IDENTITY_ALIVE],
+  ['at the lower tolerance limit', {}, recordedStart - tolerance, IDENTITY_ALIVE],
+  ['earlier than the recorded start', {}, recordedStart - tolerance - 1, IDENTITY_UNVERIFIED],
+  ['later than finished_at within the legacy grace', noRecordedStart, finishedAt + tolerance + 1, IDENTITY_FOREIGN],
+  ['at the finished_at tolerance limit', noRecordedStart, finishedAt + tolerance, IDENTITY_UNVERIFIED],
+  ['matching finished_at', noRecordedStart, finishedAt, IDENTITY_UNVERIFIED],
+  ['earlier than finished_at', noRecordedStart, finishedAt - 1, IDENTITY_UNVERIFIED],
+  ['later than finished_at with a malformed start', { process_started_at: 'bad' }, finishedAt + tolerance + 1, IDENTITY_FOREIGN],
+  ['later than finished_at with a zero start', { process_started_at: 0 }, finishedAt + tolerance + 1, IDENTITY_FOREIGN],
+  ['later than started_at with no finished_at', { ...noRecordedStart, finished_at: undefined }, now + 60_000, IDENTITY_UNVERIFIED],
+  ['later than started_at with malformed finished_at', { ...noRecordedStart, finished_at: 'bad' }, now + 60_000, IDENTITY_UNVERIFIED],
+  ['a missing observation', {}, null, IDENTITY_UNVERIFIED],
+  ['an unreadable observation', {}, 'bad', IDENTITY_UNVERIFIED],
+]) {
+  test(`finished worker identity with ${label} is ${expected}`, (t) => {
+    const probe = t.mock.fn(() => observation);
+    assert.equal(processIdentity({
+      status: status({ state: 'finished', started_at: recordedStart, finished_at: new Date(finishedAt).toISOString(), ...overrides }),
+      finishedWorker: true, kill: permissionDenied, probe,
+    }), expected);
+    assert.equal(probe.mock.callCount(), 1);
+  });
+}
+
+for (const [code, expected] of [['ESRCH', IDENTITY_DEAD], ['EINVAL', IDENTITY_UNVERIFIED], ['EIO', IDENTITY_UNVERIFIED]]) {
+  test(`finished worker signal ${code} is ${expected} without a start probe`, (t) => {
+    const kill = t.mock.fn(() => { throw Object.assign(new Error(code), { code }); });
+    const probe = t.mock.fn();
+    assert.equal(processIdentity({ status: status({ state: 'finished' }), finishedWorker: true, kill, probe }), expected);
+    assert.deepEqual(kill.mock.calls[0].arguments, [42, 0]);
+    assert.equal(probe.mock.callCount(), 0);
+  });
+}
+
+test('a finished worker with no valid pid is released without signal or probe', (t) => {
+  const kill = t.mock.fn();
+  const probe = t.mock.fn();
+  for (const pid of [undefined, null, 0, -1, 1.5, '42', 0x8000_0000]) {
+    assert.equal(processIdentity({ status: status({ state: 'finished', pid }), finishedWorker: true, kill, probe }), IDENTITY_DEAD);
+  }
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(probe.mock.callCount(), 0);
+});
+
+test('a throwing finished-worker probe is unverified without retrying', (t) => {
+  const probe = t.mock.fn(() => { throw new Error('probe failed'); });
+  assert.equal(processIdentity({
+    status: status({ state: 'finished' }), finishedWorker: true, kill: () => {}, probe,
+  }), IDENTITY_UNVERIFIED);
+  assert.equal(probe.mock.callCount(), 1);
+});
+
 test('owner departure compares numeric owner times to the OS start time within the shared tolerance', () => {
   const owner = { pid: 42, processStartedAt: recordedStart, kill: () => {} };
   for (const direction of [-1, 1]) {
