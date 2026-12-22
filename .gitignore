@@ -57,3 +57,6 @@ docs/prompts/
 # OW-123 D1 (2026-12-06): second versions of workroom files copied from worktrees wt2/wt3 that differ
 # from the main copy; kept side by side for reconciliation, same nature as the workroom above.
 docs/_worktree-sync/
+# OW-120 D72 (2026-12-22, operator's choice): operator guides for the operator's own servers. They name
+# host aliases and accounts, so they stay workroom material, in Russian, out of the public repository.
+docs/vps/
