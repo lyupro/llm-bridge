@@ -74,6 +74,7 @@ export const expectedData = {
   'sandbox-setup-check-deferred': ['retryAt', 'seconds'],
   'sandbox-setup-check-interrupted': ['retryAt', 'seconds'],
   'sandbox-setup-check-contended': ['seconds'],
+  'sandbox-setup-check-waiting': ['seconds', 'limit'],
   'sandbox-setup-storage-failed': ['detail'],
   'sandbox-setup-check-reused': ['observedAt', 'observedRun'],
   'sandbox-setup-publication-failed': ['detail'],

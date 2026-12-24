@@ -11,6 +11,7 @@ import {
   SANDBOX_PROBE_POLICY_REVISION, sandboxModeKey, sandboxSetupIdentity, sandboxSetupKey,
 } from '../../src/home/lib/runner/sandbox-setup-identity.mjs';
 import { SANDBOX_SETUP_COOLDOWN_MS } from '../../src/home/lib/runner/sandbox-setup-record.mjs';
+import { setupPauseMs, startStartupDeadline, STARTUP_TIMING } from '../../src/home/lib/runner/startup-timing.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const supported = { skip: kernelLockStrategy() === null && 'kernel lock unavailable' };
@@ -31,8 +32,9 @@ function fixture() {
   const setupKey = sandboxSetupKey(identity);
   const file = path.join(root, `${setupKey}.json`);
   let time = START;
+  const deadline = startStartupDeadline({ inheritedMs: STARTUP_TIMING.launchReserveMs, clock: () => 0 });
   const run = (overrides) => admitThroughSandboxSetup({
-    agent: 'codex-build', codex, platform: 'win32', env, root, waitMs: 0, now: () => time,
+    agent: 'codex-build', codex, platform: 'win32', env, root, deadline, now: () => time,
     check: () => clean, admit: () => ({ value: 'admitted' }), ...overrides,
   });
   const record = () => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -52,7 +54,7 @@ test('check and admission share the setup lock on a miss, and every hit admits u
     assert.equal(record().state, state);
     const blocked = await run({ check: unexpected, admit: unexpected });
     assert.equal(blocked.refusal.action, 'sandbox-setup-deferred');
-    assert.match(blocked.refusal.text, /held the sandbox setup lock/);
+    assert.match(blocked.refusal.text, /waiting [\d.]+ seconds for the setup lock/);
   };
   const callbacks = {
     async check() {
@@ -167,7 +169,7 @@ test('non-Windows launches skip setup identity, the transaction, and storage', a
   const { root, run } = fixture();
   const calls = [];
   const value = await run({
-    platform: 'linux',
+    platform: 'linux', deadline: undefined,
     env: { get CODEX_HOME() { unexpected(); } },
     transaction: unexpected,
     async check() { calls.push('check'); return clean; },
@@ -193,16 +195,20 @@ test('an unsupported transaction falls back to one live check and admission', as
 
 test('the setup and mode keys use the chosen role and pinned Codex identity', async () => {
   const { codex, identity, setupKey, root, run } = fixture();
+  const deadline = startStartupDeadline({ clock: () => 0 });
   for (const [agent, sandboxMode] of [['codex-build', 'workspace-write'], ['codex-scout', 'read-only']]) {
     const modeKey = sandboxModeKey({
       executable: codex.executable, version: codex.versionLine, backend: WINDOWS_SANDBOX[1].split('=')[1],
       sandboxMode, policyRevision: SANDBOX_PROBE_POLICY_REVISION,
     });
     const result = await run({
-      agent, waitMs: undefined,
+      agent, deadline,
       transaction(options) {
-        assert.deepEqual(options, { setupKey, modeKey, codexHome: identity.codexHome, root, waitMs: 5000,
-          now: options.now });
+        assert.deepEqual(options, {
+          setupKey, modeKey, codexHome: identity.codexHome, root, waitMs: STARTUP_TIMING.launchSetupWaitMs,
+          deadline, pauseMs: setupPauseMs, now: options.now, onWaiting: options.onWaiting,
+        });
+        assert.equal(typeof options.onWaiting, 'function');
         assert.equal(options.now(), START);
         return { state: 'unsupported' };
       },

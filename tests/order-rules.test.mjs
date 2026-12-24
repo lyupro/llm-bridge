@@ -72,6 +72,7 @@ test('registry maps and entries are frozen and have exactly their contracted fie
     'sandbox-setup-check-deferred',
     'sandbox-setup-check-interrupted',
     'sandbox-setup-check-contended',
+    'sandbox-setup-check-waiting',
     'sandbox-setup-storage-failed',
     'sandbox-setup-check-reused',
     'sandbox-setup-publication-failed',

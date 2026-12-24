@@ -13,6 +13,7 @@ import {
   SANDBOX_SETUP_COOLDOWN_MS, SANDBOX_SETUP_MAX_BYTES,
   cooldownSandboxSetup, decideSandboxSetup, parseSandboxSetup, pendingSandboxSetup, readySandboxSetup,
 } from './sandbox-setup-record.mjs';
+import { STARTUP_TIMING } from './startup-timing.mjs';
 
 export const SANDBOX_SETUP_PROTOCOL = 1;
 
@@ -55,13 +56,15 @@ function unchangedFingerprint(before, after) {
 
 const skipped = (reason) => ({ state: 'skipped', reason });
 const storageFailed = (error) => ({ state: 'storage-failed', error });
+const launchExpired = (deadline) => deadline.remaining() < STARTUP_TIMING.launchReserveMs;
+const contended = (waitedMs) => ({ state: 'contended', waitedMs });
 
 export function runSandboxSetupTransaction(options, { check, admit }) {
   return transact(options, { check, admit, forceLive: false });
 }
 
-export function refreshSandboxSetupTransaction(options, { check }) {
-  return transact(options, { check, forceLive: true });
+export function refreshSandboxSetupTransaction({ waitMs = 5000, ...options }, { check }) {
+  return transact({ ...options, waitMs }, { check, forceLive: true });
 }
 
 export async function refreshSandboxSetup({ env, waitMs, root }, { check }) {
@@ -72,7 +75,7 @@ export async function refreshSandboxSetup({ env, waitMs, root }, { check }) {
 }
 
 async function transact({
-  setupKey, modeKey, codexHome, root, waitMs = 5000, now = Date.now, newToken = randomUUID,
+  setupKey, modeKey, codexHome, root, waitMs, pauseMs, onWaiting, deadline, now = Date.now, newToken = randomUUID,
 }, { check, admit, forceLive }) {
   if (typeof setupKey !== 'string' || !KEY.test(setupKey)) throw new TypeError('Expected a sandbox setup key');
   const platform = process.platform;
@@ -82,15 +85,21 @@ async function transact({
     throw new TypeError('Expected a check callback and an admit callback for launch');
   }
   if (!Number.isFinite(waitMs) || waitMs < 0) throw new TypeError('waitMs must be nonnegative and finite');
+  if (!forceLive && (typeof pauseMs !== 'function' || typeof deadline?.remaining !== 'function')) {
+    throw new TypeError('Expected a pause source and a startup deadline for launch');
+  }
+  if (!forceLive && launchExpired(deadline)) return contended(0);
 
   const recordRoot = path.resolve(root === undefined ? resolveSandboxSetupRoot() : root);
   const lock = await acquireKernelLock({
     address: sandboxSetupLockAddress(recordRoot, setupKey, platform),
     holder: { pid: process.pid }, waitMs, retryMs: 25, maxRetryMs: 500,
     queryHolder: false, label: 'sandbox setup lock',
+    ...(!forceLive && { pauseMs, onWaiting }),
   });
-  if (!lock.held) return { state: 'contended' };
+  if (!lock.held) return forceLive ? { state: 'contended' } : contended(lock.waitedMs);
   try {
+    if (!forceLive && launchExpired(deadline)) return contended(lock.waitedMs);
     const file = path.join(recordRoot, `${setupKey}.json`);
     const read = () => readSandboxSetupRecord(file, setupKey);
     const write = (record) => {
@@ -111,6 +120,9 @@ async function transact({
       // A cooldown entry can decide from the record alone until it permits a live check.
       if (parsed.record?.state !== 'cooldown') fingerprint = sandboxSetupFingerprint(codexHome);
       decision = decideSandboxSetup({ parsed, now: at, modeKey, fingerprint, forceLive });
+      if (decision.action === 'check') fingerprint ??= sandboxSetupFingerprint(codexHome);
+      // OW-150: an expired launch must leave neither a pending check nor a cooldown behind.
+      if (!forceLive && launchExpired(deadline)) return contended(lock.waitedMs);
       if (decision.action === 'defer') return { state: 'deferred', retryAt: decision.retryAt };
       if (decision.action === 'anchor') {
         const { retryAt, reason } = decision;
@@ -118,7 +130,6 @@ async function transact({
         return { state: 'deferred', retryAt, reason };
       }
       if (decision.action === 'check') {
-        fingerprint ??= sandboxSetupFingerprint(codexHome);
         token = newToken();
         write(pendingSandboxSetup({ setupKey, token, now: at }));
       }

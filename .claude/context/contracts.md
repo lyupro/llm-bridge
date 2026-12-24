@@ -216,7 +216,10 @@ here. Nothing was reworded on the way out.
   minutes, with a free refusal and no run folder. The admission callback ends at `ownAttempt()`:
   nothing that can exit the process may run inside it, because `process.exit()` skips the closing
   write and turns an ordinary refusal into a two-minute pause for everyone; `die()` throws and is
-  safe. The order is the order claim first, then the setup lock. The lock address is made from the
+  safe. The order is the order claim first, then the setup lock. One deadline, started as the
+  launcher's first step, covers both waits (`startup-timing.mjs`, OW-150): never restart it, and check
+  it again after the lock, before the pending record is written, or a late launch leaves a two-minute
+  pause behind. The lock address is made from the
   record root and the setup key, so accounts with separate records never wait for each other. Why: on
   2026-12-11 unfinished sandbox setups raised administrator prompts again and again.
 - **Every Codex process of one launch runs the one file the availability check found** (OW-134b3

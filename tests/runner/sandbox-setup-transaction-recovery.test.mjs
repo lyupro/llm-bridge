@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { kernelLockStrategy } from '../../src/home/lib/kernel-lock.mjs';
 import { SANDBOX_SETUP_COOLDOWN_MS } from '../../src/home/lib/runner/sandbox-setup-record.mjs';
 import { runSandboxSetupTransaction } from '../../src/home/lib/runner/sandbox-setup-transaction.mjs';
+import { startStartupDeadline } from '../../src/home/lib/runner/startup-timing.mjs';
 import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
@@ -24,12 +25,20 @@ function fixture() {
   const root = path.join(tree, 'record');
   const file = path.join(root, `${setupKey}.json`);
   let time = START;
-  const options = { setupKey, modeKey: MODE, codexHome: path.join(tree, 'codex'), root, waitMs: 0 };
+  const options = {
+    setupKey, modeKey: MODE, codexHome: path.join(tree, 'codex'), root, waitMs: 0, pauseMs: () => 25,
+    deadline: startStartupDeadline({ clock: () => 0 }),
+  };
   const run = (callbacks, overrides) => runSandboxSetupTransaction({ ...options, now: () => time, ...overrides }, {
     check: () => completed, admit: () => ({ value: 'admitted' }), ...callbacks,
   });
   const record = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   return { tree, file, options, run, record, advance(ms) { time += ms; } };
+}
+
+function assertContended(result) {
+  assert.ok(Number.isInteger(result.waitedMs) && result.waitedMs >= 0);
+  assert.deepEqual(result, { state: 'contended', waitedMs: result.waitedMs });
 }
 
 test('a thrown check writes cooldown from detection and rethrows the original error', supported, async () => {
@@ -99,7 +108,7 @@ test('the setup lock serializes check and admission across modes while another s
     admit() { sequence.push('second admit'); return { value: 'second' }; },
   }, { modeKey: 'b'.repeat(64), waitMs: 2000 });
   try {
-    assert.deepEqual(await run({ check: unexpected, admit: unexpected }), { state: 'contended' });
+    assertContended(await run({ check: unexpected, admit: unexpected }));
     const other = await run({}, { setupKey: otherSetupKey });
     assert.equal(other.state, 'checked');
     assert.equal(other.value, 'admitted');
@@ -129,7 +138,7 @@ test('one setup key contends only within the same resolved record root', support
     await Promise.race([entered.promise, first]);
     const sameRoot = process.platform === 'win32' ? options.root.toUpperCase() : options.root;
     const alias = `${sameRoot}${path.sep}.`;
-    assert.deepEqual(await run({ check: unexpected, admit: unexpected }, { root: alias }), { state: 'contended' });
+    assertContended(await run({ check: unexpected, admit: unexpected }, { root: alias }));
     const otherRoot = path.join(tree, 'other-record');
     const second = await run({}, { root: otherRoot });
     assert.equal(second.state, 'checked');
@@ -148,7 +157,10 @@ function startPendingChild(tree, options) {
   const url = new URL('../../src/home/lib/runner/sandbox-setup-transaction.mjs', import.meta.url).href;
   fs.writeFileSync(script, `
     import { runSandboxSetupTransaction } from ${JSON.stringify(url)};
-    await runSandboxSetupTransaction(${JSON.stringify(options)}, {
+    import { startStartupDeadline } from ${JSON.stringify(new URL('../../src/home/lib/runner/startup-timing.mjs', import.meta.url).href)};
+    await runSandboxSetupTransaction({
+      ...${JSON.stringify(options)}, pauseMs: () => 25, deadline: startStartupDeadline(),
+    }, {
       check() {
         process.stdout.write('pending\\n');
         process.stdin.resume();

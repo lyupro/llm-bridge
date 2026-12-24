@@ -107,7 +107,14 @@ export const DIAGNOSTICS = Object.freeze({
     data: Object.freeze(['seconds']),
     category: 'host-state',
     message: ({ seconds }) =>
-      `Another launch or doctor held the sandbox setup lock beyond the ${seconds}-second wait budget.`,
+      `The launch ran out of time for sandbox admission after waiting ${seconds} seconds for the setup lock. `
+      + 'Repeating the same order is safe and costs nothing.',
+  }),
+  'sandbox-setup-check-waiting': Object.freeze({
+    data: Object.freeze(['seconds', 'limit']),
+    category: 'host-state',
+    message: ({ seconds, limit }) =>
+      `Waited at least ${seconds} seconds for the sandbox setup lock (limit ${limit} seconds). No run exists yet.`,
   }),
   'sandbox-setup-storage-failed': Object.freeze({
     data: Object.freeze(['detail']),

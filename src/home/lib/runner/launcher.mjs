@@ -53,6 +53,7 @@ import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
 import { admitThroughSandboxSetup } from './sandbox-admission.mjs';
 import { sandboxProbeForStatus } from './sandbox-probe-source.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
+import { startStartupDeadline } from './startup-timing.mjs';
 import {
   codexAvailabilityRefusal, preflightRefusal, resolveRunPhase, taskPreflight,
 } from './preflight.mjs';
@@ -72,6 +73,7 @@ const RUNNER_ENTRY = fileURLToPath(new URL('../run-codex.mjs', import.meta.url))
  * to kill — so a killed caller can only ever interrupt a run that was already paid for.
  */
 export async function launcher(argv = process.argv.slice(2)) {
+  const deadline = startStartupDeadline();
   loadRunEnv();
   const opts = parseArgs(argv);
   const { task: taskText, header, taskBody } = settleTaskInput(opts);
@@ -100,7 +102,7 @@ export async function launcher(argv = process.argv.slice(2)) {
   const projectRunsRoot = resolveProjectRunsDir(resolution.root, repoRoot).dir;
   // Plan_60 D4c, 2026-09-24: two launchers of one order both billed. The claim comes before the sweep, or a
   // contender could close a run whose worker is admitting itself and start a second paid one.
-  const claim = await acquireOrderClaim({ projectRunsRoot, orderId: opts.orderId, role: 'launcher' });
+  const claim = await acquireOrderClaim({ projectRunsRoot, orderId: opts.orderId, role: 'launcher', deadline });
   if (claim.busy) die(orderClaimBusyText(opts.orderId, claim.holder), { action: 'run-in-progress', exit: EXIT.FAIL });
   try {
     // Dead unmarked runs get an explicit state before the branch and pass checks. One order
@@ -138,7 +140,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     // OW-134: take the order claim first, then the setup lock, so admission has one lock order.
     const { refusal, value, warning } = await admitThroughSandboxSetup({
-      agent: opts.agent, codex,
+      agent: opts.agent, codex, deadline,
       check: () => probeSandbox({ agent: opts.agent, repo: repoRoot, codex }),
       async admit(sandboxProbe, source) {
         if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead', exit: EXIT.USAGE });

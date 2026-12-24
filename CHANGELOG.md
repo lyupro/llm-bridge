@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A finished run whose process ID now belongs to another program no longer refuses `continue:`, `retry:` or
   `resume:` while its last heartbeat is still fresh (OW-149).
+- Launches started together no longer refuse each other after five seconds. Each waits up to 90 seconds for the
+  shared sandbox check, within one 115-second deadline for the whole launch, and reports the wait on stderr (OW-150).
 
 ### Changed
 

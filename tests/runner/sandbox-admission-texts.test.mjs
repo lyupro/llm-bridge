@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ORDER_DIAGNOSTICS, orderDiagnosticMessage } from '../../src/home/lib/order-diagnostics.mjs';
 import { admitThroughSandboxSetup } from '../../src/home/lib/runner/sandbox-admission.mjs';
+import { startStartupDeadline } from '../../src/home/lib/runner/startup-timing.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const retryAt = '2026-12-16T12:02:00.000Z';
@@ -26,8 +27,9 @@ const cases = [
     `This sandbox check did not finish cleanly.\n\n${reason}\n\n${retry}`],
   ['sandbox-setup-check-interrupted', { retryAt, seconds: 2 }, { state: 'interrupted', result: {}, retryAt }, deferredAction,
     `This sandbox check did not finish cleanly.\n\n${retry}`],
-  ['sandbox-setup-check-contended', { seconds: 5 }, { state: 'contended' }, deferredAction,
-    'Another launch or doctor held the sandbox setup lock beyond the 5-second wait budget.'],
+  ['sandbox-setup-check-contended', { seconds: 34.125 }, { state: 'contended', waitedMs: 34_125 }, deferredAction,
+    'The launch ran out of time for sandbox admission after waiting 34.125 seconds for the setup lock. '
+    + 'Repeating the same order is safe and costs nothing.'],
   ['sandbox-setup-storage-failed', { detail: 'access denied' },
     { state: 'storage-failed', error: new Error('access denied') }, recordAction,
     'The shared sandbox setup record could not be read or written: access denied'],
@@ -44,7 +46,7 @@ for (const [key, values, transactionResult, action, expected] of cases) {
     const result = await admitThroughSandboxSetup({
       agent: 'codex-build', codex: { executable: 'fixture-codex', versionLine: 'codex-cli 1.2.3' },
       check: unexpected, admit: unexpected, platform: 'win32', env: { CODEX_HOME: root }, root,
-      now: () => Date.parse(retryAt) - 1001, transaction: () => transactionResult,
+      deadline: startStartupDeadline(), now: () => Date.parse(retryAt) - 1001, transaction: () => transactionResult,
     });
     assert.equal(ORDER_DIAGNOSTICS[key].category, 'host-state');
     assert.equal(orderDiagnosticMessage(key, values), expected);
@@ -60,6 +62,7 @@ test('publication warning names the storage error without adding a refusal or ac
   const result = await admitThroughSandboxSetup({
     agent: 'codex-build', codex: { executable: 'fixture-codex', versionLine: 'codex-cli 1.2.3' },
     check: () => ({ outcome: 'alive' }), admit: () => ({ value }), platform: 'win32', env: { CODEX_HOME: root }, root,
+    deadline: startStartupDeadline(),
     async transaction(_options, callbacks) {
       const result = await callbacks.check();
       const admitted = await callbacks.admit({ source: 'live', result });

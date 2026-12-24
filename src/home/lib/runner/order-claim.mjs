@@ -12,9 +12,12 @@ import { parseJsonText } from '../json-file.mjs';
 import { chainRuns, readJson } from '../write-meta.mjs';
 import { orderRuleMessage } from '../order-rules.mjs';
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
+import { orderWaitMs, STARTUP_TIMING } from './startup-timing.mjs';
 
 // Plan_60 D4/D4c: preparation takes seconds; expiry must refuse rather than permit double billing.
-export const ORDER_CLAIM_TIMING = Object.freeze({ waitMs: 60_000, retryMs: 100, answerTimeoutMs: 1_000 });
+export const ORDER_CLAIM_TIMING = Object.freeze({
+  waitMs: STARTUP_TIMING.orderClaimWaitMs, retryMs: 100, answerTimeoutMs: 1_000,
+});
 
 export function orderClaimAddress(projectRunsRoot, orderId, platform = process.platform) {
   if (typeof orderId !== 'string' || orderId.length === 0) {
@@ -29,7 +32,7 @@ export function orderClaimAddress(projectRunsRoot, orderId, platform = process.p
 
 export async function acquireOrderClaim({
   projectRunsRoot, orderId, role, platform = process.platform,
-  timing = ORDER_CLAIM_TIMING, createServer,
+  timing = ORDER_CLAIM_TIMING, createServer, deadline,
 }) {
   if (role !== 'launcher' && role !== 'worker') {
     throw new TypeError(orderDiagnosticMessage('order-claim-input-valid', { violation: 'role' }));
@@ -37,8 +40,18 @@ export async function acquireOrderClaim({
   const address = orderClaimAddress(projectRunsRoot, orderId, platform);
   if (address === null) return { claimed: false, unsupported: true, release: async () => {} };
   const holder = { pid: process.pid, role, orderId, token: randomUUID() };
+  const claimBudget = role === 'launcher' && deadline !== undefined
+    ? Math.min(timing.waitMs, orderWaitMs(deadline))
+    : null;
+  // OW-150: the lock asks for the holder only after retries expire. Budget that read too.
+  const queryHolder = claimBudget === null || timing.answerTimeoutMs < claimBudget;
+  const launchTiming = claimBudget === null ? {} : {
+    waitMs: queryHolder ? claimBudget - timing.answerTimeoutMs : claimBudget,
+    queryHolder,
+    pauseMs: () => timing.retryMs,
+  };
   const result = await acquireKernelLock({
-    address, holder, ...timing, parseAnswer: parseClaimHolder, label: 'order claim', createServer,
+    address, holder, ...timing, ...launchTiming, parseAnswer: parseClaimHolder, label: 'order claim', createServer,
   });
   if (result.held) return { claimed: true, release: result.release };
   return { claimed: false, busy: true, holder: result.holder };

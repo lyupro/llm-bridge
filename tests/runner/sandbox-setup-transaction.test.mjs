@@ -12,6 +12,7 @@ import {
   refreshSandboxSetup, refreshSandboxSetupTransaction, runSandboxSetupTransaction,
 } from '../../src/home/lib/runner/sandbox-setup-transaction.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
+import { startStartupDeadline } from '../../src/home/lib/runner/startup-timing.mjs';
 
 const supported = { skip: kernelLockStrategy() === null && 'kernel lock unavailable' };
 const MODE_A = 'a'.repeat(64);
@@ -39,7 +40,10 @@ function fixture() {
   const file = path.join(root, `${setupKey}.json`);
   let time = START;
   let token = 0;
-  const options = { setupKey, modeKey: MODE_A, codexHome, root, waitMs: 0, now: () => time, newToken: () => `token-${++token}` };
+  const options = {
+    setupKey, modeKey: MODE_A, codexHome, root, waitMs: 0, pauseMs: () => 25,
+    deadline: startStartupDeadline({ clock: () => 0 }), now: () => time, newToken: () => `token-${++token}`,
+  };
   const run = (callbacks, overrides) => runSandboxSetupTransaction({ ...options, ...overrides }, {
     check: () => clean, admit: () => ({ runFolder: 'test-run', value: 'admitted' }), ...callbacks,
   });

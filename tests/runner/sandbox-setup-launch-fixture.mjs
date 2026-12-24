@@ -98,6 +98,7 @@ switch (args[0]) {
 
 function invocation(tree, {
   scenario = 'alive', holdRegistration = false, observeContention = false,
+  claimElapsedMs = 0, setupElapsedSteps = [], startupBudgetMs,
   agent = 'codex-build', version = 'codex-cli 0.154.0', task = 'Check the fixture file.',
 } = {}) {
   const build = agent === 'codex-build';
@@ -142,12 +143,20 @@ export async function registerAttempt(options) {
 }
 `;
   }
+  if (startupBudgetMs !== undefined) {
+    wrappers['./startup-timing.mjs'] = `
+import { startStartupDeadline as start } from ORIGINAL_URL;
+export * from ORIGINAL_URL;
+export const startStartupDeadline = () => start({ inheritedMs: ${startupBudgetMs} });
+`;
+  }
   const source = `
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
 ${launcherProcessMocks({ worker: 'spawn', probe: 'real', workerPid: 'parent' })}
 if (${scenario === 'finalize-failed'}) {
@@ -180,16 +189,26 @@ if (${scenario === 'finalize-failed'}) {
     return rename(from, to);
   };
 }
-if (${observeContention}) {
+const setupElapsedSteps = ${JSON.stringify(setupElapsedSteps)};
+let claimElapsedMs = ${claimElapsedMs};
+if (${observeContention} || claimElapsedMs || setupElapsedSteps.length) {
+  let elapsed = 0;
+  const realNow = performance.now.bind(performance);
+  Object.defineProperty(performance, 'now', { value: () => realNow() + elapsed });
   const listen = net.Server.prototype.listen;
   let first = true;
   net.Server.prototype.listen = function (address, ...args) {
+    if (typeof address === 'string' && address.includes('llm-bridge-order-')) {
+      elapsed += claimElapsedMs;
+      claimElapsedMs = 0;
+    }
     // The acquired lock self-check also gets EADDRINUSE. Only the first listen proves contention.
-    if (first && typeof address === 'string' && address.includes('llm-bridge-sandbox-setup-')) {
-      first = false;
-      this.once('error', (error) => {
+    if (typeof address === 'string' && address.includes('llm-bridge-sandbox-setup-')) {
+      elapsed += setupElapsedSteps.shift() ?? 0;
+      if (${observeContention} && first) this.once('error', (error) => {
         if (error.code === 'EADDRINUSE') process.send('setup-contended');
       });
+      first = false;
     }
     return listen.call(this, address, ...args);
   };

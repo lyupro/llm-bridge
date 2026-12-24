@@ -7,6 +7,7 @@ import {
   SANDBOX_PROBE_POLICY_REVISION, sandboxModeKey, sandboxSetupIdentity, sandboxSetupKey,
 } from './sandbox-setup-identity.mjs';
 import { runSandboxSetupTransaction } from './sandbox-setup-transaction.mjs';
+import { setupPauseMs, setupWaitMs, STARTUP_TIMING } from './startup-timing.mjs';
 
 const errorDetail = (error) => error?.message ?? String(error);
 
@@ -25,7 +26,7 @@ function storageRefusal(error) {
 
 export async function admitThroughSandboxSetup({
   agent, codex, check, admit, platform = process.platform, env, root,
-  waitMs = 5000, now = Date.now, transaction = runSandboxSetupTransaction,
+  deadline, now = Date.now, transaction = runSandboxSetupTransaction,
 }) {
   if (typeof codex?.executable !== 'string' || !codex.executable) {
     throw new TypeError('admitThroughSandboxSetup requires the Codex identity from the availability check');
@@ -53,7 +54,19 @@ export async function admitThroughSandboxSetup({
     return storageRefusal(error);
   }
 
-  const state = await transaction({ setupKey, modeKey, codexHome: identity.codexHome, root, waitMs, now }, {
+  const waitMs = Math.floor(setupWaitMs('launch', deadline));
+  const notices = STARTUP_TIMING.waitingNoticesMs;
+  let nextNotice = 0;
+  const state = await transaction({
+    setupKey, modeKey, codexHome: identity.codexHome, root, deadline, waitMs, now, pauseMs: setupPauseMs,
+    onWaiting(elapsedMs) {
+      while (nextNotice < notices.length && elapsedMs >= notices[nextNotice]) {
+        const seconds = notices[nextNotice++] / 1000;
+        const line = orderDiagnosticMessage('sandbox-setup-check-waiting', { seconds, limit: waitMs / 1000 });
+        process.stderr.write(`${line}\n`);
+      }
+    },
+  }, {
     check,
     admit({ source, result, observation }) {
       return admit(source === 'record' ? observation : result, source);
@@ -78,7 +91,7 @@ export async function admitThroughSandboxSetup({
       }
       return deferredRefusal('sandbox-setup-check-interrupted', { reason: state.result?.reason, retryAt, seconds });
     }
-    case 'contended': return deferredRefusal('sandbox-setup-check-contended', { seconds: waitMs / 1000 });
+    case 'contended': return deferredRefusal('sandbox-setup-check-contended', { seconds: state.waitedMs / 1000 });
     case 'storage-failed': return storageRefusal(state.error);
     case 'hit': return { value: state.value };
     default: throw new Error(`Unknown sandbox admission state: ${state.state}`);

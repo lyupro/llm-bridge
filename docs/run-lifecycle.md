@@ -201,8 +201,11 @@ complete job before detaching from the launcher.
    An interrupted check
    starts a two-minute pause. A pending record left
    by a launcher that died starts the same pause when the next launcher finds it. During the
-   pause, launches refuse without starting the sandbox. A launcher waits up to five seconds
-   for the setup lock. An interrupted check, an active pause or an exhausted lock wait ends
+   pause, launches refuse without starting the sandbox. The whole launch has one deadline of 115
+   seconds, below the 120-second default of the calling shell. Within it a launcher waits up to 90
+   seconds for the setup lock and keeps 20 seconds for its own admission. While it waits, stderr gets
+   a line after 5, 30 and 60 seconds. A launch that gets the lock too late releases it without
+   recording a check. An interrupted check, an active pause or an exhausted lock wait ends
    with the `sandbox-setup-deferred` Action. A record read or write failure that prevents the check
    ends with the `sandbox-setup-record` Action. Both refusals exit 1 before retention or run-folder
    creation, with no quota spent. After a completed check, the launcher clears the pending state
