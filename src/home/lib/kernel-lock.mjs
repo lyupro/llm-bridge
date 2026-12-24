@@ -149,7 +149,7 @@ function readSocketHolder(address, timeoutMs, parseAnswer) {
 
 export async function acquireKernelLock({
   address, holder, waitMs, retryMs, maxRetryMs, answerTimeoutMs, parseAnswer, label,
-  createServer = net.createServer, queryHolder = true, retry = true,
+  createServer = net.createServer, queryHolder = true, retry = true, pauseMs, onWaiting,
 }) {
   const accepted = new Set();
   const onConnection = (socket) => {
@@ -158,9 +158,13 @@ export async function acquireKernelLock({
     socket.end(`${JSON.stringify(holder)}\n`);
   };
   const backoff = maxRetryMs !== undefined;
+  const customPause = pauseMs !== undefined;
+  const monotonic = backoff || customPause;
   // OW-134 D5: limit contention work and keep wall-clock changes out of the wait budget.
-  const clock = backoff ? () => performance.now() : () => Date.now();
-  const deadline = clock() + waitMs;
+  const clock = monotonic ? () => performance.now() : () => Date.now();
+  const startedAt = clock();
+  const deadline = startedAt + waitMs;
+  const waitResult = () => customPause ? { waitedMs: Math.round(clock() - startedAt) } : {};
   let pause = backoff ? Math.min(retryMs, maxRetryMs) : retryMs;
 
   for (;;) {
@@ -176,20 +180,27 @@ export async function acquireKernelLock({
         for (const socket of accepted) socket.destroy();
         await closing;
       };
-      return { held: true, release: () => (releasePromise ??= release()) };
+      return { held: true, release: () => (releasePromise ??= release()), ...waitResult() };
     } catch (error) {
       await closeQuietly(server);
       if (!error || error.code !== 'EADDRINUSE') throw error;
       if (!retry) break;
-      const remaining = deadline - clock();
+      const now = clock();
+      let remaining = deadline - now;
       if (remaining <= 0) break;
-      await wait(Math.min(pause, remaining));
-      if (backoff) {
-        if (clock() >= deadline) break;
-        pause = Math.min(pause * 2, maxRetryMs);
+      if (onWaiting) {
+        try { onWaiting(now - startedAt); } catch { /* Notices must not interrupt acquisition. */ }
       }
+      const nextPause = customPause ? pauseMs() : pause;
+      if (customPause || onWaiting) {
+        remaining = deadline - clock();
+        if (remaining <= 0) break;
+      }
+      await wait(Math.min(nextPause, remaining));
+      if (monotonic && clock() >= deadline) break;
+      if (backoff && !customPause) pause = Math.min(pause * 2, maxRetryMs);
     }
   }
 
-  return { held: false, holder: queryHolder ? await readSocketHolder(address, answerTimeoutMs, parseAnswer) : null };
+  return { held: false, ...waitResult(), holder: queryHolder ? await readSocketHolder(address, answerTimeoutMs, parseAnswer) : null };
 }
