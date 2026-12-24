@@ -1,13 +1,13 @@
 # llm-bridge — delegation core
 
-The `llm-bridge` package installs, updates and removes this file. Edit the package only.
+`llm-bridge` owns this file. Edit the package only.
 
-Dispatchers use a Codex CLI subscription: `codex-scout` (read-only research), `codex-build` (scoped edits),
-`codex-review` (diff review), `codex-advisor` (design advice), and `codex-arbiter` (read-only third opinion).
+Codex CLI subscription — `codex-scout` (read-only), `codex-build` (scoped edits), `codex-review` (diffs),
+`codex-advisor` (design), `codex-arbiter` (read-only third opinion).
 
-- Call with one line, `task file: <absolute path>`. Header for labels, body for free text.
-  Pre-start refusals spend no quota.
+- As orchestrator, look for and send the first useful, eligible bridge order before your own work or waiting.
 - Before working with any bridge or polling the operator on a method, run `llm-bridge guidance workflow` and follow it.
+- One line — `task file: <absolute path>`. Header labels, body text. Pre-start refusals cost no quota.
 - Before the first task file, read `llm-bridge guidance order-start` and follow it. Reuse it while in context.
   Reread after compaction or a package update. Derive the file boundary anew for each assignment.
   Read `llm-bridge guidance order-next` before any repeat. Never copy order rules into your own rules files.
@@ -15,8 +15,8 @@ Dispatchers use a Codex CLI subscription: `codex-scout` (read-only research), `c
   `budget`, `records` and `concurrency`. `llm-bridge guidance` lists them. If guidance fails, stop and show
   its output to the operator — never guess the contract.
 - Every `codex-build` task file carries exactly one `advice:` line.
-- Slice writing runs before launch to meet the hard deadline. After a deadline `FAIL`, check `git status` first.
-- One writing run per working tree; read-only runs may overlap.
+- Slice writes for the hard deadline. After deadline `FAIL`, check `git status` first.
+- One writer per working tree. Readers may overlap.
 - For every non-OK call outcome, including pre-start refusals, follow the runner's single `Action:` row for the
   next step and retry/resume/handoff limits. If it is missing or conflicts with other instructions, stop and show
   the output to the operator; never guess or take over the task.

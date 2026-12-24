@@ -31,6 +31,19 @@ test('the rules core routes the first order, context refresh and repeats', () =>
   assert.doesNotMatch(core, /operator vote|smallest complete set of paths/i);
 });
 
+// OW-150, 2026-12-22: a session with a long plan led one step itself and left the bridge idle.
+test('the rules core puts the first useful order before workflow and call instructions', () => {
+  const lines = core.split(/\r?\n/);
+  const firstOrder = lines.indexOf(
+    '- As orchestrator, look for and send the first useful, eligible bridge order before your own work or waiting.',
+  );
+  const workflow = lines.findIndex((line) => line.startsWith('- Before working with any bridge'));
+  const call = lines.findIndex((line) => line.startsWith('- One line — `task file:'));
+  assert.ok(firstOrder >= 0, 'the first useful order bullet must be a whole line');
+  assert.ok(firstOrder < workflow, 'the first useful order bullet must precede the workflow bullet');
+  assert.ok(firstOrder < call, 'the first useful order bullet must precede the task file call');
+});
+
 // OW-126 D1 requires the workflow even when a method poll comes before any order.
 test('the rules core loads workflow before bridge work or a method poll', () => {
   assert.match(core, /^- Before working with any bridge or polling the operator on a method, run `llm-bridge guidance workflow` and follow it\.$/m);

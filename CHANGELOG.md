@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A finished run whose process ID now belongs to another program no longer refuses `continue:`, `retry:` or
   `resume:` while its last heartbeat is still fresh (OW-149).
 
+### Changed
+
+- The rules core tells the orchestrator to send the first useful bridge order before its own work.
+  `llm-bridge guidance workflow` gives the limits (OW-150).
+
 ## [0.10.3] - 2026-12-21
 
 ### Fixed

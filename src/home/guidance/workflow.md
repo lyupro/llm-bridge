@@ -11,6 +11,21 @@ opinion on a diff, advisor before a design choice, and arbiter for one disputed 
 As orchestrator, do only trivial edits, acceptance and commits yourself. Review and accept the work in a
 separate pass. Never ask an executor to accept its own work.
 
+## First useful order
+
+When a task starts, when a blocker clears and before waiting for the operator, look beyond the current step for
+independent work that advances the approved plan. Send it to a bridge before your own investigation or edits,
+then do your separate work while it runs.
+
+Never invent work, duplicate an assignment or investigate the same question yourself.
+
+Operator decisions, step approvals and required advice come first wherever the host prescribes them. Send only
+work the host already permits. Keep one writer per working tree and at most five readers across sessions, fewer
+if the host, quota or machine requires it.
+
+Send other independent orders as capacity permits. If nothing qualifies, continue your own work and look again
+when circumstances change.
+
 ## Recovery
 
 On `LIMIT` or `UNAVAILABLE`, check `git status` first after a writing run. Keep the verdict and any partial

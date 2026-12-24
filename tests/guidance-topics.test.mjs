@@ -77,6 +77,22 @@ test('workflow guidance assigns roles, bridge routes and independent acceptance'
   ]) assert.ok(text.includes(required), required);
 });
 
+test('workflow and concurrency guidance agree on the limits for first useful orders', () => {
+  const section = /^## First useful order\r?\n([\s\S]*?)(?=^## )/m.exec(readTopic('workflow'));
+  assert.ok(section, 'First useful order section is missing');
+  const text = section[1].replace(/\s+/g, ' ');
+  for (const required of [
+    'Never invent work, duplicate an assignment or investigate the same question yourself.',
+    'Operator decisions, step approvals and required advice come first wherever the host prescribes them.',
+    'Send only work the host already permits.',
+    'Keep one writer per working tree and at most five readers across sessions, fewer if the host, quota or machine requires it.',
+  ]) assert.ok(text.includes(required), required);
+
+  const concurrency = readTopic('concurrency');
+  assert.match(concurrency, /at most five readers at once across sessions/);
+  assert.doesNotMatch(concurrency, /\bfreely\b/i);
+});
+
 test('workflow guidance follows runner recovery before host fallback', () => {
   const text = readTopic('workflow').replace(/\s+/g, ' ');
   assert.match(text, /On `LIMIT` or `UNAVAILABLE`, check `git status` first after a writing run\. Keep the verdict and any partial work\. Follow the runner's single `Action:` row, then hand the planned steps to the next bridge the host allows or to the host's fallback executor\./);

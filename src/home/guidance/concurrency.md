@@ -4,7 +4,7 @@ Run readers in parallel while keeping every writing run exclusive to its working
 
 ## Readers and writers
 
-Read-only `codex-scout`, `codex-review` and both `codex-advisor` phases may run in parallel freely, including alongside a writing run.
+Read-only `codex-scout`, `codex-review` and both `codex-advisor` phases may overlap each other and a writing run, with at most five readers at once across sessions.
 
 Only one writing run may be active in a working tree. A second writing run in that tree is refused, even when the two orders name different files. Parallel writers require separate worktrees, each with its own working tree and write boundary.
 
