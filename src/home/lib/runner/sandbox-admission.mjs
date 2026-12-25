@@ -7,7 +7,8 @@ import {
   SANDBOX_PROBE_POLICY_REVISION, sandboxModeKey, sandboxSetupIdentity, sandboxSetupKey,
 } from './sandbox-setup-identity.mjs';
 import { runSandboxSetupTransaction } from './sandbox-setup-transaction.mjs';
-import { setupPauseMs, setupWaitMs, STARTUP_TIMING } from './startup-timing.mjs';
+import { PROBED_PLATFORMS } from './sandbox-probe.mjs';
+import { LAUNCH_PROBE_TIMEOUT_MS, roomForSubprocess, setupPauseMs, setupWaitMs, STARTUP_TIMING } from './startup-timing.mjs';
 
 const errorDetail = (error) => error?.message ?? String(error);
 
@@ -32,7 +33,14 @@ export async function admitThroughSandboxSetup({
     throw new TypeError('admitThroughSandboxSetup requires the Codex identity from the availability check');
   }
   const admitLive = async () => {
-    const { value } = await admit(await check(), 'live');
+    if (deadline && PROBED_PLATFORMS.has(platform) && !roomForSubprocess(deadline, LAUNCH_PROBE_TIMEOUT_MS)) {
+      return deferredRefusal('sandbox-setup-check-contended', { seconds: 0 });
+    }
+    const result = await check();
+    if (result.outcome === 'budget-exhausted') {
+      return deferredRefusal('sandbox-setup-check-budget-exhausted', { reason: result.reason });
+    }
+    const { value } = await admit(result, 'live');
     return { value };
   };
   if (platform !== 'win32') return admitLive();
@@ -92,6 +100,7 @@ export async function admitThroughSandboxSetup({
       return deferredRefusal('sandbox-setup-check-interrupted', { reason: state.result?.reason, retryAt, seconds });
     }
     case 'contended': return deferredRefusal('sandbox-setup-check-contended', { seconds: state.waitedMs / 1000 });
+    case 'budget-exhausted': return deferredRefusal('sandbox-setup-check-budget-exhausted', { reason: state.result.reason });
     case 'storage-failed': return storageRefusal(state.error);
     case 'hit': return { value: state.value };
     default: throw new Error(`Unknown sandbox admission state: ${state.state}`);

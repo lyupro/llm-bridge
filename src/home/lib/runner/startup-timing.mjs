@@ -11,6 +11,8 @@
  */
 import { performance } from 'node:perf_hooks';
 
+export const LAUNCH_PROBE_TIMEOUT_MS = 30_000;
+
 export const STARTUP_TIMING = Object.freeze({
   deadlineMs: 115_000,
   launchSetupWaitMs: 90_000,

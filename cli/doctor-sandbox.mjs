@@ -5,33 +5,33 @@ import { check } from './doctor-format.mjs';
 import { loadHomeSandboxSetup } from './home-sandbox-setup.mjs';
 import { repositoryRoot } from './hosts.mjs';
 import { sandboxModeFor } from '../src/home/lib/runner/codex-args.mjs';
-import { probeSandbox } from '../src/home/lib/runner/sandbox-probe.mjs';
+import { PROBED_PLATFORMS, probeSandbox } from '../src/home/lib/runner/sandbox-probe.mjs';
 import { formatSandboxDiagnosis } from '../src/home/lib/runner/sandbox-diagnosis.mjs';
+import { roomForSubprocess, setupWaitMs, startStartupDeadline } from '../src/home/lib/runner/startup-timing.mjs';
 
 // Probe reasons are full sentences; joining one to "; probed folder" printed "process.; probed" live.
 const clause = (reason) => String(reason).replace(/\.$/, '');
 
-// Plan_78 B4a: a timed-out attempt ends its form: at most 15 s plus ~15 s stopping
-// (taskkill 10 s, then stop grace). Only one form can time out with the guard below;
-// including the version check and a 5 s setup-lock wait, this stays under the host shell's 120 s default.
-const SETUP_LOCK_WAIT_MS = 5_000;
 const SANDBOX_AGENTS = ['codex-scout', 'codex-build'];
 
 function sandboxFolder(root) {
   return `${root} (${fs.existsSync(path.join(root, '.git')) ? 'git repository' : 'current folder'})`;
 }
 
-async function liveSandboxChecks({ codex, root, probe, platform, timeoutMs }) {
+async function liveSandboxChecks({ codex, root, probe, platform, timeoutMs, deadline }) {
   const results = [];
   // Plan_57: concurrent helper setups race on one access-rights state file. Keep both forms sequential.
   for (const agent of SANDBOX_AGENTS) {
-    const result = await probe({ agent, repo: root, platform, timeoutMs, codex });
-    if (!['alive', 'dead', 'inconclusive', 'skipped'].includes(result.outcome)) {
+    // OW-150 (2026-12-22): keep each mode within the diagnosis deadline. Protocol 1 treats
+    // a probe result with no attempts as an interruption, so leave unstarted modes out.
+    if (PROBED_PLATFORMS.has(platform) && !roomForSubprocess(deadline, timeoutMs)) break;
+    const result = await probe({ agent, repo: root, platform, timeoutMs, codex, deadline });
+    if (!['alive', 'dead', 'inconclusive', 'skipped', 'budget-exhausted'].includes(result.outcome)) {
       throw new Error(`unknown sandbox probe outcome: ${result.outcome}`);
     }
     results.push(result);
     // Plan_57: if taskkill fails, only cmd.exe dies; Codex may still update shared sandbox state.
-    if (result.outcome === 'inconclusive') break;
+    if (result.outcome === 'inconclusive' || result.outcome === 'budget-exhausted') break;
   }
   return results;
 }
@@ -41,7 +41,9 @@ function probeRows(results, folder, platform) {
     const key = `sandbox:${sandboxModeFor(agent)}`;
     const result = results[index];
     if (result === undefined) {
-      return check(key, 'warn', `not probed: the read-only probe was inconclusive; rerun llm-bridge doctor; probed folder: ${folder}`);
+      const reason = results[0]?.outcome === 'inconclusive'
+        ? 'the read-only probe was inconclusive' : 'the sandbox check ran out of time';
+      return check(key, 'warn', `not probed: ${reason}; rerun llm-bridge doctor; probed folder: ${folder}`);
     }
     switch (result.outcome) {
       case 'alive':
@@ -58,6 +60,8 @@ function probeRows(results, folder, platform) {
       }
       case 'inconclusive':
         return check(key, 'warn', `readiness not established: ${clause(result.reason)}; probed folder: ${folder}`);
+      case 'budget-exhausted':
+        return check(key, 'warn', `readiness not established: ${clause(result.reason)}; rerun llm-bridge doctor; probed folder: ${folder}`);
       case 'skipped':
         return check(key, 'warn', `not probed on ${platform}: the package has never observed this platform's sandbox; folder: ${folder}`);
     }
@@ -73,7 +77,7 @@ function localRetryTime(retryAt) {
 
 export async function sandboxChecks({
   codexAvailable, codex, homeRoot, cwd = process.cwd(), probe = probeSandbox, platform = process.platform,
-  timeoutMs = 15_000, loadSandboxSetup = loadHomeSandboxSetup,
+  timeoutMs = 15_000, loadSandboxSetup = loadHomeSandboxSetup, deadline = startStartupDeadline(),
 } = {}) {
   // OW-134b3 D3: reject missing identity before entering the sandbox setup lock.
   if (codexAvailable === true && !codex?.executable) {
@@ -83,7 +87,7 @@ export async function sandboxChecks({
   const runLiveChecks = () => {
     const root = repositoryRoot(cwd);
     folder = sandboxFolder(root);
-    return liveSandboxChecks({ codex, root, probe, platform, timeoutMs });
+    return liveSandboxChecks({ codex, root, probe, platform, timeoutMs, deadline });
   };
   const withProbeRows = (results, status, value) =>
     [...probeRows(results, folder, platform), check('sandboxCache', status, value)];
@@ -105,7 +109,7 @@ export async function sandboxChecks({
   let checkStarted = false;
   let refreshed;
   try {
-    refreshed = await loaded.sandboxSetup.refreshSandboxSetup({ env: process.env, waitMs: SETUP_LOCK_WAIT_MS }, {
+    refreshed = await loaded.sandboxSetup.refreshSandboxSetup({ env: process.env, waitMs: setupWaitMs('doctor', deadline) }, {
       check() {
         checkStarted = true;
         return runLiveChecks();

@@ -1,5 +1,6 @@
 /** Wires the public doctor checks and the optional live contract probe. */
 import { brandStateDir } from '../src/home/lib/brand-home.mjs';
+import { startStartupDeadline } from '../src/home/lib/runner/startup-timing.mjs';
 import { diagnose, renderDoctor } from './doctor.mjs';
 import { sandboxChecks } from './doctor-sandbox.mjs';
 import { sessionLogCheck } from './doctor-session-log.mjs';
@@ -28,10 +29,11 @@ export async function doctorCommand(options, io) {
       io.log(`probe: ${name} ${verdict.result} — ${verdict.detail}`);
     }
   }
+  const deadline = startStartupDeadline();
   const result = await diagnose({
     host,
     reconcileCatalog: true,
-    sandbox: sandboxChecks,
+    sandbox: (input) => sandboxChecks({ ...input, deadline }),
     sessionLog: sessionLogCheck,
     silenceCalibration: silenceCalibrationCheck,
     silenceWatchdogShadow: silenceWatchdogShadowCheck,

@@ -8,6 +8,7 @@ import { check } from '../../cli/doctor-format.mjs';
 import { diagnose } from '../../cli/doctor.mjs';
 import { repositoryRoot } from '../../cli/hosts.mjs';
 import { formatSandboxDiagnosis } from '../../src/home/lib/runner/sandbox-diagnosis.mjs';
+import { startStartupDeadline } from '../../src/home/lib/runner/startup-timing.mjs';
 import { codexProbe, ownPackage, honestInstalledFixture } from './doctor-fixtures.mjs';
 import { withTempTree } from '../temp-tree.mjs';
 
@@ -126,8 +127,9 @@ test('scout resolves before build starts and both receive the shared mapping and
     const events = [];
     const started = Promise.withResolvers();
     const first = Promise.withResolvers();
+    const deadline = startStartupDeadline({ clock: () => 0 });
     const pending = sandboxChecks({
-      codexAvailable: true, codex, cwd, homeRoot, platform: 'win32',
+      codexAvailable: true, codex, cwd, homeRoot, platform: 'win32', deadline,
       loadSandboxSetup: async (command, options) => {
         assert.equal(command, 'doctor');
         assert.deepEqual(options, { homeRoot });
@@ -135,7 +137,7 @@ test('scout resolves before build starts and both receive the shared mapping and
           root: homeRoot,
           sandboxSetup: {
             refreshSandboxSetup: async (refreshOptions, { check: run }) => {
-              assert.deepEqual(refreshOptions, { env: process.env, waitMs: 5000 });
+              assert.deepEqual(refreshOptions, { env: process.env, waitMs: 55_000 });
               events.push('locked');
               const result = await run();
               events.push('released');
@@ -148,7 +150,7 @@ test('scout resolves before build starts and both receive the shared mapping and
         events.push(`start:${options.agent}`);
         assert.deepEqual(options, {
           agent: events.length === 2 ? 'codex-scout' : 'codex-build',
-          repo: cwd, platform: 'win32', timeoutMs: 15000, codex,
+          repo: cwd, platform: 'win32', timeoutMs: 15000, codex, deadline,
         });
         if (options.agent === 'codex-scout') {
           started.resolve();
@@ -367,10 +369,12 @@ test('diagnose injects sandbox rows immediately after Codex; fail exits 1 and wa
   });
 });
 
-test('doctor command passes sandboxChecks to diagnose', async () => {
+test('doctor command starts the diagnosis deadline after the optional contract probe and passes it to sandboxChecks', async () => {
   const source = await fs.readFile(new URL('../../cli/doctor-command.mjs', import.meta.url), 'utf8');
   assert.match(source, /import\s*\{\s*sandboxChecks\s*\}\s*from\s*['"]\.\/doctor-sandbox\.mjs['"]/);
   // Plan_80 E11/E12/E19/E32: live log and shared evidence checks are injected beside the sandbox probe.
   // OW-116 D4: only the public doctor command turns live-catalog reconciliation on.
-  assert.match(source, /diagnose\(\{\s*host,\s*reconcileCatalog:\s*true,\s*sandbox:\s*sandboxChecks,\s*sessionLog:\s*sessionLogCheck,\s*silenceCalibration:\s*silenceCalibrationCheck,\s*silenceWatchdogShadow:\s*silenceWatchdogShadowCheck,\s*recoveryBudgetDrift:\s*recoveryBudgetDriftCheck,\s*recoveryEnablingGates:\s*recoveryEnablingGatesCheck,\s*adviseDeadline:\s*adviseDeadlineCheck\s*\}\)/);
+  const contractProbe = source.indexOf('await probeContract(');
+  assert.ok(contractProbe >= 0 && contractProbe < source.indexOf('const deadline = startStartupDeadline();'));
+  assert.match(source, /const deadline = startStartupDeadline\(\);\s*const result = await diagnose\(\{\s*host,\s*reconcileCatalog:\s*true,\s*sandbox:\s*\(input\) => sandboxChecks\(\{ \.\.\.input, deadline \}\),\s*sessionLog:\s*sessionLogCheck,\s*silenceCalibration:\s*silenceCalibrationCheck,\s*silenceWatchdogShadow:\s*silenceWatchdogShadowCheck,\s*recoveryBudgetDrift:\s*recoveryBudgetDriftCheck,\s*recoveryEnablingGates:\s*recoveryEnablingGatesCheck,\s*adviseDeadline:\s*adviseDeadlineCheck\s*\}\)/);
 });

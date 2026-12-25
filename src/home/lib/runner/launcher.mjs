@@ -141,7 +141,7 @@ export async function launcher(argv = process.argv.slice(2)) {
     // OW-134: take the order claim first, then the setup lock, so admission has one lock order.
     const { refusal, value, warning } = await admitThroughSandboxSetup({
       agent: opts.agent, codex, deadline,
-      check: () => probeSandbox({ agent: opts.agent, repo: repoRoot, codex }),
+      check: () => probeSandbox({ agent: opts.agent, repo: repoRoot, codex, deadline }),
       async admit(sandboxProbe, source) {
         if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead', exit: EXIT.USAGE });
         // Everything that can refuse without touching the tree is asked here, after the probe so the

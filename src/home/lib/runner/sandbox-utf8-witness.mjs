@@ -10,6 +10,7 @@ import { runSandboxArgs } from './sandbox-flags.mjs';
 
 const MARKER = 'llm-bridge-sandbox-pythonutf8=';
 const NO_PYTHON = 'llm-bridge-sandbox-no-python';
+export const SANDBOX_WITNESS_TIMEOUT_MS = 15_000;
 // Bare python failed with CreateProcessAsUserW error 2 in the measured sandbox. PowerShell
 // resolves it there; the observation must neither set the variable nor force Python's mode.
 const SCRIPT = `Write-Output ('${MARKER}' + $env:PYTHONUTF8); `
@@ -18,7 +19,7 @@ const SCRIPT = `Write-Output ('${MARKER}' + $env:PYTHONUTF8); `
   + `} else { Write-Output '${NO_PYTHON}' }`;
 
 export async function witnessSandboxUtf8({
-  agent, repo, codex, platform = process.platform, run = spawnCaptured, timeoutMs = 15_000,
+  agent, repo, codex, platform = process.platform, run = spawnCaptured, timeoutMs = SANDBOX_WITNESS_TIMEOUT_MS,
 }) {
   if (typeof codex?.executable !== 'string' || !codex.executable) {
     throw new TypeError('witnessSandboxUtf8 requires the Codex identity from the availability check');

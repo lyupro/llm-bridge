@@ -73,6 +73,7 @@ export const DIAGNOSTICS = Object.freeze({
     category: 'host-state',
     message: ({ variant, form, status, signal }) => {
       if (variant === 'timeout') return `The ${form} sandbox probe timed out.`;
+      if (variant === 'budget-exhausted') return `The sandbox check ran out of time before the ${form} probe.`;
       if (variant === 'incomplete') return `The ${form} sandbox probe could not start or complete.`;
       if (variant === 'signal') return `The ${form} sandbox probe was terminated by ${signal}.`;
       if (variant === 'arguments') return `Codex rejected the ${form} sandbox probe arguments.`;
@@ -109,6 +110,11 @@ export const DIAGNOSTICS = Object.freeze({
     message: ({ seconds }) =>
       `The launch ran out of time for sandbox admission after waiting ${seconds} seconds for the setup lock. `
       + 'Repeating the same order is safe and costs nothing.',
+  }),
+  'sandbox-setup-check-budget-exhausted': Object.freeze({
+    data: Object.freeze(['reason']),
+    category: 'host-state',
+    message: ({ reason }) => `${reason} Repeating the same order is safe and costs nothing.`,
   }),
   'sandbox-setup-check-waiting': Object.freeze({
     data: Object.freeze(['seconds', 'limit']),

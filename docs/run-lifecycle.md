@@ -205,7 +205,10 @@ complete job before detaching from the launcher.
    seconds, below the 120-second default of the calling shell. Within it a launcher waits up to 90
    seconds for the setup lock and keeps 20 seconds for its own admission. While it waits, stderr gets
    a line after 5, 30 and 60 seconds. A launch that gets the lock too late releases it without
-   recording a check. An interrupted check, an active pause or an exhausted lock wait ends
+   recording a check. Each process of the check starts only if its own timeout and 17 seconds for
+   stopping it still fit into the deadline. A check that runs out of time between finished processes
+   refuses without a pause. A healthy check without time for the UTF-8 witness admits the run, but
+   nothing reuses it. An interrupted check, an active pause or an exhausted deadline ends
    with the `sandbox-setup-deferred` Action. A record read or write failure that prevents the check
    ends with the `sandbox-setup-record` Action. Both refusals exit 1 before retention or run-folder
    creation, with no quota spent. After a completed check, the launcher clears the pending state

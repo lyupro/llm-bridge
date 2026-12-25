@@ -4,9 +4,10 @@ import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { sandboxModeFor } from './codex-args.mjs';
 import { codexSpawnSpec, spawnCaptured } from './codex-cmd.mjs';
 import { runSandboxArgs } from './sandbox-flags.mjs';
-import { witnessSandboxUtf8 } from './sandbox-utf8-witness.mjs';
+import { SANDBOX_WITNESS_TIMEOUT_MS, witnessSandboxUtf8 } from './sandbox-utf8-witness.mjs';
 import { resolveCodexHome } from '../codex-home.mjs';
 import { snapshotSandboxLogs, diagnoseSandbox, formatSandboxDiagnosis } from './sandbox-diagnosis.mjs';
+import { LAUNCH_PROBE_TIMEOUT_MS, roomForSubprocess } from './startup-timing.mjs';
 
 export const SANDBOX_PROBE_MARKER = 'llm-bridge-sandbox-ok';
 // Plan_57 D12/D19: a platform is judged only after both outcomes were seen live. Linux joined on
@@ -31,9 +32,9 @@ function inconclusiveReason(result, form) {
 }
 
 export async function probeSandbox({
-  agent, repo, codex, platform = process.platform, run = spawnCaptured, timeoutMs = 30_000,
+  agent, repo, codex, platform = process.platform, run = spawnCaptured, timeoutMs = LAUNCH_PROBE_TIMEOUT_MS,
   codexHome = resolveCodexHome(), clock = () => new Date(),
-  witness = witnessSandboxUtf8,
+  witness = witnessSandboxUtf8, deadline,
 }) {
   if (typeof codex?.executable !== 'string' || !codex.executable) {
     throw new TypeError('probeSandbox requires the Codex identity from the availability check');
@@ -67,6 +68,11 @@ export async function probeSandbox({
     }
     return result;
   };
+  // OW-150 (2026-12-22): a late subprocess needs time for capture and cleanup. The caller budgets
+  // the first attempt before it opens a pending record. Each subsequent process needs a fresh check.
+  const hasRoom = (timeout) => deadline === undefined || roomForSubprocess(deadline, timeout);
+  const exhausted = (form) =>
+    finish('budget-exhausted', orderDiagnosticMessage('sandbox-probe-reason', { variant: 'budget-exhausted', form }));
   const attempt = async (form, args) => {
     const spec = codexSpawnSpec(args, platform, codex.executable);
     const started = performance.now();
@@ -94,6 +100,7 @@ export async function probeSandbox({
   if (flagged.status === 0 && flagged.marker) {
     const result = finish('alive', orderDiagnosticMessage('sandbox-probe-reason', { variant: 'alive' }));
     // OW-089 D3: evidence of the paid-run policy, never a second liveness verdict.
+    if (platform === 'win32' && !hasRoom(SANDBOX_WITNESS_TIMEOUT_MS)) return result;
     try {
       result.witness = await witness({ agent, repo, platform, run, codex });
     } catch {
@@ -106,6 +113,7 @@ export async function probeSandbox({
     return finish('inconclusive', orderDiagnosticMessage('sandbox-probe-reason', { variant: 'marker-exit', status: flagged.status }));
   }
 
+  if (!hasRoom(timeoutMs)) return exhausted('control');
   const control = await attempt('control', ['sandbox', '--', ...echo]);
   const controlReason = inconclusiveReason(control, 'control');
   if (controlReason) return finish('inconclusive', controlReason);
@@ -113,6 +121,7 @@ export async function probeSandbox({
     return finish('inconclusive', orderDiagnosticMessage('sandbox-probe-reason', { variant: 'flags' }));
   }
 
+  if (!hasRoom(timeoutMs)) return exhausted('version');
   const version = await attempt('version', ['--version']);
   if (version.error || version.signal || version.status !== 0) {
     // codexAvailabilityRefusal() owns the refusal for an unavailable CLI, earlier in the same pre-flight pass.

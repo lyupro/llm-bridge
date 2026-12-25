@@ -9,6 +9,7 @@ import { SANDBOX_SETUP_COOLDOWN_MS } from '../src/home/lib/runner/sandbox-setup-
 import {
   readSandboxSetupRecord, sandboxSetupLockAddress,
 } from '../src/home/lib/runner/sandbox-setup-transaction.mjs';
+import { setupWaitMs } from '../src/home/lib/runner/startup-timing.mjs';
 import { inspectSegments } from './link-segments.mjs';
 
 export const SANDBOX_SETUP_ARTIFACT = 'sandbox-setup';
@@ -108,7 +109,7 @@ export async function removeSandboxSetupFiles({
     let lease;
     try {
       if (address !== null) lease = await lock({
-        address, holder: { pid: process.pid }, waitMs: 0, retry: false,
+        address, holder: { pid: process.pid }, waitMs: setupWaitMs('purge'), retry: false,
         queryHolder: false, label: 'sandbox setup lock',
       });
     } catch (error) {

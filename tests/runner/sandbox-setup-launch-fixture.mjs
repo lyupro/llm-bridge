@@ -98,7 +98,7 @@ switch (args[0]) {
 
 function invocation(tree, {
   scenario = 'alive', holdRegistration = false, observeContention = false,
-  claimElapsedMs = 0, setupElapsedSteps = [], startupBudgetMs,
+  claimElapsedMs = 0, setupElapsedSteps = [], startupBudgetMs, probeElapsedMs = 0,
   agent = 'codex-build', version = 'codex-cli 0.154.0', task = 'Check the fixture file.',
 } = {}) {
   const build = agent === 'codex-build';
@@ -129,6 +129,23 @@ export async function probeSandbox(options) {
   const { witness, ...result } = await probe(options);
   return result;
 }
+`;
+  }
+  if (probeElapsedMs) {
+    wrappers['./sandbox-probe.mjs'] = `
+import { performance } from 'node:perf_hooks';
+import { probeSandbox as probe } from ORIGINAL_URL;
+import { spawnCaptured } from ${JSON.stringify(new URL('../../src/home/lib/runner/codex-cmd.mjs', import.meta.url).href)};
+export * from ORIGINAL_URL;
+export const probeSandbox = (options) => probe({
+  ...options,
+  async run(...args) {
+    const result = await spawnCaptured(...args);
+    const now = performance.now.bind(performance);
+    Object.defineProperty(performance, 'now', { value: () => now() + ${probeElapsedMs}, configurable: true });
+    return result;
+  },
+});
 `;
   }
   if (holdRegistration) {

@@ -1266,8 +1266,10 @@ checks write nothing and create no directories.
 `sandbox:read-only` and `sandbox:workspace-write`, and names the probed repository or current
 folder. A live sandbox is `ok`, a dead one is `fail`, and an inconclusive or unsupported probe
 is `warn`; an inconclusive read-only probe prevents the writing probe from racing a setup that
-may still be running. When Windows launch replies report a reused check, run
-`llm-bridge doctor` to check the sandbox live.
+may still be running. On Windows it waits up to 55 seconds for a check that another window has in
+progress. A probe that no longer fits into the 115-second limit of the diagnosis is a `warn` that asks to
+rerun `doctor`. When Windows launch replies report a reused check, run `llm-bridge doctor` to check
+the sandbox live.
 
 The `sessionLog` row checks this host's newest Codex session log with the same reader used by
 stall recovery. Plan_80 E11 requires this live format check because synthetic fixtures can stay

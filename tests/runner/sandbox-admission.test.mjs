@@ -32,7 +32,7 @@ function fixture() {
   const setupKey = sandboxSetupKey(identity);
   const file = path.join(root, `${setupKey}.json`);
   let time = START;
-  const deadline = startStartupDeadline({ inheritedMs: STARTUP_TIMING.launchReserveMs, clock: () => 0 });
+  const deadline = startStartupDeadline({ clock: () => 0 });
   const run = (overrides) => admitThroughSandboxSetup({
     agent: 'codex-build', codex, platform: 'win32', env, root, deadline, now: () => time,
     check: () => clean, admit: () => ({ value: 'admitted' }), ...overrides,
@@ -50,9 +50,10 @@ test('check and admission share the setup lock on a miss, and every hit admits u
   }
   const calls = [];
   const value = { fixture: 'registered' };
+  const shortDeadline = startStartupDeadline({ inheritedMs: STARTUP_TIMING.launchReserveMs, clock: () => 0 });
   const assertLockHeld = async (state) => {
     assert.equal(record().state, state);
-    const blocked = await run({ check: unexpected, admit: unexpected });
+    const blocked = await run({ deadline: shortDeadline, check: unexpected, admit: unexpected });
     assert.equal(blocked.refusal.action, 'sandbox-setup-deferred');
     assert.match(blocked.refusal.text, /waiting [\d.]+ seconds for the setup lock/);
   };
@@ -74,6 +75,7 @@ test('check and admission share the setup lock on a miss, and every hit admits u
   const observedAt = new Date(START).toISOString();
   for (let hit = 0; hit < 2; hit += 1) {
     const admitted = await run({
+      deadline: shortDeadline,
       check: unexpected,
       async admit(observation, source) {
         calls.push(source);

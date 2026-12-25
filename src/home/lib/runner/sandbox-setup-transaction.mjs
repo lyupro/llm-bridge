@@ -13,7 +13,7 @@ import {
   SANDBOX_SETUP_COOLDOWN_MS, SANDBOX_SETUP_MAX_BYTES,
   cooldownSandboxSetup, decideSandboxSetup, parseSandboxSetup, pendingSandboxSetup, readySandboxSetup,
 } from './sandbox-setup-record.mjs';
-import { STARTUP_TIMING } from './startup-timing.mjs';
+import { LAUNCH_PROBE_TIMEOUT_MS, roomForSubprocess, STARTUP_TIMING } from './startup-timing.mjs';
 
 export const SANDBOX_SETUP_PROTOCOL = 1;
 
@@ -63,8 +63,8 @@ export function runSandboxSetupTransaction(options, { check, admit }) {
   return transact(options, { check, admit, forceLive: false });
 }
 
-export function refreshSandboxSetupTransaction({ waitMs = 5000, ...options }, { check }) {
-  return transact({ ...options, waitMs }, { check, forceLive: true });
+export function refreshSandboxSetupTransaction(options, { check }) {
+  return transact(options, { check, forceLive: true });
 }
 
 export async function refreshSandboxSetup({ env, waitMs, root }, { check }) {
@@ -130,6 +130,10 @@ async function transact({
         return { state: 'deferred', retryAt, reason };
       }
       if (decision.action === 'check') {
+        // OW-150 (2026-12-22): a live miss needs process cleanup time before leaving a pending record.
+        if (!forceLive && !roomForSubprocess(deadline, LAUNCH_PROBE_TIMEOUT_MS)) {
+          return contended(lock.waitedMs);
+        }
         token = newToken();
         write(pendingSandboxSetup({ setupKey, token, now: at }));
       }
@@ -192,6 +196,11 @@ async function checkPending({
     ? !Array.isArray(result) || result.some(sandboxProbeInterrupted)
     : sandboxProbeInterrupted(result);
   if (interrupted) return { state: 'interrupted', result, retryAt: coolDown('interrupted') };
+  if (!forceLive && result.outcome === 'budget-exhausted') {
+    const publication = finish(ready, skipped('budget-exhausted'));
+    if (publication.state === 'failed') return storageFailed(publication.error);
+    return { state: 'budget-exhausted', result };
+  }
 
   let value;
   let runFolder;
