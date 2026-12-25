@@ -80,12 +80,12 @@ async function assertGateReleased(runDir) {
   await gate.release();
 }
 
-function spyOnSignals(t, { kill = () => {}, processStart } = {}) {
+function spyOnSignals(t, { kill = () => {}, processListing } = {}) {
   const killSpy = t.mock.method(process, 'kill', kill);
   const startCommand = process.platform === 'win32' ? 'powershell.exe' : 'ps';
   const spawnSpy = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
     if (command === 'taskkill') assert.fail('stop must not invoke taskkill for a marked attempt');
-    if (processStart && command === startCommand) return { status: 0, stdout: processStart };
+    if (processListing && command === startCommand) return { status: 0, stdout: processListing };
     return realSpawnSync(command, args, options);
   });
   syncBuiltinESMExports();
@@ -170,7 +170,8 @@ test('stop requests a live marked owner to stop without sending a signal', (t) =
   withRun(async ({ runDir }) => {
     await seedOwner(runDir);
     const before = snapshot(runDir);
-    const kill = spyOnSignals(t, { processStart: startedAt });
+    const startTime = process.platform === 'win32' ? startedAt.replace('Z', '0000Z') : 'Sat Dec  5 19:35:00 2026';
+    const kill = spyOnSignals(t, { processListing: `${launcher.pid} ${startTime}\n` });
     const onRequested = t.mock.fn();
     assert.deepEqual(await stopMarkedAttempt(runDir, { waitMs: 0, onRequested }), {
       exitCode: 1,

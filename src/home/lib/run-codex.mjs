@@ -56,6 +56,7 @@ import { readSettlementClose } from './meta/run-settlement-close.mjs';
 import { END_CAUSE, RECOVERY_DISPOSITION } from './meta/run-settlement.mjs';
 import { RUNNER_CRASH_NOTE_FILE, RUNNER_CRASH_NOTE_VERSION, RUNNER_CRASH_PHASE, runnerCrashNoteBytes } from './meta/runner-crash-note.mjs';
 import { publishRunBytesOnce } from './publish-once.mjs';
+import { sealProcessStartListing } from './process-start-listing.mjs';
 import { launcher } from './runner/launcher.mjs';
 import { worker } from './runner/worker.mjs';
 import { decideAttemptMarker, recordOwnedCrashClose } from './runner/run-attempt-close.mjs';
@@ -277,7 +278,11 @@ export async function runCodex(argv) {
   const workerDir = workerDirFrom(argv);
   setWorkerDir(workerDir);
   try {
-    if (workerDir) return worker(workerDir);
+    if (workerDir) {
+      // OW-149 D2 gives the detached worker no default process-table budget.
+      sealProcessStartListing();
+      return worker(workerDir);
+    }
     return await launcher(argv);
   } catch (err) {
     if (err instanceof RunnerUsageError) return err.exitCode;

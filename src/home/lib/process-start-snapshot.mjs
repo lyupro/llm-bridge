@@ -1,10 +1,19 @@
-/** Samples start-time observations for a bounded set of process IDs in one OS call. */
+/** Reads bounded start-time observations in one OS call. */
 import { spawnSync } from 'node:child_process';
-import { markStoredProcessStartProbe, PROCESS_START_PROBE_TIMEOUT_MS } from './process-identity.mjs';
 
+export const PROCESS_START_PROBE_TIMEOUT_MS = 10_000;
+// OW-149 D2: CLI and installed-home readers must carry the same mark across module copies.
+export const STORED_PROCESS_START = Symbol.for('llm-bridge.stored-process-start');
 const PID_LIST_LIMIT = 20_000;
 const OUTPUT_LIMIT = 256 * 1024;
 const UNKNOWN = markStoredProcessStartProbe(() => null);
+const PS_FIELDS = ['-o', 'pid=', '-o', 'lstart='];
+const POWERSHELL_FLAGS = ['-NoProfile', '-NonInteractive', '-Command'];
+const WRITE_START = "function Write-Start($id, $date) { [Console]::WriteLine(('{0} {1}' -f $id, $date.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture))) }";
+
+export function markStoredProcessStartProbe(probe) {
+  return Object.defineProperty(probe, STORED_PROCESS_START, { value: true });
+}
 
 function boundedPids(pids) {
   const selected = new Set();
@@ -20,10 +29,10 @@ function boundedPids(pids) {
 }
 
 function windowsArgs(pidList) {
-  return ['-NoProfile', '-NonInteractive', '-Command', [
+  return [...POWERSHELL_FLAGS, [
     `$ids = @(${pidList})`,
     '$found = @{}',
-    "function Write-Start($id, $date) { [Console]::WriteLine(('{0} {1}' -f $id, $date.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture))) }",
+    WRITE_START,
     'Get-Process -Id $ids -ErrorAction SilentlyContinue | ForEach-Object { try {',
     '  $start = $_.StartTime',
     '  if ($start) { Write-Start $_.Id $start; $found[[int]$_.Id] = $true }',
@@ -35,6 +44,16 @@ function windowsArgs(pidList) {
     '    if ($_.CreationDate) { Write-Start $_.ProcessId $_.CreationDate }',
     '  } } catch { exit 1 }',
     '}',
+  ].join('\n')];
+}
+
+function windowsListingArgs() {
+  return [...POWERSHELL_FLAGS, [
+    "$ErrorActionPreference = 'Stop'",
+    WRITE_START,
+    'try { Get-CimInstance Win32_Process | ForEach-Object {',
+    '  if ($_.CreationDate) { Write-Start $_.ProcessId $_.CreationDate }',
+    '} } catch { exit 1 }',
   ].join('\n')];
 }
 
@@ -56,29 +75,28 @@ function posixTime(value) {
 }
 
 function observations(stdout, selected, parseTime) {
+  const full = selected === null;
   const times = new Map();
   for (const line of stdout.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const row = /^\s*(\d+)(?:\s+(.*))?$/.exec(line);
     if (!row) return UNKNOWN;
     const pid = Number(row[1]);
-    if (!selected.has(pid)) continue;
+    if (!full && !selected.has(pid)) continue;
     const next = parseTime(row[2]?.trim() ?? '');
     const previous = times.get(pid);
-    times.set(pid, times.has(pid) && previous?.stamp !== next?.stamp ? null : next);
+    const conflicting = times.has(pid) && previous?.stamp !== next?.stamp;
+    if (full && (pid > 0x7fff_ffff || !next || conflicting)) return UNKNOWN;
+    if (pid === 0) continue;
+    times.set(pid, conflicting ? null : next);
   }
-  return markStoredProcessStartProbe((pid) => times.get(pid)?.time ?? null);
+  for (const [pid, start] of times) times.set(pid, start?.time ?? null);
+  return markStoredProcessStartProbe((pid) => times.get(pid) ?? null);
 }
 
-export function sampleProcessStarts(pids, { platform = process.platform, run = spawnSync } = {}) {
-  const selected = boundedPids(pids);
-  if (!selected.size) return UNKNOWN;
-  const list = [...selected].join(',');
-  const windows = platform === 'win32';
+function readProcessStarts(selected, windows, args, run) {
   try {
-    const result = run(windows ? 'powershell.exe' : 'ps', windows
-      ? windowsArgs(list)
-      : ['-o', 'pid=', '-o', 'lstart=', '-p', list], {
+    const result = run(windows ? 'powershell.exe' : 'ps', args, {
       encoding: 'utf8',
       shell: false,
       windowsHide: true,
@@ -97,4 +115,17 @@ export function sampleProcessStarts(pids, { platform = process.platform, run = s
   } catch {
     return UNKNOWN;
   }
+}
+
+export function sampleProcessStarts(pids, { platform = process.platform, run = spawnSync } = {}) {
+  const selected = boundedPids(pids);
+  if (!selected.size) return UNKNOWN;
+  const list = [...selected].join(',');
+  const windows = platform === 'win32';
+  return readProcessStarts(selected, windows, windows ? windowsArgs(list) : [...PS_FIELDS, '-p', list], run);
+}
+
+export function sampleProcessStartListing({ platform = process.platform, run = spawnSync } = {}) {
+  const windows = platform === 'win32';
+  return readProcessStarts(null, windows, windows ? windowsListingArgs() : ['-e', ...PS_FIELDS], run);
 }

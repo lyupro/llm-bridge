@@ -9,21 +9,19 @@
  */
 import { spawnSync } from 'node:child_process';
 import { heartbeatAge, HEARTBEAT_STALE_MS } from './heartbeat.mjs';
+import { readListedProcessStart } from './process-start-listing.mjs';
+import { PROCESS_START_PROBE_TIMEOUT_MS, STORED_PROCESS_START } from './process-start-snapshot.mjs';
+
+export { markStoredProcessStartProbe, PROCESS_START_PROBE_TIMEOUT_MS } from './process-start-snapshot.mjs';
 
 export const IDENTITY_ALIVE = 'alive';
 export const IDENTITY_DEAD = 'dead';
 export const IDENTITY_FOREIGN = 'foreign';
 export const IDENTITY_UNVERIFIED = 'unverified';
 export const PROCESS_START_TOLERANCE_MS = 1_000;
-export const PROCESS_START_PROBE_TIMEOUT_MS = 10_000;
 export const LEGACY_START_GRACE_MS = 30_000;
 
-const STORED_PROCESS_START = Symbol('stored process start');
 const signalZero = (pid) => process.kill(pid, 0);
-
-export function markStoredProcessStartProbe(probe) {
-  return Object.defineProperty(probe, STORED_PROCESS_START, { value: true });
-}
 
 function defaultCommandRunner(command, args) {
   return spawnSync(command, args, {
@@ -119,6 +117,10 @@ function readStartTime(pid, probe, options) {
   }
 }
 
+function startProbe(probe, options) {
+  return probe || (options.commandRunner === undefined ? readListedProcessStart : undefined);
+}
+
 function compareStartTimes(actualStart, recordedStart, laterOnly) {
   const difference = actualStart - recordedStart;
   if (Math.abs(difference) <= PROCESS_START_TOLERANCE_MS) return IDENTITY_ALIVE;
@@ -148,13 +150,14 @@ function finishedWorkerIdentity(status, actualStart) {
 
 // D22 requires OS identity evidence before an external closer can act on its recorded owner.
 export function ownerDeparture(options) {
-  const { pid, processStartedAt, kill = signalZero, probe } = options;
+  const { pid, processStartedAt, kill = signalZero } = options;
   if (!validPid(pid) || !Number.isFinite(processStartedAt) || processStartedAt <= 0) {
     return IDENTITY_UNVERIFIED;
   }
   const signal = signalIdentity(pid, kill, IDENTITY_UNVERIFIED);
   if (signal !== IDENTITY_ALIVE) return signal;
 
+  const probe = startProbe(options.probe, options);
   const actualStart = readStartTime(pid, probe, options);
   if (!Number.isFinite(actualStart)) return IDENTITY_UNVERIFIED;
   return compareStartTimes(actualStart, processStartedAt, probe?.[STORED_PROCESS_START] === true);
@@ -177,7 +180,7 @@ export function processIdentity(input = {}) {
   const signal = signalIdentity(pid, kill, finishedWorker ? IDENTITY_UNVERIFIED : IDENTITY_DEAD);
   if (signal !== IDENTITY_ALIVE) return signal;
 
-  const probe = options.probe || options.processStartProbe;
+  const probe = startProbe(options.probe || options.processStartProbe, options);
   const stored = probe?.[STORED_PROCESS_START] === true;
   const hasRecordedStart = Object.hasOwn(status, 'process_started_at');
   const startPending = hasRecordedStart && (status.process_started_at === null || status.process_started_at === '');
