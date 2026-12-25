@@ -1,10 +1,10 @@
 /** Samples start-time observations for a bounded set of process IDs in one OS call. */
 import { spawnSync } from 'node:child_process';
-import { PROCESS_START_PROBE_TIMEOUT_MS } from './process-identity.mjs';
+import { markStoredProcessStartProbe, PROCESS_START_PROBE_TIMEOUT_MS } from './process-identity.mjs';
 
 const PID_LIST_LIMIT = 20_000;
 const OUTPUT_LIMIT = 256 * 1024;
-const UNKNOWN = () => null;
+const UNKNOWN = markStoredProcessStartProbe(() => null);
 
 function boundedPids(pids) {
   const selected = new Set();
@@ -67,7 +67,7 @@ function observations(stdout, selected, parseTime) {
     const previous = times.get(pid);
     times.set(pid, times.has(pid) && previous?.stamp !== next?.stamp ? null : next);
   }
-  return (pid) => times.get(pid)?.time ?? null;
+  return markStoredProcessStartProbe((pid) => times.get(pid)?.time ?? null);
 }
 
 export function sampleProcessStarts(pids, { platform = process.platform, run = spawnSync } = {}) {

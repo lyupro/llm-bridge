@@ -18,7 +18,12 @@ export const PROCESS_START_TOLERANCE_MS = 1_000;
 export const PROCESS_START_PROBE_TIMEOUT_MS = 10_000;
 export const LEGACY_START_GRACE_MS = 30_000;
 
+const STORED_PROCESS_START = Symbol('stored process start');
 const signalZero = (pid) => process.kill(pid, 0);
+
+export function markStoredProcessStartProbe(probe) {
+  return Object.defineProperty(probe, STORED_PROCESS_START, { value: true });
+}
 
 function defaultCommandRunner(command, args) {
   return spawnSync(command, args, {
@@ -106,16 +111,21 @@ function signalIdentity(pid, kill, invalidSignalIdentity) {
 
 function readStartTime(pid, probe, options) {
   try {
-    return timestamp(probe ? probe(pid, options) : commandStartTime(pid, options.commandRunner));
+    const start = timestamp(probe ? probe(pid, options) : commandStartTime(pid, options.commandRunner));
+    if (probe?.[STORED_PROCESS_START] && (!Number.isFinite(start) || start <= 0)) return null;
+    return start;
   } catch {
     return null;
   }
 }
 
-function compareStartTimes(actualStart, recordedStart) {
-  return Math.abs(actualStart - recordedStart) <= PROCESS_START_TOLERANCE_MS
-    ? IDENTITY_ALIVE
-    : IDENTITY_FOREIGN;
+function compareStartTimes(actualStart, recordedStart, laterOnly) {
+  const difference = actualStart - recordedStart;
+  if (Math.abs(difference) <= PROCESS_START_TOLERANCE_MS) return IDENTITY_ALIVE;
+  // OW-149 (2026-12-24): an earlier stored start can belong to a prior holder of a PID
+  // that the recorded worker acquired after sampling. Only a later start proves reuse.
+  if (laterOnly && !(difference > PROCESS_START_TOLERANCE_MS)) return IDENTITY_UNVERIFIED;
+  return IDENTITY_FOREIGN;
 }
 
 function finishedWorkerIdentity(status, actualStart) {
@@ -126,10 +136,7 @@ function finishedWorkerIdentity(status, actualStart) {
   // start than performance.timeOrigin even for the same worker.
   const recordedStart = timestamp(status.process_started_at);
   if (Number.isFinite(recordedStart) && recordedStart > 0) {
-    const difference = actualStart - recordedStart;
-    if (difference > PROCESS_START_TOLERANCE_MS) return IDENTITY_FOREIGN;
-    if (difference >= -PROCESS_START_TOLERANCE_MS) return IDENTITY_ALIVE;
-    return IDENTITY_UNVERIFIED;
+    return compareStartTimes(actualStart, recordedStart, true);
   }
 
   // The worker still existed when it wrote finished_at, even on legacy records.
@@ -150,7 +157,7 @@ export function ownerDeparture(options) {
 
   const actualStart = readStartTime(pid, probe, options);
   if (!Number.isFinite(actualStart)) return IDENTITY_UNVERIFIED;
-  return compareStartTimes(actualStart, processStartedAt);
+  return compareStartTimes(actualStart, processStartedAt, probe?.[STORED_PROCESS_START] === true);
 }
 
 /**
@@ -170,22 +177,27 @@ export function processIdentity(input = {}) {
   const signal = signalIdentity(pid, kill, finishedWorker ? IDENTITY_UNVERIFIED : IDENTITY_DEAD);
   if (signal !== IDENTITY_ALIVE) return signal;
 
+  const probe = options.probe || options.processStartProbe;
+  const stored = probe?.[STORED_PROCESS_START] === true;
+  const hasRecordedStart = Object.hasOwn(status, 'process_started_at');
+  const startPending = hasRecordedStart && (status.process_started_at === null || status.process_started_at === '');
+  // OW-149 (2026-12-24): the launcher publishes the PID before the worker records its start.
+  // A listing taken before the handoff cannot use the launcher's started_at to rule out the worker.
+  if (stored && !finishedWorker && startPending) return IDENTITY_UNVERIFIED;
+
   const now = options.now ?? Date.now();
   if (!finishedWorker && !options.ignoreHeartbeat && heartbeatIsFreshForIdentity(options.runDir, now)) {
     return IDENTITY_ALIVE;
   }
 
-  const processStartedAt = readStartTime(pid, options.probe || options.processStartProbe, options);
+  const processStartedAt = readStartTime(pid, probe, options);
   if (finishedWorker) return finishedWorkerIdentity(status, processStartedAt);
   if (processStartedAt === null) return IDENTITY_UNVERIFIED;
 
-  const hasRecordedStart = Object.prototype.hasOwnProperty.call(status, 'process_started_at')
-    && status.process_started_at !== null
-    && status.process_started_at !== '';
-  if (hasRecordedStart) {
+  if (hasRecordedStart && !startPending) {
     const recordedStart = timestamp(status.process_started_at);
     if (recordedStart === null) return IDENTITY_UNVERIFIED;
-    return compareStartTimes(processStartedAt, recordedStart);
+    return compareStartTimes(processStartedAt, recordedStart, stored);
   }
 
   const startedAt = timestamp(status.started_at);

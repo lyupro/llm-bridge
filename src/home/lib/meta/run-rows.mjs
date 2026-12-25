@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { liveRuns, liveRunsAmong } from '../../hooks/live-runs.mjs';
 import { HEARTBEAT_STALE_MS, heartbeatAge } from '../heartbeat.mjs';
+import { markStoredProcessStartProbe } from '../process-identity.mjs';
 import { sampleProcessStarts } from '../process-start-snapshot.mjs';
 import { readPublishedSettlement } from '../runner/published-settlement.mjs';
 import { RUN_ID_FILE } from '../runner/run-id.mjs';
@@ -80,13 +81,13 @@ export function createPruneSnapshot(projectDirs) {
   }
   const startOf = sampleProcessStarts(candidates.values());
   const matches = (dir, record) => record !== null && isDeepStrictEqual(records.get(dir), record);
-  const probe = (pid, { runDir, status }) => {
+  const probe = markStoredProcessStartProbe((pid, { runDir, status }) => {
     if (candidates.get(runDir) !== pid || !isDeepStrictEqual(records.get(runDir)?.status.value, status)) {
       return null;
     }
     if (recentlyActive(runDir)) return null;
     return startOf(pid);
-  };
+  });
   return Object.freeze({
     matches,
     probe,
@@ -198,7 +199,9 @@ export function projectRunRows(projectDir, options = {}) {
     });
     const statusByDir = new Map(records.map(({ dir, record }) => [dir, record?.status.value ?? null]));
     const identityOptions = {
-      probe: (pid, evidence) => matchedDirs.has(evidence.runDir) ? snapshot.probe(pid, evidence) : null,
+      probe: markStoredProcessStartProbe(
+        (pid, evidence) => matchedDirs.has(evidence.runDir) ? snapshot.probe(pid, evidence) : null,
+      ),
     };
     const livePaths = liveRunPaths(() => liveRunsAmong(statusByDir.keys(), { statusByDir, identityOptions }));
     return records.map(({ name, dir, record }) => {

@@ -100,6 +100,27 @@ test('snapshot probe rejects a different folder, PID or status even for sampled 
   }, { differentFolder: null, differentPid: null, differentStatus: null });
 });
 
+test('snapshot recheck and project rows keep a running worker when the sample saw an earlier PID holder', (t) => {
+  const time = process.platform === 'win32' ? '2026-07-01T10:20:30.0000000Z' : 'Wed Jul 1 10:20:30 2026';
+  const kill = t.mock.method(process, 'kill', () => {});
+  const spawn = mockStartSampler(t, () => ({ status: 0, stdout: `42 ${time}\n` }));
+  const projectDir = makeProject();
+  const status = {
+    state: 'running', pid: 42, process_started_at: sampledStart + 60_000,
+    agent: 'codex', slug: 'worker', repo: projectDir,
+  };
+  const runDir = makeRun(projectDir, 'worker', status);
+  const snapshot = createPruneSnapshot([projectDir]);
+  assert.equal(snapshot.probe(42, { runDir, status }), sampledStart);
+
+  assert.deepEqual(snapshot.recheckRun(runDir), { keep: true });
+  const [row] = projectRunRows(projectDir, { pruneSnapshot: snapshot });
+  assert.equal(row.keep, true);
+  assert.equal(row.live, true);
+  assert.deepEqual(kill.mock.calls.map(({ arguments: args }) => args), [[42, 0], [42, 0], [42, 0]]);
+  assert.equal(spawn.mock.callCount(), 1);
+});
+
 test('snapshot keeps a deleted and replaced run at the same path with identical files', async (t) => {
   const spawn = mockGoneWorkers(t);
   const projectDir = makeProject();

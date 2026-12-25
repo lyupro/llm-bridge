@@ -132,6 +132,9 @@ test('a shared observation preserves recorded start tolerance and legacy grace p
     makeRun(root, 'alpha', `${RUN}_matching`, { ...status, process_started_at: '2026-07-01T10:20:31.000Z' }),
     makeRun(root, 'alpha', `${RUN}_legacy`, { ...status, started_at: '2026-07-01T10:20:00.000Z' }),
     makeRun(root, 'alpha', `${RUN}_unknown`, { ...status, pid: process.ppid, process_started_at: OLD }),
+    makeRun(root, 'alpha', `${RUN}_earlier_holder`, {
+      ...status, state: 'running', process_started_at: '2026-07-01T10:21:30.000Z',
+    }),
   ];
   const foreign = makeRun(root, 'alpha', `${RUN}_foreign`, { ...status, process_started_at: OLD });
 
