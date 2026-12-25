@@ -1,0 +1,54 @@
+#!/bin/sh
+# D64 checks pushed history and refuses writer-job tips from worktrees that lack the verifier.
+gate=scripts/release-check/writer-job/range-gate.mjs
+if [ -f "$gate" ]; then
+    exec node "$gate" "$@"
+fi
+
+refuse() {
+    printf '%s\n' "Writer-job push check refused. $1" >&2
+    exit 1
+}
+
+valid_oid() {
+    case "$1" in
+        ''|*[!0123456789abcdef]*) return 1 ;;
+    esac
+    [ "${#1}" -eq 40 ] || [ "${#1}" -eq 64 ]
+}
+
+while read -r local_ref local_oid remote_ref remote_oid extra ||
+    [ -n "$local_ref$local_oid$remote_ref$remote_oid$extra" ]; do
+    case "$remote_ref" in
+        refs/?*) ;;
+        *) refuse 'Malformed pre-push ref update.' ;;
+    esac
+    if [ -z "$local_ref" ] || [ -n "$extra" ] ||
+        ! valid_oid "$local_oid" || ! valid_oid "$remote_oid" ||
+        [ "${#local_oid}" -ne "${#remote_oid}" ]; then
+        refuse 'Malformed pre-push ref update.'
+    fi
+    case "$local_oid" in
+        *[!0]*) ;;
+        *)
+            case "$remote_oid" in
+                *[!0]*) continue ;;
+                *) refuse 'Malformed pre-push ref update.' ;;
+            esac ;;
+    esac
+
+    # D64's portable hook travels to branches without Node-side checks, so inspect the actual pushed tip.
+    kind=$(git --no-replace-objects --no-lazy-fetch cat-file -t "$local_oid^{}") ||
+        refuse "Cannot inspect pushed tip $local_oid."
+    case "$kind" in
+        commit|tree)
+            entry=$(git --no-replace-objects --no-lazy-fetch ls-tree --full-tree "$local_oid" -- src/home/lib/writer-job) ||
+                refuse "Cannot inspect pushed tip $local_oid."
+            if [ -n "$entry" ]; then
+                refuse 'Push from a worktree that has the writer-job check.'
+            fi ;;
+        blob) ;;
+        *) refuse "Cannot inspect pushed tip $local_oid." ;;
+    esac
+done
+exit 0
