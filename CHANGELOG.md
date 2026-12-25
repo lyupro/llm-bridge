@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-25
+
 ### Fixed
 
 - A finished run whose process ID now belongs to another program no longer refuses `continue:`, `retry:` or
