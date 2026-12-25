@@ -26,6 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `llm-bridge guidance workflow` gives the limits (OW-150).
 - One command reads process start times at most once for its own checks instead of starting PowerShell or `ps` for every
   recorded process ID (OW-149).
+- When Windows refuses the CIM process query, as inside the Codex sandbox, the same PowerShell reads start times through
+  `Get-Process` instead of leaving every process unverified (OW-149).
 - `llm-bridge --version` loads 48 files instead of 181 (OW-149).
 
 ## [0.10.3] - 2026-12-21

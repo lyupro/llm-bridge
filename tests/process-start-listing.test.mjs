@@ -181,7 +181,7 @@ test('injections keep their live comparison and leave the default slot unused', 
   });
 });
 
-test('the Windows command uses CIM alone and fits 5,000 maximum-width rows', (t) => {
+test('one Windows command tries projected CIM before Get-Process and fits 5,000 maximum-width rows', (t) => {
   const first = 2_000_000_000;
   const stamp = '2026-07-01T10:20:30.0000000Z';
   const stdout = Array.from({ length: 5_000 }, (_, i) => `${first + i} ${stamp}\r\n`).join('');
@@ -192,14 +192,31 @@ test('the Windows command uses CIM alone and fits 5,000 maximum-width rows', (t)
   assert.equal(command, 'powershell.exe');
   assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
   assert.equal(args[3].match(/Get-CimInstance Win32_Process/g).length, 1);
-  assert.doesNotMatch(args[3], /Get-Process|-Filter/);
-  assert.match(args[3], /ToUniversalTime\(\).*InvariantCulture/);
+  assert.equal(args[3].match(/Get-Process -ErrorAction Stop/g).length, 1);
+  assert.match(args[3], /Get-CimInstance Win32_Process -Property ProcessId,CreationDate -ErrorAction Stop[\s\S]+Get-Process/);
+  assert.doesNotMatch(args[3], /-Filter/);
+  assert.match(args[3], /ToUniversalTime\(\)/);
+  assert.match(args[3], /ToString\('o', \[Globalization\.CultureInfo\]::InvariantCulture\)/);
   assert.equal(options.shell, false);
   assert.equal(options.timeout, 10_000);
   assert.equal(options.maxBuffer, 256 * 1024);
   assert.equal(Buffer.byteLength(stdout), 205_000);
   assert.equal(read(first), recordedStart);
   assert.equal(read(first + 4_999), recordedStart);
+});
+
+test('the Windows parser rejects a conflicting stamp, invalid PID or output at the cap', () => {
+  const first = '42 2026-07-01T10:20:30.0000000Z\r\n';
+  for (const stdout of [
+    first + '42 2026-07-01T10:20:30.0000001Z\r\n',
+    first + '2147483648 2026-07-01T10:20:30.0000000Z\r\n',
+    first.padEnd(256 * 1024, '\n'),
+  ]) {
+    const read = sampleProcessStartListing({ platform: 'win32', run: () => ({ status: 0, stdout }) });
+    assert.equal(read(42), null);
+  }
+  const read = sampleProcessStartListing({ platform: 'win32', run: () => ({ status: 0, stdout: first.repeat(2) }) });
+  assert.equal(read(42), recordedStart);
 });
 
 test('the POSIX command selects the whole table in a fixed locale and zone', (t) => {
