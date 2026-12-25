@@ -8,6 +8,7 @@ import { resolveSandboxSetupRoot } from '../brand-home.mjs';
 import { createSandboxSetupRootWriter } from '../home-write.mjs';
 import { acquireKernelLock, kernelLockAddress, kernelLockStrategy } from '../kernel-lock.mjs';
 import { sandboxProbeInterrupted, sandboxProbeReusable } from './sandbox-probe-evidence.mjs';
+import { startupMark } from './startup-record.mjs';
 import { sandboxSetupFingerprint, sandboxSetupIdentity, sandboxSetupKey } from './sandbox-setup-identity.mjs';
 import {
   SANDBOX_SETUP_COOLDOWN_MS, SANDBOX_SETUP_MAX_BYTES,
@@ -91,14 +92,20 @@ async function transact({
   if (!forceLive && launchExpired(deadline)) return contended(0);
 
   const recordRoot = path.resolve(root === undefined ? resolveSandboxSetupRoot() : root);
+  const address = sandboxSetupLockAddress(recordRoot, setupKey, platform);
+  const holder = { pid: process.pid };
+  const setup = !forceLive && { started: startupMark(() => deadline.elapsed()), limitMs: waitMs, key: setupKey };
   const lock = await acquireKernelLock({
-    address: sandboxSetupLockAddress(recordRoot, setupKey, platform),
-    holder: { pid: process.pid }, waitMs, retryMs: 25, maxRetryMs: 500,
+    address, holder, waitMs, retryMs: 25, maxRetryMs: 500,
     queryHolder: false, label: 'sandbox setup lock',
     ...(!forceLive && { pauseMs, onWaiting }),
   });
   if (!lock.held) return forceLive ? { state: 'contended' } : contended(lock.waitedMs);
   try {
+    if (setup) {
+      setup.acquired = startupMark(() => deadline.elapsed());
+      setup.acquiredAt = holder.acquiredAt;
+    }
     if (!forceLive && launchExpired(deadline)) return contended(lock.waitedMs);
     const file = path.join(recordRoot, `${setupKey}.json`);
     const read = () => readSandboxSetupRecord(file, setupKey);
@@ -143,21 +150,23 @@ async function transact({
 
     if (decision.action === 'hit') {
       const { observation } = decision;
-      const { value } = await admit({ source: 'record', observation });
+      const { value } = await admit({ source: 'record', observation }, setup);
       return { state: 'hit', value, observation };
     }
 
     return await checkPending({ setupKey, modeKey, codexHome, now, token, fingerprint, retained: decision.retained }, {
-      check, admit, forceLive, read, write,
+      check, admit, forceLive, read, write, setup,
     });
   } finally {
     await lock.release();
+    // Admission has the acquisition marks already. This mark is readable after the transaction ends.
+    if (setup) setup.released = startupMark(() => deadline.elapsed());
   }
 }
 
 async function checkPending({
   setupKey, modeKey, codexHome, now, token, fingerprint, retained,
-}, { check, admit, forceLive, read, write }) {
+}, { check, admit, forceLive, read, write, setup }) {
   function finish(build, publication) {
     try {
       const record = build();
@@ -206,7 +215,7 @@ async function checkPending({
   let runFolder;
   if (!forceLive) {
     try {
-      ({ runFolder, value } = await admit({ source: 'live', result }));
+      ({ runFolder, value } = await admit({ source: 'live', result }, setup));
     } catch (error) {
       // An ordinary admission refusal must not look like a check killed in progress.
       finish(ready);

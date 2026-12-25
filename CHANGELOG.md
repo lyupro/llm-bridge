@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `llm-bridge doctor` waits up to 55 seconds for a sandbox check in another window instead of five, and a sandbox check
   starts no process that would not fit into the time left (OW-150).
 
+### Added
+
+- `status.json` records in `startup` how long a launch waited for the order claim, the sandbox check of another window and its own
+  check (OW-150).
+
 ### Changed
 
 - The rules core tells the orchestrator to send the first useful bridge order before its own work.

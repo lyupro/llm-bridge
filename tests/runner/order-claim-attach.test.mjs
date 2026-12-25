@@ -129,7 +129,7 @@ test('launcher holds the claim from before abandonment until worker registration
     'const availability = await codexAvailabilityRefusal(',
     'await admitThroughSandboxSetup(',
     'check: () => probeSandbox(',
-    'async admit(sandboxProbe, source) {',
+    'async admit(sandboxProbe, source,',
     'const preflightError = preflightRefusal(',
     'retention = cleanupRetention(',
     'if (claim.unsupported) {',

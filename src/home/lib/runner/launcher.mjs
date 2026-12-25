@@ -53,6 +53,7 @@ import { probeSandbox, sandboxRefusal } from './sandbox-probe.mjs';
 import { admitThroughSandboxSetup } from './sandbox-admission.mjs';
 import { sandboxProbeForStatus } from './sandbox-probe-source.mjs';
 import { acquireOrderClaim, orderClaimBusyText, unclaimedRaceRefusal } from './order-claim.mjs';
+import { collectStartup, finishStartup, startupMark } from './startup-record.mjs';
 import { startStartupDeadline } from './startup-timing.mjs';
 import {
   codexAvailabilityRefusal, preflightRefusal, resolveRunPhase, taskPreflight,
@@ -102,7 +103,9 @@ export async function launcher(argv = process.argv.slice(2)) {
   const projectRunsRoot = resolveProjectRunsDir(resolution.root, repoRoot).dir;
   // Plan_60 D4c, 2026-09-24: two launchers of one order both billed. The claim comes before the sweep, or a
   // contender could close a run whose worker is admitting itself and start a second paid one.
+  const claimStarted = startupMark(() => deadline.elapsed());
   const claim = await acquireOrderClaim({ projectRunsRoot, orderId: opts.orderId, role: 'launcher', deadline });
+  const claimAcquired = startupMark(() => deadline.elapsed());
   if (claim.busy) die(orderClaimBusyText(opts.orderId, claim.holder), { action: 'run-in-progress', exit: EXIT.FAIL });
   try {
     // Dead unmarked runs get an explicit state before the branch and pass checks. One order
@@ -130,7 +133,9 @@ export async function launcher(argv = process.argv.slice(2)) {
     if (!continuationGrant && !retryOf && !resumedFrom) refuseScope(validateNewScope(repoRoot, opts.scopeNewPatterns));
     // Plan_60 D2: a signed-out Codex answers UNAVAILABLE (exit 5) before the paid sandbox probe;
     // a PATH miss, after one retry, is the free readiness-unconfirmed refusal (exit 1, Plan_78 D5).
+    const availabilityStarted = startupMark(() => deadline.elapsed());
     const availability = await codexAvailabilityRefusal();
+    const availabilityChecked = startupMark(() => deadline.elapsed());
     if (availability.unavailable) { process.stdout.write(`${withActionRow(availability.text, 'unavailable')}\n`); return EXIT.UNAVAILABLE; }
     if (!availability.available) die(availability.text, { action: availability.action, exit: EXIT.FAIL });
     const { codex } = availability;
@@ -139,10 +144,13 @@ export async function launcher(argv = process.argv.slice(2)) {
     // Review 2026-09-17: probe before the busy check so it sees writers that registered while the slow
     // probe waited; the dead refusal stays before retention to preserve old run artifacts.
     // OW-134: take the order claim first, then the setup lock, so admission has one lock order.
+    let startup = {};
+    let setupMarks;
     const { refusal, value, warning } = await admitThroughSandboxSetup({
       agent: opts.agent, codex, deadline,
       check: () => probeSandbox({ agent: opts.agent, repo: repoRoot, codex, deadline }),
-      async admit(sandboxProbe, source) {
+      async admit(sandboxProbe, source, { check, setup } = {}) {
+        const remaining = startupMark(() => deadline.remaining());
         if (sandboxProbe.outcome === 'dead') die(sandboxRefusal(sandboxProbe), { action: 'sandbox-dead', exit: EXIT.USAGE });
         // Everything that can refuse without touching the tree is asked here, after the probe so the
         // busy check sees writers that registered while it waited, and before makeRunDir below: on
@@ -185,6 +193,12 @@ export async function launcher(argv = process.argv.slice(2)) {
         // `pid` is the launcher's only until the worker exists, and the worker's from then on:
         // activeRun(), markAbandoned() and the reply guard all read `pid` as "the process whose
         // death means this unmarked run is abandoned", and after the spawn that process is the worker.
+        setupMarks = setup;
+        startup = startupMark(() => collectStartup({
+          deadline, remaining, check, setup,
+          claim: claim.claimed ? { started: claimStarted, acquired: claimAcquired } : undefined,
+          availability: { started: availabilityStarted, checked: availabilityChecked },
+        })) ?? {};
         const { runId } = await registerAttempt({
           marking, runDir, repoRoot, status: {
             state: 'running',
@@ -213,6 +227,7 @@ export async function launcher(argv = process.argv.slice(2)) {
             ...(resumedFrom ? { resumed_from: resumedFrom } : {}),
             ...(retention ? { retention } : {}),
             sandbox_probe: sandboxProbeForStatus(sandboxProbe, source),
+            startup,
           },
           registration: {
             orderId: opts.orderId, phase: opts.phase, agent: opts.agent,
@@ -339,7 +354,10 @@ export async function launcher(argv = process.argv.slice(2)) {
     if (!started) return EXIT.FAIL;
     releaseAttempt(runDir);
     worker.unref();
-    writeStatus(runDir, { pid: worker.pid, runner_pid: worker.pid, process_started_at: null });
+    const completedStartup = startupMark(() => finishStartup(startup, deadline, setupMarks));
+    writeStatus(runDir, { pid: worker.pid, runner_pid: worker.pid, process_started_at: null,
+      ...(completedStartup && { startup: completedStartup }),
+    });
 
     console.log(startedLine({
       agent: opts.agent, slug: opts.slug, orderId: opts.orderId, workerPid: worker.pid,

@@ -52,12 +52,20 @@ test('a second launcher waits six seconds for the first check to be published', 
     await delay(6_000);
     holder.child.send('proceed');
     const [firstResult, secondResult] = await Promise.all([holder.done, waiter.done]);
-    assertStarted(tree, firstResult);
+    const first = assertStarted(tree, firstResult).status.startup;
     assert.equal(secondResult.status, 0, secondResult.stderr);
-    assertStarted(second, { ...secondResult, stderr: '' }, 'record');
+    const waiting = assertStarted(second, { ...secondResult, stderr: '' }, 'record').status.startup;
     assert.equal(secondResult.stderr,
       'Waited at least 5 seconds for the sandbox setup lock (limit 90 seconds). No run exists yet.\n');
     assert.deepEqual(takeCalls(tree), [...READY, ...ALIVE, ...READY]);
+    assert.ok(waiting.setup_lock_wait_ms >= 6_000, JSON.stringify(waiting));
+    assert.equal(waiting.setup_lock_limit_ms, 90_000);
+    assert.equal(Object.hasOwn(waiting, 'live_check_ms'), false);
+    assert.ok(Date.parse(waiting.setup_lock_acquired_at) > Date.parse(first.setup_lock_acquired_at));
+    assert.equal(first.setup_key, path.basename(tree.record).slice(0, 12));
+    assert.equal(waiting.setup_key, first.setup_key);
+    assert.ok(first.setup_lock_hold_ms >= 6_000, JSON.stringify(first));
+    assert.ok(waiting.total_ms >= waiting.setup_lock_wait_ms);
   });
 });
 

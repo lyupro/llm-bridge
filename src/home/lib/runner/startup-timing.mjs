@@ -36,6 +36,7 @@ export function startStartupDeadline({ inheritedMs, clock = () => performance.no
   const startedAt = clock();
   const elapsed = () => clock() - startedAt;
   return {
+    budgetMs,
     remaining: () => Math.max(0, budgetMs - elapsed()),
     elapsed,
   };
