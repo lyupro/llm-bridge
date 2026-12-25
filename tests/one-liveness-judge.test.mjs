@@ -15,6 +15,13 @@ const JUDGES = new Map([
   ['cli/lifecycle-lock.mjs', 'Judge lifecycle lock holders through their own holder record (Plan_65 A14).'],
 ]);
 const DEFINITION = 'src/home/lib/process-identity.mjs';
+const SNAPSHOT = 'src/home/lib/process-start-snapshot.mjs';
+const LISTING_SLOT = 'src/home/lib/process-start-listing.mjs';
+const START_READERS = ['prepareProcessStartSample', 'sampleProcessStarts', 'sampleProcessStartListing'];
+const OTHER_POWERSHELL = new Map([
+  ['src/home/lib/meta/write-refusal-acl.mjs', 'Measures ACLs along the refused write path.'],
+  ['src/home/lib/runner/sandbox-utf8-witness.mjs', 'Checks UTF-8 output inside the Codex sandbox.'],
+]);
 const IDENTITY_APIS = ['processIdentity', 'probeProcessStart', 'ownerDeparture'];
 const PID_POLLERS = new Map([
   // Attach polls a pid only after judging the recorded worker's identity before the loop.
@@ -39,6 +46,7 @@ function tokensWithoutComments(source) {
 
 const unquote = (token) => /^["'`]/.test(token || '') ? token.slice(1, -1) : token;
 const identityModule = (token) => /(?:^|\/)process-identity\.mjs(?:[?#].*)?$/.test(unquote(token) || '');
+const snapshotModule = (token) => /(?:^|\/)process-start-snapshot\.mjs(?:[?#].*)?$/.test(unquote(token) || '');
 
 function forbiddenImport(file, tokens) {
   if (file === DEFINITION) return false;
@@ -52,19 +60,21 @@ function forbiddenImport(file, tokens) {
     // Whole-module imports expose both identity probes and signal-0 polling, bypassing either
     // the single judge or the poller allowlist. Keep those boundaries explicit with named imports.
     if (!exporting && tokens[index + 1] === '(') {
-      if (identityModule(tokens[index + 2])) return true;
+      if (identityModule(tokens[index + 2]) || snapshotModule(tokens[index + 2])) return true;
       continue;
     }
     let end = index + 1;
     while (end < tokens.length && !['from', ';', 'import', 'export'].includes(tokens[end])) end += 1;
     if (tokens[end] !== 'from') continue;
     if (identityModule(tokens[end + 1]) && (exporting || tokens.slice(index + 1, end).includes('*'))) return true;
+    if (snapshotModule(tokens[end + 1]) && tokens.slice(index + 1, end).includes('*')) return true;
     for (let at = index + 1; at < end; at += 1) {
       // Inspect imported names, not their local aliases, including multiline import lists.
       if (at !== index + 1 && !['{', ','].includes(tokens[at - 1])) continue;
       const name = unquote(tokens[at]);
       if (IDENTITY_APIS.includes(name) && !JUDGES.has(file)) return true;
       if (name === 'processAlive' && !PID_POLLERS.has(file)) return true;
+      if (START_READERS.includes(name) && (file !== LISTING_SLOT || exporting)) return true;
     }
   }
   return false;
@@ -93,16 +103,27 @@ function pidFirstWrapper(tokens) {
   return false;
 }
 
+function independentProcessQuery(file, tokens) {
+  if (file === DEFINITION || file === SNAPSHOT || !/^(?:src\/home|cli)\//.test(file)) return false;
+  // OW-149 D2 owns the OS query, regardless of the child-process API or local wrapper name.
+  // Inspect argv and script strings, including pieces of scripts assembled at runtime.
+  const literals = tokens.filter((token) => /^['"`]/.test(token)).map(unquote);
+  return literals.some((text) =>
+    /\b(?:Get-Process|Win32_Process|MSFT_Process|GetProcesses(?:ByName)?|GetProcessById|GetProcessTimes|tasklist|pgrep|pstree)\b/i.test(text)
+      || /(?:^|[\\/])ps(?:\.exe)?(?:$|\s+-)/i.test(text)
+      || /\b(?:lstart|etimes)=|\/proc\/(?:\d+|\$\{[^}]+\}|self)?(?:\/|$)/i.test(text));
+}
+
 function offenders(files) {
   return files.filter(({ file, source }) => {
     const tokens = tokensWithoutComments(source);
-    return forbiddenImport(file, tokens) || pidFirstWrapper(tokens);
+    return forbiddenImport(file, tokens) || pidFirstWrapper(tokens) || independentProcessQuery(file, tokens);
   }).map(({ file }) => file).sort();
 }
 
 function assertOneJudge(files) {
   const found = offenders(files);
-  assert.deepEqual(found, [], `Record liveness must use its owner judge: ${[...JUDGES.keys()].join(' or ')}; only approved exit pollers may import processAlive. Offenders: ${found.join(', ')}`);
+  assert.deepEqual(found, [], `Record liveness must use its owner judge: ${[...JUDGES.keys()].join(' or ')}; only approved exit pollers may import processAlive. OS process queries belong in ${DEFINITION} or ${SNAPSHOT}. Offenders: ${found.join(', ')}`);
 }
 
 const sources = ['src', 'cli'].flatMap((directory) => sourceFiles(path.join(root, directory)))
@@ -113,10 +134,32 @@ const sources = ['src', 'cli'].flatMap((directory) => sourceFiles(path.join(root
 
 test('src and cli use one liveness judge and only approved pid pollers', () => {
   for (const directory of ['src', 'cli']) assert.ok(sources.some(({ file }) => file.startsWith(`${directory}/`)));
-  for (const file of [...JUDGES.keys(), DEFINITION, ...PID_POLLERS.keys()]) {
+  for (const file of [...JUDGES.keys(), DEFINITION, SNAPSHOT, LISTING_SLOT, ...PID_POLLERS.keys()]) {
     assert.ok(sources.some((source) => source.file === file), `${file} must exist`);
   }
   assertOneJudge(sources);
+});
+
+test('only the slot can dispatch snapshot readers and only the owners can query the OS directly', () => {
+  const probes = [
+    "import { spawnSync as launch } from 'node:child_process';\nfunction records() { return launch('pwsh', ['-Command', 'Get-Process']); }",
+    "const inspect = () => command('powershell.exe', ['-Command', 'Get-CimInstance Win32_Process']);",
+    "const inspect = () => command('/bin/ps', ['-p', '123', '-o', 'lstart=']);",
+    "import { sampleProcessStartListing as records } from './process-start-snapshot.mjs';",
+    "export { sampleProcessStarts as records } from './process-start-snapshot.mjs';",
+    "const snapshot = await import('./process-start-snapshot.mjs');",
+    "import * as snapshot from './process-start-snapshot.mjs';",
+  ];
+  for (const file of ['cli/new-reader.mjs', 'src/home/lib/new-reader.mjs', ...OTHER_POWERSHELL.keys()]) {
+    for (const source of probes) {
+      assert.deepEqual(offenders([{ file, source }]), [file], `${file}: ${source}`);
+    }
+  }
+  for (const [file, reason] of OTHER_POWERSHELL) {
+    const witness = sources.find((source) => source.file === file);
+    assert.match(witness?.source ?? '', /['"]powershell\.exe['"]/i, reason);
+    assert.deepEqual(offenders([witness]), [], reason);
+  }
 });
 
 test('the guard rejects planted identity imports outside the judge', () => {
