@@ -9,6 +9,7 @@ import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { readRunAttemptId, RUN_ID_SOURCE } from '../meta/run-attempt-id.mjs';
 import { runnerCrashNoteLines } from '../meta/runner-crash-note.mjs';
 import { processAlive } from '../process-identity.mjs';
+import { readTargetedProcessStarts, sealProcessStartListing } from '../process-start-listing.mjs';
 import { chainRuns, exitCodeFor, writeFailure, noRecountLine, renderCapacitySilenceReply } from '../write-meta.mjs';
 import { readyGrantLines, sameRun } from './continuation.mjs';
 import { inspectAttachTarget, readJsonFile } from './attach-target.mjs';
@@ -21,6 +22,7 @@ import { reportUnavailableRow, withReportEvidence } from '../meta/report-reply.m
 import { orderDiagnosticMessage } from '../order-diagnostics.mjs';
 import { savedAdviseReply } from './saved-advise-reply.mjs';
 import { answerMarkedAttempt, hasPendingSettlementRepair, isMarkedAttempt } from './attach-marked.mjs';
+import { answerReplyWaitExpiry, createReplyWaitProgress } from './reply-wait-progress.mjs';
 import { RECORDED_STATUS } from './recorded-statuses.mjs';
 import {
   attachLine, savedReplyNotice, liveAttachNotice, pendingNotice, noRunNotice, continuedLine, continuationNotice,
@@ -32,7 +34,9 @@ export { readJsonFile };
 // wait here leaves the launcher free to return before a caller's time ceiling kills it.
 const POLL_MS = 500;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const waitForNextPoll = () => sleep(POLL_MS);
 const WORKER_DEATH_REASON = 'run worker process died without recording a verdict';
+const REPLY_WAIT_EXPIRED = Symbol('reply-wait-expired');
 
 function workerDeathExtraLines(runDir) {
   return [
@@ -64,30 +68,44 @@ function recordedRunId(runDir) {
 }
 
 /**
- * Blocks until the worker's reply exists, or until the worker is provably gone without one.
+ * The caller judges the worker and seals the listing before releasing its claim.
  *
  * Identity is settled once, before the loop: a recycled pid would otherwise keep this call waiting
  * for a reply nobody is going to write, and asking again every 500 ms would spawn the start-time
  * probe for the whole length of a 20-minute run. Inside the loop the question is only whether the
  * number is still busy, which signal 0 answers for free.
  */
-export async function waitForReply(runDir, workerPid, status) {
+async function waitForReply(runDir, workerPid, poll, waitForPoll) {
   const replyPath = path.join(runDir, 'reply.txt');
-  if (!workerMayBeAlive({ runDir, status })) {
-    return fs.existsSync(replyPath) ? fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '') : null;
-  }
   let pollsSinceDeath = 0;
   for (;;) {
-    if (fs.existsSync(replyPath)) return fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
+    const { hasReply, expired } = poll();
+    if (hasReply) {
+      try {
+        return fs.readFileSync(replyPath, 'utf8').replace(/\s+$/, '');
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+    }
     // A dead worker will never write it. Two extra polls before believing that: the pid is
     // released around the same moment as the last write, and the order is not guaranteed.
-    if (processAlive(workerPid)) {
+    if (processAlive(workerPid, signalUntilProvenGone)) {
+      if (expired) return REPLY_WAIT_EXPIRED;
       pollsSinceDeath = 0;
     } else {
       pollsSinceDeath += 1;
       if (pollsSinceDeath > 2) return null;
     }
-    await sleep(POLL_MS);
+    await waitForPoll();
+  }
+}
+
+function signalUntilProvenGone(pid, signal) {
+  try {
+    process.kill(pid, signal);
+  } catch (error) {
+    // OW-149: an ambiguous signal result cannot authorize a worker-death verdict.
+    if (error?.code === 'ESRCH') throw error;
   }
 }
 
@@ -137,7 +155,7 @@ function inspectRepeatTarget(input) {
 /** Attach to the run this order already has, returning null when this call must start one. */
 export async function attach({
   runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait, beforeWait,
-  closer,
+  closer, now, waitForPoll = waitForNextPoll,
 } = {}) {
   const target = inspectRepeatTarget({
     runsRoot, repo, agent, slug, taskHash, orderId, chain, decisions, grantRun, retryRun, resumeRun, isContinue, noWait,
@@ -155,6 +173,7 @@ export async function attach({
 
   const { entry, started } = target;
   let releasedBeforeWait = false;
+  let sealedIdentityOptions;
   const announcedRunIds = new Map();
   return answerRun(entry, true);
 
@@ -184,6 +203,9 @@ export async function attach({
 
   async function startWaiting(entry, runDir) {
     if (!releasedBeforeWait) {
+      // OW-149 D2 seals even an unused slot before the order claim can be released.
+      sealProcessStartListing();
+      sealedIdentityOptions = { probe: readTargetedProcessStarts([]) };
       releasedBeforeWait = true;
       await beforeWait?.();
     }
@@ -205,7 +227,9 @@ export async function attach({
       return answerDeath(entry, runDir, followSuccessor);
     }
     // A successor or marked anchor can already be dead when we attach to it.
-    if ((!followSuccessor || isMarkedAttempt(runDir)) && !workerMayBeAlive({ runDir, status: entry.status })) {
+    if ((!followSuccessor || target.state !== 'live') && !workerMayBeAlive({
+      runDir, status: entry.status, ...sealedIdentityOptions,
+    })) {
       return answerDeath(entry, runDir, followSuccessor);
     }
     // On 2026-08-13 a killed waiting call became an invented FAIL over a run already finished OK.
@@ -214,10 +238,12 @@ export async function attach({
       announcePending(runDir, entry.status.started_at);
       return EXIT.PENDING;
     }
+    const poll = createReplyWaitProgress(runDir, { marked: isMarkedAttempt(runDir), now });
     await startWaiting(entry, runDir);
-    const replyText = await waitForReply(runDir, entry.status.pid, entry.status);
+    const replyText = await waitForReply(runDir, entry.status.pid, poll, waitForPoll);
+    if (replyText === REPLY_WAIT_EXPIRED) return answerReplyWaitExpiry(runDir);
     if (hasPendingSettlementRepair(runDir)) {
-      return answerExternalClose(entry, runDir, followSuccessor);
+      return answerExternalClose(entry, runDir, followSuccessor, poll);
     }
     if (replyText !== null) {
       return afterReply(entry, followSuccessor, false, replyText);
@@ -225,14 +251,15 @@ export async function attach({
     return answerDeath(entry, runDir, followSuccessor);
   }
 
-  function answerExternalClose(entry, runDir, followSuccessor) {
+  function answerExternalClose(entry, runDir, followSuccessor, poll) {
     return answerMarkedAttempt(runDir, {
       agent: entry.status.agent, reason: WORKER_DEATH_REASON,
       action: 'fail-no-result', extraLines: workerDeathExtraLines(runDir), noWait,
-      closer,
+      closer, poll, now,
+      getSealedIdentityOptions: () => sealedIdentityOptions,
       announcePending: () => announcePending(runDir, entry.status.started_at),
       startWaiting: () => startWaiting(entry, runDir),
-      waitForPoll: () => sleep(POLL_MS),
+      waitForPoll,
       answerReply: (reply) => afterReply(entry, followSuccessor, false, reply),
       answerRecordedDeath: () => {
         const meta = readJsonFile(path.join(runDir, 'meta.json'));

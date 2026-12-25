@@ -94,6 +94,49 @@ test('a live child with noWait is pending under the child directory without rele
   assert.equal(lines.length, 7);
 });
 
+test('an automatic continuation starts a fresh inactivity deadline under the same seal', async (t) => {
+  const f = setup(t, {
+    parent: { state: 'running' }, parentFiles: {},
+    child: { state: 'running' }, childFiles: {},
+  });
+  // The slot belongs to a command. Restore the test runner's copy after this invocation.
+  const slot = process[Symbol.for('llm-bridge.process-start-listing')];
+  const original = { ...slot };
+  Object.assign(slot, { phase: 'unused', read: null });
+  t.after(() => Object.assign(slot, original));
+  fs.writeFileSync(path.join(f.parentDir, 'heartbeat'), 'first heartbeat\n', 'utf8');
+  const childBefore = snapshot(f.childDir);
+  const unexpectedRead = t.mock.fn(() => null);
+  let time = 0;
+  let polls = 0;
+  const beforeWait = t.mock.fn(() => {
+    assert.equal(slot.phase, 'sealed');
+    slot.read = unexpectedRead;
+  });
+  const { code, lines } = await attaching(order(f.runsRoot, f.repo, {
+    agent: 'codex-advisor', beforeWait, now: () => time,
+    waitForPoll: () => {
+      assert.ok(++polls <= 4, 'continuation exceeded its expected number of polls');
+      if (time === 0) {
+        time = 299_000;
+        fs.writeFileSync(path.join(f.parentDir, 'meta.json'), '{"status":"FAIL"}\n', 'utf8');
+        fs.writeFileSync(path.join(f.parentDir, 'reply.txt'), `${PARENT_REPLY}\n`, 'utf8');
+      } else {
+        time += 100_000;
+      }
+    },
+  }));
+  assert.equal(code, EXIT.FAIL);
+  assert.equal(time, 599_000);
+  assert.ok(lines.includes(PARENT_REPLY));
+  assert.ok(lines.includes(TRANSITION));
+  assert.match(lines.at(-1), /no sign of life for five minutes/);
+  assert.ok(lines.at(-1).endsWith(`Log: llm-bridge read ${f.childDir}`));
+  assert.equal(beforeWait.mock.callCount(), 1);
+  assert.equal(unexpectedRead.mock.callCount(), 0);
+  assert.deepEqual(snapshot(f.childDir), childBefore);
+});
+
 test('a live child releases the claim once before waiting and returns its later verdict', async (t) => {
   const f = setup(t, { childFiles: {} });
   let releases = 0;

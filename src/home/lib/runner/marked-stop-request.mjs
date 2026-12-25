@@ -32,22 +32,23 @@ function ownerDeparted(runDir, runId, identityOptions) {
 export async function waitForMarkedStop(runDir, request, {
   inspect, settle, identityOptions, onRequested,
   waitMs = STOP_WAIT_MS, pollMs = STOP_POLL_MS,
+  monotonicNow = () => performance.now(), waitForPoll = sleep,
 }) {
   onRequested(`Stop requested for run ${runDir} (request ${request.requestId}).`);
-  const deadline = performance.now() + waitMs;
+  const deadline = monotonicNow() + waitMs;
   for (;;) {
     const { answer, pending, error } = inspect();
     if (answer) return answer;
-    const departed = !error && !pending && performance.now() < deadline &&
+    const departed = !error && !pending && monotonicNow() < deadline &&
       ownerDeparted(runDir, request.runId, identityOptions);
     if (pending || departed) {
       const settled = await settle();
       if (settled) return settled;
     }
 
-    const remaining = deadline - performance.now();
+    const remaining = deadline - monotonicNow();
     if (remaining <= 0) break;
-    await sleep(Math.min(pollMs, remaining));
+    await waitForPoll(Math.min(pollMs, remaining));
   }
   return {
     exitCode: 1,

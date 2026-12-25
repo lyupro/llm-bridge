@@ -4,6 +4,7 @@ import { readJson } from '../meta/paths.mjs';
 import { recoverySuccessor } from '../meta/recovery-successor.mjs';
 import { INTENT_PROOF_KIND, readSettlementIntent } from '../meta/run-settlement-intent.mjs';
 import { abandonedReason } from '../meta/run-state.mjs';
+import { readTargetedProcessStarts, sealProcessStartListing } from '../process-start-listing.mjs';
 import { tryAttemptGate } from './attempt-gate.mjs';
 import { settleMarkedAttemptUnderGate } from './external-close.mjs';
 import { git, worktreeSnapshot } from './git-state.mjs';
@@ -70,6 +71,8 @@ function inspectStop(runDir, runId, waiting) {
       (waiting || saved.value.proof.kind === INTENT_PROOF_KIND.owner_stop_observed)) {
     return { answer: closedStopResult(runDir, saved.value.proof, true) };
   }
+  // OW-149 D5: a poll without a verdict reads only the named attempt. A verdict ends the wait, and its
+  // answer names a running continuation once, so stop never reads as if that work had ended too.
   return { status, answer: !waiting || hasVerdict ? existingStopResult(runDir, status, meta) : undefined };
 }
 
@@ -127,7 +130,7 @@ async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now,
 
     const settlement = await settleUnderGate(runDir, gate, {
       agent: status?.agent,
-      reason: abandonedReason(runDir, treeOf(status?.repo), status?.repo),
+      reason: () => abandonedReason(runDir, waiting ? undefined : treeOf(status?.repo), status?.repo),
       action: 'fail-no-result',
       extraLines: [],
       identityOptions,
@@ -151,7 +154,7 @@ async function stopUnderGate(runDir, runId, { gateOptions, identityOptions, now,
 
 export async function stopMarkedAttempt(runDir, {
   gateOptions, identityOptions, now = () => new Date(), waitMs, pollMs, onRequested = console.log,
-  settleUnderGate = settleMarkedAttemptUnderGate,
+  settleUnderGate = settleMarkedAttemptUnderGate, monotonicNow, waitForPoll,
 } = {}) {
   let runId;
   try {
@@ -168,9 +171,15 @@ export async function stopMarkedAttempt(runDir, {
   const { answer, request } = await stopUnderGate(runDir, runId, closeOptions, false, existing.repairKind);
   if (answer) return answer;
 
+  // OW-149 D5 seals even an unused slot. A caller's live probe is only for the pre-wait check.
+  sealProcessStartListing();
+  const waitOptions = {
+    ...closeOptions,
+    identityOptions: { kill: identityOptions?.kill, probe: readTargetedProcessStarts([]) },
+  };
   return waitForMarkedStop(runDir, request, {
-    identityOptions, onRequested, waitMs, pollMs,
+    identityOptions: waitOptions.identityOptions, onRequested, waitMs, pollMs, monotonicNow, waitForPoll,
     inspect: () => inspectStop(runDir, runId, true),
-    settle: async () => (await stopUnderGate(runDir, runId, closeOptions, true)).answer,
+    settle: async () => (await stopUnderGate(runDir, runId, waitOptions, true)).answer,
   });
 }

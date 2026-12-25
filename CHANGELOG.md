@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   shared sandbox check, within one 115-second deadline for the whole launch, and reports the wait on stderr (OW-150).
 - `llm-bridge doctor` waits up to 55 seconds for a sandbox check in another window instead of five, and a sandbox check
   starts no process that would not fit into the time left (OW-150).
+- Waiting for a run that is already in progress no longer lasts for ever when its worker died and another program took the process ID. The
+  wait ends after five minutes without a sign of life, writes nothing and says that a repeat is safe (OW-149).
+- While `llm-bridge stop` waits for the worker, it starts no process. Before, it could start Git about once a second. A run closed during
+  that wait says that its list of changed files is unavailable (OW-149).
 
 ### Added
 

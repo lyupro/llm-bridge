@@ -351,6 +351,10 @@ directory creation, immediately after finding the chain and before the missing-g
   previous run and no new work was started. Codex is not invoked and quota is not spent. An interrupted
   repeat damages nothing: the next invocation attaches to the same run. Before waiting, the attaching
   invocation gives up the claim through `beforeWait`, because the worker needs it to admit itself.
+  The wait starts no process. It ends after five minutes in which neither the heartbeat nor the settlement
+  of that run moved on, for example because another program now holds the dead worker's pid. The
+  invocation then exits `1`, says that nothing was written and that a repeat is safe, and records no
+  verdict. An automatic continuation gets five minutes of its own.
 - **There is no `reply.txt`, the pid is alive, and `--no-wait` was passed** — the invocation prints
   `ATTACH=<directory> order-id=<id> started=<time>[ run-id=<id>]` and reports how long the run has been
   in progress before returning exit code `4` immediately. The trailing `run-id` appears only when the

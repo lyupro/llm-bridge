@@ -12,6 +12,7 @@ import {
 import { SETTLEMENT_FILE } from '../../src/home/lib/meta/run-settlement.mjs';
 import { readStopRequest, stopRequestFile } from '../../src/home/lib/meta/run-stop-request.mjs';
 import { OPERATOR_STOP_REASON } from '../../src/home/lib/meta/verdict.mjs';
+import { markStoredProcessStartProbe } from '../../src/home/lib/process-identity.mjs';
 import { tryAttemptGate } from '../../src/home/lib/runner/attempt-gate.mjs';
 import { acceptAttemptHandoff, issueAttemptHandoff } from '../../src/home/lib/runner/attempt-handoff.mjs';
 import { resolveProjectRunsDir } from '../../src/home/lib/runner/project-dir.mjs';
@@ -78,7 +79,7 @@ function withRun(t, work, { marked = true } = {}) {
     const stopRun = (options = {}) => stop({
       run: path.basename(runDir), cwd: project, runsRootPath: runsRoot,
       markedOptions: {
-        identityOptions: { kill, probe: () => credential.processStartedAt + (identity === 'foreign' ? 5_000 : 0) },
+        identityOptions: { kill, probe: () => credential.processStartedAt },
         waitMs: 0, pollMs: 5, onRequested, ...options,
       },
     });
@@ -140,8 +141,15 @@ test('a worker can take the gate and settle the accepted request while stop wait
   withRun(t, async (fixture) => {
     const { runDir, runId, credential, stopRun } = fixture;
     let worker;
+    let time = 0;
     const result = await stopRun({
       waitMs: 1_000,
+      monotonicNow: () => time,
+      async waitForPoll(ms) {
+        assert.equal(time, 0, 'settled worker reply must be observed on the next poll');
+        time += ms;
+        await worker;
+      },
       onRequested(output) {
         assert.equal(output, `Stop requested for run ${runDir} (request ${requestOf(fixture).requestId}).`);
         worker = (async () => {
@@ -170,8 +178,28 @@ test('a worker can take the gate and settle the accepted request while stop wait
 
 for (const identity of ['dead', 'foreign']) {
   test(`an owner that becomes ${identity} after publication is closed as owner_gone`, (t) =>
-    withRun(t, async ({ runDir, stopRun, setIdentity }) => {
-      assert.deepEqual(await stopRun({ waitMs: 1_000, onRequested: () => setIdentity(identity) }), {
+    withRun(t, async ({ runDir, runId, credential, stopRun, setIdentity }) => {
+      const slot = process[Symbol.for('llm-bridge.process-start-listing')];
+      const original = { ...slot };
+      if (identity === 'foreign') {
+        // The sealed sample contains a later start than the current owner's record.
+        Object.assign(slot, { phase: 'spent', read: markStoredProcessStartProbe(() => credential.processStartedAt) });
+        t.after(() => Object.assign(slot, original));
+      }
+      assert.deepEqual(await stopRun({
+        waitMs: 1_000, monotonicNow: () => 0,
+        waitForPoll: () => assert.fail('proven departure should settle on the first poll'),
+        onRequested() {
+          if (identity === 'dead') {
+            setIdentity('dead');
+          } else {
+            write(runDir, ATTEMPT_OWNER_FILE, attemptOwnerBytes({
+              version: 1, runId, generation: credential.generation + 1, updatedAt: finishedAt, handoff: null,
+              owner: { role: 'worker', pid: credential.pid, processStartedAt: credential.processStartedAt - 5_000 },
+            }));
+          }
+        },
+      }), {
         exitCode: 0,
         output: `Stopped run ${runDir}: its owner had already exited; recorded FAIL verdict.`,
       });
@@ -184,7 +212,8 @@ for (const identity of ['dead', 'foreign']) {
 test('a verdict without close facts appearing during the worker wait is reported as incomplete', (t) =>
   withRun(t, async ({ runDir, status, stopRun }) => {
     assert.deepEqual(await stopRun({
-      waitMs: 1_000,
+      waitMs: 1_000, monotonicNow: () => 0,
+      waitForPoll: () => assert.fail('an incomplete verdict should be reported on the first poll'),
       onRequested() {
         writeJson(runDir, 'meta.json', { status: 'OK' });
         writeJson(runDir, 'status.json', { ...status, state: 'finished' });

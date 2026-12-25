@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EXIT } from './exit-codes.mjs';
 import { closeMarkedAttemptExternally } from './external-close.mjs';
+import { markStoredProcessStartProbe } from '../process-identity.mjs';
+import { answerReplyWaitExpiry, createReplyWaitProgress } from './reply-wait-progress.mjs';
 import { decideAttemptMarker } from './run-attempt-close.mjs';
 import { detectSettlementRepair } from './settlement-repair.mjs';
 
@@ -17,14 +19,15 @@ export function hasPendingSettlementRepair(runDir) {
 
 export async function answerMarkedAttempt(runDir, {
   agent, reason, action, extraLines, noWait, announcePending, startWaiting, waitForPoll, answerReply, answerRecordedDeath,
-  closer = closeMarkedAttemptExternally,
+  closer = closeMarkedAttemptExternally, poll, now, getSealedIdentityOptions,
 }) {
   const replyPath = path.join(runDir, 'reply.txt');
   const log = `Log: llm-bridge read ${runDir}`;
   const closeOptions = { agent, reason, action, extraLines, deliverReply: (reply) => console.log(reply) };
+  let result = await close();
   let waiting = false;
   for (;;) {
-    const { outcome, reason: closeReason, stage } = await closer(runDir, closeOptions);
+    const { outcome, reason: closeReason, stage } = result;
     switch (outcome) {
       case 'closed':
         return EXIT.FAIL;
@@ -56,18 +59,40 @@ export async function answerMarkedAttempt(runDir, {
           return EXIT.PENDING;
         }
         if (!waiting) {
+          poll ??= createReplyWaitProgress(runDir, { marked: true, now });
           await startWaiting();
           waiting = true;
         }
         await waitForPoll();
+        const { hasReply, expired } = poll();
         // OW-098 publishes the reply before the receipt, so poll for repair before answering.
-        if (fs.existsSync(replyPath) && !hasPendingSettlementRepair(runDir)) {
+        if (hasReply && !hasPendingSettlementRepair(runDir)) {
           return answerReplyFromDisk();
         }
+        if (expired) return answerReplyWaitExpiry(runDir);
+        result = await close();
         break;
       default:
         throw new Error(`Unexpected external close outcome: ${outcome}`);
     }
+  }
+
+  async function close() {
+    const sealed = getSealedIdentityOptions();
+    if (!sealed) return closer(runDir, closeOptions);
+
+    // The gated closer re-reads the owner before acting. Its occupied-PID check can
+    // use only the retained listing, which may have no observation after a busy gate.
+    let occupied = false;
+    const probe = markStoredProcessStartProbe((pid) => {
+      occupied = true;
+      return sealed.probe(pid);
+    });
+    const result = await closer(runDir, { ...closeOptions, identityOptions: { probe } });
+    if (occupied && (result.reason === 'identity-unverified' || result.reason === 'writer-unverified')) {
+      return { outcome: 'deferred' };
+    }
+    return result;
   }
 
   function answerReplyFromDisk() {

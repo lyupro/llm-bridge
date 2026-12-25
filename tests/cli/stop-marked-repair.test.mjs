@@ -213,13 +213,7 @@ for (const reason of [undefined, 'writer-alive', 'writer-unverified']) {
       const requestFile = stopRequestFile(generation);
       const requestPath = path.join(dir, requestFile);
       const closePath = path.join(dir, SETTLEMENT_CLOSE_FILE);
-      const probe = t.mock.fn(() => {
-        assert.equal(fs.existsSync(closePath), false);
-        write(dir, SETTLEMENT_CLOSE_FILE, closeBytes);
-        writeJson(dir, 'meta.json', okVerdict);
-        terminalStatus(dir);
-        return owner.processStartedAt;
-      });
+      const probe = t.mock.fn(() => owner.processStartedAt);
       const onRequested = t.mock.fn(() => fs.readFileSync(requestPath));
       let nextResult = reason ? { outcome: 'deferred', reason } : { outcome: 'settled' };
       const settleUnderGate = t.mock.fn((runDir, gate) => {
@@ -229,11 +223,20 @@ for (const reason of [undefined, 'writer-alive', 'writer-unverified']) {
         nextResult = { outcome: 'settled' };
         return observed;
       });
+      let time = 0;
       assert.deepEqual(await stopMarkedAttempt(dir, {
-        settleUnderGate, waitMs: 1_000, pollMs: 1, onRequested,
+        settleUnderGate, onRequested, monotonicNow: () => time,
+        waitForPoll(ms) {
+          time += ms;
+          assert.ok(time <= 2_000, 'stop missed the pending close');
+          if (time !== 1_000) return;
+          write(dir, SETTLEMENT_CLOSE_FILE, closeBytes);
+          writeJson(dir, 'meta.json', okVerdict);
+          terminalStatus(dir);
+        },
         identityOptions: { kill: (pid, signal) => assert.deepEqual([pid, signal], [owner.pid, 0]), probe },
       }), { exitCode: 0, output: finishedSettlement(dir) });
-      assert.equal(probe.mock.callCount(), 1);
+      assert.equal(probe.mock.callCount(), 0, 'the waiting poll must ignore the live probe');
       assert.equal(settleUnderGate.mock.callCount(), reason ? 3 : 2);
       assert.equal(onRequested.mock.callCount(), 1);
       assert.deepEqual(requestFiles(dir), [requestFile]);
