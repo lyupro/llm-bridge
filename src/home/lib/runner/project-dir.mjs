@@ -2,8 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonFileSync } from '../json-file.mjs';
-import { projectFolder } from '../write-meta.mjs';
-import { normalizeRepoPath } from './repo-path.mjs';
+import { normalizeRepoPath, projectFolder } from './repo-path.mjs';
 
 export { normalizeRepoPath } from './repo-path.mjs';
 

@@ -31,8 +31,9 @@ test('the version path loads the manifest within its startup budget', async () =
   assert.equal(child.stderr, '');
   assert.equal(child.stdout, `${version}\n`);
   assert.ok(loaded.has('cli/manifest.mjs'));
-  // Measured 176 files with the manifest's current dependencies.
-  assertBudget(loaded, 180);
+  assert.ok(!loaded.has('src/home/lib/write-meta.mjs'), 'Version startup must stay out of run metadata');
+  // Measured 48 files with the manifest using the lightweight repository path helpers.
+  assertBudget(loaded, 52);
 });
 
 test('hook --home loads the launcher within its startup budget', async () => {

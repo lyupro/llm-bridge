@@ -52,14 +52,8 @@ export {
 } from './meta/run-state.mjs';
 export { outOfScope, reportVersusWork } from './meta/verdict.mjs';
 export { RUNNER_VERSION } from './meta/verdict-publication.mjs';
+export { projectFolder } from './runner/repo-path.mjs';
 export { AGENTS, writeStatus };
-
-/**
- * Folder name a repository gets inside codex-runs. A repo whose own folder starts with a
- * dot (~/.claude, ~/.omc) would otherwise produce a hidden run folder that plain `ls` does
- * not show and that reads as a service directory rather than a project.
- */
-export const projectFolder = (repoRoot) => path.basename(repoRoot).replace(/^\.+/, '') || 'repo';
 
 /**
  * Reads the run directory, writes meta.json, resolves to {meta, reply}. `reply` is the
