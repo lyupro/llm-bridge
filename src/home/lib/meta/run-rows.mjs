@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { liveRuns, liveRunsAmong } from '../../hooks/live-runs.mjs';
 import { HEARTBEAT_STALE_MS, heartbeatAge } from '../heartbeat.mjs';
 import { markStoredProcessStartProbe } from '../process-identity.mjs';
-import { sampleProcessStarts } from '../process-start-snapshot.mjs';
+import { readTargetedProcessStarts } from '../process-start-listing.mjs';
 import { readPublishedSettlement } from '../runner/published-settlement.mjs';
 import { RUN_ID_FILE } from '../runner/run-id.mjs';
 import { readRecordFact } from './record-fact.mjs';
@@ -79,7 +79,7 @@ export function createPruneSnapshot(projectDirs) {
       probe(pid) { if (!recentlyActive(runDir)) candidates.set(runDir, pid); return null; },
     });
   }
-  const startOf = sampleProcessStarts(candidates.values());
+  const startOf = readTargetedProcessStarts(candidates.values());
   const matches = (dir, record) => record !== null && isDeepStrictEqual(records.get(dir), record);
   const probe = markStoredProcessStartProbe((pid, { runDir, status }) => {
     if (candidates.get(runDir) !== pid || !isDeepStrictEqual(records.get(runDir)?.status.value, status)) {

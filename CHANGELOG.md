@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The rules core tells the orchestrator to send the first useful bridge order before its own work.
   `llm-bridge guidance workflow` gives the limits (OW-150).
-- One command reads process start times at most once for its own checks instead of starting PowerShell or `ps` for every
+- One command, `prune` included, reads process start times at most once for its own checks instead of starting PowerShell or `ps` for every
   recorded process ID (OW-149).
 - When Windows refuses the CIM process query, as inside the Codex sandbox, the same PowerShell reads start times through
   `Get-Process` instead of leaving every process unverified (OW-149).

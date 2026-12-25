@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createPruneSnapshot, projectRunRows } from '../../src/home/lib/meta/run-rows.mjs';
 import { publishRunId } from '../../src/home/lib/runner/run-id.mjs';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree, removeTempTree } from '../temp-tree.mjs';
 
 const deadStatus = { state: 'finished', pid: 42 };
@@ -100,7 +102,22 @@ test('snapshot probe rejects a different folder, PID or status even for sampled 
   }, { differentFolder: null, differentPid: null, differentStatus: null });
 });
 
-test('snapshot recheck and project rows keep a running worker when the sample saw an earlier PID holder', (t) => {
+const earlierHolderCase = 'snapshot recheck and project rows keep a running worker when the sample saw an earlier PID holder';
+test(earlierHolderCase, (t) => {
+  if (process.argv[2] !== '--earlier-holder-child') {
+    // OW-149 D2 gives this command its own slot after the preceding sample case.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const args = isolatedNodeArgs(makeAccountProfile(), [
+      `--test-name-pattern=^${earlierHolderCase}$`, fileURLToPath(import.meta.url), '--earlier-holder-child',
+    ]);
+    const result = childProcess.spawnSync(process.execPath, args, {
+      env, encoding: 'utf8', windowsHide: true, timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return;
+  }
   const time = process.platform === 'win32' ? '2026-07-01T10:20:30.0000000Z' : 'Wed Jul 1 10:20:30 2026';
   const kill = t.mock.method(process, 'kill', () => {});
   const spawn = mockStartSampler(t, () => ({ status: 0, stdout: `42 ${time}\n` }));

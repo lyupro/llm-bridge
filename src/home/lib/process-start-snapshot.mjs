@@ -149,12 +149,16 @@ function readProcessStarts(selected, windows, args, run) {
   }
 }
 
-export function sampleProcessStarts(pids, { platform = process.platform, run = spawnSync } = {}) {
+export function prepareProcessStartSample(pids, { platform = process.platform, run = spawnSync } = {}) {
   const selected = boundedPids(pids);
-  if (!selected.size) return UNKNOWN;
+  if (!selected.size) return null;
   const list = [...selected].join(',');
   const windows = platform === 'win32';
-  return readProcessStarts(selected, windows, windows ? windowsArgs(list) : [...PS_FIELDS, '-p', list], run);
+  return () => readProcessStarts(selected, windows, windows ? windowsArgs(list) : [...PS_FIELDS, '-p', list], run);
+}
+
+export function sampleProcessStarts(pids, options) {
+  return prepareProcessStartSample(pids, options)?.() ?? UNKNOWN;
 }
 
 export function sampleProcessStartListing({ platform = process.platform, run = spawnSync } = {}) {

@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { prune } from '../../cli/prune.mjs';
 import { HEARTBEAT_FILE } from '../../src/home/lib/heartbeat.mjs';
 import * as judge from '../../src/home/lib/meta/run-rows.mjs';
+import { processIdentity } from '../../src/home/lib/process-identity.mjs';
+import { sealProcessStartListing } from '../../src/home/lib/process-start-listing.mjs';
 import * as retention from '../../src/home/lib/retention.mjs';
+import { isolatedNodeArgs, makeAccountProfile } from '../account-root/launch.mjs';
 import { makeTempTree } from '../temp-tree.mjs';
 
 const HOME_ROOT = fileURLToPath(new URL('../../src/home/', import.meta.url));
@@ -45,6 +48,23 @@ function subprocess(t, implementation) {
   return spawn;
 }
 
+function commandTest(name, check) {
+  if (process.argv[2] === '--prune-budget-case') {
+    if (process.argv[3] === name) test(name, check);
+    return;
+  }
+  test(name, () => {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const args = isolatedNodeArgs(makeAccountProfile(), [fileURLToPath(import.meta.url), '--prune-budget-case', name]);
+    const result = childProcess.spawnSync(process.execPath, args, {
+      env, encoding: 'utf8', windowsHide: true, timeout: 20_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+  });
+}
+
 function budgetStore(root, finishedPerProject) {
   for (const project of PROJECTS) {
     makeRun(root, project, RUN, { state: 'abandoned', pid: -1 });
@@ -64,22 +84,18 @@ function budgetStore(root, finishedPerProject) {
 
 for (const scope of ['named run', 'project', 'all projects']) {
   for (const force of [false, true]) {
-    test(`${scope} ${force ? 'confirmed' : 'plan'} uses zero or one real identity launch`, async (t) => {
-      const spawn = subprocess(t);
-      const readDir = t.mock.method(fs, 'readdirSync');
-      const counts = [];
-      const scans = [];
-      const nameLookups = [];
-      for (const finished of [0, 4]) {
+    for (const finished of [0, 4]) {
+      const name = `${scope} ${force ? 'confirmed' : 'plan'} with ${finished} finished runs per project uses the expected launches`;
+      commandTest(name, async (t) => {
+        const spawn = subprocess(t);
+        const readDir = t.mock.method(fs, 'readdirSync');
         const root = makeTempTree('prune-process-budget-');
         budgetStore(root, finished);
         const run = finished ? `${RUN}_0` : RUN;
         const flags = scope === 'named run' ? ['alpha', run, '--purge']
           : [...(scope === 'project' ? ['alpha'] : ['--all-projects']), '--older-than', '1d'];
         if (force) flags.push('-f');
-        spawn.mock.resetCalls();
         readDir.mock.resetCalls();
-
         const result = await runPrune(root, flags);
 
         assert.equal(result.exitCode, 0, result.output);
@@ -89,22 +105,21 @@ for (const scope of ['named run', 'project', 'all projects']) {
         assert.equal(payload.actions.length, scope === 'named run' ? 1
           : rowsPerProject * (scope === 'project' ? 1 : PROJECTS.length));
         if (force) assert.equal(payload.removed.length, payload.actions.length);
-        counts.push(spawn.mock.callCount());
         const dirs = PROJECTS.map((project) => path.join(root, project));
         const projectReads = readDir.mock.calls.filter(({ arguments: [dir] }) => dirs.includes(dir));
         // The settlement guard separately looks up canonical names without visiting sibling runs.
-        scans.push(projectReads.filter(({ arguments: [, options] }) => options?.withFileTypes).length);
-        nameLookups.push(projectReads.length - scans.at(-1));
-      }
-      assert.deepEqual(counts, [0, 1]);
-      assert.deepEqual(scans, Array(2).fill(scope === 'all projects' ? 9 : 3));
-      t.diagnostic(`Identity launches with 0 and 12 finished runs: ${counts.join(', ')}. Full inventory scans: ${scans.join(', ')}. Settlement name lookups: ${nameLookups.join(', ')}.`);
-    });
+        const scans = projectReads.filter(({ arguments: [, options] }) => options?.withFileTypes).length;
+        const starts = spawn.mock.callCount();
+        assert.equal(starts, finished === 0 ? 0 : 1);
+        assert.equal(scans, scope === 'all projects' ? 9 : 3);
+        t.diagnostic(`Identity launches: ${starts}. Full inventory scans: ${scans}. Settlement name lookups: ${projectReads.length - scans}.`);
+      });
+    }
   }
 }
 
-test('invalid and gone PIDs and a fresh heartbeat launch nothing even for confirmed prune', async (t) => {
-  const spawn = subprocess(t);
+commandTest('invalid and gone PIDs and a fresh heartbeat launch nothing even for confirmed prune', async (t) => {
+  const spawn = subprocess(t, sampledListing);
   const root = makeTempTree('prune-cheap-identity-');
   makeRun(root, 'alpha', `${RUN}_invalid`, { state: 'finished', pid: -1 });
   makeRun(root, 'alpha', `${RUN}_gone`, { state: 'finished', pid: 0x7fff_ffff });
@@ -117,6 +132,8 @@ test('invalid and gone PIDs and a fresh heartbeat launch nothing even for confir
   assert.equal(JSON.parse(result.output).removed.length, 2);
   assert.equal(fs.existsSync(path.join(live, 'events.jsonl')), true);
   assert.equal(spawn.mock.callCount(), 0);
+  assert.equal(processIdentity({ pid: process.pid, process_started_at: SAMPLED }), 'alive');
+  assert.equal(spawn.mock.callCount(), 1);
 });
 
 function sampledListing() {
@@ -124,8 +141,22 @@ function sampledListing() {
   return { status: 0, stdout: `${process.pid} ${start}\n`, stderr: '' };
 }
 
-test('a shared observation preserves recorded start tolerance and legacy grace per run', async (t) => {
-  const spawn = subprocess(t, sampledListing);
+async function checkSharedObservation(t, source) {
+  const outsidePid = 0x7fff_fffe;
+  const lookup = (pid) => processIdentity({ pid, process_started_at: SAMPLED, kill: () => {} });
+  let duringSample;
+  const spawn = subprocess(t, () => {
+    if (source === 'targeted') duringSample = lookup(process.pid);
+    const listing = sampledListing();
+    return {
+      ...listing,
+      status: source === 'failed' ? 1 : 0,
+      stdout: listing.stdout + listing.stdout.replace(String(process.pid), String(outsidePid)),
+    };
+  });
+  if (source === 'listing') assert.equal(lookup(process.pid), 'alive');
+  if (source === 'sealed') sealProcessStartListing();
+
   const root = makeTempTree('prune-identity-observation-');
   const status = { state: 'finished', pid: process.pid };
   const kept = [
@@ -141,12 +172,22 @@ test('a shared observation preserves recorded start tolerance and legacy grace p
   const result = await runPrune(root, ['alpha', '--older-than', '1d', '-f']);
 
   assert.equal(result.exitCode, 0, result.output);
-  assert.deepEqual(JSON.parse(result.output).removed, [path.join(foreign, 'events.jsonl')]);
+  const observed = source === 'targeted' || source === 'listing';
+  assert.deepEqual(JSON.parse(result.output).removed, observed ? [path.join(foreign, 'events.jsonl')] : []);
+  if (!observed) kept.push(foreign);
   for (const dir of kept) assert.equal(fs.existsSync(path.join(dir, 'events.jsonl')), true);
-  assert.equal(spawn.mock.callCount(), 1);
-});
+  assert.equal(lookup(process.pid), observed ? 'alive' : 'unverified');
+  assert.equal(lookup(outsidePid), source === 'listing' ? 'alive' : 'unverified');
+  if (source === 'targeted') assert.equal(duringSample, 'unverified');
+  assert.equal(spawn.mock.callCount(), source === 'sealed' ? 0 : 1);
+}
 
-test('confirmation cannot apply a sampled start to a replacement worker with the same PID', async (t) => {
+for (const source of ['targeted', 'listing', 'sealed', 'failed']) {
+  commandTest(`${source} prune observation preserves recorded start tolerance and legacy grace per run`,
+    (t) => checkSharedObservation(t, source));
+}
+
+commandTest('confirmation cannot apply a sampled start to a replacement worker with the same PID', async (t) => {
   const spawn = subprocess(t, sampledListing);
   const root = makeTempTree('prune-replaced-identity-');
   const status = { state: 'finished', pid: process.pid, process_started_at: OLD };
@@ -171,7 +212,7 @@ test('confirmation cannot apply a sampled start to a replacement worker with the
   assert.equal(spawn.mock.callCount(), 1);
 });
 
-test('a heartbeat written during confirmation protects the target without another sample', async (t) => {
+commandTest('a heartbeat written during confirmation protects the target without another sample', async (t) => {
   const spawn = subprocess(t, sampledListing);
   const root = makeTempTree('prune-recheck-heartbeat-');
   const dir = makeRun(root, 'alpha', RUN, {
@@ -191,7 +232,7 @@ test('a heartbeat written during confirmation protects the target without anothe
   assert.equal(spawn.mock.callCount(), 1);
 });
 
-test('new directories and changed PIDs during the sample cannot borrow a batch observation', async (t) => {
+commandTest('new directories and changed PIDs during the sample cannot borrow a batch observation', async (t) => {
   const root = makeTempTree('prune-uncollected-identity-');
   const status = { state: 'finished', pid: process.pid, process_started_at: OLD };
   const eligible = makeRun(root, 'alpha', `${RUN}_eligible`, status);
@@ -212,7 +253,7 @@ test('new directories and changed PIDs during the sample cannot borrow a batch o
 });
 
 for (const keep of [undefined, 0, 'false', null]) {
-  test(`keep=${JSON.stringify(keep)} cannot authorize planning or execution`, async () => {
+  commandTest(`keep=${JSON.stringify(keep)} cannot authorize planning or execution`, async () => {
     const root = makeTempTree('prune-explicit-keep-');
     const dir = makeRun(root, 'alpha', RUN, { state: 'finished', pid: -1 });
     const home = { judge: { ...judge }, retention };
